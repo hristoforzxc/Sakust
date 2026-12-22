@@ -1,0 +1,149 @@
+// Percent encoding is defined over bytes. This is not HTML form encoding:
+// a literal plus sign does not stand for a space.
+func digit(b: Int) -> Bool { return b >= 48 && b <= 57; }
+
+func alnum(b: Int) -> Bool {
+    return digit(b) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+func unreserved(b: Int) -> Bool {
+    return alnum(b) || b == 45 || b == 46 || b == 95 || b == 126;
+}
+
+func hex_value(b: Int) -> Int {
+    if digit(b) { return b - 48; }
+    if b >= 65 && b <= 70 { return b - 55; }
+    if b >= 97 && b <= 102 { return b - 87; }
+    return -1;
+}
+
+func escaped(s: String, i: Int) -> Int {
+    if len(s) - i < 3 { return -1; }
+    let hi = hex_value(byte_at(s, i + 1));
+    let lo = hex_value(byte_at(s, i + 2));
+    if hi < 0 || lo < 0 { return -1; }
+    return hi * 16 + lo;
+}
+
+pub func encode_component(s: String) -> String {
+    let hex = "0123456789ABCDEF";
+    var out: Array<String> = [];
+    var start = 0;
+    for i in 0..len(s) {
+        let b = byte_at(s, i);
+        if unreserved(b) { continue; }
+        // This run contains only ASCII, hence both offsets are UTF-8 boundaries.
+        if start < i { push(out, slice(s, start, i)); }
+        push(out, "%");
+        let hi = b / 16;
+        let lo = b % 16;
+        push(out, slice(hex, hi, hi + 1));
+        push(out, slice(hex, lo, lo + 1));
+        start = i + 1;
+    }
+    if start == 0 { return s; }
+    if start < len(s) { push(out, slice(s, start, len(s))); }
+    return join(out, "");
+}
+
+pub func decode_component(s: String) -> IoResult {
+    var bytes: Array<Int> = [];
+    reserve(bytes, len(s));
+    var i = 0;
+    while i < len(s) {
+        let b = byte_at(s, i);
+        if b == 37 {
+            let value = escaped(s, i);
+            if value < 0 {
+                return IoResult { ok: false, value: "", error: "invalid percent escape at byte " + str(i) };
+            }
+            push(bytes, value);
+            i = i + 3;
+        } else {
+            push(bytes, b);
+            i = i + 1;
+        }
+    }
+    return try_decode_utf8(bytes_from(bytes));
+}
+
+pub struct HttpUrl { ok: Bool; scheme: String; host: String; port: Int; target: String; error: String; }
+
+func invalid(reason: String) -> HttpUrl {
+    return HttpUrl { ok: false, scheme: "", host: "", port: 0, target: "", error: "invalid HTTP URL: " + reason };
+}
+
+// Accept DNS labels and ordinary dotted IPv4. Ports are decimal, never octal.
+func valid_host(host: String) -> Bool {
+    if len(host) == 0 || len(host) > 253 { return false; }
+    let labels = split(host, ".");
+    var numeric = true;
+    for label in labels {
+        if len(label) == 0 || len(label) > 63 { return false; }
+        if byte_at(label, 0) == 45 || byte_at(label, len(label) - 1) == 45 { return false; }
+        for b in label {
+            if !alnum(b) && b != 45 { return false; }
+            if !digit(b) { numeric = false; }
+        }
+    }
+    if !numeric { return true; }
+    if len(labels) != 4 { return false; }
+    for label in labels {
+        if len(label) > 3 || (len(label) > 1 && byte_at(label, 0) == 48) || parse_int(label) > 255 {
+            return false;
+        }
+    }
+    return true;
+}
+
+func target_char(b: Int) -> Bool {
+    if unreserved(b) { return true; }
+    for allowed in "!$&'()*+,;=:@/?" { if b == allowed { return true; } }
+    return false;
+}
+
+pub func parse_http(s: String) -> HttpUrl {
+    if len(s) > 8192 { return invalid("longer than 8192 bytes"); }
+    for b in s { if b < 33 || b > 126 { return invalid("expected printable ASCII without spaces"); } }
+    var i = 7;
+    var port = 80;
+    if len(s) >= 8 && slice(s, 0, 8) == "https://" {
+        i = 8;
+        port = 443;
+    } else if len(s) < 7 || slice(s, 0, 7) != "http://" {
+        return invalid("expected http:// or https://");
+    }
+    let scheme = slice(s, 0, i - 3);
+    let start = i;
+    while i < len(s) {
+        let b = byte_at(s, i);
+        if b == 58 || b == 47 || b == 63 { break; }
+        i = i + 1;
+    }
+    let host = slice(s, start, i);
+    if !valid_host(host) { return invalid("expected DNS name or IPv4 address"); }
+    if i < len(s) && byte_at(s, i) == 58 {
+        i = i + 1;
+        port = 0;
+        while i < len(s) && digit(byte_at(s, i)) {
+            port = 10 * port + byte_at(s, i) - 48;
+            if port > 65535 { return invalid("port outside 1..65535"); }
+            i = i + 1;
+        }
+        if port == 0 { return invalid("port outside 1..65535"); }
+    }
+    if i < len(s) && byte_at(s, i) != 47 && byte_at(s, i) != 63 { return invalid("unexpected authority suffix"); }
+    var target = slice(s, i, len(s));
+    if i == len(s) || byte_at(s, i) == 63 { target = "/" + target; }
+    while i < len(s) {
+        let b = byte_at(s, i);
+        if b == 37 {
+            if escaped(s, i) < 0 { return invalid("bad percent escape"); }
+            i = i + 3;
+        } else {
+            if !target_char(b) { return invalid("unexpected path or query character"); }
+            i = i + 1;
+        }
+    }
+    return HttpUrl { ok: true, scheme: scheme, host: host, port: port, target: target, error: "" };
+}
