@@ -1,0 +1,171 @@
+"""Execute the actual fenced Sakust programs, with no separate solution copies."""
+
+import argparse
+from io import BytesIO
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import wave
+
+
+ROOT = Path(__file__).resolve().parents[1]
+COURSE = ROOT / 'course'
+BLOCK = re.compile(r'^```(\S*)\n(.*?)^```[ \t]*$', re.M | re.S)
+CASE = re.compile(r'<!-- case: (.+?) -->\s*\Z')
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def cli(*args):
+    result = subprocess.run([sys.executable, '-X', 'utf8', '-m', 'sakust', *args], cwd=ROOT,
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+    require(result.returncode == 0, f'{args}: {result.stderr.decode(errors="replace")}')
+    return result.stdout.replace(b'\r\n', b'\n')
+
+
+def check(exe, label, want, data=b'', args=(), code=0, error=''):
+    run = subprocess.run([exe, *args], input=data, cwd=exe.parent, capture_output=True, timeout=15)
+    require(run.returncode == code and run.stdout == want and
+            (error.encode() in run.stderr if error else not run.stderr),
+            f'{label}: expected exit {code}, stdout {want!r}, error {error!r}; '
+            f'got {run.returncode}, {run.stdout[:500]!r}, {run.stderr[:500]!r}')
+
+
+def chapters():
+    pages = sorted(COURSE.glob('[0-9][0-9]-*.md'))
+    require(pages and [int(p.name[:2]) for p in pages] == list(range(1, len(pages) + 1)), 'chapter numbering')
+    return pages
+
+
+def examples(page):
+    doc = page.read_text(encoding='utf-8')
+    blocks = list(BLOCK.finditer(doc))
+    count = 0
+    for i, block in enumerate(blocks):
+        if block[1] != 'sakust':
+            continue
+        count += 1
+        label = f'{page.stem}-{count}'
+        require(i + 1 < len(blocks) and blocks[i + 1][1] == 'text', f'{label}: missing expected stdout')
+        case = CASE.search(doc[:block.start()])
+        options = json.loads(case[1]) if case else {}
+        require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter'}, f'{label}: bad options')
+        yield label, block[2], blocks[i + 1][2].encode(), options
+    require(count and count == doc.count('```sakust'), f'{page}: missing or malformed example')
+
+
+def run_chapter(page, base, export):
+    for count, (label, source, want, options) in enumerate(examples(page), 1):
+        folder = base / label
+        folder.mkdir()
+        path = folder / 'main.sak'
+        path.write_text(source, encoding='utf-8')
+        adapter = ['--link-c', ROOT / options['adapter']] if 'adapter' in options else []
+        exe = folder / 'lesson.exe'
+        cli('build', path, '-o', exe, *adapter)
+        check(exe, label, want, options.get('stdin', '').encode(), options.get('args', []),
+              options.get('code', 0), options.get('error', ''))
+        if 'func test_' in source:
+            cli('test', path, *adapter)
+        if export:
+            with (export / (label + '.sak')).open('x', encoding='utf-8', newline='\n') as f:
+                f.write(source)
+    print(f'PASS {page.stem}: {count}', flush=True)
+    return count
+
+
+def readme(base):
+    doc = (ROOT / 'README.md').read_text(encoding='utf-8')
+    sources = [b[2] for b in BLOCK.finditer(doc) if b[1] == 'sakust']
+    require(sources, 'no README programs')
+    for i, code in enumerate(sources):
+        if code.startswith('// math.sak'):
+            (base / 'math.sak').write_text(code, encoding='utf-8')
+            continue
+        path = base / 'main.sak'
+        if 'func main(' not in code:
+            code += '\nfunc main() {}\n'
+        path.write_text(code, encoding='utf-8')
+        cli('check', path)
+        if i == 0:
+            require(cli('run', path) == b'tea: 2\ncoffee: 1\n', 'README quick start')
+    print(f'PASS README: {len(sources)} blocks')
+
+
+def labs(base):
+    def build(name, *extra):
+        exe = base / (Path(name).stem + '.exe')
+        cli('build', ROOT / 'examples' / name, '-o', exe, *extra)
+        return exe
+
+    def fixture(name):
+        return (ROOT / 'examples' / name).read_bytes()
+
+    words = base / 'words.txt'
+    words.write_bytes('чай coffee чай'.encode())
+    check(build('word_count.sak'), 'tokens', 'чай\t2\ncoffee\t1\n'.encode(), args=[words])
+    check(build('tail_lines.sak'), 'tail', b'b\nc\n', b'a\rb\r\nc', ['2'])
+    check(build('csv_totals.sak'), 'CSV', b'group,amount\n"a,b",3\n',
+          b'group,amount\r\n"a,b",5\n"a,b",-2')
+    check(build('json_get.sak'), 'pointer', b'1.50\n', b'{"a/b":[1.50]}', ['/a~1b/0'])
+    signal = BytesIO()
+    with wave.open(signal, 'wb') as wav:
+        wav.setparams((2, 2, 48000, 0, 'NONE', 'PCM'))
+        wav.writeframes(b'\x00\x80\xff\x7f' * 3)
+    exe = build('wav_info.sak')
+    check(exe, 'WAV', b'channels=2 rate=48000 bits=16 frames=3\n', signal.getvalue())
+    check(exe, 'short WAV', b'', signal.getvalue()[:-1], code=1, error='incorrect RIFF length')
+    check(build('pcm/main.sak', '--link-c', 'examples/pcm/peak.c'), 'C adapter', b'32768\n', b'\x00\x80')
+    check(build('metrics'), 'metrics', b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
+          b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n', fixture('metrics/records.jsonl'))
+    ledger = build('ledger')
+    rows = fixture('ledger/events.jsonl').rstrip(b'\r\n') + b'\n'
+    check(ledger, 'replay', fixture('ledger/expected.jsonl'), rows * 2, ['3'])
+    check(ledger, 'conflict', b'', rows + b'{"id":"s1","item":"tea","delta":9}',
+          code=1, error='line 5: event id conflict')
+    for package in ['series', 'metrics', 'ledger']:
+        cli('test', 'examples/' + package)
+    print('PASS 8 command-line programs, 3 package suites')
+
+
+def links(pages):
+    index = (COURSE / 'README.md').read_text(encoding='utf-8')
+    for page in pages:
+        require(f']({page.name})' in index, f'chapter missing from index: {page.name}')
+    for page in [ROOT / 'README.md', ROOT / 'benchmarks/README.md', COURSE / 'README.md',
+                 *pages, *(ROOT / 'docs').glob('*.md')]:
+        doc = page.read_text(encoding='utf-8')
+        for target in re.findall(r'\]\(([^)]+)\)', BLOCK.sub('', doc)):
+            path = target.split('#')[0]
+            if path and '://' not in path:
+                require((page.parent / path).exists(), f'{page}: missing {path}')
+    print('PASS local documentation links')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--chapter', type=int, help='only run one chapter, e.g. 3')
+    parser.add_argument('--export', type=Path, help='copy checked sources into a new directory')
+    args = parser.parse_args()
+    pages = chapters()
+    if args.chapter is not None:
+        if not 1 <= args.chapter <= len(pages):
+            parser.error('chapter number out of range')
+        pages = [pages[args.chapter - 1]]
+    else:
+        links(pages)
+    if args.export:
+        args.export.mkdir(parents=True, exist_ok=False)
+    with tempfile.TemporaryDirectory(prefix='sakust-course-') as tmp:
+        root = Path(tmp)
+        total = sum(run_chapter(p, root, args.export) for p in pages)
+        if args.chapter is None:
+            readme(root)
+            labs(root)
+        print(f'PASS {len(pages)} chapters, {total} programs with exact output')
