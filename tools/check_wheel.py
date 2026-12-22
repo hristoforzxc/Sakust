@@ -55,6 +55,9 @@ def check(wheel: Path) -> None:
         shutil.copytree(ROOT / 'examples/ledger', cwd / 'ledger', ignore=shutil.ignore_patterns('build'))
         if run('run', 'ledger', data=(cwd / 'ledger/events.jsonl').read_bytes()) != (cwd / 'ledger/expected.jsonl').read_bytes():
             raise ValueError('installed ledger replay failed')
+        shutil.copytree(ROOT / 'examples/pcm', cwd / 'pcm', ignore=shutil.ignore_patterns('build'))
+        if run('run', '--link-c', 'pcm/peak.c', 'pcm/main.sak', data=b'\x00\x80') != b'32768\n':
+            raise ValueError('installed C adapter failed')
         print('PASS', run('--version').decode().strip(), 'isolated install, init, tests, locked project and output')
 
 

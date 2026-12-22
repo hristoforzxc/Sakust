@@ -76,10 +76,10 @@ def initrd(files, rootfs=None):
     return gzip.compress(archive, compresslevel=1, mtime=0)
 
 
-def build(source, dest, target):
+def build(source, dest, target, *extra):
     path = ROOT / 'examples' / source
     subprocess.run([sys.executable, '-m', 'sakust', 'build', path if path.is_dir() else path.with_suffix('.sak'),
-                    '--target', target, '-o', dest], cwd=ROOT, check=True)
+                    '--target', target, '-o', dest, *extra], cwd=ROOT, check=True)
     return dest.read_bytes()
 
 
@@ -94,11 +94,13 @@ def guest_compiler(files, assets):
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'wav_info'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
-    for name in ('series', 'metrics'):
+    for name in ('series', 'metrics', 'ledger'):
         directory = ROOT / 'examples' / name
         for path in (directory / 'sakust.toml', directory / 'sakust.lock', *(directory / 'src').rglob('*.sak')):
             if path.is_file():
                 files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
+    for name in ('main.sak', 'peak.c'):
+        files['examples/pcm/' + name] = (ROOT / 'examples/pcm' / name).read_bytes()
     return '''export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 mount -t devtmpfs devtmpfs /dev || fail dev
 mount -t proc proc /proc || fail proc
@@ -118,6 +120,9 @@ python3 -m sakust build json_get.sak -o /json || fail build-json
 python3 -m sakust test examples/series || fail test-series
 python3 -m sakust build examples/metrics -o /metrics || fail build-metrics
 python3 -m sakust build wav_info.sak -o /wav || fail build-wav
+python3 -m sakust test examples/ledger || fail test-ledger
+python3 -m sakust build examples/ledger -o /ledger || fail build-ledger
+python3 -m sakust build examples/pcm/main.sak --link-c examples/pcm/peak.c -o /pcm || fail build-pcm
 echo 'PASS native CC=gcc build'
 '''
 
@@ -160,6 +165,8 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['json'] = build('json_get', work / 'json', 'linux-' + cpu)
             files['metrics'] = build('metrics', work / 'metrics', 'linux-' + cpu)
             files['wav'] = build('wav_info', work / 'wav', 'linux-' + cpu)
+            files['ledger'] = build('ledger', work / 'ledger', 'linux-' + cpu)
+            files['pcm'] = build('pcm/main', work / 'pcm', 'linux-' + cpu, '--link-c', 'examples/pcm/peak.c')
 
     words = 'ёж 12\v12\r\n🥝\u00a0A\tёж a A 008 8\n'.encode() * 257
     counts = {}
@@ -186,6 +193,10 @@ echo 'PASS word_count status=0,1,2 exact-output'
         files['sample.wav'] = struct.pack('<4sI8sIHHIIHH4sI', b'RIFF', 40, b'WAVEfmt ', 16, 1, 2,
                                           48000, 192000, 4, 16, b'data', 4) + b'\0\xff\x90\x80'
         files['want.wav'] = b'channels=2 rate=48000 bits=16 frames=1\n'
+        files['events'] = (ROOT / 'examples/ledger/events.jsonl').read_bytes()
+        files['want.ledger'] = (ROOT / 'examples/ledger/expected.jsonl').read_bytes()
+        files['pulse'] = struct.pack('<hhh', 12, -32768, 32767)
+        files['want.pcm'] = b'32768\n'
         files['want.jsonl'] = (b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
                                b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')
         script += '''/csv <input.csv >actual || fail stdin
@@ -209,6 +220,12 @@ echo 'PASS metrics local-package+sort+Float exact-output'
 /wav <sample.wav >actual || fail wav-pipe
 /bin/busybox cmp actual want.wav || fail wav-stdin
 echo 'PASS wav_info Bytes+PCM file+stdin exact-output'
+/ledger <events >actual || fail ledger
+/bin/busybox cmp actual want.ledger || fail ledger-out
+echo 'PASS ledger replay exact-output'
+/pcm <pulse >actual || fail pcm
+/bin/busybox cmp actual want.pcm || fail pcm-out
+echo 'PASS C11 adapter int16 minimum exact-output'
 '''
     files['init'] = (script + 'echo SAKUST_DONE\n/bin/busybox reboot -f\n').encode()
     ramdisk = work / 'initramfs.gz'
