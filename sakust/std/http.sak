@@ -1,0 +1,38 @@
+import std.url;
+
+// ok means the transfer completed. A 404 with a body is a valid response.
+pub struct Response { ok: Bool; status: Int; content_type: String; body: Bytes; error: String; }
+
+extern func transfer(secure: Bool, host: String, port: Int, target: String, posting: Bool,
+                     media: String, payload: Bytes, max_bytes: Int, timeout_ms: Int) -> Response;
+
+func fail(reason: String) -> Response {
+    return Response { ok: false, status: 0, content_type: "", body: encode_utf8(""), error: reason };
+}
+
+func send(url: String, posting: Bool, media: String, payload: Bytes, max_bytes: Int, timeout_ms: Int) -> Response {
+    if max_bytes < 0 || max_bytes > 2147483647 { return fail("invalid HTTP response byte limit"); }
+    if timeout_ms < 1 || timeout_ms > 2147483647 { return fail("invalid HTTP timeout"); }
+    if len(payload) > 2147483647 { return fail("HTTP request body too large"); }
+    if posting {
+        if len(media) > 255 || len(trim(media)) == 0 { return fail("invalid HTTP Content-Type"); }
+        for b in media { if b < 32 || b > 126 { return fail("invalid HTTP Content-Type"); } }
+    }
+    let u = std.url.parse_http(url);
+    if !u.ok { return fail(u.error); }
+    return transfer(u.scheme == "https", u.host, u.port, u.target, posting, media, payload, max_bytes, timeout_ms);
+}
+
+pub func success(r: Response) -> Bool { return r.ok && r.status >= 200 && r.status < 300; }
+
+pub func get(url: String, max_bytes: Int, timeout_ms: Int) -> Response {
+    return send(url, false, "", encode_utf8(""), max_bytes, timeout_ms);
+}
+
+pub func post(url: String, content_type: String, body: Bytes, max_bytes: Int, timeout_ms: Int) -> Response {
+    return send(url, true, content_type, body, max_bytes, timeout_ms);
+}
+
+pub func post_json(url: String, json: String, max_bytes: Int, timeout_ms: Int) -> Response {
+    return post(url, "application/json", encode_utf8(json), max_bytes, timeout_ms);
+}

@@ -3,5 +3,6 @@
 # Import path -> (MSVC import library, Unix linker name). An ordinary module
 # with an extern declaration always uses the restricted public adapter ABI.
 NATIVE_MODULES = {
+    ('std', 'http'): ('winhttp', 'curl'),
     ('std', 'sqlite'): ('winsqlite3', 'sqlite3'),
 }

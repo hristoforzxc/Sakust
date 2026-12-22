@@ -20,9 +20,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-      - name: Install native SQLite headers
+      - name: Install native SQLite and HTTP headers
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y libsqlite3-dev
+        run: sudo apt-get install -y libsqlite3-dev libcurl4-openssl-dev
       - name: Locate Zig for WASI and Linux targets
         shell: bash
         run: |
