@@ -478,6 +478,27 @@ See [the API reference](docs/reference.ru.md) for `slice`, `copy_text`,
 `words`, `lines`, `split`, `join`, `replace`, `str`, `float_text`, the `try_*`
 results, line limits, binary streams, conversions and all six `std.*` modules.
 
+## Calling C11 adapters
+
+Declare `extern func peak16(data: Bytes) -> Int;` and implement
+`int64_t sakust_ffi_peak16(const uint8_t *data, size_t length)` in a C file.
+Build the [raw PCM peak meter](examples/pcm/main.sak) with its [adapter](examples/pcm/peak.c):
+
+```powershell
+py -3.12 -m sakust emit-c examples/pcm/main.sak --header -o build/pcm.h
+py -3.12 -m sakust test examples/pcm/main.sak --link-c examples/pcm/peak.c
+py -3.12 -m sakust build examples/pcm/main.sak --link-c examples/pcm/peak.c -o build/peak.exe
+```
+
+`--link-c` is repeatable. With `run`, put it **before** the entry file. The
+driver forces the generated prototypes into each translation unit. `Int`,
+`Float`, `Bool`, and a `Unit` result map to `int64_t`, `double`, `bool` and
+`void`. Input-only `String` and `Bytes` expand to a borrowed `const char *`
+or `const uint8_t *` followed by a `size_t` byte count. Read only within
+that count, keep no pointer after return and do not call back into Sakust.
+The C adapter runs with the program's privileges, outside Sakust's runtime
+checks. See [the interop lab](course/15-ffi.md) for ownership and tests.
+
 ## Compiler layout
 
 - `sakust/lexer.py` tokenizes source, string escapes, ranges, and collection syntax.
@@ -533,7 +554,7 @@ reserved; programs cannot declare another type with that name. The existing
 failed result into a runtime diagnostic.
 
 The current runtime is single-threaded. There is no public package registry,
-native FFI, networking API, GUI toolkit or direct machine-code backend.
+networking API, GUI toolkit or direct machine-code backend.
 WASI targets Preview 1 command-line hosts; the runtime does not expose a browser DOM.
 
 ## Examples

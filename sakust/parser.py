@@ -48,25 +48,21 @@ class Parser:
                 imports.append(self._module_import(self._previous()))
                 continue
 
+            declaration_start = self._peek()
             is_public = self._match("PUB")
-            if is_public:
-                declaration_start = self._previous()
-                if self._match("STRUCT"):
-                    structs.append(self._struct(is_public, declaration_start))
-                    continue
-                self._consume("FUNC", "expected 'func' or 'struct' after 'pub'")
-            elif self._match("FUNC"):
-                declaration_start = self._previous()
-            elif self._match("STRUCT"):
-                declaration_start = self._previous()
-                structs.append(self._struct(False, declaration_start))
+            if self._match("STRUCT"):
+                structs.append(self._struct(is_public, declaration_start))
                 continue
+            # Contextual keyword: existing bindings named 'extern' remain valid.
+            external = self._check('IDENTIFIER') and self._peek().text == 'extern'
+            if external:
+                self._advance()
+                self._consume('FUNC', "expected 'func' after 'extern'")
+            elif is_public:
+                self._consume('FUNC', "expected 'func' or 'struct' after 'pub'")
             else:
-                self._fail(
-                    self._peek(),
-                    "expected an import, struct, or function declaration",
-                )
-            functions.append(self._function(is_public, declaration_start))
+                self._consume('FUNC', 'expected an import, struct, or function declaration')
+            functions.append(self._function(is_public, declaration_start, external))
 
         module = ast.Module(self.module_path, self.source, imports, structs, functions)
         return ast.Program([module])
@@ -103,6 +99,7 @@ class Parser:
         self,
         is_public: bool,
         declaration_start: Token,
+        external: bool,
     ) -> ast.FunctionDecl:
         name = self._consume("IDENTIFIER", "expected a function name")
         constraints = {}
@@ -127,13 +124,18 @@ class Parser:
         if self._match("ARROW"):
             return_type = self._parse_type()
 
-        body = self._block()
+        if external:
+            end = self._consume('SEMICOLON', "expected ';' after extern signature").span.end
+            body = None
+        else:
+            body = self._block()
+            end = body.span.end
         return ast.FunctionDecl(
             name=name.text,
             parameters=parameters,
             return_type=return_type,
             body=body,
-            span=Span(declaration_start.span.start, body.span.end),
+            span=Span(declaration_start.span.start, end),
             is_public=is_public,
             module_path=self.module_path,
             name_span=name.span,

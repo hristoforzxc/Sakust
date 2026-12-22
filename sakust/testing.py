@@ -8,12 +8,11 @@ import tempfile
 
 from .codegen import CEmitter
 from .compiler import compile_source_file
-from .native import compile_c_file
 from .project import ProjectError
 from .source import CompileError
 
 
-def run_tests(path: Path, pattern: str, timeout: int) -> int:
+def run_tests(path: Path, pattern: str, timeout: int, *, link_c: tuple[Path, ...] = ()) -> int:
     compilation = compile_source_file(path, testing=True)
     package = compilation.project.root.name if compilation.project else None
     tests = {}
@@ -21,7 +20,7 @@ def run_tests(path: Path, pattern: str, timeout: int) -> int:
         if module.module_path and module.module_path[0] != package:
             continue
         for function in module.functions:
-            if not function.name.startswith('test_'):
+            if function.body is None or not function.name.startswith('test_'):
                 continue
             if function.parameters or function.type_parameters or function.resolved_return_type != 'Unit':
                 raise CompileError(module.source, function.name_span,
@@ -39,7 +38,7 @@ def run_tests(path: Path, pattern: str, timeout: int) -> int:
         exe = Path(temp) / ('tests.exe' if os.name == 'nt' else 'tests')
         c = CEmitter(compilation.checked).emit(tests=tuple(tests[name] for name in names))
         source.write_text(c, encoding='ascii', newline='\n')
-        compile_c_file(source, exe)
+        compilation.link(source, exe, 'native', link_c)
         for index, name in enumerate(names):
             try:
                 run = subprocess.run([exe, str(index)], timeout=timeout, stdin=subprocess.DEVNULL)

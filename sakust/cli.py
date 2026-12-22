@@ -44,10 +44,14 @@ def _parser() -> argparse.ArgumentParser:
 
     emit = commands.add_parser("emit-c", help="write a self-contained C11 translation unit")
     emit.add_argument("-o", "--output", type=Path, help="C file (default: stdout)")
+    emit.add_argument('--header', action='store_true', help='emit only the C adapter declarations')
 
     run = commands.add_parser("run", help="build and run a source file or project")
     for command in (check, build, emit, run):
         command.add_argument('source', type=Path, help='a .sak file, package directory or sakust.toml')
+    for command in (build, run, test):
+        command.add_argument('--link-c', type=Path, action='append', default=[], metavar='ADAPTER.c',
+                             help='compile a C11 adapter (repeatable, before the source for run)')
     run.add_argument("program_args", nargs=argparse.REMAINDER, help="arguments passed to the program")
     return parser
 
@@ -80,7 +84,7 @@ def main(arguments: list[str] | None = None) -> int:
         if options.command == 'test':
             if options.timeout < 1:
                 parser.error('--timeout must be positive')
-            return run_tests(options.source, options.filter, options.timeout)
+            return run_tests(options.source, options.filter, options.timeout, link_c=tuple(options.link_c))
         if options.command == 'check' and options.json:
             return _check_json(options.source)
 
@@ -90,7 +94,9 @@ def main(arguments: list[str] | None = None) -> int:
             return 0
 
         if options.command == "emit-c":
-            data = compilation.emit_c().encode("ascii")
+            data = (compilation.emit_header() if options.header else compilation.emit_c()).encode('ascii')
+            if options.header and not data:
+                raise NativeCompilerError('no extern declarations in this program')
             if options.output is None:
                 sys.stdout.buffer.write(data)
             else:
@@ -105,7 +111,7 @@ def main(arguments: list[str] | None = None) -> int:
                 package = compilation.project.root
                 source = package.directory / 'build' / f'{package.name}.sak'
             output_path = options.output or executable_path(source, options.target)
-            built_path = build_executable(compilation, output_path, options.target)
+            built_path = build_executable(compilation, output_path, options.target, link_c=tuple(options.link_c))
             print(f"built {built_path}")
             return 0
 
@@ -113,7 +119,7 @@ def main(arguments: list[str] | None = None) -> int:
             program_args = options.program_args
             if program_args and program_args[0] == "--":
                 program_args = program_args[1:]
-            return run_executable(compilation, program_args)
+            return run_executable(compilation, program_args, link_c=tuple(options.link_c))
 
         parser.error(f"unknown command: {options.command}")
     except CompileError as error:

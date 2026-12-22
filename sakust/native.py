@@ -144,15 +144,34 @@ def _compiler_environment() -> dict[str, str]:
     )
 
 
-def compile_c_file(c_file: Path, output_path: Path, target: str = "native") -> None:
+def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
+                   link_c: tuple[Path, ...] = (), header: Path | None = None) -> None:
+    adapters = []
+    stems = {c_file.stem.casefold()}
+    for path in link_c:
+        path = path.resolve()
+        if not path.is_file() or path.suffix != '.c':
+            raise NativeCompilerError(f'--link-c requires an existing .c file: {path}')
+        if output_path.exists() and path.samefile(output_path):
+            raise NativeCompilerError(f"output would overwrite C adapter '{path}'")
+        # CL names the object from the source stem, even across directories.
+        if path.stem.casefold() in stems:
+            raise NativeCompilerError(f'duplicate C object name: {path.stem}')
+        stems.add(path.stem.casefold())
+        adapters.append(str(path))
     environment = None
     if target == "native" and os.name == "nt":
         environment = _compiler_environment()
         compiler = shutil.which("cl.exe", path=environment["PATH"])
         if compiler is None:
             raise NativeCompilerError("Visual Studio initialized, but cl.exe was not on its compiler PATH")
+        objects = str(c_file.parent) + '\\' if adapters else str(c_file.with_suffix('.obj'))
         command = [compiler, "/nologo", "/std:c11", "/W4", "/MT", "/O2", "/GL", "/utf-8",
-                   f"/Fo:{c_file.with_suffix('.obj')}", f"/Fe:{output_path}", str(c_file)]
+                   f"/Fo:{objects}", f"/Fe:{output_path}"]
+        if header:
+            # CL accepts incompatible C definitions with a warning by default.
+            command.extend([f'/FI{header}', '/we4142', '/we4028', '/we4029'])
+        command.extend([str(c_file), *adapters])
     else:
         if target == "native":
             cc = shutil.which(os.environ.get("CC", "cc"))
@@ -168,7 +187,9 @@ def compile_c_file(c_file: Path, output_path: Path, target: str = "native") -> N
                 command.append("-static")
         else:
             raise NativeCompilerError(f"unsupported target: {target}")
-        command.extend(["-std=c11", "-O2", str(c_file), "-lm", "-o", str(output_path)])
+        if header:
+            command.extend(['-include', str(header)])
+        command.extend(["-std=c11", "-O2", str(c_file), *adapters, "-lm", "-o", str(output_path)])
     output_path.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
         command,

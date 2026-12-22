@@ -218,6 +218,7 @@ class TypeChecker:
             self._ensure_type(_applied_type(base, args), struct.span)
         self._order_struct_layouts()
 
+        externs = {}
         for module in program.modules:
             self.current_source = module.source
             self.current_module_path = module.module_path
@@ -229,6 +230,21 @@ class TypeChecker:
                     self._fail(function.span, f"'{function.name}' is reserved for a built-in function")
                 if key == ((), "main") and function.type_parameters:
                     self._fail(function.name_span or function.span, "'main' cannot be generic")
+                if function.body is None:
+                    location = function.name_span or function.span
+                    if key == ((), 'main'):
+                        self._fail(location, "'main' cannot be extern")
+                    if function.type_parameters:
+                        self._fail(location, 'extern functions cannot be generic')
+                    scalar = ('Int', 'Float', 'Bool')
+                    for parameter in function.parameters:
+                        if parameter.type_name not in (*scalar, 'String', 'Bytes'):
+                            self._fail(parameter.span, f'unsupported extern parameter type {parameter.type_name}')
+                    if function.return_type not in (*scalar, 'Unit'):
+                        self._fail(location, f'unsupported extern return type {function.return_type}')
+                    signature = tuple(p.type_name for p in function.parameters), function.return_type
+                    if externs.setdefault(function.name, signature) != signature:
+                        self._fail(location, f"conflicting extern declarations for '{function.name}'")
                 self.type_bindings = self._template_bindings(function)
                 for constraint in function.constraints.values():
                     if constraint not in CONSTRAINTS:
@@ -304,6 +320,8 @@ class TypeChecker:
                 ),
                 parameter.span,
             )
+        if function.body is None:
+            return
         returns = self._check_block(function.body, create_scope=False)
         if function.resolved_return_type != "Unit" and not returns:
             return_name = self._display_type(function.resolved_return_type)

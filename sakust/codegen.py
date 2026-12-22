@@ -36,6 +36,26 @@ class CEmitter:
             if signature.declaration.specialization_of is not None
         }
 
+    def ffi_header(self) -> str:
+        declarations = {}
+        for func in self.checked.program.functions:
+            if func.body is not None:
+                continue
+            args = []
+            for param in func.parameters:
+                if param.resolved_type in ('String', 'Bytes'):
+                    element = 'char' if param.resolved_type == 'String' else 'uint8_t'
+                    args.extend([f'const {element} *', 'size_t'])
+                else:
+                    args.append(self._c_type(param.resolved_type))
+            result = self._c_type(func.resolved_return_type)
+            params = ', '.join(args) or 'void'
+            declarations[func.name] = f'extern {result} sakust_ffi_{func.name}({params});'
+        if not declarations:
+            return ''
+        return '\n'.join(['#ifndef SAKUST_FFI_H', '#define SAKUST_FFI_H', '#include <stdbool.h>',
+                          '#include <stddef.h>', '#include <stdint.h>', *declarations.values(), '#endif', ''])
+
     def emit(self, *, tests: tuple[ast.FunctionDecl, ...] = ()) -> str:
         self.unused_roots.clear()
         self.temporary_count = 0
@@ -332,6 +352,9 @@ class CEmitter:
         self.lines.append(f'typedef {self._c_type("IntResult")} sk_int_result;')
         self.lines.append(f'typedef {self._c_type("FloatResult")} sk_float_result;')
         self.lines.append((RUNTIME / "parse.h").read_text(encoding="ascii"))
+        header = self.ffi_header()
+        if header:
+            self.lines.append(header)
         functions = [
             signature.declaration
             for signature in self.checked.signatures.values()
@@ -442,8 +465,22 @@ class CEmitter:
             # The caller's argument temporaries cover all immutable parameters.
             self.root = "sk_parent"
             self._line("sk_gc_poll(sk_parent);")
-        for statement in function.body.statements:
-            self._emit_statement(statement)
+        if function.body is None:
+            # Keep the regular call convention and left-to-right temporaries on
+            # the Sakust side. Only the wrapper sees the unmanaged C prototype.
+            args = []
+            for param in function.parameters:
+                local = 'sk_v_' + param.name
+                if param.resolved_type in ('String', 'Bytes'):
+                    cast = '(const uint8_t *)' if param.resolved_type == 'Bytes' else ''
+                    args.extend([cast + local + '.data', local + '.length'])
+                else:
+                    args.append(local)
+            prefix = '' if function.resolved_return_type == 'Unit' else 'return '
+            self._line(f"{prefix}sakust_ffi_{function.name}({', '.join(args)});")
+        else:
+            for statement in function.body.statements:
+                self._emit_statement(statement)
         if function.resolved_return_type == "Unit":
             self._line("return;")
         self.indent -= 1

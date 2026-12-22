@@ -62,7 +62,7 @@ class FunctionDecl:
     name: str
     parameters: list[Parameter]
     return_type: str
-    body: BlockStmt
+    body: BlockStmt | None  # An extern declaration has a signature but no Sakust body.
     span: Span
     is_public: bool = False
     module_path: tuple[str, ...] = ()
