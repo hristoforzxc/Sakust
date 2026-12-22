@@ -129,9 +129,16 @@ def labs(base):
     check(ledger, 'replay', fixture('ledger/expected.jsonl'), rows * 2, ['3'])
     check(ledger, 'conflict', b'', rows + b'{"id":"s1","item":"tea","delta":9}',
           code=1, error='line 5: event id conflict')
-    for package in ['series', 'metrics', 'ledger']:
+    durable = build('ledger_db')
+    db = base / 'inventory.db'
+    for data in [rows, rows, b'']:
+        check(durable, 'persistent inventory', fixture('ledger/expected.jsonl'), data, [db])
+    check(durable, 'transaction rollback', b'', b'{"id":"new","item":"tea","delta":1}\n'
+          b'{"id":"s1","item":"tea","delta":9}', [db], code=1, error='line 2: event id conflict')
+    check(durable, 'after rollback', fixture('ledger/expected.jsonl'), args=[db])
+    for package in ['series', 'metrics', 'ledger', 'ledger_db']:
         cli('test', 'examples/' + package)
-    print('PASS 8 command-line programs, 3 package suites')
+    print('PASS 9 command-line programs, 4 package suites')
 
 
 def links(pages):

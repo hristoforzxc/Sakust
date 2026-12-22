@@ -4,9 +4,10 @@
 
 Sakust is a statically typed language for command-line programs. Its Python
 compiler checks `.sak` source, specializes generic functions and types, and
-emits a self-contained C11 translation unit. The resulting native programs run
+emits a C11 translation unit with the Sakust runtime included. Native programs run
 without Python. The standard library includes CSV, JSON, binary readers,
-Unicode scalars, sorting and queues, written in Sakust.
+Unicode scalars, sorting and queues, written in Sakust. Native programs can
+also store data with [SQLite](course/21-sqlite.md).
 
 ```sakust
 func main() {
@@ -33,6 +34,11 @@ standard library. For `run`, `test` and native builds, install:
 - **Cross-compilation:** Zig 0.14.1 on `PATH` or `SAKUST_ZIG` set to the Zig
   executable. Use `--target linux-x64`, `linux-arm64` (both static musl),
   or `wasm32-wasi`. `run` and `test` use the host, not an emulator.
+
+`import std.sqlite;` requires a **native** build with `winsqlite3` in the
+Windows SDK or the SQLite development package on Linux (`libsqlite3-dev` on
+Ubuntu). The driver links it only when imported. The full test suite and course
+exercise this module; programs using just the portable modules need no SQLite.
 
 ## Install the CLI
 
@@ -476,7 +482,22 @@ language wrapper:
 
 See [the API reference](docs/reference.ru.md) for `slice`, `copy_text`,
 `words`, `lines`, `split`, `join`, `replace`, `str`, `float_text`, the `try_*`
-results, line limits, binary streams, conversions and all six `std.*` modules.
+results, line limits, binary streams, conversions and the `std.*` modules.
+
+## Persisting inventory with SQLite
+
+```powershell
+python -m sakust build examples/ledger_db -o build/ledger_db.exe
+Get-Content examples/ledger/events.jsonl | .\build\ledger_db.exe build/stock.db
+Get-Content examples/ledger/events.jsonl | .\build\ledger_db.exe build/stock.db
+```
+
+With a fresh database both runs report `coffee: 3` and `tea: 5` as JSON Lines.
+The command reads up to 10,000 input records before taking a writer lock. It
+commits the balances and event IDs together, then prints its own snapshot.
+Conflicting IDs or invalid balances reject the entire batch. An empty input
+prints the saved balances. [Chapter 21](course/21-sqlite.md) shows how to
+test rollback and what a lost acknowledgement means.
 
 ## Calling C11 adapters
 
@@ -512,6 +533,8 @@ checks. See [the interop lab](course/15-ffi.md) for ownership and tests.
   values, loop lowering, command-line arguments, UTF-8 file I/O, and the
   standard-output runtime.
 - `sakust/native.py` invokes MSVC, a host C compiler or Zig.
+- `sakust/stdlib.py` lists optional system libraries. The compiler embeds the
+  matching `runtime/*.h` implementation for each imported native module.
 - `sakust/compiler.py` owns the end-to-end pipeline, including recursive module
   loading; `sakust/cli.py` dispatches commands to it, `project.py` and `testing.py`.
 - `examples/` contains real Sakust programs; `tests/` checks parsing, typing,
@@ -576,3 +599,4 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [wav_info](examples/wav_info.sak) — inspect 8/16-bit mono/stereo PCM in a RIFF file.
 - [metrics](examples/metrics/src/main.sak) — group JSON Lines with a [local library](examples/series/src/lib.sak).
 - [ledger](examples/ledger/src/main.sak) — replay inventory events with deduplication, a size budget and sorted JSON Lines output.
+- [ledger_db](examples/ledger_db/src/main.sak) — keep event IDs and balances across runs in a local SQLite file.
