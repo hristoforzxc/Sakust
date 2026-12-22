@@ -55,6 +55,10 @@ def check(wheel: Path) -> None:
                     b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')
         if run('run', 'metrics', data=rows) != expected:
             raise ValueError('installed compiler produced incorrect statistics')
+        shutil.copyfile(ROOT / 'examples/jsonl_get.sak', cwd / 'jsonl.sak')
+        if run('run', 'jsonl.sak', '--', '3', '/value', data=rows) != b'13.25\n-2\n8.75\n':
+            raise ValueError('installed parallel transform lost order')
+        print('PASS ordered parallel JSON Lines selection')
         shutil.copytree(ROOT / 'examples/ledger', cwd / 'ledger', ignore=shutil.ignore_patterns('build'))
         if run('run', 'ledger', data=(cwd / 'ledger/events.jsonl').read_bytes()) != (cwd / 'ledger/expected.jsonl').read_bytes():
             raise ValueError('installed ledger replay failed')

@@ -7,8 +7,9 @@ compiler checks `.sak` source, specializes generic functions and types, and
 emits a C11 translation unit with the Sakust runtime included. Native programs run
 without Python. The standard library includes CSV, JSON, binary readers,
 Unicode scalars, URL components, sorting and queues, written in Sakust. Native
-programs can store data with [SQLite](course/21-sqlite.md) and make bounded
-[HTTP and HTTPS requests](course/22-http.md).
+programs can store data with [SQLite](course/21-sqlite.md), make bounded
+[HTTP and HTTPS requests](course/22-http.md) and process independent records
+on [multiple CPU cores](course/23-parallel.md).
 
 ```sakust
 func main() {
@@ -609,8 +610,33 @@ reserved; programs cannot declare another type with that name. The existing
 `read_text` and `write_text` functions use the same implementation and turn a
 failed result into a runtime diagnostic.
 
-The current runtime is single-threaded. There is no public package registry,
-HTTP server, general socket API, GUI toolkit or direct machine-code backend.
+## Parallel array processing
+
+```sakust
+func square(n: Int) -> Int { return n * n; }
+
+func main() {
+    let results = parallel_map([3, -5, 2], 2, square);
+    for n in results { print(n); }
+}
+```
+
+This prints `9`, `25`, `4` in input order. `parallel_map(items, workers, fn)`
+waits for all ranges and returns a new array. Pass a named unary function,
+including an imported or inferred generic function. Use 1–64 workers. The
+caller participates; Windows and Linux use native threads, WASI runs serially.
+Use `-pthread` for manual Linux builds of threaded C output.
+
+Each worker has its own heap. Input elements may include immutable text and
+bytes but no arrays, maps or SQLite connections, even inside structs. Return
+new collections or an error value to the caller. The compiler rejects nested
+parallel work, access to standard streams, file writes, SQLite calls and user
+C adapters from workers. File reads and HTTP requests may overlap. Result
+order does not imply request order. [Chapter 23](course/23-parallel.md)
+demonstrates error reporting and the limits of this model.
+
+There is no public package registry, HTTP server, general socket API, GUI
+toolkit or direct machine-code backend.
 WASI targets Preview 1 command-line hosts; the runtime does not expose a browser DOM.
 
 ## Examples
@@ -629,6 +655,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [word_count](examples/word_count.sak) and [csv_totals](examples/csv_totals.sak) — exact token counts and quoted CSV fields.
 - [tail_lines](examples/tail_lines.sak) — maintain a sliding window from stdin.
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.
+- [jsonl_get](examples/jsonl_get.sak) — select one value per JSON Lines record in parallel, preserving the valid prefix. Try `Get-Content examples/metrics/records.jsonl | python -m sakust run examples/jsonl_get.sak -- 3 /value`.
 - [fetch_json](examples/fetch_json.sak) — select a JSON subtree from a bounded HTTP(S) response.
 - [wav_info](examples/wav_info.sak) — inspect 8/16-bit mono/stereo PCM in a RIFF file.
 - [metrics](examples/metrics/src/main.sak) — group JSON Lines with a [local library](examples/series/src/lib.sak).

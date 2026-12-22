@@ -29,10 +29,17 @@ class ParallelTests(unittest.TestCase):
         self.source.write_text(text, encoding='utf-8')
         return compile_source_file(self.source)
 
-    def build(self, text, *, stress=False):
+    def build(self, text, *, stress=False, fail_second_launch=False):
         program = self.compile(text)
         c = self.root / 'generated.c'
-        c.write_text(('#define SK_GC_STRESS 1\n' if stress else '') + program.emit_c(), encoding='ascii')
+        source = program.emit_c()
+        if fail_second_launch:
+            # Keep the first OS thread alive. The caller must handle all
+            # unlaunched ranges without reissuing that thread's requests.
+            launch = 'sk_launch(&parts[started])'
+            self.assertEqual(source.count(launch), 1)
+            source = source.replace(launch, 'started != 1 && ' + launch)
+        c.write_text(('#define SK_GC_STRESS 1\n' if stress else '') + source, encoding='ascii')
         exe = self.root / 'app.exe'
         program.link(c, exe, 'native', ())
         return exe
@@ -195,6 +202,12 @@ class ParallelTests(unittest.TestCase):
             self.assertEqual((run.returncode, run.stdout), (code, out), run.stderr)
 
     def test_two_http_workers_really_overlap_without_exceeding_limit(self):
+        self.check_overlap(2)
+
+    def test_partial_thread_launch_does_not_repeat_or_skip_http_requests(self):
+        self.check_overlap(4, fail_second_launch=True)
+
+    def check_overlap(self, workers, *, fail_second_launch=False):
         exe = self.build('''
             import std.http;
             func fetch(path: String) -> String {
@@ -202,8 +215,11 @@ class ParallelTests(unittest.TestCase):
                 assert(r.ok, r.error);
                 return decode_utf8(r.body);
             }
-            func main() { print(join(parallel_map(["/a", "/b", "/c", "/d"], 2, fetch), ",")); }
-        ''', stress=True)
+            func main() {
+                let n = parse_int(arg_at(1));
+                print(join(parallel_map(["/a", "/b", "/c", "/d"], n, fetch), ","));
+            }
+        ''', stress=True, fail_second_launch=fail_second_launch)
         gate = threading.Barrier(2, timeout=3)
         lock = threading.Lock()
         seen = []
@@ -220,7 +236,8 @@ class ParallelTests(unittest.TestCase):
                     peak = max(peak, active)
                     seen.append(self.path)
                 try:
-                    gate.wait()
+                    if not fail_second_launch or self.path in ('/a', '/b'):
+                        gate.wait()
                     body = self.path.upper().encode()
                 except threading.BrokenBarrierError:
                     body = b'no overlap'
@@ -236,7 +253,7 @@ class ParallelTests(unittest.TestCase):
             t = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
             t.start()
             try:
-                actual = self.output(exe, f'http://127.0.0.1:{server.server_port}')
+                actual = self.output(exe, f'http://127.0.0.1:{server.server_port}', str(workers))
             finally:
                 server.shutdown()
                 t.join(5)

@@ -119,6 +119,9 @@ def labs(base):
     check(build('csv_totals.sak'), 'CSV', b'group,amount\n"a,b",3\n',
           b'group,amount\r\n"a,b",5\n"a,b",-2')
     check(build('json_get.sak'), 'pointer', b'1.50\n', b'{"a/b":[1.50]}', ['/a~1b/0'])
+    select = build('jsonl_get.sak')
+    check(select, 'parallel values', b'13.25\n-2\n8.75\n', fixture('metrics/records.jsonl'), ['3', '/value'])
+    check(select, 'first error in order', b'1.00\n', b'{"v":1.00}\n{}\n{', ['2', '/v'], 1, 'line 2: pointer')
     signal = BytesIO()
     with wave.open(signal, 'wb') as wav:
         wav.setparams((2, 2, 48000, 0, 'NONE', 'PCM'))
@@ -148,7 +151,7 @@ def labs(base):
         check(fetch, 'unknown item', b'', args=[api + '/stock?item=missing'], code=1, error='HTTP 404')
     for package in ['series', 'metrics', 'ledger', 'ledger_db']:
         cli('test', 'examples/' + package)
-    print('PASS 10 command-line programs, 4 package suites')
+    print('PASS 11 command-line programs, 4 package suites')
 
 
 def links(pages):
