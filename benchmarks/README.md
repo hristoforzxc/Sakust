@@ -157,6 +157,55 @@ samples, spread, build time, and executable size; keep runtime, build time, and
 binary size as separate dimensions. Do not infer a suite-wide winner from a
 subset of arithmetic-heavy results.
 
+## JSON Lines: ordered selection
+
+Each command reads 16,384 LF-delimited UTF-8 documents from a redirected file,
+parses each document, selects `/payload/value` and prints the selected string
+as JSON on its own line. The generator constructs the expected output from
+the original labels, including Unicode, quotes and escaped line breaks. It
+checks every byte, empty stderr and exit status after every run. `small`
+contains 784,692 bytes. `wide` adds 24 sensor objects per row (13,503,409
+bytes total), with the same expected output. All records are valid. This
+comparison does not test how peers treat duplicate names or malformed input.
+
+**Median milliseconds**, Windows x64, 12 logical CPUs, 2 warmups followed by
+12 runs in rotating order. Timing includes process launch, reading, parsing,
+formatting and output capture. It excludes building and comparing the bytes.
+
+| Implementation | small | wide |
+|---|---:|---:|
+| Sakust, 1 worker | 38.364 | 212.348 |
+| Sakust, 4 workers | 25.789 | 116.629 |
+| Rust, 1 thread | 18.103 | 162.895 |
+| Rust, 4 Rayon threads | 12.013 | 82.167 |
+| CPython 3.12.7 | 76.558 | 221.645 |
+| Node 22.23.4 | 65.499 | 181.422 |
+
+[Sakust](../examples/jsonl_get.sak) splits batches into contiguous ranges and
+starts workers for each batch. [Rust](jsonl/src/main.rs) uses `serde_json`
+and a persistent Rayon pool for the threaded case. Both use batches of 512
+on these inputs. [Python](jsonl/select_rows.py) reads one line at a time;
+[Node](jsonl/select_rows.mjs) batches output. Both use a fixed field access.
+The table compares these particular commands, including their I/O choices.
+
+The [first run](jsonl-before-2026-12-23.json) used compiler `184804e`.
+The [second](jsonl-release-2026-12-23.json) locks the Windows input stream
+once per record and scans up to eight direct JSON object members before
+building an index. For four workers, `wide` fell from 332.151 to 116.629 ms
+(−64.9%). That change includes both optimizations. Compare 212.348 with
+116.629 to measure parallel speedup in the second run (1.82×).
+
+Reproduce with Python, Node, the native C toolchain, Rust and Cargo installed.
+Fetch the pinned crates once, then the runner builds offline. `verify.py`
+only needs Python to check the published reports, source and input digests,
+generated C and statistics.
+
+```powershell
+cargo fetch --locked --manifest-path benchmarks/jsonl/Cargo.toml
+python benchmarks/jsonl_bench.py --runs 12 --warmups 2 --output benchmarks/local-jsonl.json
+python benchmarks/verify.py
+```
+
 ## Memory and historical comparisons
 
 [stream_memory.py](stream_memory.py) prepends a test-only allocator to the C of
@@ -164,7 +213,8 @@ subset of arithmetic-heavy results.
 100,000 and 500,000 discarded records, all five runs per size peaked at 524,393
 requested bytes and ended with zero tracked bytes [in the release](stream-release-2026-12-23.json).
 The [rerun after introducing per-thread heaps](stream-parallel-2026-12-23.json)
-gave the same peak and final counts in all 15 runs. This tests the serial
+and the [new line reader](stream-lines-2026-12-23.json) gave the same peak
+and final counts in all 15 runs each. This tests the serial
 `tail_lines` program; it does not measure memory use across multiple workers.
 At 500,000 records the [pre-GC run](stream-before-2026-12-23.json) peaked at
 64,500,581 bytes. This meter excludes stack space, CRT internals, allocator

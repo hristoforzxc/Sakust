@@ -9,6 +9,7 @@ import sys
 
 from run_benchmarks import PROJECT_ROOT, WORKLOADS
 from word_count import SAKUST, SOURCES, corpora, reference
+import jsonl_bench
 
 
 HERE = Path(__file__).resolve().parent
@@ -87,14 +88,42 @@ def compute():
     print('PASS 5 compute workloads, 4 implementations, 2 text scan series')
 
 
-def memory():
+def emitted_hash(program):
     sys.path.insert(0, str(PROJECT_ROOT))
     from sakust.compiler import compile_source_file
+    return sha256(compile_source_file(program).emit_c().encode()).hexdigest()
+
+
+def json_lines():
+    inputs = {name: dict(bytes=len(data), rows=data.count(b'\n'), input_sha256=sha256(data).hexdigest(),
+                         output_sha256=sha256(output).hexdigest())
+              for name, data, output in jsonl_bench.corpora()}
+    for stage, expected in (
+        ('before', '23a21a5c6be19768eaf195a63504713c7b584dfca19055c7b2bd08f30cc57509'),  # 184804e
+        ('release', emitted_hash(jsonl_bench.PROGRAM)),
+    ):
+        doc = load(f'jsonl-{stage}-{DATE}.json')
+        require(doc['sources'] == hashes(jsonl_bench.SOURCES), (stage, 'JSON Lines sources'))
+        require(doc['emitted_c_sha256'] == expected, f'{stage}: jsonl_get C changed')
+        require((doc['runs'], doc['warmups']) == (12, 2), stage)
+        require(doc['workloads'].keys() == inputs.keys(), stage)
+        for name, corpus in inputs.items():
+            row = doc['workloads'][name]
+            require(all(row[k] == v for k, v in corpus.items()), (stage, name, 'JSON Lines corpus'))
+            times = row['runtime']
+            require(set(times) == set(jsonl_bench.NAMES), (stage, name, 'implementations'))
+            for lang, values in times.items():
+                stats(values, doc['runs'], (stage, name, lang))
+            one, four = (times[f'Sakust {n}']['median_ms'] for n in (1, 4))
+            print(f'JSON Lines {stage} {name}: {one:.3f} / {four:.3f} ms, {one / four:.2f}x')
+
+
+def memory():
     meter = (PROJECT_ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
-    source = compile_source_file(PROJECT_ROOT / 'examples/tail_lines.sak').emit_c()
     for stage, expected in (
         ('release', 'f55b7732f657297afba21e8057a8834f762db558e7e21ff774f979d344043810'),  # 10664b0
-        ('parallel', sha256(source.encode()).hexdigest()),
+        ('parallel', '87bc93369285d42c1f42838064c5fe9e51189e294b33e54eae28424299b7d4af'),  # 184804e
+        ('lines', emitted_hash(PROJECT_ROOT / 'examples/tail_lines.sak')),
     ):
         doc = load(f'stream-{stage}-{DATE}.json')
         require(doc['meter_sha256'] == sha256(meter.encode()).hexdigest(), 'meter changed')
@@ -104,10 +133,11 @@ def memory():
             require(row['discarded'] == n and row['input_bytes'] == n * 9 + 13, n)
             require(row['final_bytes'] == [0] * 5, n)
             require(len(row['peak_bytes']) == 5 and all(0 < x < 2**21 for x in row['peak_bytes']), n)
-    print('PASS compiler output and heap meter hashes, 30 memory samples')
+    print('PASS compiler output and heap meter hashes, 45 memory samples')
 
 
 if __name__ == '__main__':
     words()
     compute()
+    json_lines()
     memory()

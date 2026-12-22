@@ -97,6 +97,18 @@ class JsonTests(unittest.TestCase):
         source = json.dumps([{'name': 'item' + str(i)} for i in range(12000)])
         self.assertEqual(self.run_get(source, '/11999/name'), '"item11999"\n')
 
+    def test_sibling_names_stay_unique_across_small_and_large_objects(self):
+        # The same name in a child or in the next object is independent.
+        for count in (1, 7, 8, 9, 17, 1500):
+            with self.subTest(count=count):
+                fields = [f'"k{i}":[{{"k0":"ёж"}}]' for i in range(count)]
+                prefix = '{' + ','.join(fields) + ','
+                valid = prefix + '"extra":true}'
+                self.assertEqual(self.run_get('[' + valid + ',' + valid + ']', '/1/extra'), 'true\n')
+                for duplicate in {0, count - 1}:
+                    bad = prefix + '"\\u006b' + str(duplicate) + '":null}'
+                    self.assertIn(f'byte {len(prefix.encode())}: duplicate member name', self.run_get(bad, code=1))
+
     def test_library_traversal_keeps_string_views_and_distinguishes_missing_from_null(self):
         path = self.root / 'reader.sak'
         path.write_text('''

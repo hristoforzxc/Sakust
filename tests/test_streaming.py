@@ -60,3 +60,18 @@ class StreamingTests(unittest.TestCase):
         data = b'bad\xffline\r\nsecond\rthird\nlast'
         actual = subprocess.check_output([self.build(source)], input=data, timeout=10)
         self.assertEqual(actual, b'false\nfalse\nsecond\nthird\nlast\ntrue\n')
+
+    def test_a_bare_cr_can_finish_a_record_while_the_writer_remains_open(self):
+        source = self.root / 'one.sak'
+        source.write_text('func main() { let r = try_read_line_limit(4); assert(r.ok, r.error); print(r.value); }',
+                          encoding='utf-8')
+        with subprocess.Popen([self.build(source)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as proc:
+            try:
+                proc.stdin.write(b'tea!\r')
+                proc.stdin.flush()
+                self.assertEqual(proc.wait(timeout=5), 0)
+                self.assertEqual((proc.stdout.read(), proc.stderr.read()), (b'tea!\n', b''))
+            finally:
+                if proc.poll() is None:
+                    proc.kill()

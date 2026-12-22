@@ -9,7 +9,15 @@ static void sk_finish_cr(void) {
     if (c != '\n' && c != EOF) ungetc(c, stdin);
 }
 
-static sk_line_result sk_try_read_line_limit(int64_t limit) {
+// Take the UCRT stream lock once per record, not once per byte. Keep stdio's
+// buffer so a subsequent bulk read still observes every unconsumed byte.
+#ifdef _MSC_VER
+#define SK_LINE_GETC _fgetc_nolock
+#else
+#define SK_LINE_GETC fgetc
+#endif
+
+static sk_line_result sk_read_record(FILE *stream, int64_t limit) {
     sk_line_result result = {false, SK_LITERAL(""), SK_LITERAL(""), false};
     if (limit < 0) {
         result.sk_f_error = SK_LITERAL("negative line limit");
@@ -19,13 +27,13 @@ static sk_line_result sk_try_read_line_limit(int64_t limit) {
     size_t length = 0, capacity = 0;
     sk_buffer *buffer = NULL;
     int c;
-    while ((c = fgetc(stdin)) != EOF && c != '\r' && c != '\n') {
+    while ((c = SK_LINE_GETC(stream)) != EOF && c != '\r' && c != '\n') {
         if (length == (uint64_t)limit) {
             // Discard the rest of this record so a caller can resume on the next.
-            do { c = fgetc(stdin); } while (c != EOF && c != '\r' && c != '\n');
+            do { c = SK_LINE_GETC(stream); } while (c != EOF && c != '\r' && c != '\n');
             sk_after_cr = c == '\r';
-            result.sk_f_error = ferror(stdin) ? SK_LITERAL("could not read standard input")
-                                              : SK_LITERAL("line exceeds byte limit");
+            result.sk_f_error = ferror(stream) ? SK_LITERAL("could not read standard input")
+                                               : SK_LITERAL("line exceeds byte limit");
             free(buffer);
             return result;
         }
@@ -48,7 +56,7 @@ static sk_line_result sk_try_read_line_limit(int64_t limit) {
         buffer->data[length++] = (char)c;
     }
     sk_after_cr = c == '\r';
-    if (c == EOF && ferror(stdin)) {
+    if (c == EOF && ferror(stream)) {
         result.sk_f_error = SK_LITERAL("could not read standard input");
     } else if (length && memchr(buffer->data, 0, length)) {
         result.sk_f_error = SK_LITERAL("input line contains a NUL byte");
@@ -62,6 +70,20 @@ static sk_line_result sk_try_read_line_limit(int64_t limit) {
     }
     free(buffer);
     return result;
+}
+
+#undef SK_LINE_GETC
+
+static sk_line_result sk_try_read_line_limit(int64_t limit) {
+#ifdef _MSC_VER
+    FILE *stream = stdin;
+    _lock_file(stream);
+    sk_line_result result = sk_read_record(stream, limit);
+    _unlock_file(stream);
+    return result;
+#else
+    return sk_read_record(stdin, limit);
+#endif
 }
 
 static sk_line_result sk_try_read_line(void) { return sk_try_read_line_limit(INT64_MAX); }

@@ -135,7 +135,7 @@ func append_scalar(tree: Array<Node>, tag: String, key: String, item: Token) -> 
     return item;
 }
 
-func parse_value(s: String, start: Int, tree: Array<Node>, key: String, depth: Int) -> Token {
+func parse_value(s: String, start: Int, tree: Array<Node>, key: String, depth: Int, empty: Map<String, Bool>) -> Token {
     let c = peek(s, start);
     if c == 34 { return append_scalar(tree, "string", key, quoted(s, start)); }
     if c == 45 || digit(c) { return append_scalar(tree, "number", key, number(s, start)); }
@@ -144,10 +144,23 @@ func parse_value(s: String, start: Int, tree: Array<Node>, key: String, depth: I
     if c == 102 { return append_scalar(tree, "bool", key, literal(s, start, "false")); }
     if c != 91 && c != 123 { return fail(start, "expected a JSON value"); }
     if depth >= 64 { return fail(start, "maximum nesting depth is 64"); }
-    return group(s, start, tree, key, depth + 1, c == 123);
+    return group(s, start, tree, key, depth + 1, c == 123, empty);
 }
 
-func group(s: String, start: Int, tree: Array<Node>, key: String, depth: Int, object: Bool) -> Token {
+// Only completed siblings belong to this object. Jump over their subtrees,
+// even when a nested object happens to use the same member name.
+func index_names(tree: Array<Node>, first: Int) -> Map<String, Bool> {
+    var names: Map<String, Bool> = {};
+    var pos = first;
+    while pos < len(tree) {
+        let node = tree[pos];
+        names[node.key] = true;
+        pos = node.next;
+    }
+    return names;
+}
+
+func group(s: String, start: Int, tree: Array<Node>, key: String, depth: Int, object: Bool, empty: Map<String, Bool>) -> Token {
     var close = 93;
     var tag = "array";
     if object { close = 125; tag = "object"; }
@@ -155,7 +168,10 @@ func group(s: String, start: Int, tree: Array<Node>, key: String, depth: Int, ob
     push(tree, Node { tag: tag, key: key, data: "", next: 0 });
     var i = skip_space(s, start + 1);
     if peek(s, i) != close {
-        var seen: Map<String, Bool> = {};
+        // Share a read-only placeholder until this object needs its own index.
+        var seen = empty;
+        var count = 0;
+        let linear_limit = 8;
         while true {
             var name = "";
             if object {
@@ -163,13 +179,24 @@ func group(s: String, start: Int, tree: Array<Node>, key: String, depth: Int, ob
                 let field = quoted(s, i);
                 if field.error != "" { return field; }
                 name = field.data;
-                if has(seen, name) { return fail(i, "duplicate member name"); }
-                seen[name] = true;
+                if count < linear_limit {
+                    var pos = index + 1;
+                    while pos < len(tree) {
+                        let prev = tree[pos];
+                        if prev.key == name { return fail(i, "duplicate member name"); }
+                        pos = prev.next;
+                    }
+                } else {
+                    if count == linear_limit { seen = index_names(tree, index + 1); }
+                    if has(seen, name) { return fail(i, "duplicate member name"); }
+                    seen[name] = true;
+                }
+                count = count + 1;
                 i = skip_space(s, field.next);
                 if peek(s, i) != 58 { return fail(i, "expected ':'"); }
                 i = skip_space(s, i + 1);
             }
-            let child = parse_value(s, i, tree, name, depth);
+            let child = parse_value(s, i, tree, name, depth, empty);
             if child.error != "" { return child; }
             i = skip_space(s, child.next);
             if peek(s, i) == close { break; }
@@ -187,7 +214,7 @@ func result(tree: Array<Node>, index: Int, pos: Int, error: String) -> Result {
 
 pub func parse(s: String) -> Result {
     var tree: Array<Node> = [];
-    let root = parse_value(s, skip_space(s, 0), tree, "", 0);
+    let root = parse_value(s, skip_space(s, 0), tree, "", 0, {});
     if root.error != "" { return result([], -1, root.next, root.error); }
     let end = skip_space(s, root.next);
     if end != len(s) { return result([], -1, end, "trailing input"); }
