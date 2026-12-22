@@ -1,0 +1,631 @@
+{
+  "schema": 2,
+  "generated_at_utc": "2026-12-22T21:26:57.580150+00:00",
+  "environment": {
+    "os": "Windows-10-10.0.19045-SP0",
+    "cpu": "AMD64 Family 25 Model 33 Stepping 2, AuthenticAMD",
+    "logical_cpus": 12,
+    "python": "3.12.7",
+    "sakust": "sakust 0.2.0",
+    "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "native_backend": "MSVC x64 /O2 /GL /MT"
+  },
+  "settings": {
+    "runs": 8,
+    "warmups": 2,
+    "build_runs": 2,
+    "runtime_timeout_seconds": 300
+  },
+  "workloads": [
+    {
+      "name": "sum_loop",
+      "expected_output": "4999999950000000\n",
+      "source_sha256": {
+        "sum_loop.sak": "fa34f96aafbbe173eeff3984c0092939adf9ced28bf310d8c644c1a56da3da58",
+        "sum_loop.py": "05a1dc9a92039f2242bf2d10e6a8c445877b81f2d3413e41156169ae851611bd",
+        "sum_loop.rs": "a37c8ee96400498b98411f7ac627f022aab4c09c13ee3e1ef9ab3a9f4bf68500"
+      },
+      "results": [
+        {
+          "implementation": "Sakust",
+          "build": {
+            "samples_ms": [
+              483.707,
+              457.554
+            ],
+            "min_ms": 457.554,
+            "median_ms": 470.63,
+            "max_ms": 483.707,
+            "stdev_ms": 13.076
+          },
+          "runtime": {
+            "samples_ms": [
+              15.304,
+              15.22,
+              14.9,
+              15.68,
+              17.799,
+              15.594,
+              15.354,
+              15.251
+            ],
+            "min_ms": 14.9,
+            "median_ms": 15.329,
+            "max_ms": 17.799,
+            "stdev_ms": 0.847
+          },
+          "executable_bytes": 137216
+        },
+        {
+          "implementation": "Python",
+          "build": null,
+          "runtime": {
+            "samples_ms": [
+              6368.742,
+              5370.437,
+              4226.922,
+              5421.561,
+              5163.388,
+              4785.52,
+              4995.878,
+              4274.204
+            ],
+            "min_ms": 4226.922,
+            "median_ms": 5079.633,
+            "max_ms": 6368.742,
+            "stdev_ms": 646.097
+          },
+          "executable_bytes": null
+        },
+        {
+          "implementation": "Rust release",
+          "build": {
+            "samples_ms": [
+              124.267,
+              124.055
+            ],
+            "min_ms": 124.055,
+            "median_ms": 124.161,
+            "max_ms": 124.267,
+            "stdev_ms": 0.106
+          },
+          "runtime": {
+            "samples_ms": [
+              15.961,
+              15.648,
+              15.343,
+              18.072,
+              14.963,
+              15.383,
+              14.81,
+              15.173
+            ],
+            "min_ms": 14.81,
+            "median_ms": 15.363,
+            "max_ms": 18.072,
+            "stdev_ms": 0.97
+          },
+          "executable_bytes": 130560
+        },
+        {
+          "implementation": "Rust checked",
+          "build": {
+            "samples_ms": [
+              135.07,
+              130.986
+            ],
+            "min_ms": 130.986,
+            "median_ms": 133.028,
+            "max_ms": 135.07,
+            "stdev_ms": 2.042
+          },
+          "runtime": {
+            "samples_ms": [
+              36.469,
+              37.153,
+              36.774,
+              37.708,
+              36.5,
+              37.151,
+              36.168,
+              37.46
+            ],
+            "min_ms": 36.168,
+            "median_ms": 36.963,
+            "max_ms": 37.708,
+            "stdev_ms": 0.498
+          },
+          "executable_bytes": 130560
+        }
+      ]
+    },
+    {
+      "name": "function_calls",
+      "expected_output": "50000000\n",
+      "source_sha256": {
+        "function_calls.sak": "45cc88a76a138bdf5fb2da6f9fad1c54f787aaf30c6b2643058e7539dc14da53",
+        "function_calls.py": "cea7f6d838343fd7823929aa6c4b0f3c753e84359c955ce065f59491eed5eaa8",
+        "function_calls.rs": "388c05d2e4a26ac5314af9bac496a121974f876b69400fe71db5f3d5a398a3b6"
+      },
+      "results": [
+        {
+          "implementation": "Sakust",
+          "build": {
+            "samples_ms": [
+              466.842,
+              452.013
+            ],
+            "min_ms": 452.013,
+            "median_ms": 459.427,
+            "max_ms": 466.842,
+            "stdev_ms": 7.414
+          },
+          "runtime": {
+            "samples_ms": [
+              27.307,
+              26.782,
+              26.733,
+              27.388,
+              26.426,
+              27.452,
+              27.996,
+              26.584
+            ],
+            "min_ms": 26.426,
+            "median_ms": 27.045,
+            "max_ms": 27.996,
+            "stdev_ms": 0.501
+          },
+          "executable_bytes": 137728
+        },
+        {
+          "implementation": "Python",
+          "build": null,
+          "runtime": {
+            "samples_ms": [
+              3035.8,
+              2926.3,
+              4558.217,
+              2901.791,
+              2843.184,
+              3165.068,
+              4095.264,
+              3211.823
+            ],
+            "min_ms": 2843.184,
+            "median_ms": 3100.434,
+            "max_ms": 4558.217,
+            "stdev_ms": 592.031
+          },
+          "executable_bytes": null
+        },
+        {
+          "implementation": "Rust release",
+          "build": {
+            "samples_ms": [
+              118.05,
+              116.907
+            ],
+            "min_ms": 116.907,
+            "median_ms": 117.479,
+            "max_ms": 118.05,
+            "stdev_ms": 0.571
+          },
+          "runtime": {
+            "samples_ms": [
+              15.411,
+              14.959,
+              15.081,
+              15.672,
+              14.973,
+              15.627,
+              14.796,
+              15.2
+            ],
+            "min_ms": 14.796,
+            "median_ms": 15.141,
+            "max_ms": 15.672,
+            "stdev_ms": 0.303
+          },
+          "executable_bytes": 130560
+        },
+        {
+          "implementation": "Rust checked",
+          "build": {
+            "samples_ms": [
+              124.505,
+              119.212
+            ],
+            "min_ms": 119.212,
+            "median_ms": 121.858,
+            "max_ms": 124.505,
+            "stdev_ms": 2.647
+          },
+          "runtime": {
+            "samples_ms": [
+              16.636,
+              14.961,
+              14.533,
+              15.86,
+              14.651,
+              14.568,
+              14.824,
+              16.091
+            ],
+            "min_ms": 14.533,
+            "median_ms": 14.892,
+            "max_ms": 16.636,
+            "stdev_ms": 0.759
+          },
+          "executable_bytes": 130560
+        }
+      ]
+    },
+    {
+      "name": "branching",
+      "expected_output": "-25000000\n",
+      "source_sha256": {
+        "branching.sak": "77a274fd3c0b9195c07f150999b6b847518b44bc6c6c220b8eca0693be5c2c0c",
+        "branching.py": "a532e53ac285cf9a2db2e12ee98a1ce8580c7bcebf041beef7af07c60d28d0b6",
+        "branching.rs": "66cf495caf67c0f500625d6f463e91d6b9c32c64b9387fd4588ff56a98b5af02"
+      },
+      "results": [
+        {
+          "implementation": "Sakust",
+          "build": {
+            "samples_ms": [
+              475.713,
+              461.326
+            ],
+            "min_ms": 461.326,
+            "median_ms": 468.519,
+            "max_ms": 475.713,
+            "stdev_ms": 7.194
+          },
+          "runtime": {
+            "samples_ms": [
+              14.243,
+              15.069,
+              14.962,
+              15.205,
+              14.876,
+              15.155,
+              15.616,
+              14.558
+            ],
+            "min_ms": 14.243,
+            "median_ms": 15.015,
+            "max_ms": 15.616,
+            "stdev_ms": 0.391
+          },
+          "executable_bytes": 137216
+        },
+        {
+          "implementation": "Python",
+          "build": null,
+          "runtime": {
+            "samples_ms": [
+              4204.878,
+              3175.147,
+              3288.402,
+              3211.32,
+              3961.237,
+              3689.483,
+              3822.509,
+              3355.705
+            ],
+            "min_ms": 3175.147,
+            "median_ms": 3522.594,
+            "max_ms": 4204.878,
+            "stdev_ms": 360.761
+          },
+          "executable_bytes": null
+        },
+        {
+          "implementation": "Rust release",
+          "build": {
+            "samples_ms": [
+              139.039,
+              115.657
+            ],
+            "min_ms": 115.657,
+            "median_ms": 127.348,
+            "max_ms": 139.039,
+            "stdev_ms": 11.691
+          },
+          "runtime": {
+            "samples_ms": [
+              26.622,
+              26.844,
+              26.702,
+              27.104,
+              27.181,
+              28.031,
+              26.817,
+              28.221
+            ],
+            "min_ms": 26.622,
+            "median_ms": 26.974,
+            "max_ms": 28.221,
+            "stdev_ms": 0.57
+          },
+          "executable_bytes": 131072
+        },
+        {
+          "implementation": "Rust checked",
+          "build": {
+            "samples_ms": [
+              122.938,
+              117.433
+            ],
+            "min_ms": 117.433,
+            "median_ms": 120.185,
+            "max_ms": 122.938,
+            "stdev_ms": 2.752
+          },
+          "runtime": {
+            "samples_ms": [
+              31.134,
+              31.512,
+              31.406,
+              31.419,
+              31.884,
+              31.764,
+              32.598,
+              32.562
+            ],
+            "min_ms": 31.134,
+            "median_ms": 31.638,
+            "max_ms": 32.598,
+            "stdev_ms": 0.506
+          },
+          "executable_bytes": 131072
+        }
+      ]
+    },
+    {
+      "name": "array_sum",
+      "expected_output": "499999500000\n",
+      "source_sha256": {
+        "array_sum.sak": "b0e95e78a0b8c952eec4aa5c56cfd86148c8fbba4cb3fc503dec06fe840316fc",
+        "array_sum.py": "dd7644e52b85de37f211dbb61b2ca8f6655a9b1c71a53e35e38cbb60f16991f3",
+        "array_sum.rs": "743dffc4f4738aa466202be48929b26f8971eb749794e6285747b65b56eae46e"
+      },
+      "results": [
+        {
+          "implementation": "Sakust",
+          "build": {
+            "samples_ms": [
+              492.666,
+              481.45
+            ],
+            "min_ms": 481.45,
+            "median_ms": 487.058,
+            "max_ms": 492.666,
+            "stdev_ms": 5.608
+          },
+          "runtime": {
+            "samples_ms": [
+              16.886,
+              17.476,
+              17.077,
+              17.768,
+              17.566,
+              18.053,
+              16.955,
+              18.18
+            ],
+            "min_ms": 16.886,
+            "median_ms": 17.521,
+            "max_ms": 18.18,
+            "stdev_ms": 0.461
+          },
+          "executable_bytes": 138752
+        },
+        {
+          "implementation": "Python",
+          "build": null,
+          "runtime": {
+            "samples_ms": [
+              67.517,
+              69.164,
+              68.098,
+              67.874,
+              68.29,
+              67.732,
+              68.202,
+              68.934
+            ],
+            "min_ms": 67.517,
+            "median_ms": 68.15,
+            "max_ms": 69.164,
+            "stdev_ms": 0.533
+          },
+          "executable_bytes": null
+        },
+        {
+          "implementation": "Rust release",
+          "build": {
+            "samples_ms": [
+              157.686,
+              148.627
+            ],
+            "min_ms": 148.627,
+            "median_ms": 153.157,
+            "max_ms": 157.686,
+            "stdev_ms": 4.53
+          },
+          "runtime": {
+            "samples_ms": [
+              18.375,
+              17.86,
+              17.191,
+              17.4,
+              17.238,
+              17.147,
+              16.904,
+              18.203
+            ],
+            "min_ms": 16.904,
+            "median_ms": 17.319,
+            "max_ms": 18.375,
+            "stdev_ms": 0.504
+          },
+          "executable_bytes": 131072
+        },
+        {
+          "implementation": "Rust checked",
+          "build": {
+            "samples_ms": [
+              151.395,
+              148.08
+            ],
+            "min_ms": 148.08,
+            "median_ms": 149.738,
+            "max_ms": 151.395,
+            "stdev_ms": 1.657
+          },
+          "runtime": {
+            "samples_ms": [
+              17.762,
+              17.792,
+              16.814,
+              17.443,
+              17.208,
+              16.692,
+              16.606,
+              17.524
+            ],
+            "min_ms": 16.606,
+            "median_ms": 17.326,
+            "max_ms": 17.792,
+            "stdev_ms": 0.445
+          },
+          "executable_bytes": 131584
+        }
+      ]
+    },
+    {
+      "name": "string_bytes",
+      "expected_output": "664500000\n",
+      "source_sha256": {
+        "string_bytes.sak": "8bc3d43eed6e13440baf08adaf37cf3d86b08ee290d0511d3a063da7debbc44e",
+        "string_bytes.py": "59cafe162e8a858f0e1e46179aba45f02115e68d5bcfd8a9b65bfab2d3c9de74",
+        "string_bytes.rs": "fc053c818cb3ad81bfb4eb138ae1919dfc65659ebb1d45c13fecc913dd43e2de"
+      },
+      "results": [
+        {
+          "implementation": "Sakust",
+          "build": {
+            "samples_ms": [
+              481.947,
+              476.498
+            ],
+            "min_ms": 476.498,
+            "median_ms": 479.222,
+            "max_ms": 481.947,
+            "stdev_ms": 2.725
+          },
+          "runtime": {
+            "samples_ms": [
+              18.765,
+              18.089,
+              18.821,
+              18.517,
+              17.625,
+              18.512,
+              18.534,
+              17.644
+            ],
+            "min_ms": 17.625,
+            "median_ms": 18.514,
+            "max_ms": 18.821,
+            "stdev_ms": 0.442
+          },
+          "executable_bytes": 137728
+        },
+        {
+          "implementation": "Python",
+          "build": null,
+          "runtime": {
+            "samples_ms": [
+              430.921,
+              599.78,
+              424.572,
+              447.666,
+              474.082,
+              472.51,
+              495.128,
+              425.334
+            ],
+            "min_ms": 424.572,
+            "median_ms": 460.088,
+            "max_ms": 599.78,
+            "stdev_ms": 54.279
+          },
+          "executable_bytes": null
+        },
+        {
+          "implementation": "Rust release",
+          "build": {
+            "samples_ms": [
+              149.057,
+              136.752
+            ],
+            "min_ms": 136.752,
+            "median_ms": 142.905,
+            "max_ms": 149.057,
+            "stdev_ms": 6.153
+          },
+          "runtime": {
+            "samples_ms": [
+              15.345,
+              15.378,
+              14.844,
+              15.93,
+              15.729,
+              15.105,
+              14.853,
+              15.525
+            ],
+            "min_ms": 14.844,
+            "median_ms": 15.361,
+            "max_ms": 15.93,
+            "stdev_ms": 0.366
+          },
+          "executable_bytes": 130560
+        },
+        {
+          "implementation": "Rust checked",
+          "build": {
+            "samples_ms": [
+              134.589,
+              131.995
+            ],
+            "min_ms": 131.995,
+            "median_ms": 133.292,
+            "max_ms": 134.589,
+            "stdev_ms": 1.297
+          },
+          "runtime": {
+            "samples_ms": [
+              15.004,
+              14.771,
+              14.978,
+              15.257,
+              15.412,
+              15.15,
+              15.316,
+              15.497
+            ],
+            "min_ms": 14.771,
+            "median_ms": 15.204,
+            "max_ms": 15.497,
+            "stdev_ms": 0.229
+          },
+          "executable_bytes": 130560
+        }
+      ]
+    }
+  ]
+}

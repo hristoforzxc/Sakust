@@ -1,0 +1,68 @@
+{
+  "environment": {
+    "os": "Windows-10-10.0.19045-SP0",
+    "cpu": "AMD64 Family 25 Model 33 Stepping 2, AuthenticAMD",
+    "logical_cpus": 12,
+    "python": "3.12.7",
+    "sakust": "sakust 0.2.0",
+    "rust": "not used",
+    "native_backend": "MSVC x64 /O2 /GL /MT"
+  },
+  "source": "func main() {\n    let text = read_text(arg_at(0));\n    var total = 0;\n    for i in 0..len(text) {\n        total = total + byte_at(text, i);\n    }\n    print(total);\n}\n",
+  "pattern": "0123456789abcdef",
+  "warmups": 1,
+  "runs": 7,
+  "results": [
+    {
+      "bytes": 65536,
+      "total": 4595712,
+      "samples_ms": [
+        934.775,
+        938.22,
+        949.705,
+        951.581,
+        935.33,
+        933.809,
+        932.93
+      ],
+      "min_ms": 932.93,
+      "median_ms": 935.33,
+      "max_ms": 951.581,
+      "stdev_ms": 7.241
+    },
+    {
+      "bytes": 131072,
+      "total": 9191424,
+      "samples_ms": [
+        4442.98,
+        3974.697,
+        4036.155,
+        3802.473,
+        3794.215,
+        3746.133,
+        3761.172
+      ],
+      "min_ms": 3746.133,
+      "median_ms": 3802.473,
+      "max_ms": 4442.98,
+      "stdev_ms": 230.868
+    },
+    {
+      "bytes": 262144,
+      "total": 18382848,
+      "samples_ms": [
+        15919.62,
+        15797.179,
+        15845.701,
+        16871.1,
+        15575.247,
+        15849.575,
+        16467.386
+      ],
+      "min_ms": 15575.247,
+      "median_ms": 15849.575,
+      "max_ms": 16871.1,
+      "stdev_ms": 420.297
+    }
+  ]
+}

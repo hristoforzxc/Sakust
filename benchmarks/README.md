@@ -1,0 +1,176 @@
+# Sakust benchmarks
+
+[Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
+
+## Word count: ten implementations
+
+Each program reads the same file, validates UTF-8, rejects NUL, counts exact
+case-sensitive tokens and prints `token<TAB>decimal frequency<LF>` in order of
+first appearance. Separators are ASCII space and bytes 9 through 13. Vertical
+tab separates tokens; nonbreaking space does not. The harness computes an
+independent reference with a byte regex. It checks the entire stdout byte
+sequence and exit code after every warmup and timed process. Timing includes
+launch, file I/O, validation by the program, counting, formatting and capture;
+comparison by the harness is outside this timer. Each run is a fresh process,
+including JVM/JavaScript/.NET startup. Warmups warm the OS caches, not a
+persistent VM. Rotation changes the starting implementation in each round.
+
+**Median milliseconds**, 8 samples after 2 warmups, Windows x64, 12 logical CPUs.
+[Raw measurements, source digests and versions](words-release-2026-12-23.json).
+
+| Implementation | source | repeated | distinct |
+|---|---:|---:|---:|
+| Sakust 0.2.0 | 4.033 | 25.514 | 22.636 |
+| Python 3.12.7 | 31.208 | 166.224 | 82.309 |
+| Rust 1.100.1, checked | 4.316 | 34.642 | 26.925 |
+| C (MSVC) | 3.477 | 16.549 | 27.240 |
+| C++20 (MSVC) | 3.648 | 34.222 | 38.670 |
+| C# (Framework csc) | 19.811 | 175.675 | 56.133 |
+| Go 1.27.5 | 5.756 | 76.190 | 44.853 |
+| JavaScript (Node 22) | 38.676 | 143.303 | 120.561 |
+| TypeScript (Bun 1.4.4) | 20.589 | 137.371 | 79.291 |
+| Java 25 | 57.129 | 162.601 | 123.954 |
+
+`source` is a frozen [snapshot](source.txt) of three test modules joined with
+LF (73,210 bytes, 1,560 distinct tokens). `repeated` exercises updates on 8 keys
+in 7,077,888 bytes. `distinct` emits 100,000 rows from 2,255,560 bytes. The
+last Sakust series ranged from 21.580 to 32.842 ms. See [word_count.py](word_count.py)
+for the exact generators and [words/](words/) for the peer programs. C uses a
+custom hash table and platform UTF-8 validation; Rust uses its standard map.
+Sakust fuses one common counter loop. These are choices of implementation;
+the table cannot isolate type system, VM or language overhead.
+
+From the project root, with the corresponding compilers on PATH:
+
+```powershell
+py -3.12 benchmarks/word_count.py --runs 8 --warmups 2 --output benchmarks/local-words.json
+py -3.12 benchmarks/stream_memory.py --output benchmarks/local-memory.json
+py -3.12 benchmarks/text_scan.py --output benchmarks/local-scan.json
+py -3.12 benchmarks/profile_words.py --output benchmarks/local-phases.json
+py -3.12 benchmarks/verify.py
+```
+
+The ten-way run needs Windows, MSVC, .NET Framework csc, Rust, Go, Node,
+Bun and a JDK. `--go` and `--bun` accept executable paths. Check the participant
+list: the runner omits optional tools it cannot find. The Windows phase profiler
+instruments temporary C, prints the table twice and verifies both copies; its
+operation replays are separate experiments, not summands of the end-to-end time.
+`verify.py` checks the committed reports without running the peer compilers.
+It recomputes statistics (allowing 0.001 ms for rounding), corpus and reference
+hashes, the release input source hashes and the memory harness fingerprints.
+It cannot reconstruct historical binaries or prove historical wall times.
+
+## Compute workloads
+
+[Raw release report](sakust-0.2.0-release-2026-12-23.json) · [Workloads](workloads/).
+Reported values below are medians in ms. The last column is the Sakust build
+time, measured twice, separate from 8 executions after 2 warmups.
+
+| Program | Sakust | CPython | Rust release | Rust checked | Sakust build |
+|---|---:|---:|---:|---:|---:|
+| sum_loop | 15.329 | 5079.633 | 15.363 | 36.963 | 470.630 |
+| function_calls | 27.045 | 3100.434 | 15.141 | 14.892 | 459.427 |
+| branching | 15.015 | 3522.594 | 26.974 | 31.638 | 468.519 |
+| array_sum | 17.521 | 68.150 | 17.319 | 17.326 | 487.058 |
+| string_bytes | 18.514 | 460.088 | 15.361 | 15.204 | 479.222 |
+
+`sum_loop` and `branching` have constant inputs. Sakust recognizes these
+specific loops and folds their results; other compilers can also simplify
+them. The release series allows Rust to inline `increment`, unlike earlier
+experiments with `#[inline(never)]`. Compare launch-to-exit costs here, not
+instructions per loop iteration. Python's array example uses `list(range())`
+and `sum`; Rust uses `Vec` and `iter().sum()`; Sakust reserves then appends.
+This suite measures two different costs:
+
+- **runtime** — wall-clock time of an already-built program, including process
+  startup and output validation;
+- **build** — wall-clock time to compile the source into an executable. Python
+  has no comparable native build step, so its build value is `n/a`.
+
+The workloads are deliberately deterministic: integer accumulation, function
+calls, integer branching, a heap-backed integer collection, and scanning UTF-8
+string bytes. Every implementation must produce the same exact output before
+its timing samples are accepted.
+
+## Run
+
+From `Sakust`:
+
+```powershell
+py -3.12 .\benchmarks\run_benchmarks.py --runs 8 --warmups 2 --build-runs 2 --output .\benchmarks\results.json
+```
+
+For a fast focused run:
+
+```powershell
+py -3.12 .\benchmarks\run_benchmarks.py `
+    --workload sum_loop `
+    --runs 3 `
+    --warmups 1 `
+    --build-runs 1
+```
+
+The runner finds a stable `rustc.exe` directly under `%USERPROFILE%\.rustup`
+before trying PATH. This avoids accidentally selecting a broken rustup default
+toolchain. It records the selected compiler version, CPU, OS, sample counts,
+medians, standard deviations, raw sample times, executable sizes, and all
+workload results in the optional JSON report. Runtime samples are interleaved
+in rotating implementation order so one implementation is not always measured
+after the same neighboring process.
+
+## Interpretation
+
+Use the median rather than the fastest sample. Runtime and build speed are
+different dimensions, and executable size is reported separately. `Rust release`
+uses `-C overflow-checks=off`; `Rust checked` uses `-C overflow-checks=on`.
+Reports with the raw-sample fields use schema 2. A claim that Sakust is faster
+than another language is valid only for the measured workload, compiler
+settings, arithmetic mode, and machine recorded in the report.
+
+## Workload parity criteria
+
+A workload is eligible for cross-language timing only when all of these checks
+hold:
+
+1. Sakust, Python, and Rust have checked-in implementations of the same
+   deterministic input and algorithm, with any language-specific differences
+   (such as checked versus unchecked Rust arithmetic) stated in the report or
+   implementation name.
+2. Compare the same input values and observable semantics. For `string_bytes`,
+   the shared input is `Sakust café`, encoded as
+   UTF-8; the timed loop reads each byte by a zero-based byte index and sums its
+   unsigned value. This is byte indexing, not Unicode code-point indexing.
+3. The compute runner checks successful exit and exact stdout text (with
+   universal newline conversion) against one registered
+   expected result before accepting each warmup or timed sample.
+4. The suite includes at least one workload for each claimed comparison area:
+   arithmetic and loops, function calls, branching, arrays, and strings. The
+   current names and outputs are the workload registry in
+   `run_benchmarks.py`; adding a new feature to Sakust does not count as
+   benchmark parity until equivalent implementations for all three languages
+   and a passing runner check are present.
+
+These criteria establish parity only for the listed workloads. They do not
+establish complete language-feature parity, general-purpose language
+superiority, or a universal speed ranking. Report per-workload medians, raw
+samples, spread, build time, and executable size; keep runtime, build time, and
+binary size as separate dimensions. Do not infer a suite-wide winner from a
+subset of arithmetic-heavy results.
+
+## Memory and historical comparisons
+
+[stream_memory.py](stream_memory.py) prepends a test-only allocator to the C of
+`tail_lines 3`. It checks the last three records on every run. After 10,000,
+100,000 and 500,000 discarded records, all five runs per size peaked at 524,393
+requested bytes and ended with zero tracked bytes [in the release](stream-release-2026-12-23.json).
+At 500,000 records the [pre-GC run](stream-before-2026-12-23.json) peaked at
+64,500,581 bytes. This meter excludes stack space, CRT internals, allocator
+overhead and OS pages. Do not label it RSS.
+
+The [early](words-before-2026-12-23.json), [table/print](words-after-2026-12-23.json),
+[GC](words-gc-2026-12-23.json) and [pre-binary-I/O](words-final-2026-12-23.json)
+reports have the same corpus fingerprints. The [paired fusion experiment](words-fusion-ab-2026-12-23.json)
+uses different executables and 24 runs per variant. Separate [before](text-scan-before.json)
+and [after](text-scan-after.json) scans use dynamic input to expose repeated
+length scans. Historical snapshots predate the first commit; their file names
+use local dates, while `generated_at_utc`, when present, is UTC.

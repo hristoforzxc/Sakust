@@ -1,0 +1,1927 @@
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def invoke_cli(*arguments: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "sakust", *arguments],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+
+class CliTests(unittest.TestCase):
+    def test_generic_signature_cannot_expose_a_private_struct_in_an_array(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "common.sak").write_text(
+                "struct Hidden {}\n"
+                "pub func values<T>(x: T) -> Array<Hidden> { return [Hidden {}]; }\n",
+                encoding="utf-8",
+            )
+            (root / "main.sak").write_text(
+                "import common;\nfunc main() { common.values(1); }\n", encoding="utf-8"
+            )
+
+            result = invoke_cli("check", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("main.sak:2:", result.stderr)
+        self.assertIn("struct 'Hidden' is private", result.stderr)
+
+    def test_check_rejects_an_imported_private_function(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "main.sak").write_text(
+                "import math;\nfunc main() -> Int { return math.hidden(); }\n",
+                encoding="utf-8",
+            )
+            (root / "math.sak").write_text(
+                "func hidden() -> Int { return 7; }\n",
+                encoding="utf-8",
+            )
+
+            result = invoke_cli("check", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("math.sak:1:6: error: function 'hidden' is private", result.stderr)
+
+    def test_reports_missing_imported_module_at_its_import_site(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "main.sak"
+            source.write_text(
+                "import missing;\nfunc main() -> Int { return 0; }\n",
+                encoding="utf-8",
+            )
+
+            result = invoke_cli("check", str(source))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("main.sak:1:1: error: module file 'missing.sak' was not found", result.stderr)
+
+    def test_reports_import_cycles_at_the_import_site(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "main.sak").write_text(
+                "import first;\nfunc main() -> Int { return 0; }\n",
+                encoding="utf-8",
+            )
+            (root / "first.sak").write_text("import second;\n", encoding="utf-8")
+            (root / "second.sak").write_text("import first;\n", encoding="utf-8")
+
+            result = invoke_cli("check", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("second.sak:1:1: error: cyclic module import", result.stderr)
+
+    def test_check_reports_source_location_for_type_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "bad.sak"
+            source.write_text(
+                "func main() -> Int {\n  let count: Int = true;\n  return 0;\n}\n",
+                encoding="utf-8",
+            )
+
+            result = invoke_cli("check", str(source))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("bad.sak:2:3: error:", result.stderr)
+        self.assertIn("expected Int, found Bool", result.stderr)
+
+    def test_invalid_command_returns_argparse_error(self):
+        result = invoke_cli("not-a-command")
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("usage:", result.stderr)
+
+    def test_run_forwards_unicode_program_arguments(self):
+        source_text = '''\
+func main() -> Int {
+    print(arg_count());
+    print(arg_at(0));
+    print(arg_at(1));
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "arguments.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source), "--", "café", "two words")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "2\ncafé\ntwo words\n")
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows command wrapper')
+    def test_windows_command_wrapper_prints_the_compiler_version(self):
+        command_script = PROJECT_ROOT / "sakust.cmd"
+        environment = os.environ.copy()
+        environment["SAKUST_TEST_WRAPPER"] = str(command_script)
+        result = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                "& $env:SAKUST_TEST_WRAPPER --version",
+            ],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=environment,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("sakust 0.2.0", result.stdout)
+
+    def test_missing_source_file_returns_a_clear_error(self):
+        result = invoke_cli("check", "does-not-exist.sak")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("cannot read 'does-not-exist.sak'", result.stderr)
+
+    def test_check_reports_invalid_source_syntax(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "broken.sak"
+            source.write_text("func main() -> Int { let value = ; return 0; }\n", encoding="utf-8")
+
+            result = invoke_cli("check", str(source))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("broken.sak:1:", result.stderr)
+        self.assertIn("expected an expression", result.stderr)
+
+
+class NativeCompilationTests(unittest.TestCase):
+    def test_imported_generic_function_is_specialized_for_inferred_argument_types(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "main.sak").write_text(
+                "import common;\n"
+                "func main() -> Int {\n"
+                "    print(common.identity(42));\n"
+                "    print(common.identity(\"ready\"));\n"
+                "    return 0;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "common.sak").write_text(
+                "pub func identity<T>(value: T) -> T { return value; }\n",
+                encoding="utf-8",
+            )
+
+            result = invoke_cli("run", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "42\nready\n")
+
+    def test_generic_helpers_use_the_defining_module_and_preserve_caller_types(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "common.sak").write_text(
+                "func keep<U>(value: U) -> U { let copy: U = value; return copy; }\n"
+                "pub func head<T>(rows: Array<Array<T>>) -> T { return keep(rows[0][0]); }\n",
+                encoding="utf-8",
+            )
+            (root / "main.sak").write_text(
+                "import common;\n"
+                "struct Item { label: String; }\n"
+                "func head<T>(rows: Array<Array<T>>) -> T { return rows[0][1]; }\n"
+                "func main() {\n"
+                '    let rows = [[Item { label: "first" }, Item { label: "second" }]];\n'
+                "    print(common.head(rows).label);\n"
+                "    print(head(rows).label);\n"
+                "    print(common.head([[9]]));\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            result = invoke_cli("run", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "first\nsecond\n9\n")
+
+    def test_recursive_generic_calls_reuse_their_concrete_function(self):
+        source_text = '''\
+func repeat<T>(value: T, count: Int) -> T {
+    if count == 0 { return value; }
+    return repeat(value, count - 1);
+}
+func main() {
+    print(repeat("done", 3));
+    print(repeat([42], 2)[0]);
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "main.sak"
+            source.write_text(source_text, encoding="utf-8")
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "done\n42\n")
+
+    def test_imported_public_functions_compile_and_run_natively(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "main.sak").write_text(
+                "import math;\n"
+                "func main() -> Int { print(math.double(21)); return 0; }\n",
+                encoding="utf-8",
+            )
+            (root / "math.sak").write_text(
+                "pub func double(value: Int) -> Int { return value * 2; }\n"
+                "func hidden() -> Int { return 0; }\n",
+                encoding="utf-8",
+            )
+
+            result = invoke_cli("run", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "42\n")
+
+    def test_modules_can_have_same_named_public_functions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "main.sak").write_text(
+                "import first;\n"
+                "import second;\n"
+                "func main() -> Int { print(first.value()); print(second.value()); return 0; }\n",
+                encoding="utf-8",
+            )
+            (root / "first.sak").write_text(
+                "pub func value() -> Int { return 1; }\n", encoding="utf-8"
+            )
+            (root / "second.sak").write_text(
+                "pub func value() -> Int { return 2; }\n", encoding="utf-8"
+            )
+
+            result = invoke_cli("run", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "1\n2\n")
+
+    def test_build_produces_and_runs_a_native_executable(self):
+        source_text = """\
+func add(left: Int, right: Int) -> Int {
+    return left + right;
+}
+
+func main() -> Int {
+    let target = add(7, 5);
+    var current = 0;
+    while current < target {
+        current = current + 1;
+    }
+    if current == 12 && true {
+        print("answer:");
+        print(current);
+    } else {
+        print("wrong");
+    }
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "control.sak"
+            executable = Path(directory) / "control.exe"
+            source.write_text(source_text, encoding="utf-8")
+
+            build = invoke_cli("build", str(source), "-o", str(executable))
+            self.assertEqual(build.returncode, 0, build.stderr)
+            self.assertTrue(executable.is_file())
+            self.assertEqual(executable.read_bytes()[:2], b"MZ")
+
+            run = subprocess.run(
+                [str(executable)], capture_output=True, text=True, check=False
+            )
+
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout, "answer:\n12\n")
+
+    def test_built_executable_receives_arguments_directly(self):
+        source_text = '''\
+func main() -> Int {
+    print(arg_count());
+    print(arg_at(0));
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "built-arguments.sak"
+            executable = Path(directory) / "built-arguments.exe"
+            source.write_text(source_text, encoding="utf-8")
+
+            build = invoke_cli("build", str(source), "-o", str(executable))
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run(
+                [str(executable), "direct café"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout, "1\ndirect café\n")
+
+    def test_arg_at_reports_negative_and_out_of_range_indices(self):
+        for index in (-1, 0):
+            with self.subTest(index=index), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "argument-bounds.sak"
+                source.write_text(
+                    f'func main() -> Int {{ print(arg_at({index})); return 0; }}\n',
+                    encoding="utf-8",
+                )
+
+                result = invoke_cli("run", str(source))
+
+            self.assertEqual(result.returncode, 70)
+            self.assertIn("Sakust runtime error: command-line argument index out of bounds", result.stderr)
+
+    def test_text_file_builtins_round_trip_utf8_using_unicode_paths(self):
+        source_text = '''\
+func main() -> Int {
+    let text = read_text(arg_at(0));
+    write_text(arg_at(1), text);
+    print(read_text(arg_at(1)));
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "files.sak"
+            input_file = root / "entrée.txt"
+            output_file = root / "résultat.txt"
+            input_file.write_text("café\nстрока", encoding="utf-8")
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli(
+                "run", str(source), "--", str(input_file), str(output_file)
+            )
+
+            self.assertTrue(output_file.is_file())
+            self.assertEqual(output_file.read_text(encoding="utf-8"), "café\nстрока")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "café\nстрока\n")
+
+    def test_read_text_missing_file_reports_a_runtime_error(self):
+        source_text = '''\
+func main() -> Int {
+    print(read_text(arg_at(0)));
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "missing-file.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source), "--", str(root / "missing.txt"))
+
+        self.assertEqual(result.returncode, 70)
+        self.assertIn("Sakust runtime error: could not open file for reading", result.stderr)
+
+    def test_read_text_rejects_invalid_utf8_and_nul_bytes(self):
+        cases = (
+            ("invalid-utf8.txt", b"\xff", "text file is not valid UTF-8"),
+            ("nul-byte.txt", b"left\x00right", "text file contains a NUL byte"),
+        )
+        source_text = '''\
+func main() -> Int {
+    print(read_text(arg_at(0)));
+    return 0;
+}
+'''
+
+        for filename, contents, message in cases:
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "read-text.sak"
+                input_file = root / filename
+                source.write_text(source_text, encoding="utf-8")
+                input_file.write_bytes(contents)
+
+                result = invoke_cli("run", str(source), "--", str(input_file))
+
+            self.assertEqual(result.returncode, 70)
+            self.assertIn(f"Sakust runtime error: {message}", result.stderr)
+
+    def test_try_read_text_returns_result_for_missing_file_and_allows_recovery(self):
+        source_text = '''\
+func main() -> Int {
+    let result = try_read_text(arg_at(0));
+    if result.ok {
+        print(result.value);
+    } else {
+        print(result.error);
+    }
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "try-read.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source), "--", str(root / "missing.txt"))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "could not open file for reading\n")
+
+    def test_try_write_text_returns_result_for_failed_write(self):
+        source_text = '''\
+func main() -> Int {
+    let result = try_write_text(arg_at(0), "content");
+    if result.ok {
+        print("written");
+    } else {
+        print(result.error);
+    }
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "try-write.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli(
+                "run", str(source), "--", str(root / "missing-directory" / "output.txt")
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "could not open file for writing\n")
+
+    def test_try_read_and_write_text_succeed_and_expose_the_value(self):
+        source_text = '''\
+func main() -> Int {
+    let read_result = try_read_text(arg_at(0));
+    if !read_result.ok {
+        print(read_result.error);
+        return 1;
+    }
+    let write_result = try_write_text(arg_at(1), read_result.value);
+    if !write_result.ok {
+        print(write_result.error);
+        return 1;
+    }
+    print("saved");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "try-copy.sak"
+            input_file = root / "source.txt"
+            output_file = root / "destination.txt"
+            input_file.write_text("UTF-8: café\n", encoding="utf-8")
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli(
+                "run", str(source), "--", str(input_file), str(output_file)
+            )
+
+            self.assertTrue(output_file.is_file())
+            self.assertEqual(output_file.read_text(encoding="utf-8"), "UTF-8: café\n")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "saved\n")
+
+    def test_try_read_text_returns_invalid_utf8_error_without_terminating(self):
+        source_text = '''\
+func main() -> Int {
+    let result = try_read_text(arg_at(0));
+    if result.ok {
+        print("unexpected success");
+    } else {
+        print(result.error);
+    }
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "try-invalid-utf8.sak"
+            input_file = root / "invalid.txt"
+            source.write_text(source_text, encoding="utf-8")
+            input_file.write_bytes(b"invalid: \xff")
+
+            result = invoke_cli("run", str(source), "--", str(input_file))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "text file is not valid UTF-8\n")
+
+    def test_run_compiles_float_bool_and_string_program_and_propagates_exit(self):
+        source_text = """\
+func main() -> Int {
+    let ratio = 1.5 * 2.0;
+    print(ratio);
+    print(false || true);
+    print("Sakust");
+    return 7;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "values.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(result.stdout, "3\ntrue\nSakust\n")
+
+    def test_integer_overflow_exits_with_a_runtime_diagnostic(self):
+        source_text = """\
+func main() -> Int {
+    let too_large = 9223372036854775807 + 1;
+    print(too_large);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "overflow.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 70)
+        self.assertIn("Sakust runtime error: Int addition overflow", result.stderr)
+
+    def test_strings_can_be_compared_and_escaped(self):
+        source_text = r'''func main() -> Int {
+    let first = "café";
+    let second = "café";
+    print(first == second);
+    print("quoted: \"ok\"\\done\nnext");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "strings.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'true\nquoted: "ok"\\done\nnext\n')
+
+    def test_byte_at_returns_utf8_byte_values(self):
+        source_text = '''\
+func main() -> Int {
+    let text = "Aé";
+    print(len(text));
+    print(byte_at(text, 0));
+    print(byte_at(text, 1));
+    print(byte_at(text, 2));
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "string-bytes.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "3\n65\n195\n169\n")
+
+    def test_byte_at_rejects_negative_and_out_of_range_indices(self):
+        for index in (-1, 2):
+            with self.subTest(index=index), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "string-byte-bounds.sak"
+                source.write_text(
+                    f'func main() -> Int {{ print(byte_at("é", {index})); return 0; }}\n',
+                    encoding="utf-8",
+                )
+
+                result = invoke_cli("run", str(source))
+
+            self.assertEqual(result.returncode, 70)
+            self.assertIn("Sakust runtime error: String byte index out of bounds", result.stderr)
+
+    def test_smallest_integer_literal_is_supported(self):
+        source_text = """\
+func main() -> Int {
+    let minimum = -9223372036854775808;
+    print(minimum);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "minimum.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "-9223372036854775808\n")
+
+    def test_negating_the_smallest_integer_stops_safely(self):
+        source_text = """\
+func main() -> Int {
+    let minimum = -9223372036854775808;
+    let overflow = -minimum;
+    print(overflow);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "negation-overflow.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 70)
+        self.assertIn("Sakust runtime error: Int negation overflow", result.stderr)
+
+    def test_main_return_value_outside_windows_exit_range_is_reported(self):
+        source_text = """\
+func main() -> Int {
+    return 2147483648;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "exit-range.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 70)
+        self.assertIn("outside the process exit-code range", result.stderr)
+
+    def test_parallel_native_builds_use_isolated_object_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source_files = []
+            for name, value in (("first", 11), ("second", 22)):
+                source = root / f"{name}.sak"
+                source.write_text(
+                    f"func main() -> Int {{ print({value}); return 0; }}\n",
+                    encoding="utf-8",
+                )
+                source_files.append(source)
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = [
+                    executor.submit(invoke_cli, "run", str(source))
+                    for source in source_files
+                ]
+                results = [future.result() for future in futures]
+
+        self.assertEqual([result.returncode for result in results], [0, 0])
+        self.assertEqual([result.stdout for result in results], ["11\n", "22\n"])
+
+    def test_nested_lexical_scope_can_shadow_and_restore_an_outer_binding(self):
+        source_text = """\
+func main() -> Int {
+    let value = 1;
+    if true {
+        let value = 2;
+        print(value);
+    }
+    print(value);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "shadowing.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "2\n1\n")
+
+    def test_unrolled_while_keeps_iteration_local_bindings_scoped(self):
+        source_text = """\
+func main() -> Int {
+    var index = 0;
+    var total = 0;
+    while index < 5 {
+        let next = index + 1;
+        total = total + next;
+        index = next;
+    }
+    print(total);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "unrolled-loop.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "15\n")
+
+    def test_constant_counting_loops_preserve_folded_results(self):
+        source_text = """\
+func main() -> Int {
+    var index = 0;
+    var total = 0;
+    while index < 5 {
+        total = total + index;
+        index = index + 1;
+    }
+    print(total);
+    print(index);
+
+    var parity_index = 0;
+    var parity_total = 0;
+    while parity_index < 5 {
+        if parity_index % 2 == 0 {
+            parity_total = parity_total + parity_index;
+        } else {
+            parity_total = parity_total - parity_index;
+        }
+        parity_index = parity_index + 1;
+    }
+    print(parity_total);
+    print(parity_index);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "constant-loops.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "10\n5\n2\n5\n")
+
+    def test_function_arguments_and_binary_operands_evaluate_left_to_right(self):
+        source_text = """\
+func observe(value: Int) -> Int {
+    print(value);
+    return value;
+}
+
+func add(left: Int, right: Int) -> Int {
+    return left + right;
+}
+
+func main() -> Int {
+    let total = add(observe(1), observe(2));
+    print(total);
+    let skipped = false && observe(3) == 3;
+    print(skipped);
+    let more = observe(4) + observe(5);
+    print(more);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "evaluation-order.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "1\n2\n3\nfalse\n4\n5\n9\n")
+
+    def test_unit_function_call_can_be_returned_from_another_unit_function(self):
+        source_text = """\
+func report() {
+    print("Unit returned normally");
+}
+
+func relay() {
+    return report();
+}
+
+func main() -> Int {
+    relay();
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "unit-return.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "Unit returned normally\n")
+
+    def test_for_loop_break_continue_and_builtin_library_functions(self):
+        source_text = """\
+func main() -> Int {
+    var total = 0;
+    for index in 0..10 {
+        if index == 3 {
+            continue;
+        }
+        if index == 8 {
+            break;
+        }
+        total = total + index;
+    }
+    print(total);
+    print(len("Sakust"));
+    print(abs(-7));
+    print(min(9, 4));
+    print(max(9, 4));
+    print(sqrt(9.0));
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "for-and-builtins.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "25\n6\n7\n4\n9\n3\n")
+
+    def test_integer_arrays_support_indexing_length_push_and_pop(self):
+        source_text = """\
+func main() -> Int {
+    var values: Array<Int> = [1, 2, 3];
+    values[1] = values[0] + 8;
+    reserve(values, 8);
+    push(values, 11);
+    print(len(values));
+    print(values[1]);
+    print(pop(values));
+    print(len(values));
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "arrays.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "4\n9\n11\n3\n")
+
+    def test_string_arrays_support_indexing_mutation_and_function_calls(self):
+        source_text = '''\
+func last(values: Array<String>) -> String {
+    return values[len(values) - 1];
+}
+
+func main() -> Int {
+    var values: Array<String> = ["first", "second"];
+    values[0] = "updated";
+    push(values, "third");
+    print(last(values));
+    print(pop(values));
+    print(values[0]);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "string-arrays.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "third\nthird\nupdated\n")
+
+    def test_float_bool_and_nested_arrays_keep_their_element_types(self):
+        source_text = '''\
+func last_number(values: Array<Float>) -> Float {
+    return pop(values);
+}
+
+func main() -> Int {
+    var numbers: Array<Float> = [1.5, 2.5];
+    var flags: Array<Bool> = [true, false];
+    var groups: Array<Array<String>> = [["alpha"], ["beta"]];
+    push(numbers, 3.5);
+    print(last_number(numbers));
+    print(flags[0]);
+    print(groups[1][0]);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "typed-arrays.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "3.5\ntrue\nbeta\n")
+
+    def test_struct_arrays_preserve_values_across_function_calls(self):
+        source_text = '''\
+struct Point {
+    x: Int;
+}
+
+func first_x(points: Array<Point>) -> Int {
+    return points[0].x;
+}
+
+func main() -> Int {
+    var points: Array<Point> = [Point { x: 4 }];
+    push(points, Point { x: 9 });
+    print(first_x(points));
+    print(pop(points).x);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "struct-arrays.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "4\n9\n")
+
+    def test_arrays_are_shared_when_passed_to_functions(self):
+        source_text = """\
+func update(values: Array<Int>) {
+    values[0] = values[0] + 4;
+}
+
+func main() -> Int {
+    var values: Array<Int> = [2];
+    update(values);
+    print(values[0]);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "array-function.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "6\n")
+
+    def test_array_index_out_of_bounds_has_a_runtime_diagnostic(self):
+        source_text = """\
+func main() -> Int {
+    let values: Array<Int> = [1, 2];
+    print(values[2]);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "array-bounds.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 70)
+        self.assertIn("Sakust runtime error: Array index out of bounds", result.stderr)
+
+    def test_struct_values_support_composition_calls_and_nested_field_mutation(self):
+        source_text = """\
+struct Point {
+    x: Int;
+    y: Int;
+}
+
+struct Segment {
+    start: Point;
+    end: Point;
+}
+
+func translate(point: Point) -> Point {
+    var moved = Point { x: point.x + 1, y: point.y };
+    return moved;
+}
+
+func main() -> Int {
+    var segment = Segment {
+        end: Point { x: 8, y: 9 },
+        start: Point { x: 2, y: 3 }
+    };
+    segment.start.x = segment.start.x + 4;
+    let moved = translate(segment.start);
+    print(translate(segment.start).x);
+    print(moved.x);
+    print(segment.start.x);
+    print(segment.end.y);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "nested-structs.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "7\n7\n6\n9\n")
+
+    def test_struct_literals_keep_field_order_and_support_empty_structs(self):
+        source_text = """\
+struct Marker {}
+
+struct Pair {
+    first: Int;
+    second: Int;
+}
+
+func observe(value: Int) -> Int {
+    print(value);
+    return value;
+}
+
+func main() -> Int {
+    let marker = Marker {};
+    let pair = Pair { second: observe(2), first: observe(1) };
+    print(pair.first);
+    print(pair.second);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "struct-literal-order.sak"
+            source.write_text(source_text, encoding="utf-8")
+
+            result = invoke_cli("run", str(source))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "2\n1\n1\n2\n")
+
+    def test_public_struct_types_can_cross_module_boundaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "main.sak").write_text(
+                "import model;\n"
+                "func main() -> Int { "
+                "let point = Point { x: 41 }; "
+                "let next = model.next(point); "
+                "print(next.x); "
+                "return 0; }\n",
+                encoding="utf-8",
+            )
+            (root / "model.sak").write_text(
+                "pub struct Point { x: Int; }\n"
+                "pub func next(point: Point) -> Point { "
+                "return Point { x: point.x + 1 }; }\n",
+                encoding="utf-8",
+            )
+
+            result = invoke_cli("run", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "42\n")
+
+    def test_qualified_struct_types_allow_same_names_in_different_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "main.sak").write_text(
+                "import first; import second;\n"
+                "func read_first(point: first.Point) -> Int { return point.value; }\n"
+                "func main() -> Int { "
+                "let first_point: first.Point = first.make(); "
+                "let second_point: second.Point = second.make(); "
+                "print(read_first(first_point)); "
+                "print(second_point.value); "
+                "return 0; }\n",
+                encoding="utf-8",
+            )
+            (root / "first.sak").write_text(
+                "pub struct Point { value: Int; }\n"
+                "pub func make() -> Point { return Point { value: 11 }; }\n",
+                encoding="utf-8",
+            )
+            (root / "second.sak").write_text(
+                "pub struct Point { value: Int; }\n"
+                "pub func make() -> Point { return Point { value: 22 }; }\n",
+                encoding="utf-8",
+            )
+
+            result = invoke_cli("run", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "11\n22\n")
+
+    def test_unqualified_imported_struct_type_is_rejected_when_ambiguous(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "main.sak").write_text(
+                "import first; import second;\n"
+                "func main() -> Int { let point = Point { value: 1 }; return 0; }\n",
+                encoding="utf-8",
+            )
+            for module_name in ("first", "second"):
+                (root / f"{module_name}.sak").write_text(
+                    "pub struct Point { value: Int; }\n",
+                    encoding="utf-8",
+                )
+
+            result = invoke_cli("check", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("type 'Point' is ambiguous", result.stderr)
+
+    def test_imported_private_struct_type_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "main.sak").write_text(
+                "import model;\n"
+                "func main() -> Int { "
+                "let hidden = Hidden { value: 1 }; "
+                "return 0; }\n",
+                encoding="utf-8",
+            )
+            (root / "model.sak").write_text(
+                "struct Hidden { value: Int; }\n",
+                encoding="utf-8",
+            )
+
+            result = invoke_cli("check", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("struct 'Hidden' is private", result.stderr)
+
+    def test_public_function_cannot_expose_an_imported_private_struct(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "main.sak").write_text(
+                "import model;\n"
+                "func main() -> Int { "
+                "let hidden = model.make_hidden(); "
+                "print(hidden.value); "
+                "return 0; }\n",
+                encoding="utf-8",
+            )
+            (root / "model.sak").write_text(
+                "struct Hidden { value: Int; }\n"
+                "pub func make_hidden() -> Hidden { "
+                "return Hidden { value: 7 }; }\n",
+                encoding="utf-8",
+            )
+
+            result = invoke_cli("check", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("struct 'Hidden' is private", result.stderr)
+
+    def test_nested_public_struct_field_requires_its_own_type_module(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "main.sak").write_text(
+                "import wrapper;\n"
+                "func main() -> Int { "
+                "let value = wrapper.make(); "
+                "print(value.point.value); "
+                "return 0; }\n",
+                encoding="utf-8",
+            )
+            (root / "wrapper.sak").write_text(
+                "import points;\n"
+                "pub struct Container { point: Point; }\n"
+                "pub func make() -> Container { "
+                "return Container { point: Point { value: 5 } }; }\n",
+                encoding="utf-8",
+            )
+            (root / "points.sak").write_text(
+                "pub struct Point { value: Int; }\n",
+                encoding="utf-8",
+            )
+
+            result = invoke_cli("check", str(root / "main.sak"))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("module 'points' is not imported", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+import sys
+import unittest
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from sakust.ast import (
+    ArrayExpr,
+    AssignIndexStmt,
+    AssignFieldStmt,
+    BinaryExpr,
+    BlockStmt,
+    ContinueStmt,
+    FieldExpr,
+    ForStmt,
+    FunctionDecl,
+    IfStmt,
+    IndexExpr,
+    NameExpr,
+    StructExpr,
+    WhileStmt,
+)
+from sakust.checker import CheckedProgram, TypeChecker
+from sakust.errors import CompileError
+from sakust.lexer import Lexer
+from sakust.parser import Parser
+from sakust.source import SourceFile
+
+
+def parse_source(text: str):
+    source = SourceFile("<test>", text)
+    tokens = Lexer(source).tokenize()
+    return source, Parser(source, tokens).parse_program()
+
+
+def check_source(text: str):
+    source, program = parse_source(text)
+    return TypeChecker(source).check(program)
+
+
+class LexerAndParserTests(unittest.TestCase):
+    def test_parses_public_functions_imports_and_qualified_calls(self):
+        source, program = parse_source(
+            "import math.stats;\n"
+            "pub func main() -> Int { return math.stats.double(21); }"
+        )
+
+        self.assertEqual(program.modules[0].imports[0].module_path, ("math", "stats"))
+        self.assertTrue(program.functions[0].is_public)
+        returned_call = program.functions[0].body.statements[0].value
+        self.assertEqual(returned_call.module_path, ("math", "stats"))
+        self.assertEqual(returned_call.name, "double")
+
+    def test_lexer_skips_comments_and_decodes_string_escapes(self):
+        source = SourceFile(
+            "<test>",
+            '// line comment\nfunc main() -> Int { /* block comment */ '
+            'print("line\\nnext"); return 0; }',
+        )
+
+        tokens = Lexer(source).tokenize()
+
+        self.assertEqual(tokens[0].kind, "FUNC")
+        string_token = next(token for token in tokens if token.kind == "STRING")
+        self.assertEqual(string_token.literal, "line\nnext")
+
+    def test_parser_respects_multiplicative_precedence(self):
+        _, program = parse_source(
+            "func main() -> Int { let value = 2 + 3 * 4; return value; }"
+        )
+
+        function = program.functions[0]
+        self.assertIsInstance(function, FunctionDecl)
+        expression = function.body.statements[0].initializer
+        self.assertIsInstance(expression, BinaryExpr)
+        self.assertEqual(expression.operator, "+")
+        self.assertIsInstance(expression.right, BinaryExpr)
+        self.assertEqual(expression.right.operator, "*")
+
+    def test_parser_accepts_calls_and_nested_control_flow(self):
+        _, program = parse_source(
+            "func main() -> Int { for index in 0..3 { if index == 1 { continue; } } return 0; }"
+        )
+
+        self.assertEqual(len(program.functions), 1)
+        self.assertEqual(len(program.functions[0].body.statements), 2)
+        self.assertIsInstance(program.functions[0].body.statements[0], ForStmt)
+        loop = program.functions[0].body.statements[0]
+        self.assertEqual(loop.name, "index")
+        self.assertIsInstance(loop.body.statements[0], IfStmt)
+        branch = loop.body.statements[0]
+        self.assertIsInstance(branch.then_branch, BlockStmt)
+        self.assertIsInstance(branch.then_branch.statements[0], ContinueStmt)
+
+    def test_missing_closing_brace_reports_the_source_end(self):
+        with self.assertRaises(CompileError) as caught:
+            parse_source("func main() -> Int { return 0;")
+
+        self.assertEqual(caught.exception.source.location(caught.exception.span.start), (1, 31))
+
+    def test_parser_accepts_array_literals_indexing_and_element_assignment(self):
+        _, program = parse_source(
+            "func main() -> Int { "
+            "var values: Array<Int> = [1, 2, 3]; "
+            "values[1] = values[0]; "
+            "return values[1]; "
+            "}"
+        )
+
+        declaration = program.functions[0].body.statements[0]
+        assignment = program.functions[0].body.statements[1]
+        returned = program.functions[0].body.statements[2].value
+        self.assertIsInstance(declaration.initializer, ArrayExpr)
+        self.assertIsInstance(assignment, AssignIndexStmt)
+        self.assertIsInstance(returned, IndexExpr)
+
+    def test_parser_accepts_parameterized_arrays_of_non_integer_types(self):
+        _, program = parse_source(
+            'func first(values: Array<String>) -> String { return values[0]; } '
+            'func main() { let values: Array<String> = ["item"]; print(first(values)); }'
+        )
+
+        self.assertEqual(program.functions[0].parameters[0].type_name, "Array<String>")
+
+    def test_parser_accepts_generic_function_declarations(self):
+        _, program = parse_source(
+            "func first<T>(values: Array<T>) -> T { return values[0]; } "
+            "func main() -> Int { return 0; }"
+        )
+
+        self.assertEqual(program.functions[0].type_parameters, ("T",))
+
+    def test_parser_accepts_else_if_chains(self):
+        _, program = parse_source(
+            "func main() -> Int { "
+            "if false { return 1; } else if true { return 2; } else { return 3; } "
+            "}"
+        )
+
+        outer = program.functions[0].body.statements[0]
+        self.assertIsInstance(outer, IfStmt)
+        self.assertIsNotNone(outer.else_branch)
+        self.assertIsInstance(outer.else_branch.statements[0], IfStmt)
+
+    def test_parser_accepts_struct_literals_and_field_assignment(self):
+        _, program = parse_source(
+            "struct Point { x: Int; y: Int; } "
+            "func main() -> Int { "
+            "var point = Point { x: 1, y: 2 }; "
+            "point.x = point.y; "
+            "return point.x; "
+            "}"
+        )
+
+        declaration = program.functions[0].body.statements[0]
+        assignment = program.functions[0].body.statements[1]
+        self.assertIsInstance(declaration.initializer, StructExpr)
+        self.assertIsInstance(assignment, AssignFieldStmt)
+        self.assertIsInstance(assignment.target, FieldExpr)
+
+    def test_struct_literal_syntax_does_not_consume_a_while_body(self):
+        _, program = parse_source(
+            "struct Box { value: Int; } "
+            "func main() -> Int { "
+            "let ready = false; "
+            "while ready { let box = Box { value: 1 }; } "
+            "return 0; "
+            "}"
+        )
+
+        loop = program.functions[0].body.statements[1]
+        self.assertIsInstance(loop, WhileStmt)
+        self.assertIsInstance(loop.condition, NameExpr)
+
+    def test_parser_accepts_nested_struct_field_assignment(self):
+        _, program = parse_source(
+            "struct Point { x: Int; } "
+            "struct Segment { start: Point; } "
+            "func main() -> Int { "
+            "var segment = Segment { start: Point { x: 1 } }; "
+            "segment.start.x = 2; "
+            "return segment.start.x; "
+            "}"
+        )
+
+        assignment = program.functions[0].body.statements[1]
+        self.assertIsInstance(assignment, AssignFieldStmt)
+        self.assertIsInstance(assignment.target, FieldExpr)
+        self.assertIsInstance(assignment.target.target, FieldExpr)
+
+
+class TypeCheckerTests(unittest.TestCase):
+    def test_infers_local_types_and_checks_function_calls(self):
+        checked = check_source(
+            "func twice(value: Int) -> Int { return value * 2; } "
+            "func main() -> Int { let answer = twice(21); print(answer); return 0; }"
+        )
+
+        self.assertIsInstance(checked, CheckedProgram)
+        self.assertEqual(len(checked.program.functions), 2)
+
+    def test_reports_missing_main_at_end_of_the_file(self):
+        with self.assertRaises(CompileError) as caught:
+            check_source("func helper() { }")
+
+        self.assertEqual(caught.exception.source.location(caught.exception.span.start), (1, 18))
+
+    def test_rejects_nul_in_native_string_literals(self):
+        with self.assertRaisesRegex(CompileError, "String literals cannot contain NUL"):
+            check_source('func main() { print("\0"); }')
+
+    def test_rejects_mismatched_initializer_types(self):
+        with self.assertRaisesRegex(CompileError, "expected Int, found Bool"):
+            check_source("func main() -> Int { let count: Int = true; return 0; }")
+
+    def test_rejects_assignment_to_immutable_binding(self):
+        with self.assertRaisesRegex(CompileError, "cannot assign to immutable value 'count'"):
+            check_source("func main() -> Int { let count = 1; count = 2; return 0; }")
+
+    def test_rejects_names_outside_their_scope(self):
+        with self.assertRaisesRegex(CompileError, "unknown variable 'hidden'"):
+            check_source(
+                "func main() -> Int { if true { let hidden = 1; } return hidden; }"
+            )
+
+    def test_rejects_non_unit_function_that_can_fall_through(self):
+        with self.assertRaisesRegex(CompileError, "may finish without returning Int"):
+            check_source("func main() -> Int { if true { return 1; } }")
+
+    def test_rejects_incorrect_call_arity(self):
+        with self.assertRaisesRegex(CompileError, "expects 1 argument, found 0"):
+            check_source(
+                "func identity(value: Int) -> Int { return value; } "
+                "func main() -> Int { return identity(); }"
+            )
+
+    def test_rejects_duplicate_bindings_in_the_same_scope(self):
+        with self.assertRaisesRegex(CompileError, "'count' is already declared in this scope"):
+            check_source(
+                "func main() -> Int { let count = 1; let count = 2; return 0; }"
+            )
+
+    def test_rejects_implicit_numeric_conversion(self):
+        with self.assertRaisesRegex(CompileError, "expected Float, found Int"):
+            check_source("func main() -> Int { let value: Float = 1; return 0; }")
+
+    def test_accepts_builtin_functions_with_strict_signatures(self):
+        checked = check_source(
+            "func main() -> Int { "
+            "let size = len(\"Sakust\"); "
+            "let distance = abs(-7); "
+            "let lower = min(9, 4); "
+            "let upper = max(9, 4); "
+            "return distance + lower + upper; "
+            "}"
+        )
+
+        self.assertIsInstance(checked, CheckedProgram)
+
+    def test_accepts_element_operations_for_parameterized_array_types(self):
+        checked = check_source(
+            'func last(values: Array<String>) -> String { return values[0]; } '
+            'func main() { var values: Array<String> = ["first"]; '
+            'push(values, "last"); print(last(values)); print(pop(values)); }'
+        )
+
+        self.assertIsInstance(checked, CheckedProgram)
+
+    def test_checks_generic_function_body_using_its_type_parameter(self):
+        checked = check_source(
+            "func first<T>(values: Array<T>) -> T { return values[0]; } "
+            "func main() -> Int { let values: Array<String> = [\"item\"]; "
+            "print(first(values)); return 0; }"
+        )
+
+        call = checked.program.functions[1].body.statements[1].expression.arguments[0]
+        self.assertEqual(call.inferred_type, "String")
+
+    def test_generic_calls_infer_nested_types_and_reuse_only_matching_instances(self):
+        checked = check_source(
+            "func select<A, B>(rows: Array<Array<B>>, key: A) -> Array<B> { return rows[0]; } "
+            'func main() { let one = select([["a"]], 1); let two = select([["b"]], 2); '
+            'let three = select([["c"]], true); let four = select([[3]], 1); }'
+        )
+
+        calls = [var.initializer for var in checked.program.functions[1].body.statements]
+        self.assertEqual([call.inferred_type for call in calls], ["Array<String>"] * 3 + ["Array<Int>"])
+        self.assertEqual(calls[0].resolved_name, calls[1].resolved_name)
+        self.assertEqual(len({call.resolved_name for call in calls}), 3)
+
+    def test_generic_call_rejects_conflicting_arguments_at_the_second_argument(self):
+        with self.assertRaisesRegex(CompileError, "expected String, found Int") as caught:
+            check_source(
+                "func add<T>(values: Array<T>, value: T) { push(values, value); }\n"
+                'func main() { add(["text"], 42); }'
+            )
+        error = caught.exception
+        self.assertEqual(error.source.text[error.span.start:error.span.end], "42")
+
+    def test_generic_call_rejects_wrong_shape_and_unit_arguments(self):
+        with self.assertRaisesRegex(CompileError, "expected Array<T>, found String"):
+            check_source('func first<T>(v: Array<T>) -> T { return v[0]; } func main() { first("a"); }')
+        with self.assertRaisesRegex(CompileError, "cannot have type Unit"):
+            check_source("func keep<T>(v: T) -> T { return v; } func main() { keep(print(1)); }")
+
+    def test_generic_declarations_require_distinct_inferable_type_parameters(self):
+        cases = [
+            ("func f<T, T>(x: T) {} func main() {}", "duplicate type parameter 'T'"),
+            ("func f<T, U>(x: T) {} func main() {}", "cannot infer type parameter 'U'"),
+            ("func f<IoResult>(x: IoResult) {} func main() {}", "'IoResult' is reserved"),
+            ("func main<T>() {}", "'main' cannot be generic"),
+        ]
+        for program, message in cases:
+            with self.subTest(program=program), self.assertRaisesRegex(CompileError, message):
+                check_source(program)
+
+    def test_unused_generic_bodies_are_checked_without_assuming_concrete_types(self):
+        with self.assertRaisesRegex(CompileError, "expected T, found Int"):
+            check_source("func bad<T>(x: T) -> T { return 1; } func main() {}")
+        with self.assertRaisesRegex(CompileError, "requires numeric operands"):
+            check_source("func bad<T>(x: T) -> T { return x + x; } func main() { bad(1); }")
+
+    def test_generic_type_parameters_are_local_and_distinct_from_same_named_structs(self):
+        with self.assertRaisesRegex(CompileError, "unknown type 'T'"):
+            check_source("func keep<T>(x: T) -> T { return x; } func main() { let y: T = 1; }")
+        with self.assertRaisesRegex(CompileError, "field access requires a struct value"):
+            check_source("struct T { x: Int; } func read<T>(v: T) -> Int { return v.x; } func main() {}")
+        with self.assertRaisesRegex(CompileError, "struct literal"):
+            check_source("func make<T>(v: T) -> T { return T {}; } func main() {}")
+
+    def test_generic_recursion_rejects_unbounded_type_growth(self):
+        with self.assertRaisesRegex(CompileError, "recursive.*type"):
+            check_source(
+                "func wrap<T>(x: T) { forward([x]); } "
+                "func forward<U>(x: U) { wrap(x); } "
+                "func main() { wrap(1); }"
+            )
+
+    def test_rejects_mixed_element_types_in_parameterized_array_literal(self):
+        with self.assertRaisesRegex(CompileError, "expected String, found Int"):
+            check_source('func main() { let values = ["text", 3]; }')
+
+    def test_rejects_unit_as_a_parameterized_array_element_type(self):
+        with self.assertRaisesRegex(CompileError, "Array elements cannot have type Unit"):
+            check_source("func main() { let values: Array<Unit> = []; }")
+
+    def test_rejects_push_values_with_the_wrong_array_element_type(self):
+        with self.assertRaisesRegex(CompileError, "expected String, found Int"):
+            check_source(
+                'func main() { var values: Array<String> = ["text"]; push(values, 3); }'
+            )
+
+    def test_accepts_byte_at_with_string_and_integer_index(self):
+        checked = check_source(
+            'func main() -> Int { return byte_at("é", 1); }'
+        )
+
+        self.assertIsInstance(checked, CheckedProgram)
+
+    def test_byte_at_rejects_incorrect_argument_types_and_arity(self):
+        with self.assertRaisesRegex(CompileError, "expected String, found Int"):
+            check_source('func main() -> Int { return byte_at(1, 0); }')
+        with self.assertRaisesRegex(CompileError, "expected Int, found String"):
+            check_source('func main() -> Int { return byte_at("a", "0"); }')
+        with self.assertRaisesRegex(CompileError, "expects 2 arguments, found 1"):
+            check_source('func main() -> Int { return byte_at("a"); }')
+
+    def test_accepts_command_line_argument_builtins(self):
+        checked = check_source(
+            'func main() -> Int { print(arg_count()); print(arg_at(0)); return 0; }'
+        )
+
+        self.assertIsInstance(checked, CheckedProgram)
+
+    def test_command_line_argument_builtins_reject_invalid_arguments(self):
+        with self.assertRaisesRegex(CompileError, "expects 0 arguments, found 1"):
+            check_source("func main() -> Int { return arg_count(0); }")
+        with self.assertRaisesRegex(CompileError, "expects 1 arguments, found 0"):
+            check_source("func main() -> Int { return arg_at(); }")
+        with self.assertRaisesRegex(CompileError, "expected Int, found String"):
+            check_source('func main() -> Int { return arg_at("zero"); }')
+
+    def test_accepts_text_file_builtins(self):
+        checked = check_source(
+            'func main() { write_text("output.txt", read_text("input.txt")); }'
+        )
+
+        self.assertIsInstance(checked, CheckedProgram)
+
+    def test_text_file_builtins_reject_invalid_argument_types(self):
+        with self.assertRaisesRegex(CompileError, "expected String, found Int"):
+            check_source("func main() { read_text(1); }")
+        with self.assertRaisesRegex(CompileError, "expected String, found Int"):
+            check_source('func main() { write_text("output.txt", 1); }')
+        with self.assertRaisesRegex(CompileError, "expects 2 arguments, found 1"):
+            check_source('func main() { write_text("output.txt"); }')
+
+    def test_accepts_typed_text_io_results_and_field_access(self):
+        checked = check_source(
+            'func main() { let result = try_read_text("input.txt"); '
+            'if result.ok { print(result.value); } else { print(result.error); } }'
+        )
+
+        self.assertIsInstance(checked, CheckedProgram)
+
+    def test_rejects_redeclaration_of_builtin_io_result_type(self):
+        with self.assertRaisesRegex(CompileError, "'IoResult' is reserved"):
+            check_source("struct IoResult { value: String; } func main() {}")
+
+    def test_rejects_break_and_continue_outside_a_loop(self):
+        with self.assertRaisesRegex(CompileError, "'break' is only valid inside a loop"):
+            check_source("func main() -> Int { break; return 0; }")
+        with self.assertRaisesRegex(CompileError, "'continue' is only valid inside a loop"):
+            check_source("func main() -> Int { continue; return 0; }")
+
+    def test_rejects_mutation_of_an_immutable_array_binding(self):
+        with self.assertRaisesRegex(CompileError, "cannot assign to elements of immutable value 'values'"):
+            check_source(
+                "func main() -> Int { "
+                "let values: Array<Int> = [1, 2]; "
+                "values[0] = 3; "
+                "return 0; "
+                "}"
+            )
+
+    def test_rejects_unknown_struct_fields(self):
+        with self.assertRaisesRegex(CompileError, "unknown field 'z' on struct 'Point'"):
+            check_source(
+                "struct Point { x: Int; } "
+                "func main() -> Int { "
+                "let point = Point { z: 1 }; "
+                "return 0; "
+                "}"
+            )
+
+    def test_rejects_struct_literals_with_missing_or_duplicate_fields(self):
+        with self.assertRaisesRegex(CompileError, "missing field 'y'"):
+            check_source(
+                "struct Point { x: Int; y: Int; } "
+                "func main() -> Int { let point = Point { x: 1 }; return 0; }"
+            )
+        with self.assertRaisesRegex(CompileError, "initialized more than once"):
+            check_source(
+                "struct Point { x: Int; } "
+                "func main() -> Int { let point = Point { x: 1, x: 2 }; return 0; }"
+            )
+
+    def test_rejects_mutation_of_an_immutable_struct_binding(self):
+        with self.assertRaisesRegex(CompileError, "cannot assign to fields of immutable value 'point'"):
+            check_source(
+                "struct Point { x: Int; } "
+                "func main() -> Int { "
+                "let point = Point { x: 1 }; "
+                "point.x = 2; "
+                "return 0; "
+                "}"
+            )
+
+    def test_rejects_recursive_struct_value_layouts(self):
+        with self.assertRaisesRegex(CompileError, "recursive value type"):
+            check_source(
+                "struct First { second: Second; } "
+                "struct Second { first: First; } "
+                "func main() -> Int { return 0; }"
+            )
+
+    def test_rejects_unit_struct_fields(self):
+        with self.assertRaisesRegex(CompileError, "struct fields cannot have type Unit"):
+            check_source(
+                "struct EmptyValue { value: Unit; } "
+                "func main() -> Int { return 0; }"
+            )
+
+    def test_rejects_equality_for_aggregate_values(self):
+        with self.assertRaisesRegex(CompileError, "values of type Point cannot be compared"):
+            check_source(
+                "struct Point { x: Int; } "
+                "func main() -> Int { "
+                "let first = Point { x: 1 }; "
+                "let second = Point { x: 1 }; "
+                "if first == second { return 1; } "
+                "return 0; "
+                "}"
+            )
+        with self.assertRaisesRegex(CompileError, "values of type Array<Int> cannot be compared"):
+            check_source(
+                "func main() -> Int { "
+                "let first = [1]; "
+                "let second = [1]; "
+                "if first == second { return 1; } "
+                "return 0; "
+                "}"
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from sakust.compiler import build_executable, compile_source_file
+from sakust.errors import CompileError
+
+
+class CollectionTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+
+    def compile(self, program):
+        source = self.root / 'main.sak'
+        source.write_text(program, encoding='utf-8')
+        return compile_source_file(source)
+
+    def build(self, program):
+        return build_executable(self.compile(program), self.root / 'main.exe')
+
+    def output(self, exe, *args):
+        result = subprocess.run([exe, *args], capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.decode('utf-8')
+
+    def test_slice_length_equality_and_io_use_the_view_only(self):
+        exe = self.build(r'''
+            func main() {
+                let path = trim(" " + arg_at(0) + " ");
+                let s = slice("aёж!", 1, 5);
+                print(len(s));
+                print(byte_at(s, 3));
+                print(s);
+                print(s == "ёж");
+                print(s != "ёж!");
+                write_text(path, s);
+                var v = read_text(path);
+                while v == s { v = v + "!"; }
+                print(v);
+            }
+        ''')
+        path = self.root / 'файл.txt'
+        self.assertEqual(self.output(exe, path), '4\n182\nёж\ntrue\ntrue\nёж!\n')
+        self.assertEqual(path.read_bytes(), 'ёж'.encode())
+
+    def test_text_operations_on_empty_fields_multibyte_separator_and_scalars(self):
+        exe = self.build(r'''
+            func main() {
+                print(join(split("🐱a🐱🐱b🐱", "🐱"), ":"));
+                print(len(split("", "x")));
+                print(join(words(" \tcat\nёж\r\n  42 "), ", "));
+                print(len(words("  \t")));
+                let empty: Array<String> = [];
+                print(len(join(empty, " ")));
+                print(len(trim("\t  \r\n")));
+                print(str(-9223372036854775808) + "/" + str(1.25) + "/" + str(false));
+                print(str(slice("aéz", 3, 3)) + "done");
+            }
+        ''')
+        self.assertEqual(self.output(exe),
+                         ':a::b:\n1\ncat, ёж, 42\n0\n0\n0\n-9223372036854775808/1.25/false\ndone\n')
+
+    def test_array_iteration_evaluates_once_tracks_updates_and_ignores_appends(self):
+        exe = self.build('''
+            func items<T>(xs: Array<T>) -> Array<T> { print(1); return xs; }
+            func main() {
+                var a = [1, 2, 3, 4];
+                for v in items(a) {
+                    push(a, 5);
+                    a[1] = 9;
+                    if v == 1 { continue; }
+                    if v == 4 { break; }
+                    print(v);
+                }
+                print(len(a));
+                for b in "é" { print(b); }
+                for a in [7, 8] { print(a); }
+                for x in [] { print(x); }
+            }
+        ''')
+        self.assertEqual(self.output(exe), '1\n9\n3\n8\n195\n169\n7\n8\n')
+
+    def test_map_lookup_by_content_order_updates_and_eager_default(self):
+        exe = self.build('''
+            func fallback() -> Int { print(10); return 100; }
+            func main() {
+                var counts: Map<String, Int> = {};
+                for w in words("ёж fox ёж fox dog") {
+                    counts[w] = get_or(counts, w, 0) + 1;
+                }
+                print(has(counts, "ёж"));
+                print(has(counts, "ё"));
+                print(get_or(counts, "fox", fallback()));
+                print(get_or(counts, "bird", 5));
+                print(len(counts));
+                for key, value in counts {
+                    counts["new"] = 7;
+                    print(key + "=" + str(value));
+                }
+                for key in counts { print(key); }
+                let flags = {true: "t", false: "f", true: "yes",};
+                print(flags[true] + flags[false]);
+            }
+        ''')
+        self.assertEqual(self.output(exe),
+                         'true\nfalse\n10\n2\n5\n3\nёж=2\nfox=2\ndog=1\nёж\nfox\ndog\nnew\nyesf\n')
+
+    def test_map_rehash_preserves_negative_keys_aliases_and_iteration(self):
+        exe = self.build('''
+            func main() {
+                var table: Map<Int, Int> = {};
+                var alias = table;
+                for i in 0..4096 { table[i * 8192 - 1] = i; }
+                var sum = 0;
+                for k in alias {
+                    alias[k + 1] = 0;
+                    sum = sum + table[k];
+                }
+                print(sum);
+                print(len(table));
+                for i in 0..4096 {
+                    if table[i * 8192 - 1] != i { print("lost value"); break; }
+                }
+            }
+        ''')
+        self.assertEqual(self.output(exe), '8386560\n8192\n')
+
+    def test_nested_generic_maps_cross_module_and_struct_boundary(self):
+        (self.root / 'tools.sak').write_text('''
+            pub func put<K, V>(m: Map<K, V>, key: K, value: V) { m[key] = value; }
+            pub func first<K, V>(m: Map<K, Array<V>>, k: K) -> V { return m[k][0]; }
+            pub func box<T>(x: T) -> Map<Bool, T> { return {true: x}; }
+        ''', encoding='utf-8')
+        exe = self.build('''
+            import tools;
+            struct Entry { name: String; }
+            struct Table { entries: Map<Int, Array<Entry>>; }
+            func main() {
+                var m: Map<Int, Array<Entry>> = {};
+                tools.put(m, -1, [Entry {name: "ready"}]);
+                let t = Table {entries: m};
+                let all = [tools.box(t.entries)];
+                print(tools.first(all[0][true], -1).name);
+                print(tools.first({"a": [32]}, "a"));
+            }
+        ''')
+        self.assertEqual(self.output(exe), 'ready\n32\n')
+
+    def test_runtime_failures_are_checked_before_access(self):
+        exe = self.build('''
+            func main() {
+                let mode = arg_at(0);
+                if mode == "key" { let m = {1: false}; print(m[2]); }
+                if mode == "separator" { split("a", ""); }
+                if mode == "utf8" { slice("aé", 1, 2); }
+                if mode == "negative" { slice("a", -1, 1); }
+                if mode == "reverse" { slice("ab", 2, 1); }
+                if mode == "past" { slice("a", 0, 2); }
+                if mode == "byte" { byte_at(slice("abc", 0, 1), 1); }
+                if mode == "pop" { var a = [1, 2]; for x in a { pop(a); } }
+            }
+        ''')
+        for mode, diagnostic in [('key', 'Map key not found'), ('separator', 'empty separator'),
+                                 ('utf8', 'UTF-8 boundary'), ('negative', 'slice out of bounds'),
+                                 ('reverse', 'slice out of bounds'), ('past', 'slice out of bounds'),
+                                 ('byte', 'String byte index out of bounds'), ('pop', 'Array index out of bounds')]:
+            with self.subTest(mode=mode):
+                result = subprocess.run([exe, mode], capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 70, result.stderr)
+                self.assertIn(diagnostic, result.stderr.decode())
+
+    def test_rejects_invalid_map_shapes_and_writes(self):
+        for body, message in [
+            ('var m: Map<Float, Int> = {};', 'Map key'),
+            ('let m = {[1]: true};', 'Map key'),
+            ('let m: Map<String, Unit> = {};', 'Map values cannot have type Unit'),
+            ('let m = {};', 'empty Map'),
+            ('let m = {1: true, "x": false};', 'expected Int, found String'),
+            ('let m = {1: true, 2: 4};', 'expected Bool, found Int'),
+            ('let m = {1: true}; m[1] = false;', 'immutable'),
+            ('var m = {true: 2}; m[0] = 3;', 'expected Bool, found Int'),
+            ('var m = {true: 2}; m[true] = false;', 'expected Int, found Bool'),
+            ('let m = {true: 2}; print(m[1]);', 'expected Bool, found Int'),
+            ('get_or({"x": 4}, "y", true);', 'expected Int, found Bool'),
+            ('has({"x": 4}, true);', 'expected String, found Bool'),
+            ('has([1], 0);', 'requires a Map'),
+            ('get_or({1: 2}, 1);', 'expects 3 arguments'),
+        ]:
+            with self.subTest(body=body), self.assertRaisesRegex(CompileError, message):
+                self.compile('func main() { ' + body + ' }')
+
+    def test_rejects_invalid_loops_and_text_arguments(self):
+        for body, message in [
+            ('for i in 5 {}', 'not iterable'), ('for k, v in [1] {}', 'requires a Map'),
+            ('for k in {1: true} { k = 2; }', 'immutable'),
+            ('for x in [1] {} print(x);', 'unknown variable'),
+            ('let x = "a" + 1;', 'expected String, found Int'), ('str([1]);', 'accepts only'),
+            ('join([1], "");', 'expected Array<String>'), ('slice("x", false, 1);', 'expected Int'),
+        ]:
+            with self.subTest(body=body), self.assertRaisesRegex(CompileError, message):
+                self.compile('func main() { ' + body + ' }')
+
+    def test_map_generics_reject_wrong_keys_and_recursive_growth(self):
+        with self.assertRaisesRegex(CompileError, 'expected String, found Int'):
+            self.compile('func f<K,V>(m: Map<K,V>, k: K) {} func main() { f({"a": 4}, 1); }')
+        with self.assertRaisesRegex(CompileError, 'grow type arguments'):
+            self.compile('func f<T>(x: T) { f({1: x}); } func main() {}')
+        with self.assertRaisesRegex(CompileError, 'Map key'):
+            self.compile('func f<K>(x: K) -> Map<K,Int> { return {x: 1}; } func main() { f(1.5); }')
+
+    def test_private_struct_hidden_in_map_is_not_exported(self):
+        (self.root / 'lib.sak').write_text(
+            'struct Hidden {} pub func f() -> Map<Int, Array<Hidden>> { return {1: [Hidden {}]}; }',
+            encoding='utf-8')
+        with self.assertRaisesRegex(CompileError, "struct 'Hidden' is private"):
+            self.compile('import lib; func main() { lib.f(); }')

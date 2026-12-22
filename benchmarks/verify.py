@@ -1,0 +1,109 @@
+"""Recompute statistics and check the provenance of the published sample sets."""
+
+from hashlib import sha256
+import json
+import math
+from pathlib import Path
+from statistics import median, pstdev
+import sys
+
+from run_benchmarks import PROJECT_ROOT, WORKLOADS
+from word_count import SAKUST, SOURCES, corpora, reference
+
+
+HERE = Path(__file__).resolve().parent
+DATE = '2026-12-23'
+LANGUAGES = {'Sakust', 'Python', 'C', 'C++', 'C#', 'Go', 'Java', 'Rust', 'JavaScript', 'TypeScript'}
+
+
+def require(condition, detail):
+    if not condition:
+        raise ValueError(detail)
+
+
+def load(name):
+    return json.loads((HERE / name).read_text(encoding='utf-8'))
+
+
+def stats(data, runs, label):
+    samples = data['samples_ms']
+    require(len(samples) == runs and all(math.isfinite(t) and t > 0 for t in samples), label)
+    # Both the saved samples and the summaries are rounded to 0.001 ms.
+    for key, operation in [('min_ms', min), ('max_ms', max), ('median_ms', median), ('stdev_ms', pstdev)]:
+        require(abs(data[key] - operation(samples)) <= 0.001001, (label, key))
+
+
+def hashes(paths):
+    return {p.name: sha256(p.read_bytes()).hexdigest() for p in paths}
+
+
+def words():
+    inputs = {}
+    for name, data in corpora():
+        output = reference(data)
+        inputs[name] = dict(bytes=len(data), unique=output.count(b'\n'),
+                            input_sha256=sha256(data).hexdigest(), output_sha256=sha256(output).hexdigest())
+    for stage in ('before', 'after', 'gc', 'fusion-ab', 'final', 'release'):
+        doc = load(f'words-{stage}-{DATE}.json')
+        ab = stage == 'fusion-ab'
+        require((doc['runs'], doc['warmups']) == ((24, 4) if ab else (8, 2)), stage)
+        if stage == 'release':
+            require(doc['sources'] == hashes([SAKUST, *(p for p in SOURCES.iterdir() if p.is_file())]), 'word sources')
+        require(doc['workloads'].keys() == inputs.keys(), stage)
+        for name, expected in inputs.items():
+            row = doc['workloads'][name]
+            require(all(row[k] == v for k, v in expected.items()), (stage, name, 'corpus'))
+            times = row['runtime']
+            require(set(times) == ({'before', 'fused'} if ab else LANGUAGES), (stage, name))
+            for lang, values in times.items():
+                stats(values, doc['runs'], (stage, name, lang))
+            if stage == 'release':
+                order = sorted(times, key=lambda k: times[k]['median_ms'])
+                print(f"{name}: {times['Sakust']['median_ms']:.3f} ms, rank {order.index('Sakust') + 1}/{len(order)}")
+
+
+def compute():
+    report = load(f'sakust-0.2.0-release-{DATE}.json')
+    settings = report['settings']
+    require((settings['runs'], settings['build_runs'], settings['warmups']) == (8, 2, 2), settings)
+    for task, row in zip(WORKLOADS, report['workloads'], strict=True):
+        require((task.name, task.expected_output) == (row['name'], row['expected_output']), task.name)
+        require(row['source_sha256'] == hashes([task.sakust_source, task.rust_source, task.python_source]), task.name)
+        names = [r['implementation'] for r in row['results']]
+        require(names == ['Sakust', 'Python', 'Rust release', 'Rust checked'], names)
+        for result in row['results']:
+            label = task.name, result['implementation']
+            stats(result['runtime'], 8, label)
+            if label[1] == 'Python':
+                require(result['build'] is None and result['executable_bytes'] is None, label)
+            else:
+                stats(result['build'], 2, label)
+                require(result['executable_bytes'] > 0, label)
+    for stage in ('before', 'after'):
+        doc = load(f'text-scan-{stage}.json')
+        for n, row in zip([65536, 131072, 262144], doc['results'], strict=True):
+            require(n == row['bytes'] and row['total'] == sum(b'0123456789abcdef') * (n // 16), n)
+            stats(row, doc['runs'], (stage, n))
+    print('PASS 5 compute workloads, 4 implementations, 2 text scan series')
+
+
+def memory():
+    sys.path.insert(0, str(PROJECT_ROOT))
+    from sakust.compiler import compile_source_file
+    doc = load(f'stream-release-{DATE}.json')
+    meter = (PROJECT_ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
+    source = compile_source_file(PROJECT_ROOT / 'examples/tail_lines.sak').emit_c()
+    require(doc['meter_sha256'] == sha256(meter.encode()).hexdigest(), 'meter changed')
+    require(doc['emitted_c_sha256'] == sha256(source.encode()).hexdigest(), 'tail C changed')
+    require(doc['window'] == 3, 'tail window')
+    for n, row in zip((10000, 100000, 500000), doc['workloads'], strict=True):
+        require(row['discarded'] == n and row['input_bytes'] == n * 9 + 13, n)
+        require(row['final_bytes'] == [0] * 5, n)
+        require(len(row['peak_bytes']) == 5 and all(0 < x < 2**21 for x in row['peak_bytes']), n)
+    print('PASS compiler output and heap meter hashes, 15 memory samples')
+
+
+if __name__ == '__main__':
+    words()
+    compute()
+    memory()
