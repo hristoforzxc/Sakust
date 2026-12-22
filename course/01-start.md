@@ -4,7 +4,7 @@
 
 ## Подготовь инструменты
 
-На Windows установи Python 3.12 и Visual Studio Build Tools с нагрузкой **Разработка классических приложений на C++**, компилятором MSVC x64 и Windows SDK. На Linux подойдут Python 3.11 или новее, `venv`, GCC или Clang с заголовками libc. Для [практикума с SQLite](21-sqlite.md) и проверки всего курса в Ubuntu понадобится `libsqlite3-dev`. Если нет Git, скачай репозиторий кнопкой Code → Download ZIP, распакуй и открой терминал в папке с `pyproject.toml`. При наличии Git:
+На Windows установи Python 3.12 и Visual Studio Build Tools с нагрузкой **Разработка классических приложений на C++**, компилятором MSVC x64 и Windows SDK. На Linux подойдут Python 3.11 или новее, `venv`, GCC или Clang с заголовками libc. Для [SQLite](21-sqlite.md), [HTTP](22-http.md) и проверки всего курса в Ubuntu выполни `sudo apt-get install libsqlite3-dev libcurl4-openssl-dev`. Если нет Git, скачай репозиторий кнопкой Code → Download ZIP, распакуй и открой терминал в папке с `pyproject.toml`. При наличии Git:
 
 ```bash
 git clone https://github.com/hristoforzxc/Sakust.git

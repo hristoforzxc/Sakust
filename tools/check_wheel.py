@@ -6,8 +6,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import quote
 import venv
 from zipfile import ZipFile
+
+from course_api import serve
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +66,12 @@ def check(wheel: Path) -> None:
             if result.stderr or result.stdout != (cwd / 'ledger/expected.jsonl').read_bytes():
                 raise ValueError('installed SQLite program failed across restart')
         print('PASS SQLite inventory, including restart')
+        shutil.copyfile(ROOT / 'examples/fetch_json.sak', cwd / 'fetch.sak')
+        with serve() as api:
+            url = api + '/stock?item=' + quote('чай + кофе')
+            if run('run', 'fetch.sak', '--', url, '/item') != '"чай + кофе"\n'.encode():
+                raise ValueError('installed HTTP client produced incorrect JSON')
+        print('PASS HTTP client on loopback')
         shutil.copytree(ROOT / 'examples/pcm', cwd / 'pcm', ignore=shutil.ignore_patterns('build'))
         if run('run', '--link-c', 'pcm/peak.c', 'pcm/main.sak', data=b'\x00\x80') != b'32768\n':
             raise ValueError('installed C adapter failed')

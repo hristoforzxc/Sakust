@@ -6,8 +6,9 @@ Sakust is a statically typed language for command-line programs. Its Python
 compiler checks `.sak` source, specializes generic functions and types, and
 emits a C11 translation unit with the Sakust runtime included. Native programs run
 without Python. The standard library includes CSV, JSON, binary readers,
-Unicode scalars, sorting and queues, written in Sakust. Native programs can
-also store data with [SQLite](course/21-sqlite.md).
+Unicode scalars, URL components, sorting and queues, written in Sakust. Native
+programs can store data with [SQLite](course/21-sqlite.md) and make bounded
+[HTTP and HTTPS requests](course/22-http.md).
 
 ```sakust
 func main() {
@@ -35,10 +36,11 @@ standard library. For `run`, `test` and native builds, install:
   executable. Use `--target linux-x64`, `linux-arm64` (both static musl),
   or `wasm32-wasi`. `run` and `test` use the host, not an emulator.
 
-`import std.sqlite;` requires a **native** build with `winsqlite3` in the
-Windows SDK or the SQLite development package on Linux (`libsqlite3-dev` on
-Ubuntu). The driver links it only when imported. The full test suite and course
-exercise this module; programs using just the portable modules need no SQLite.
+`std.sqlite` and `std.http` require a **native** build. On Windows the SDK
+provides `winsqlite3` and WinHTTP. On Ubuntu install the development packages
+with `sudo apt-get install libsqlite3-dev libcurl4-openssl-dev` to run the
+full suite and course. The driver links each library only when imported.
+`std.url` also works on the cross targets.
 
 ## Install the CLI
 
@@ -499,6 +501,37 @@ Conflicting IDs or invalid balances reject the entire batch. An empty input
 prints the saved balances. [Chapter 21](course/21-sqlite.md) shows how to
 test rollback and what a lost acknowledgement means.
 
+## Reading JSON over HTTP
+
+Run `python tools/course_api.py` in one terminal. In a second terminal run:
+
+```powershell
+python -m sakust run examples/fetch_json.sak -- "http://127.0.0.1:8765/stock?item=%D1%87%D0%B0%D0%B9%20%2B%20%D0%BA%D0%BE%D1%84%D0%B5" /stock
+```
+
+Expected output: `5`. The client accepts up to 1 MiB and waits up to 5000 ms
+for the transfer. It requires a 2xx response, validates UTF-8 and JSON, and
+prints the selected subtree without rounding its numbers. Stop the server
+with Ctrl+C. [Chapter 22](course/22-http.md) also covers JSON POST and short reads.
+
+```sakust
+import std.http;
+import std.url;
+
+func main() -> Int {
+    let part = std.url.encode_component("чай + кофе");
+    let r = std.http.get(arg_at(0) + "/stock?item=" + part, 4096, 3000);
+    if !r.ok { eprint(r.error); return 1; }
+    if !std.http.success(r) { eprint("HTTP " + str(r.status)); return 1; }
+    write_stdout_bytes(r.body);
+    return 0;
+}
+```
+
+Pass `http://127.0.0.1:8765` as the first program argument. `r.ok` means the
+transfer completed, including for 404 or 500. The client does not follow
+redirects. On transfer failure it exposes no partial body.
+
 ## Calling C11 adapters
 
 Declare `extern func peak16(data: Bytes) -> Int;` and implement
@@ -577,7 +610,7 @@ reserved; programs cannot declare another type with that name. The existing
 failed result into a runtime diagnostic.
 
 The current runtime is single-threaded. There is no public package registry,
-networking API, GUI toolkit or direct machine-code backend.
+HTTP server, general socket API, GUI toolkit or direct machine-code backend.
 WASI targets Preview 1 command-line hosts; the runtime does not expose a browser DOM.
 
 ## Examples
@@ -596,6 +629,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [word_count](examples/word_count.sak) and [csv_totals](examples/csv_totals.sak) — exact token counts and quoted CSV fields.
 - [tail_lines](examples/tail_lines.sak) — maintain a sliding window from stdin.
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.
+- [fetch_json](examples/fetch_json.sak) — select a JSON subtree from a bounded HTTP(S) response.
 - [wav_info](examples/wav_info.sak) — inspect 8/16-bit mono/stereo PCM in a RIFF file.
 - [metrics](examples/metrics/src/main.sak) — group JSON Lines with a [local library](examples/series/src/lib.sak).
 - [ledger](examples/ledger/src/main.sak) — replay inventory events with deduplication, a size budget and sorted JSON Lines output.

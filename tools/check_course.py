@@ -1,6 +1,7 @@
 """Execute the actual fenced Sakust programs, with no separate solution copies."""
 
 import argparse
+from contextlib import nullcontext
 from io import BytesIO
 import json
 from pathlib import Path
@@ -9,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import wave
+
+from course_api import serve
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,7 +58,7 @@ def examples(page):
         require(i + 1 < len(blocks) and blocks[i + 1][1] == 'text', f'{label}: missing expected stdout')
         case = CASE.search(doc[:block.start()])
         options = json.loads(case[1]) if case else {}
-        require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter'}, f'{label}: bad options')
+        require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http'}, f'{label}: bad options')
         yield label, block[2], blocks[i + 1][2].encode(), options
     require(count and count == doc.count('```sakust'), f'{page}: missing or malformed example')
 
@@ -69,8 +72,10 @@ def run_chapter(page, base, export):
         adapter = ['--link-c', ROOT / options['adapter']] if 'adapter' in options else []
         exe = folder / 'lesson.exe'
         cli('build', path, '-o', exe, *adapter)
-        check(exe, label, want, options.get('stdin', '').encode(), options.get('args', []),
-              options.get('code', 0), options.get('error', ''))
+        with serve() if options.get('http') else nullcontext() as api:
+            args = ([api] if api else []) + options.get('args', [])
+            check(exe, label, want, options.get('stdin', '').encode(), args,
+                  options.get('code', 0), options.get('error', ''))
         if 'func test_' in source:
             cli('test', path, *adapter)
         if export:
@@ -136,9 +141,14 @@ def labs(base):
     check(durable, 'transaction rollback', b'', b'{"id":"new","item":"tea","delta":1}\n'
           b'{"id":"s1","item":"tea","delta":9}', [db], code=1, error='line 2: event id conflict')
     check(durable, 'after rollback', fixture('ledger/expected.jsonl'), args=[db])
+    fetch = build('fetch_json.sak')
+    with serve() as api:
+        stock = api + '/stock?item=%D1%87%D0%B0%D0%B9%20%2B%20%D0%BA%D0%BE%D1%84%D0%B5'
+        check(fetch, 'inventory API', b'5\n', args=[stock, '/stock'])
+        check(fetch, 'unknown item', b'', args=[api + '/stock?item=missing'], code=1, error='HTTP 404')
     for package in ['series', 'metrics', 'ledger', 'ledger_db']:
         cli('test', 'examples/' + package)
-    print('PASS 9 command-line programs, 4 package suites')
+    print('PASS 10 command-line programs, 4 package suites')
 
 
 def links(pages):
