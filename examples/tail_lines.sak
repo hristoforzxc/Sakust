@@ -1,0 +1,24 @@
+// Print the last N UTF-8 records of stdin, with normalized line endings.
+import std.queue;
+
+func main() -> Int {
+    var count = 10;
+    if arg_count() > 1 { eprint("usage: tail_lines [N]"); return 2; }
+    if arg_count() == 1 {
+        let parsed = try_parse_int(arg_at(0));
+        if !parsed.ok || parsed.value < 0 { eprint("usage: tail_lines [N]"); return 2; }
+        count = parsed.value;
+    }
+
+    let recent = std.queue.empty<String>();
+    while true {
+        let line = try_read_line();
+        if !line.ok { eprint(line.error); return 1; }
+        if line.done { break; }
+        if count == 0 { continue; }
+        if std.queue.size(recent) == count { std.queue.take(recent); }
+        std.queue.add(recent, line.value);
+    }
+    while std.queue.size(recent) > 0 { print(std.queue.take(recent)); }
+    return 0;
+}

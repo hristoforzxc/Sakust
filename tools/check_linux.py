@@ -1,0 +1,245 @@
+"""Verify Sakust programs in isolated Alpine guests, optionally compiling inside Linux."""
+
+import argparse
+import gzip
+import hashlib
+import re
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+KERNELS = {
+    'x86_64': 'e0d2b6564c86a6979191387635e362b980ae948046dc0e4c85112064245adea2',
+    'aarch64': '76c75d9e2f489ff3616ab70108891d4a5966e5dd96065a4bd17f0738c213e85a',
+}
+ROOTFS = {
+    'x86_64': 'b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53',
+    'aarch64': 'ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964',
+}
+
+
+def verified(path, expected):
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError(f'unexpected Alpine 3.25.1 file: {path}')
+    return data
+
+
+def initrd(files, rootfs=None):
+    """Write newc directly, including a Linux console device, even on Windows."""
+    archive = bytearray()
+
+    def add(name, mode, data=b'', major=0, minor=0):
+        name = name.encode() + b'\0'
+        fields = (len(archive) + 1, mode, 0, 0, 1, 0, len(data), 0, 0, major, minor, len(name), 0)
+        archive.extend(('070701' + ''.join(f'{n:08x}' for n in fields)).encode())
+        archive.extend(name)
+        archive.extend(bytes(-len(archive) % 4))
+        archive.extend(data)
+        archive.extend(bytes(-len(archive) % 4))
+
+    directories = set()
+
+    def directory(name, mode=0o755):
+        if name and name not in directories:
+            directory(name.rpartition('/')[0])
+            add(name, stat.S_IFDIR | mode)
+            directories.add(name)
+
+    if rootfs:
+        with tarfile.open(rootfs) as root:
+            for entry in root:
+                name = entry.name.removeprefix('./')
+                if name in ('', '.'):
+                    continue
+                if entry.isdir():
+                    directory(name, entry.mode)
+                elif entry.issym():
+                    add(name, stat.S_IFLNK | entry.mode, entry.linkname.encode())
+                elif entry.isfile():
+                    add(name, stat.S_IFREG | entry.mode, root.extractfile(entry).read())
+                else:
+                    raise ValueError(f'unhandled rootfs entry: {entry.name}')
+    directory('dev')
+    add('dev/console', stat.S_IFCHR | 0o600, major=5, minor=1)
+    for name, data in files.items():
+        directory(name.rpartition('/')[0])
+        add(name, stat.S_IFREG | 0o755, data)
+    add('TRAILER!!!', 0)
+    return gzip.compress(archive, compresslevel=1, mtime=0)
+
+
+def build(source, dest, target):
+    path = ROOT / 'examples' / source
+    subprocess.run([sys.executable, '-m', 'sakust', 'build', path if path.is_dir() else path.with_suffix('.sak'),
+                    '--target', target, '-o', dest], cwd=ROOT, check=True)
+    return dest.read_bytes()
+
+
+def guest_compiler(files, assets):
+    # apk checks the local index and packages against the pinned rootfs's keys.
+    repo = assets / 'native' / 'x86_64'
+    files['repo/x86_64/APKINDEX.tar.gz'] = (repo / 'APKINDEX.tar.gz').read_bytes()
+    for package in repo.glob('*.apk'):
+        files['repo/x86_64/' + package.name] = package.read_bytes()
+    for path in (ROOT / 'sakust').rglob('*'):
+        if path.suffix in ('.py', '.h', '.sak') and path.is_file():
+            files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
+    for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'wav_info'):
+        files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
+    for name in ('series', 'metrics'):
+        directory = ROOT / 'examples' / name
+        for path in (directory / 'sakust.toml', directory / 'sakust.lock', *(directory / 'src').rglob('*.sak')):
+            if path.is_file():
+                files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
+    return '''export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+mount -t devtmpfs devtmpfs /dev || fail dev
+mount -t proc proc /proc || fail proc
+mount -t sysfs sysfs /sys || fail sys
+echo /repo >/etc/apk/repositories
+set -- /repo/x86_64/*.apk
+apk --no-network --no-progress verify "$@" || fail verify-packages
+echo "PASS apk verify $# packages"
+apk --no-network --no-progress --no-cache add gcc musl-dev python3 || fail apk
+export CC=gcc PYTHONUTF8=1
+python3 --version || fail python
+gcc -dumpfullversion || fail gcc
+python3 -m sakust build word_count.sak -o /words || fail build-words
+python3 -m sakust build csv_totals.sak -o /csv || fail build-csv
+python3 -m sakust build tail_lines.sak -o /tail || fail build-tail
+python3 -m sakust build json_get.sak -o /json || fail build-json
+python3 -m sakust test examples/series || fail test-series
+python3 -m sakust build examples/metrics -o /metrics || fail build-metrics
+python3 -m sakust build wav_info.sak -o /wav || fail build-wav
+echo 'PASS native CC=gcc build'
+'''
+
+
+def check(options, arch, work):
+    arm = arch == 'aarch64'
+    cpu = 'arm64' if arm else 'x64'
+    system = f'qemu-system-{arch}'
+    qemu = shutil.which(system, path=str(options.qemu)) if options.qemu else shutil.which(system)
+    if not qemu:
+        raise FileNotFoundError(system)
+    kernel = options.assets / arch / 'vmlinuz-virt'
+    image = verified(kernel, KERNELS[arch])
+    if arm:
+        # ARM64 EFI zboot uses a compressed Image, not directly bootable by -kernel.
+        offset, size = struct.unpack_from('<II', image, 8)
+        image = gzip.decompress(image[offset:offset + size])
+        if image[56:60] != b'ARM\x64':
+            raise ValueError('expected ARM64 Linux Image')
+        kernel = work / 'Image'
+        kernel.write_bytes(image)
+    tar = options.assets / f'alpine-minirootfs-3.25.1-{arch}.tar.gz'
+    verified(tar, ROOTFS[arch])
+    files = {}
+    script = '''#!/bin/busybox sh
+/bin/busybox uname -rm
+fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
+'''
+    if options.native_gcc:
+        script += guest_compiler(files, options.assets)
+    else:
+        with tarfile.open(tar) as root:
+            for p in ('bin/busybox', f'lib/ld-musl-{arch}.so.1'):
+                files[p] = root.extractfile('./' + p).read()
+        files['words'] = ((options.words / f'words-{cpu}').read_bytes() if options.words else
+                          build('word_count', work / 'words', 'linux-' + cpu))
+        if not options.words:
+            files['csv'] = build('csv_totals', work / 'csv', 'linux-' + cpu)
+            files['tail'] = build('tail_lines', work / 'tail', 'linux-' + cpu)
+            files['json'] = build('json_get', work / 'json', 'linux-' + cpu)
+            files['metrics'] = build('metrics', work / 'metrics', 'linux-' + cpu)
+            files['wav'] = build('wav_info', work / 'wav', 'linux-' + cpu)
+
+    words = 'ёж 12\v12\r\n🥝\u00a0A\tёж a A 008 8\n'.encode() * 257
+    counts = {}
+    for token in re.findall(rb'[^\x09-\x0d ]+', words):
+        counts[token] = counts.get(token, 0) + 1
+    files['вход файл.txt'] = words
+    files['expected'] = b''.join(k + b'\t%d\n' % v for k, v in counts.items())
+    script += '''/words '/вход файл.txt' >actual || fail words
+/bin/busybox cmp actual expected || fail output
+/words missing >actual
+[ $? -eq 1 ] || fail missing
+/words >actual
+[ $? -eq 2 ] || fail usage
+echo 'PASS word_count status=0,1,2 exact-output'
+'''
+    if not options.words:
+        files['input.csv'] = 'group,amount\r\n"x,y",42\nёж,-9\n"x,y",-11\n"a\nb",+7'.encode()
+        files['want.csv'] = 'group,amount\n"x,y",31\nёж,-9\n"a\nb",7\n'.encode()
+        files['records'] = b'old\r\n' * 25000 + 'one\r\n\nёж'.encode()
+        files['last'] = 'one\n\nёж\n'.encode()
+        files['records.json'] = b'{"a/b":[null,{"~1":"\\ud83d\\udc31","n":1.200e400}]}'
+        files['want.json'] = '{"~1":"🐱","n":1.200e400}\n'.encode()
+        files['records.jsonl'] = (ROOT / 'examples/metrics/records.jsonl').read_bytes()
+        files['sample.wav'] = struct.pack('<4sI8sIHHIIHH4sI', b'RIFF', 40, b'WAVEfmt ', 16, 1, 2,
+                                          48000, 192000, 4, 16, b'data', 4) + b'\0\xff\x90\x80'
+        files['want.wav'] = b'channels=2 rate=48000 bits=16 frames=1\n'
+        files['want.jsonl'] = (b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
+                               b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')
+        script += '''/csv <input.csv >actual || fail stdin
+/bin/busybox cmp actual want.csv || fail totals
+/csv input.csv >actual || fail file
+/bin/busybox cmp actual want.csv || fail file-output
+echo 'PASS csv_totals stdin+file exact-output'
+/tail 3 <records >actual || fail tail
+/bin/busybox cmp actual last || fail last-lines
+echo 'PASS tail_lines 25003 records exact-output'
+/json /a~1b/1 <records.json >actual || fail json
+/bin/busybox cmp actual want.json || fail json-output
+/json /a~1b/01 <records.json >actual 2>err
+[ $? -eq 1 ] && [ ! -s actual ] || fail json-error
+echo 'PASS json_get pointer+Unicode+invalid-index exact-output'
+/metrics <records.jsonl >actual || fail metrics
+/bin/busybox cmp actual want.jsonl || fail statistics
+echo 'PASS metrics local-package+sort+Float exact-output'
+/wav sample.wav >actual || fail wav-file
+/bin/busybox cmp actual want.wav || fail wav-out
+/wav <sample.wav >actual || fail wav-pipe
+/bin/busybox cmp actual want.wav || fail wav-stdin
+echo 'PASS wav_info Bytes+PCM file+stdin exact-output'
+'''
+    files['init'] = (script + 'echo SAKUST_DONE\n/bin/busybox reboot -f\n').encode()
+    ramdisk = work / 'initramfs.gz'
+    ramdisk.write_bytes(initrd(files, tar if options.native_gcc else None))
+    console = 'ttyAMA0' if arm else 'ttyS0'
+    cmd = [qemu, '-machine', 'virt' if arm else 'pc', '-cpu', 'max', '-accel', 'tcg',
+           '-m', '1536M' if options.native_gcc else '512M', '-nodefaults', '-no-reboot', '-display', 'none', '-serial', 'stdio',
+           '-nic', 'none', '-kernel', kernel, '-initrd', ramdisk, '-append',
+           f'console={console} quiet panic=1 rdinit=/init']
+    if options.qemu and (options.qemu / 'share').is_dir():
+        cmd.extend(['-L', options.qemu / 'share'])
+    result = subprocess.run(cmd, capture_output=True, timeout=420 if options.native_gcc else 120)
+    log = result.stdout.decode(errors='replace').replace('\r', '')
+    print(log, result.stderr.decode(errors='replace'), flush=True)
+    if result.returncode or 'SAKUST_DONE\n' not in log or arch not in log or 'FAILED' in log:
+        raise RuntimeError(f'{arch} guest failed (QEMU exit {result.returncode})')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('assets', type=Path, help='directory of pinned Alpine kernels and minirootfs archives')
+    parser.add_argument('--qemu', type=Path, help='QEMU directory (default: PATH)')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--words', type=Path, help='test existing words-x64 and words-arm64 binaries only')
+    mode.add_argument('--native-gcc', action='store_true', help='compile from source in x86_64 using assets/native/x86_64')
+    parser.add_argument('--arch', choices=KERNELS)
+    args = parser.parse_args()
+    if args.native_gcc:
+        if args.arch == 'aarch64':
+            parser.error('--native-gcc requires x86_64')
+        args.arch = 'x86_64'
+    for architecture in ([args.arch] if args.arch else KERNELS):
+        with tempfile.TemporaryDirectory(prefix='sakust-linux-') as temp:
+            check(args, architecture, Path(temp))

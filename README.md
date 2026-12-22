@@ -1,0 +1,557 @@
+# Sakust 0.2.0
+
+**[Начать с нуля: курс на русском](course/README.md)** · [Справочник](docs/reference.ru.md) · [Сравнение с 50 языками](docs/comparison.ru.md) · [Измерения](benchmarks/README.md)
+
+Sakust is a statically typed language for command-line programs. Its Python
+compiler checks `.sak` source, specializes generic functions and types, and
+emits a self-contained C11 translation unit. The resulting native programs run
+without Python. The standard library includes CSV, JSON, binary readers,
+Unicode scalars, sorting and queues, written in Sakust.
+
+```sakust
+func main() {
+    var counts: Map<String, Int> = {};
+    for word in words("tea coffee tea") {
+        counts[word] = get_or(counts, word, 0) + 1;
+    }
+    for name, n in counts { print(name + ": " + str(n)); }
+}
+```
+
+Output: `tea: 2`, then `coffee: 1`. A map iterates in first insertion order.
+
+## Build requirements
+
+Use Python 3.11+ (examples use 3.12). `check` and `emit-c` need only the
+standard library. For `run`, `test` and native builds, install:
+
+- **Windows x64:** Visual Studio Build Tools with Desktop development with C++,
+  MSVC x64 and a Windows SDK. The driver discovers the tools and SDK directly,
+  falling back to `vcvars64.bat`. Flags include `/std:c11 /O2 /GL /MT`.
+- **Linux:** GCC or Clang with C headers and libm. `CC` names one compiler
+  executable (default `cc`); the driver uses `-std=c11 -O2 -lm`.
+- **Cross-compilation:** Zig 0.14.1 on `PATH` or `SAKUST_ZIG` set to the Zig
+  executable. Use `--target linux-x64`, `linux-arm64` (both static musl),
+  or `wasm32-wasi`. `run` and `test` use the host, not an emulator.
+
+## Install the CLI
+
+Run in a clone. Installing the local project gives you the `sakust` command
+outside this directory. On Linux substitute `python3` and `.venv/bin/`.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .
+.\.venv\Scripts\sakust.exe --version
+```
+
+To build an offline installable wheel with `setuptools>=70.1` already installed:
+
+```powershell
+py -3.12 -m pip wheel . --no-build-isolation --no-deps --no-index -w dist
+py -3.12 tools/check_wheel.py dist/sakust-0.2.0-py3-none-any.whl
+```
+
+`tools/check_wheel.py` checks packaged runtime headers and library modules,
+installs into a fresh environment and builds programs outside the repository.
+
+## Run
+
+```powershell
+py -3.12 -m sakust --version
+py -3.12 -m sakust check .\examples\fibonacci.sak
+py -3.12 -m sakust build .\examples\fibonacci.sak
+.\examples\fibonacci.exe
+py -3.12 -m sakust run .\examples\control_flow.sak
+py -3.12 -m sakust run .\examples\generics.sak
+py -3.12 -m sakust run examples/word_count.sak -- README.md
+py -3.12 -m sakust test examples/ledger
+Get-Content examples/ledger/events.jsonl | py -3.12 -m sakust run examples/ledger
+```
+
+`build` uses the source stem with `.exe` on Windows, no extension on Linux,
+`-linux-x64` or `-linux-arm64` for cross-built ELF, and `.wasm` for WASI.
+For projects the default is `build/` under the project root.
+Provide a different destination with `-o` or `--output`:
+
+```powershell
+py -3.12 -m sakust build .\examples\hello.sak -o .\hello.exe
+py -3.12 -m sakust emit-c examples/hello.sak -o build/hello.c
+py -3.12 -m sakust build examples/metrics --target wasm32-wasi -o build/metrics.wasm
+Get-Content examples/metrics/records.jsonl | node --no-warnings tests/wasi.cjs build/metrics.wasm
+```
+
+Use `sakust.cmd` when invoking the CLI from another working directory:
+
+```powershell
+.\sakust.cmd check .\examples\hello.sak
+.\sakust.cmd run .\examples\hello.sak
+```
+
+Arguments following `--` on the `run` command are passed to the compiled
+program. Built executables also receive ordinary Windows command-line
+arguments. `arg_count()` returns their count (excluding the executable path),
+and `arg_at(index)` returns one argument as a UTF-8 `String`; indexes are
+zero-based and bounds-checked.
+
+The compiler reports syntax and type errors with the source path, line, column,
+and a concrete message. Compilation errors return status `1`; invalid CLI
+arguments return argparse's status `2`. `run` returns the compiled program's
+exit code. `check --json` writes a single document on stdout, with an `ok`
+flag and either an empty `diagnostics` list or the first error. Each diagnostic
+has `path`, `message`, `start` and `end`. Positions are one-based pairs of
+line and Unicode code point column, end exclusive; either position can be null
+for project or I/O errors. For example: `python -m sakust check examples/ledger --json`.
+
+To run the complete test suite:
+
+```powershell
+py -3.12 -m unittest discover -s tests -v
+py -3.12 tools/check_course.py
+py -3.12 benchmarks/verify.py
+```
+
+`build.ps1` runs the Python test suite. Set `SAKUST_ZIG` and install Node 22
+for the optional cross-target tests. `tools/check_linux.py` runs separate
+QEMU guest checks with matching Alpine assets; see the [reference](docs/reference.ru.md).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+## Hello world
+
+```sakust
+func main() -> Int {
+    let language = "Sakust";
+    print("Hello, " + language + "!");
+    return 0;
+}
+```
+
+The compiler supplies a native entry point that calls Sakust's `main`. The
+source function takes no arguments and returns either `Int` (used as the
+process exit code) or `Unit` (which produces process exit code `0`).
+
+## Projects and tests
+
+```powershell
+py -3.12 -m sakust init demo
+py -3.12 -m sakust init util --lib
+py -3.12 -m sakust run demo
+py -3.12 -m sakust check examples/series
+py -3.12 -m sakust test examples/series --filter summary --timeout 10
+py -3.12 -m sakust test examples/metrics
+```
+
+An application starts in `src/main.sak`, a library in `src/lib.sak`. Check,
+test, run, build and emit-c accept a file, project directory or `sakust.toml`.
+Libraries support check and test directly. The [metrics manifest](examples/metrics/sakust.toml)
+links a local [statistics library](examples/series/src/lib.sak) by relative path
+and version. Use `import series;` for its library and `import ledger.stock;`
+for `src/stock.sak` inside `ledger`. Packages see their direct dependencies only.
+
+Run `python -m sakust lock examples/metrics` after reviewing changes to its
+manifest or dependencies. Commit the lock file. It pins the root manifest
+and the transitive dependencies' versions, manifests and source bytes, including
+line endings. It neither downloads packages nor pins your own application code.
+
+Write `func test_name() { assert(condition, "message"); }` in the entry file
+or an imported module of the root package. A standalone file needs no `main`
+for `test`. The runner compiles once and runs each matching test in its own
+process, without invoking `main`. Tests have no parameters, type parameters
+or return value. A failure, a timeout (default 30 seconds per test), or no
+matches gives status 1. Dependency tests run in their own package.
+
+## Language reference
+
+### Functions
+
+```sakust
+func add(left: Int, right: Int) -> Int {
+    return left + right;
+}
+
+func greet(name: String) {
+    print("Hello, ");
+    print(name);
+}
+```
+
+Functions can be recursive and may call any declaration in the same file.
+Parameters always have explicit types. A missing return annotation means
+`Unit`. `Unit` functions may use `return;` or reach the end of their body. A
+function that returns another type must return on every `if`/`else` path;
+`while` loops alone do not satisfy this rule. `return expression;` and
+`return;` both require a semicolon.
+
+### Generic functions
+
+Declare type parameters after the function name. Sakust infers them from the
+arguments at each call, including the element types of nested arrays:
+
+```sakust
+func first_or<T>(values: Array<T>, fallback: T) -> T {
+    if len(values) == 0 {
+        return fallback;
+    }
+    return values[0];
+}
+
+func main() {
+    let empty: Array<String> = [];
+    print(first_or([42, 7], 0));       // 42
+    print(first_or(empty, "ready"));   // ready
+}
+```
+
+Every type parameter must occur in the signature. A function can declare
+several, as in `func second<A, B>(a: A, b: B) -> B { return b; }`. Each one
+stands for a single non-`Unit` type. For example, `first_or([1], "none")`
+fails at `"none"` because the first argument already fixed `T` to `Int`.
+
+The checker validates the body even if the function is never called. It allows
+indexing `Array<T>` and returning a `T`, but rejects `x + x` for an unconstrained
+`x: T`. Use `T: Number` for `Int` and `Float`, `T: Ordered` to also admit
+`String` for ordering, or `T: Equatable` for equality on those types, `Bool`
+and `Bytes`. Specify the full list for return-only parameters and to give
+empty collections a type: `std.queue.empty<String>()`, `first_or<Int>([], 0)`.
+The root `main` cannot be generic.
+
+Use `pub` to export a generic function. Calls such as `common.identity(42)`
+follow the same import rules as other calls. The compiler generates one native
+function per declaration and distinct set of inferred type arguments. Recursive
+calls can reuse a specialization; cycles that keep wrapping a type in more
+arrays are rejected.
+
+### Modules and visibility
+
+Outside a package, imports are relative to the root source directory.
+`std.*` always comes from the compiler's own library. Dotted paths map to directories, so
+`import math.stats;` loads `math/stats.sak`. Imported modules are loaded
+recursively, and a missing file or cyclic import is reported at the import site.
+
+Functions are private to their module by default. Mark a function `pub` to make
+it callable from an importing module. Calls to imported functions use the full
+module path:
+
+```sakust
+// math.sak
+pub func double(value: Int) -> Int {
+    return value * 2;
+}
+```
+
+```sakust
+// main.sak
+import math;
+
+func main() -> Int {
+    print(math.double(21));
+    return 0;
+}
+```
+
+Each module has its own function namespace, so different modules may declare
+functions with the same name. The native backend emits distinct C symbols for
+those functions.
+
+### Variables, scopes, and conversion
+
+- `let value = expression;` declares an immutable local.
+- `var count: Int = 0;` declares a mutable local.
+- An optional annotation can also be used on `let`.
+- Initializers are mandatory. The initializer's type is inferred if no
+  annotation is present.
+- `name = expression;` reassigns a mutable local of exactly the same type.
+- Parameters and locals share their function's outer scope. `{ ... }` creates a
+  nested scope; nested scopes may shadow an outer name, but declaring the same
+  name twice in one scope is an error.
+- There are **no implicit conversions** between `Int`, `Float`, `Bool`,
+  `String`, `Bytes` or `Unit`. Use `to_float(1)` or `to_int(1.5)` explicitly.
+  The latter truncates towards zero and checks the signed 64-bit range first.
+- Variables and parameters cannot have type `Unit`.
+
+`Array<T>` is a heap-backed, shared collection parameterized by its element
+type. `T` can be any supported non-`Unit` value type, including primitive,
+struct, and nested array types. Array bindings follow the same `let`/`var` rule
+as scalar bindings: `let` prevents rebinding and element mutation, while `var`
+permits both. Functions with `Array<String>` or generic `Array<T>` parameters
+can mutate the shared collection passed to them.
+
+```sakust
+func increment_first(values: Array<Int>) {
+    values[0] = values[0] + 1;
+}
+
+func main() -> Int {
+    var values: Array<Int> = [10, 20];
+    push(values, 30);
+    increment_first(values);
+    print(values[0]);
+    print(len(values));
+    print(pop(values));
+    return 0;
+}
+```
+
+Array literal elements must all have the same type. An empty literal `[]`
+defaults to `Array<Int>` unless the binding supplies an array type, as in
+`var names: Array<String> = [];`. Indexes are checked at runtime and produce
+exit status `70` with a diagnostic when they are negative or outside the array.
+`push` and `pop` mutate the shared array; popping an empty array is also a
+runtime error.
+
+`Map<K,V>` takes `String`, `Int` or `Bool` keys. A literal such as `{"tea": 2}`
+infers both types. Supply a type for `{}`. `m[k]` fails on a missing key;
+`has(m,k)` tests for presence and `get_or(m,k,default)` evaluates the default
+even on a hit. Replacing an entry keeps its place. Collection bindings are
+shallow: another writable alias can change the contents seen through `let`.
+
+### Structs
+
+Structs are value types. Fields have explicit types, and struct literals must
+initialize every field exactly once. Structs can contain other non-recursive
+struct types and can be passed to or returned from functions:
+
+```sakust
+struct Point {
+    x: Int;
+    y: Int;
+}
+
+struct Segment {
+    start: Point;
+    end: Point;
+}
+
+func moved(point: Point) -> Point {
+    return Point { x: point.x + 1, y: point.y };
+}
+
+func main() -> Int {
+    var segment = Segment {
+        start: Point { x: 2, y: 3 },
+        end: Point { x: 8, y: 9 }
+    };
+    segment.start.x = 4;
+    let shifted = moved(segment.start);
+    print(shifted.x);
+    return 0;
+}
+```
+
+Field reads can be chained. A field assignment requires a mutable `var` at the
+root of the field path; `let` values and immutable parameters cannot be changed.
+Struct literals evaluate their field expressions from left to right. Public
+structs declared with `pub struct` are available to modules that import their
+module. A unique imported name can be used unqualified; a module-qualified name
+such as `geometry.Point` disambiguates same-named types. Private structs remain
+local to their declaring module. Recursive by-value layouts are rejected; a
+struct may contain `Array<Int>`, whose backing storage remains shared. Generic
+structs use explicit arguments: `struct Box<T> { value: T; }` and
+`Box<String> { value: "tea" }`. Recursion through a collection handle such
+as `Array<Node<T>>` is finite; infinitely expanding type arguments are rejected.
+
+### Types, operators, and output
+
+| Type | Meaning in Sakust 0.2 |
+| --- | --- |
+| `Int` | Signed 64-bit integer. |
+| `Float` | 64-bit floating-point value, represented as C `double`. |
+| `Bool` | `true` or `false`. |
+| `String` | Immutable, validated UTF-8, without NUL. |
+| `Bytes` | Immutable arbitrary bytes, including zero. |
+| `Map<K,V>` | Insertion-ordered, shared key/value collection. |
+| `Array<T>` | Heap-backed shared collection whose elements have one statically checked value type. |
+| Struct type | Named value with explicitly typed fields. |
+| `Unit` | Function with no return value. |
+
+All binary operators associate from left to right. Precedence, highest to
+lowest, is unary `!`/`-`, `*`/`/`/`%`, `+`/`-`, `<`/`<=`/`>`/`>=`, `==`/`!=`,
+`&&`, `||`. Parentheses override precedence.
+
+- `Int` and `Float` support `+`, `-`, `*`, and `/` with two operands of the
+  same type. `%` accepts only two `Int` operands.
+- `Int` arithmetic is signed 64-bit. Addition, subtraction, multiplication,
+  negation, division overflow, and division by zero stop the program with a
+  message on standard error and process exit status `70`.
+  `Int % -1` with the minimum `Int` produces `0`.
+- `Float` operations never convert between numeric types: both operands must
+  already be `Float`. A decimal point or exponent such as `2.0` or `2e3` makes
+  a floating-point literal.
+- The driver checks a `main` result against the host C `int` range. Use small
+  nonnegative exit codes for portable shell behavior.
+- `<`, `<=`, `>`, and `>=` compare `Int`, `Float` or `String` pairs.
+  `==` and `!=` compare two `Int`, `Float`, `Bool`, `Bytes` or `String` values of the
+  same type. Strings compare UTF-8 contents exactly; no Unicode normalization
+  is performed.
+- `&&` and `||` require two `Bool` operands and use short-circuit evaluation.
+  Function arguments and ordinary binary operands evaluate left to right.
+  Unary `!` requires `Bool`. Unary `-` requires `Int` or `Float`.
+- `print(value);` accepts one `Int`, `Float`, `Bool`, or `String`, and writes
+  its value followed by a newline to standard output. It returns `Unit`, so it
+  is a statement rather than a value-producing expression.
+
+Integer literals must fit signed 64-bit `Int`. `Float` literals must be finite.
+Supported string escapes are `\n`, `\r`, `\t`, `\\`, and `\"`. A `String`
+literal containing NUL is rejected. Construct binary data with `bytes_from([0, 255])`.
+`+` concatenates strings or byte sequences of the same type.
+
+### Control flow and comments
+
+```sakust
+func main() -> Int {
+    var count = 0;
+    while count < 3 {
+        count = count + 1;
+    }
+
+    if count == 3 {
+        print("finished");
+    } else {
+        print("unfinished");
+    }
+    return 0;
+}
+```
+
+`if` and `while` conditions require `Bool`. Their bodies use braces; `else` is
+optional and accepts another `if` or a braced block. Use `//` for a line comment and
+`/* ... */` for a block comment. Semicolons are required after declarations,
+assignments, expression statements, and returns. Control-flow statements and
+closing braces do not need one.
+
+Use a half-open integer range with `for`. The loop variable is an immutable
+`Int` visible only inside the loop body. `break` exits the nearest loop and
+`continue` starts its next iteration.
+
+```sakust
+func main() -> Int {
+    var total = 0;
+    for index in 0..10 {
+        if index == 3 {
+            continue;
+        }
+        if index == 8 {
+            break;
+        }
+        total = total + index;
+    }
+    print(total);
+    return 0;
+}
+```
+
+`for item in items` visits array elements, map keys or unsigned bytes of a
+`String` or `Bytes`. `for key, value in m` visits map pairs. The loop evaluates
+the collection once and captures its initial length. Updates to unvisited
+slots are visible; appends do not extend the loop. A removed slot can cause a
+bounds error. Direct loops over `words(s)` and `lines(s)` stream views of `s`.
+
+### Built-in standard library
+
+The compiler provides small, typed native primitives without a foreign
+language wrapper:
+
+| Function | Type | Behavior |
+| --- | --- | --- |
+| `print(value)` | `Int`, `Float`, `Bool`, or `String` → `Unit` | Writes the value and a newline. |
+| `len(value)` | `String`, `Bytes`, `Array<T>` or `Map<K,V>` → `Int` | Bytes or element count. |
+| `byte_at(value, index)` | `String` or `Bytes`, `Int` → `Int` | Unsigned byte at a checked zero-based index. |
+| `arg_count()` | `() → Int` | Returns the count of command-line arguments passed to the program. |
+| `arg_at(index)` | `Int → String` | Returns a zero-based command-line argument as UTF-8; an invalid index is a runtime error. |
+| `read_text(path)` | `String → String` | Reads a UTF-8 text file from a UTF-8 path; missing files, invalid UTF-8, and NUL bytes are runtime errors. |
+| `write_text(path, value)` | `String, String → Unit` | Creates or replaces a UTF-8 text file at a UTF-8 path. |
+| `try_read_text(path)` | `String → IoResult` | Returns a typed result with `ok`, `value`, and `error` fields instead of terminating for file I/O and UTF-8 content errors. |
+| `try_write_text(path, value)` | `String, String → IoResult` | Returns a typed result; `value` is an empty string and `error` is populated on failure. |
+| `abs(value)` | `Int` → `Int` | Checked absolute value. |
+| `min(left, right)` | `Int, Int` → `Int` | Returns the smaller integer. |
+| `max(left, right)` | `Int, Int` → `Int` | Returns the larger integer. |
+| `sqrt(value)` | `Float` → `Float` | Checked non-negative square root. |
+| `push(values, value)` | `Array<T>, T` → `Unit` | Appends a value of the array's element type. |
+| `pop(values)` | `Array<T>` → `T` | Removes and returns the last element. |
+| `reserve(values, capacity)` | `Array<T>, Int` → `Unit` | Reserves native capacity before repeated appends. |
+| `clear(values)` | `Array<T>` → `Unit` | Sets length to zero and retains capacity. |
+
+See [the API reference](docs/reference.ru.md) for `slice`, `copy_text`,
+`words`, `lines`, `split`, `join`, `replace`, `str`, `float_text`, the `try_*`
+results, line limits, binary streams, conversions and all six `std.*` modules.
+
+## Compiler layout
+
+- `sakust/lexer.py` tokenizes source, string escapes, ranges, and collection syntax.
+- `sakust/parser.py` parses imports, visibility, functions, expressions, loops,
+  arrays, and structs into
+  `sakust/ast.py`.
+- `sakust/checker.py` resolves module and local names, infers generic type
+  arguments, specializes functions, and checks visibility, lexical scopes,
+  arrays, struct layouts, built-ins, types, loop control, and returns.
+- `sakust/codegen.py` emits C11, including checked arithmetic, arrays, struct
+  values, loop lowering, command-line arguments, UTF-8 file I/O, and the
+  standard-output runtime.
+- `sakust/native.py` invokes MSVC, a host C compiler or Zig.
+- `sakust/compiler.py` owns the end-to-end pipeline, including recursive module
+  loading; `sakust/cli.py` dispatches commands to it, `project.py` and `testing.py`.
+- `examples/` contains real Sakust programs; `tests/` checks parsing, typing,
+  locations, native compilation, program output, and the CLI.
+
+## Memory model and supported boundaries
+
+Version 0.2 allocates scalar variables as ordinary C automatic locals and
+parameters; C handles function call frames. Strings use UTF-8: literals are
+static data, and command-line arguments are converted from Windows UTF-16 into
+owned UTF-8 buffers that remain valid until `main` returns. File paths use native
+UTF-16 on Windows. `String` and `Bytes` store a pointer, length and owner. A
+nonempty slice keeps the full allocation alive; use `copy_text` or `copy_bytes`
+to retain only the slice. Arrays and maps have stable shared handles.
+
+The nonmoving mark-and-sweep collector traces typed roots and follows live
+elements iteratively, including cycles. Allocation does not trigger collection;
+the compiler inserts safe points at relevant function entries and loops.
+The initial trigger is 512 KiB, then twice the live bytes with that floor.
+This is a trigger, not a memory cap. See [the memory lab](course/12-memory.md).
+
+`IoResult` is the built-in result type for recoverable text-file operations:
+
+```sakust
+func main() -> Int {
+    let result = try_read_text("input.txt");
+    if result.ok {
+        print(result.value);
+    } else {
+        print(result.error);
+    }
+    return 0;
+}
+```
+
+The `ok` field distinguishes success from failure. `value` contains file text
+on success, and `error` contains a diagnostic on failure. `IoResult` is
+reserved; programs cannot declare another type with that name. The existing
+`read_text` and `write_text` functions use the same implementation and turn a
+failed result into a runtime diagnostic.
+
+The current runtime is single-threaded. There is no public package registry,
+native FFI, networking API, GUI toolkit or direct machine-code backend.
+WASI targets Preview 1 command-line hosts; the runtime does not expose a browser DOM.
+
+## Examples
+
+- `examples/hello.sak` — entry point and string output.
+- `examples/fibonacci.sak` — recursion, branches, and an inferred `Int`.
+- `examples/control_flow.sak` — functions, mutation, loops, comparisons,
+  booleans, and floating-point output.
+- `examples/unit_and_strings.sak` — an omitted return annotation and a call to
+  a `Unit`-returning function.
+- `examples/structs.sak` — nested struct values, field mutation, and a function
+  returning a struct.
+- `examples/collections.sak` — array indexing and in-place mutation.
+- [examples/generics.sak](examples/generics.sak) — reverse an array and read its
+  first element with a fallback, for both `Int` and `String`.
+- [word_count](examples/word_count.sak) and [csv_totals](examples/csv_totals.sak) — exact token counts and quoted CSV fields.
+- [tail_lines](examples/tail_lines.sak) — maintain a sliding window from stdin.
+- [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.
+- [wav_info](examples/wav_info.sak) — inspect 8/16-bit mono/stereo PCM in a RIFF file.
+- [metrics](examples/metrics/src/main.sak) — group JSON Lines with a [local library](examples/series/src/lib.sak).
+- [ledger](examples/ledger/src/main.sak) — replay inventory events with deduplication, a size budget and sorted JSON Lines output.

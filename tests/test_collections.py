@@ -1,0 +1,219 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from sakust.compiler import build_executable, compile_source_file
+from sakust.errors import CompileError
+
+
+class CollectionTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+
+    def compile(self, program):
+        source = self.root / 'main.sak'
+        source.write_text(program, encoding='utf-8')
+        return compile_source_file(source)
+
+    def build(self, program):
+        return build_executable(self.compile(program), self.root / 'main.exe')
+
+    def output(self, exe, *args):
+        result = subprocess.run([exe, *args], capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.decode('utf-8')
+
+    def test_slice_length_equality_and_io_use_the_view_only(self):
+        exe = self.build(r'''
+            func main() {
+                let path = trim(" " + arg_at(0) + " ");
+                let s = slice("aёж!", 1, 5);
+                print(len(s));
+                print(byte_at(s, 3));
+                print(s);
+                print(s == "ёж");
+                print(s != "ёж!");
+                write_text(path, s);
+                var v = read_text(path);
+                while v == s { v = v + "!"; }
+                print(v);
+            }
+        ''')
+        path = self.root / 'файл.txt'
+        self.assertEqual(self.output(exe, path), '4\n182\nёж\ntrue\ntrue\nёж!\n')
+        self.assertEqual(path.read_bytes(), 'ёж'.encode())
+
+    def test_text_operations_on_empty_fields_multibyte_separator_and_scalars(self):
+        exe = self.build(r'''
+            func main() {
+                print(join(split("🐱a🐱🐱b🐱", "🐱"), ":"));
+                print(len(split("", "x")));
+                print(join(words(" \tcat\nёж\r\n  42 "), ", "));
+                print(len(words("  \t")));
+                let empty: Array<String> = [];
+                print(len(join(empty, " ")));
+                print(len(trim("\t  \r\n")));
+                print(str(-9223372036854775808) + "/" + str(1.25) + "/" + str(false));
+                print(str(slice("aéz", 3, 3)) + "done");
+            }
+        ''')
+        self.assertEqual(self.output(exe),
+                         ':a::b:\n1\ncat, ёж, 42\n0\n0\n0\n-9223372036854775808/1.25/false\ndone\n')
+
+    def test_array_iteration_evaluates_once_tracks_updates_and_ignores_appends(self):
+        exe = self.build('''
+            func items<T>(xs: Array<T>) -> Array<T> { print(1); return xs; }
+            func main() {
+                var a = [1, 2, 3, 4];
+                for v in items(a) {
+                    push(a, 5);
+                    a[1] = 9;
+                    if v == 1 { continue; }
+                    if v == 4 { break; }
+                    print(v);
+                }
+                print(len(a));
+                for b in "é" { print(b); }
+                for a in [7, 8] { print(a); }
+                for x in [] { print(x); }
+            }
+        ''')
+        self.assertEqual(self.output(exe), '1\n9\n3\n8\n195\n169\n7\n8\n')
+
+    def test_map_lookup_by_content_order_updates_and_eager_default(self):
+        exe = self.build('''
+            func fallback() -> Int { print(10); return 100; }
+            func main() {
+                var counts: Map<String, Int> = {};
+                for w in words("ёж fox ёж fox dog") {
+                    counts[w] = get_or(counts, w, 0) + 1;
+                }
+                print(has(counts, "ёж"));
+                print(has(counts, "ё"));
+                print(get_or(counts, "fox", fallback()));
+                print(get_or(counts, "bird", 5));
+                print(len(counts));
+                for key, value in counts {
+                    counts["new"] = 7;
+                    print(key + "=" + str(value));
+                }
+                for key in counts { print(key); }
+                let flags = {true: "t", false: "f", true: "yes",};
+                print(flags[true] + flags[false]);
+            }
+        ''')
+        self.assertEqual(self.output(exe),
+                         'true\nfalse\n10\n2\n5\n3\nёж=2\nfox=2\ndog=1\nёж\nfox\ndog\nnew\nyesf\n')
+
+    def test_map_rehash_preserves_negative_keys_aliases_and_iteration(self):
+        exe = self.build('''
+            func main() {
+                var table: Map<Int, Int> = {};
+                var alias = table;
+                for i in 0..4096 { table[i * 8192 - 1] = i; }
+                var sum = 0;
+                for k in alias {
+                    alias[k + 1] = 0;
+                    sum = sum + table[k];
+                }
+                print(sum);
+                print(len(table));
+                for i in 0..4096 {
+                    if table[i * 8192 - 1] != i { print("lost value"); break; }
+                }
+            }
+        ''')
+        self.assertEqual(self.output(exe), '8386560\n8192\n')
+
+    def test_nested_generic_maps_cross_module_and_struct_boundary(self):
+        (self.root / 'tools.sak').write_text('''
+            pub func put<K, V>(m: Map<K, V>, key: K, value: V) { m[key] = value; }
+            pub func first<K, V>(m: Map<K, Array<V>>, k: K) -> V { return m[k][0]; }
+            pub func box<T>(x: T) -> Map<Bool, T> { return {true: x}; }
+        ''', encoding='utf-8')
+        exe = self.build('''
+            import tools;
+            struct Entry { name: String; }
+            struct Table { entries: Map<Int, Array<Entry>>; }
+            func main() {
+                var m: Map<Int, Array<Entry>> = {};
+                tools.put(m, -1, [Entry {name: "ready"}]);
+                let t = Table {entries: m};
+                let all = [tools.box(t.entries)];
+                print(tools.first(all[0][true], -1).name);
+                print(tools.first({"a": [32]}, "a"));
+            }
+        ''')
+        self.assertEqual(self.output(exe), 'ready\n32\n')
+
+    def test_runtime_failures_are_checked_before_access(self):
+        exe = self.build('''
+            func main() {
+                let mode = arg_at(0);
+                if mode == "key" { let m = {1: false}; print(m[2]); }
+                if mode == "separator" { split("a", ""); }
+                if mode == "utf8" { slice("aé", 1, 2); }
+                if mode == "negative" { slice("a", -1, 1); }
+                if mode == "reverse" { slice("ab", 2, 1); }
+                if mode == "past" { slice("a", 0, 2); }
+                if mode == "byte" { byte_at(slice("abc", 0, 1), 1); }
+                if mode == "pop" { var a = [1, 2]; for x in a { pop(a); } }
+            }
+        ''')
+        for mode, diagnostic in [('key', 'Map key not found'), ('separator', 'empty separator'),
+                                 ('utf8', 'UTF-8 boundary'), ('negative', 'slice out of bounds'),
+                                 ('reverse', 'slice out of bounds'), ('past', 'slice out of bounds'),
+                                 ('byte', 'String byte index out of bounds'), ('pop', 'Array index out of bounds')]:
+            with self.subTest(mode=mode):
+                result = subprocess.run([exe, mode], capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 70, result.stderr)
+                self.assertIn(diagnostic, result.stderr.decode())
+
+    def test_rejects_invalid_map_shapes_and_writes(self):
+        for body, message in [
+            ('var m: Map<Float, Int> = {};', 'Map key'),
+            ('let m = {[1]: true};', 'Map key'),
+            ('let m: Map<String, Unit> = {};', 'Map values cannot have type Unit'),
+            ('let m = {};', 'empty Map'),
+            ('let m = {1: true, "x": false};', 'expected Int, found String'),
+            ('let m = {1: true, 2: 4};', 'expected Bool, found Int'),
+            ('let m = {1: true}; m[1] = false;', 'immutable'),
+            ('var m = {true: 2}; m[0] = 3;', 'expected Bool, found Int'),
+            ('var m = {true: 2}; m[true] = false;', 'expected Int, found Bool'),
+            ('let m = {true: 2}; print(m[1]);', 'expected Bool, found Int'),
+            ('get_or({"x": 4}, "y", true);', 'expected Int, found Bool'),
+            ('has({"x": 4}, true);', 'expected String, found Bool'),
+            ('has([1], 0);', 'requires a Map'),
+            ('get_or({1: 2}, 1);', 'expects 3 arguments'),
+        ]:
+            with self.subTest(body=body), self.assertRaisesRegex(CompileError, message):
+                self.compile('func main() { ' + body + ' }')
+
+    def test_rejects_invalid_loops_and_text_arguments(self):
+        for body, message in [
+            ('for i in 5 {}', 'not iterable'), ('for k, v in [1] {}', 'requires a Map'),
+            ('for k in {1: true} { k = 2; }', 'immutable'),
+            ('for x in [1] {} print(x);', 'unknown variable'),
+            ('let x = "a" + 1;', 'expected String, found Int'), ('str([1]);', 'accepts only'),
+            ('join([1], "");', 'expected Array<String>'), ('slice("x", false, 1);', 'expected Int'),
+        ]:
+            with self.subTest(body=body), self.assertRaisesRegex(CompileError, message):
+                self.compile('func main() { ' + body + ' }')
+
+    def test_map_generics_reject_wrong_keys_and_recursive_growth(self):
+        with self.assertRaisesRegex(CompileError, 'expected String, found Int'):
+            self.compile('func f<K,V>(m: Map<K,V>, k: K) {} func main() { f({"a": 4}, 1); }')
+        with self.assertRaisesRegex(CompileError, 'grow type arguments'):
+            self.compile('func f<T>(x: T) { f({1: x}); } func main() {}')
+        with self.assertRaisesRegex(CompileError, 'Map key'):
+            self.compile('func f<K>(x: K) -> Map<K,Int> { return {x: 1}; } func main() { f(1.5); }')
+
+    def test_private_struct_hidden_in_map_is_not_exported(self):
+        (self.root / 'lib.sak').write_text(
+            'struct Hidden {} pub func f() -> Map<Int, Array<Hidden>> { return {1: [Hidden {}]}; }',
+            encoding='utf-8')
+        with self.assertRaisesRegex(CompileError, "struct 'Hidden' is private"):
+            self.compile('import lib; func main() { lib.f(); }')

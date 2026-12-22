@@ -1,0 +1,64 @@
+"""Install a wheel offline and exercise the installed CLI outside the project."""
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import venv
+from zipfile import ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def check(wheel: Path) -> None:
+    with ZipFile(wheel) as archive:
+        for directory, extension in [('.', 'py'), ('runtime', 'h'), ('std', 'sak')]:
+            expected = {p.relative_to(ROOT).as_posix(): p.read_bytes()
+                        for p in (ROOT / 'sakust' / directory).glob('*.' + extension)}
+            if not expected or any(archive.read(name) != data for name, data in expected.items()):
+                raise ValueError(f'stale or missing {directory} files')
+            print(f'PASS wheel contents: {len(expected)} {extension} files')
+
+    with tempfile.TemporaryDirectory(prefix='sakust-install-') as work:
+        cwd = Path(work)
+        env = {k: v for k, v in os.environ.items() if k.upper() not in ('PYTHONPATH', 'PYTHONHOME')}
+        env.update(PYTHONUTF8='1', PYTHONNOUSERSITE='1')
+        venv.create(cwd / 'env', with_pip=True)
+        bin_dir = cwd / ('env/Scripts' if os.name == 'nt' else 'env/bin')
+        python = bin_dir / ('python.exe' if os.name == 'nt' else 'python')
+        cli = bin_dir / ('sakust.exe' if os.name == 'nt' else 'sakust')
+        subprocess.run([python, '-I', '-m', 'pip', '--isolated', 'install', '--no-index', '--no-deps', wheel],
+                       cwd=cwd, env=env, check=True, timeout=90)
+
+        def run(*args, data=b''):
+            result = subprocess.run([cli, *args], cwd=cwd, env=env, input=data, capture_output=True, timeout=90)
+            if result.returncode or result.stderr:
+                raise RuntimeError((args, result.returncode, result.stdout, result.stderr))
+            return result.stdout.replace(b'\r\n', b'\n')
+
+        for name in ('series', 'metrics'):
+            shutil.copytree(ROOT / 'examples' / name, cwd / name, ignore=shutil.ignore_patterns('build'))
+            output = run('test', name)
+            if b'2 passed, 0 failed' not in output:
+                raise ValueError(output)
+        run('init', 'demo')
+        if run('run', 'demo') != b'Hello, demo!\n':
+            raise ValueError('init/run failed')
+        rows = (cwd / 'metrics/records.jsonl').read_bytes()
+        expected = (b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
+                    b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')
+        if run('run', 'metrics', data=rows) != expected:
+            raise ValueError('installed compiler produced incorrect statistics')
+        shutil.copytree(ROOT / 'examples/ledger', cwd / 'ledger', ignore=shutil.ignore_patterns('build'))
+        if run('run', 'ledger', data=(cwd / 'ledger/events.jsonl').read_bytes()) != (cwd / 'ledger/expected.jsonl').read_bytes():
+            raise ValueError('installed ledger replay failed')
+        print('PASS', run('--version').decode().strip(), 'isolated install, init, tests, locked project and output')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('wheel', type=Path)
+    check(parser.parse_args().wheel.resolve())

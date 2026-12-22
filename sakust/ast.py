@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .source import Span
+
+
+@dataclass(slots=True)
+class Program:
+    modules: list[Module]
+
+    @property
+    def functions(self) -> list[FunctionDecl]:
+        return [function for module in self.modules for function in module.functions]
+
+
+@dataclass(slots=True)
+class ModuleImport:
+    module_path: tuple[str, ...]
+    span: Span
+
+
+@dataclass(slots=True)
+class StructField:
+    name: str
+    type_name: str
+    span: Span
+    resolved_type: str | None = field(default=None, init=False)
+
+
+@dataclass(slots=True)
+class StructDecl:
+    name: str
+    fields: list[StructField]
+    span: Span
+    is_public: bool = False
+    module_path: tuple[str, ...] = ()
+    name_span: Span | None = None
+    is_builtin: bool = False
+    type_parameters: tuple[str, ...] = ()
+
+
+@dataclass(slots=True)
+class Module:
+    module_path: tuple[str, ...]
+    source: SourceFile
+    imports: list[ModuleImport]
+    structs: list[StructDecl]
+    functions: list[FunctionDecl]
+
+
+@dataclass(slots=True)
+class Parameter:
+    name: str
+    type_name: str
+    span: Span
+    resolved_type: str | None = field(default=None, init=False)
+
+
+@dataclass(slots=True)
+class FunctionDecl:
+    name: str
+    parameters: list[Parameter]
+    return_type: str
+    body: BlockStmt
+    span: Span
+    is_public: bool = False
+    module_path: tuple[str, ...] = ()
+    name_span: Span | None = None
+    type_parameters: tuple[str, ...] = ()
+    specialization_of: str | None = None
+    constraints: dict[str, str] = field(default_factory=dict)
+    resolved_return_type: str | None = field(default=None, init=False)
+
+
+@dataclass(slots=True)
+class Expr:
+    span: Span
+    inferred_type: str | None = field(default=None, init=False, repr=False)
+
+
+@dataclass(slots=True)
+class IntExpr(Expr):
+    value: int
+
+
+@dataclass(slots=True)
+class FloatExpr(Expr):
+    value: float
+
+
+@dataclass(slots=True)
+class BoolExpr(Expr):
+    value: bool
+
+
+@dataclass(slots=True)
+class StringExpr(Expr):
+    value: str
+
+
+@dataclass(slots=True)
+class ArrayExpr(Expr):
+    elements: list[Expr]
+
+
+@dataclass(slots=True)
+class MapExpr(Expr):
+    entries: list[tuple[Expr, Expr]]
+
+
+@dataclass(slots=True)
+class StructExpr(Expr):
+    type_name: str
+    fields: list[tuple[str, Expr]]
+    name_span: Span
+
+
+@dataclass(slots=True)
+class NameExpr(Expr):
+    name: str
+
+
+@dataclass(slots=True)
+class UnaryExpr(Expr):
+    operator: str
+    operand: Expr
+
+
+@dataclass(slots=True)
+class BinaryExpr(Expr):
+    left: Expr
+    operator: str
+    right: Expr
+
+
+@dataclass(slots=True)
+class CallExpr(Expr):
+    name: str
+    arguments: list[Expr]
+    name_span: Span
+    module_path: tuple[str, ...] = ()
+    type_arguments: tuple[str, ...] = ()
+    resolved_module_path: tuple[str, ...] | None = field(default=None, init=False, repr=False)
+    resolved_name: str | None = field(default=None, init=False, repr=False)
+
+
+@dataclass(slots=True)
+class IndexExpr(Expr):
+    target: Expr
+    index: Expr
+
+
+@dataclass(slots=True)
+class FieldExpr(Expr):
+    target: Expr
+    name: str
+    name_span: Span
+
+
+@dataclass(slots=True)
+class Stmt:
+    span: Span
+
+
+@dataclass(slots=True)
+class BlockStmt(Stmt):
+    statements: list[Stmt]
+
+
+@dataclass(slots=True)
+class VarDeclStmt(Stmt):
+    name: str
+    mutable: bool
+    annotation: str | None
+    initializer: Expr
+    resolved_type: str | None = field(default=None, init=False)
+
+
+@dataclass(slots=True)
+class AssignStmt(Stmt):
+    name: str
+    value: Expr
+    name_span: Span
+
+
+@dataclass(slots=True)
+class AssignIndexStmt(Stmt):
+    name: str
+    index: Expr
+    value: Expr
+    name_span: Span
+    element_type: str | None = field(default=None, init=False)
+    is_map: bool = field(default=False, init=False)
+
+
+@dataclass(slots=True)
+class AssignFieldStmt(Stmt):
+    target: FieldExpr
+    value: Expr
+
+
+@dataclass(slots=True)
+class ReturnStmt(Stmt):
+    value: Expr | None
+
+
+@dataclass(slots=True)
+class ExprStmt(Stmt):
+    expression: Expr
+
+
+@dataclass(slots=True)
+class IfStmt(Stmt):
+    condition: Expr
+    then_branch: BlockStmt
+    else_branch: BlockStmt | None
+
+
+@dataclass(slots=True)
+class WhileStmt(Stmt):
+    condition: Expr
+    body: BlockStmt
+
+
+@dataclass(slots=True)
+class ForStmt(Stmt):
+    name: str
+    start: Expr
+    end: Expr
+    body: BlockStmt
+    name_span: Span
+
+
+@dataclass(slots=True)
+class ForEachStmt(Stmt):
+    name: str
+    name_span: Span
+    collection: Expr
+    body: BlockStmt
+    value_name: str | None
+    value_span: Span | None
+
+
+@dataclass(slots=True)
+class BreakStmt(Stmt):
+    pass
+
+
+@dataclass(slots=True)
+class ContinueStmt(Stmt):
+    pass

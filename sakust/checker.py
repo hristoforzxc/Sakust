@@ -1,0 +1,1084 @@
+from __future__ import annotations
+
+import math
+from collections import deque
+from copy import copy, deepcopy
+from dataclasses import dataclass
+
+from . import ast
+from .source import CompileError, SourceFile, Span
+
+RESULT_TYPES = {"IoResult": "String", "IntResult": "Int", "FloatResult": "Float",
+                "LineResult": "String", "BytesResult": "Bytes"}
+SUPPORTED_TYPES = frozenset({"Int", "Float", "Bool", "String", "Bytes", "Unit", *RESULT_TYPES})
+MAX_INT = 2**63 - 1
+CONSTRAINTS = {
+    "Number": frozenset(("Int", "Float")),
+    "Ordered": frozenset(("Int", "Float", "String")),
+    "Equatable": frozenset(("Int", "Float", "String", "Bool", "Bytes")),
+}
+BUILTIN_SIGNATURES = {
+    "len": ("Int", ("String",)),
+    "byte_at": ("Int", ("String", "Int")),
+    "utf8_char": ("String", ("Int",)),
+    "copy_text": ("String", ("String",)),
+    "bytes_from": ("Bytes", ("Array<Int>",)),
+    "copy_bytes": ("Bytes", ("Bytes",)),
+    "encode_utf8": ("Bytes", ("String",)),
+    "decode_utf8": ("String", ("Bytes",)),
+    "try_decode_utf8": ("IoResult", ("Bytes",)),
+    "read_bytes": ("Bytes", ("String",)),
+    "try_read_bytes": ("BytesResult", ("String",)),
+    "read_stdin_bytes": ("Bytes", ()),
+    "try_read_stdin_bytes": ("BytesResult", ()),
+    "write_bytes": ("Unit", ("String", "Bytes")),
+    "try_write_bytes": ("IoResult", ("String", "Bytes")),
+    "write_stdout_bytes": ("Unit", ("Bytes",)),
+    "slice": ("String", ("String", "Int", "Int")),
+    "trim": ("String", ("String",)),
+    "words": ("Array<String>", ("String",)),
+    "lines": ("Array<String>", ("String",)),
+    "replace": ("String", ("String", "String", "String")),
+    "split": ("Array<String>", ("String", "String")),
+    "join": ("String", ("Array<String>", "String")),
+    "arg_count": ("Int", ()),
+    "arg_at": ("String", ("Int",)),
+    "read_text": ("String", ("String",)),
+    "write_text": ("Unit", ("String", "String")),
+    "try_read_text": ("IoResult", ("String",)),
+    "try_write_text": ("IoResult", ("String", "String")),
+    "read_stdin": ("String", ()),
+    "try_read_stdin": ("IoResult", ()),
+    "try_read_line": ("LineResult", ()),
+    "try_read_line_limit": ("LineResult", ("Int",)),
+    "write_stdout": ("Unit", ("String",)),
+    "assert": ("Unit", ("Bool", "String")),
+    "eprint": ("Unit", ("String",)),
+    "parse_int": ("Int", ("String",)),
+    "try_parse_int": ("IntResult", ("String",)),
+    "parse_float": ("Float", ("String",)),
+    "try_parse_float": ("FloatResult", ("String",)),
+    "float_text": ("String", ("Float",)),
+    "to_float": ("Float", ("Int",)),
+    "to_int": ("Int", ("Float",)),
+    "try_to_int": ("IntResult", ("Float",)),
+    "is_finite": ("Bool", ("Float",)),
+    "abs": ("Int", ("Int",)),
+    "min": ("Int", ("Int", "Int")),
+    "max": ("Int", ("Int", "Int")),
+    "sqrt": ("Float", ("Float",)),
+}
+ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear"))
+MAP_BUILTIN_NAMES = frozenset(("has", "get_or"))
+BUILTIN_NAMES = frozenset(("print", "str", *BUILTIN_SIGNATURES, *ARRAY_BUILTIN_NAMES, *MAP_BUILTIN_NAMES))
+
+
+def _type_parts(type_name: str) -> tuple[str, tuple[str, ...]]:
+    """Split a canonical named type only at its outermost argument separators."""
+    base, opening, rest = type_name.partition("<")
+    if not opening:
+        return base, ()
+    arguments = []
+    start = 0
+    depth = 0
+    for i, char in enumerate(rest[:-1]):
+        if char == "," and depth == 0:
+            arguments.append(rest[start:i].lstrip())
+            start = i + 1
+        depth += (char == "<") - (char == ">")
+    arguments.append(rest[start:-1].lstrip())
+    return base, tuple(arguments)
+
+
+def _applied_type(base: str, arguments: tuple[str, ...]) -> str:
+    return f"{base}<{', '.join(arguments)}>" if arguments else base
+
+
+def map_types(type_name: str | None) -> tuple[str, str] | None:
+    if type_name is None or not type_name.startswith("Map<"):
+        return None
+    key, value = _type_parts(type_name)[1]
+    return key, value
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionSignature:
+    parameters: tuple[str, ...]
+    return_type: str
+    declaration: ast.FunctionDecl
+
+
+@dataclass(frozen=True, slots=True)
+class CheckedProgram:
+    program: ast.Program
+    signatures: dict[tuple[tuple[str, ...], str], FunctionSignature]
+    struct_layouts: dict[str, ast.StructDecl]
+
+
+@dataclass(frozen=True, slots=True)
+class Variable:
+    type_name: str
+    mutable: bool
+    elements_mutable: bool = False
+
+
+class TypeChecker:
+    def __init__(self, source: SourceFile):
+        self.source = source
+        self.current_source = source
+        self.current_module_path: tuple[str, ...] = ()
+        self.modules: dict[tuple[str, ...], ast.Module] = {}
+        self.imports: dict[tuple[str, ...], set[tuple[str, ...]]] = {}
+        self.signatures: dict[tuple[tuple[str, ...], str], FunctionSignature] = {}
+        self.structs: dict[str, ast.StructDecl] = {}
+        self.layouts: dict[str, ast.StructDecl] = {}
+        self.scopes: list[dict[str, Variable]] = []
+        self.type_bindings: dict[str, str] = {}
+        self.current_template: str | None = None
+        self.constraints: dict[str, str] = {}
+        self.type_flows: dict[tuple[str, ...], list[tuple[tuple[str, ...], bool]]] = {}
+        self.pending: deque[tuple[ast.FunctionDecl, dict[str, str]]] = deque()
+        self.return_type = "Unit"
+        self.loop_depth = 0
+
+    def check(self, program: ast.Program, *, require_main: bool = True) -> CheckedProgram:
+        self.signatures = {}
+        self.type_bindings = {}
+        self.type_flows.clear()
+        self.pending.clear()
+        self.modules = {module.module_path: module for module in program.modules}
+        self.imports = {
+            module.module_path: {module_import.module_path for module_import in module.imports}
+            for module in program.modules
+        }
+        self.structs = {}
+        self.layouts = {}
+        root_module = self.modules.get(())
+        if root_module is None:
+            self._fail(self._eof_span(), "program has no root module")
+
+        for module in program.modules:
+            for struct in module.structs:
+                if struct.name in RESULT_TYPES and not struct.is_builtin:
+                    self.current_source = module.source
+                    self._fail(struct.name_span or struct.span, f"'{struct.name}' is reserved")
+
+        result_span = Span(len(root_module.source.text), len(root_module.source.text))
+        for name, value_type in RESULT_TYPES.items():
+            if any(struct.is_builtin and struct.name == name for struct in root_module.structs):
+                continue
+            fields = [
+                ast.StructField("ok", "Bool", result_span),
+                ast.StructField("value", value_type, result_span),
+                ast.StructField("error", "String", result_span),
+            ]
+            if name == "LineResult":
+                fields.append(ast.StructField("done", "Bool", result_span))
+            root_module.structs.append(
+                ast.StructDecl(
+                    name=name,
+                    fields=fields,
+                    span=result_span,
+                    is_public=True,
+                    name_span=result_span,
+                    is_builtin=True,
+                )
+            )
+
+        for module in program.modules:
+            self.current_source = module.source
+            self.current_module_path = module.module_path
+            for struct in module.structs:
+                type_name = self._struct_type_name(struct.module_path, struct.name)
+                if type_name in self.structs:
+                    self._fail(struct.name_span or struct.span, f"struct '{struct.name}' is already declared")
+                self.structs[type_name] = struct
+
+        for struct in self.structs.values():
+            self.current_source = self.modules[struct.module_path].source
+            self.current_module_path = struct.module_path
+            self.type_bindings = self._template_bindings(struct)
+            field_names: set[str] = set()
+            for field in struct.fields:
+                if field.name in field_names:
+                    self._fail(field.span, f"field '{field.name}' is already declared in struct '{struct.name}'")
+                field_names.add(field.name)
+                field.resolved_type = self._resolve_type(field.type_name, field.span)
+                if field.resolved_type == "Unit":
+                    self._fail(field.span, "struct fields cannot have type Unit")
+                if struct.type_parameters:
+                    self._record_field_flows(struct, field.resolved_type, field.span)
+
+        # Resolve forward references before expanding any fields. Even unused
+        # templates need a finite layout when their parameters are left symbolic.
+        self.type_flows.clear()
+        for base, struct in self.structs.items():
+            self.current_source = self.modules[struct.module_path].source
+            args = tuple(self._template_bindings(struct).values())
+            self._ensure_type(_applied_type(base, args), struct.span)
+        self._order_struct_layouts()
+
+        for module in program.modules:
+            self.current_source = module.source
+            self.current_module_path = module.module_path
+            for function in module.functions:
+                key = (module.module_path, function.name)
+                if key in self.signatures:
+                    self._fail(function.span, f"function '{function.name}' is already declared")
+                if function.name in BUILTIN_NAMES:
+                    self._fail(function.span, f"'{function.name}' is reserved for a built-in function")
+                if key == ((), "main") and function.type_parameters:
+                    self._fail(function.name_span or function.span, "'main' cannot be generic")
+                self.type_bindings = self._template_bindings(function)
+                for constraint in function.constraints.values():
+                    if constraint not in CONSTRAINTS:
+                        self._fail(function.name_span, f"unknown constraint '{constraint}'")
+                for parameter in function.parameters:
+                    parameter.resolved_type = self._require_known_type(
+                        parameter.type_name, parameter.span
+                    )
+                    if parameter.resolved_type == "Unit":
+                        self._fail(parameter.span, "parameters cannot have type Unit")
+                function.resolved_return_type = self._require_known_type(
+                    function.return_type, function.span
+                )
+                if function.type_parameters:
+                    types = [p.resolved_type for p in function.parameters] + [function.resolved_return_type]
+                    used = {leaf for t in types for leaf in self._type_leaves(t)}
+                    for name, variable in self.type_bindings.items():
+                        if variable not in used:
+                            self._fail(
+                                function.name_span or function.span,
+                                f"cannot infer type parameter '{name}'; it must appear in the signature",
+                            )
+                self.signatures[key] = FunctionSignature(
+                    tuple(parameter.resolved_type for parameter in function.parameters),
+                    function.resolved_return_type,
+                    function,
+                )
+
+        self.current_source = root_module.source
+        self.current_module_path = ()
+        main = self.signatures.get(((), "main"))
+        if main is None and require_main:
+            self._fail(self._eof_span(), "program must declare 'func main()'")
+        if main and main.parameters:
+            self._fail(main.declaration.span, "'main' must not have parameters")
+        if main and main.return_type not in ("Int", "Unit"):
+            self._fail(main.declaration.span, "'main' must return Int or Unit")
+
+        for module in program.modules:
+            for function in module.functions:
+                self._check_function(function, self._template_bindings(function))
+
+        # Check concrete copies in their defining module, outside the caller's scopes.
+        # A concrete body may request further specializations, including itself.
+        while self.pending:
+            function, bindings = self.pending.popleft()
+            self._check_function(function, bindings)
+        return CheckedProgram(program, self.signatures.copy(), self._order_struct_layouts())
+
+    def _template_bindings(self, declaration: ast.FunctionDecl | ast.StructDecl) -> dict[str, str]:
+        for name in declaration.type_parameters:
+            if name in RESULT_TYPES:
+                self._fail(declaration.name_span or declaration.span, f"'{name}' is reserved")
+        # '$' cannot occur in a source identifier, even for a struct also named T.
+        return {name: f"${name}" for name in declaration.type_parameters}
+
+    def _check_function(self, function: ast.FunctionDecl, bindings: dict[str, str]) -> None:
+        self.current_source = self.modules[function.module_path].source
+        self.current_module_path = function.module_path
+        self.current_template = function.name if function.type_parameters else None
+        self.constraints = function.constraints if function.type_parameters else {}
+        self.type_bindings = bindings
+        self.return_type = function.resolved_return_type
+        self.scopes = [{}]
+        self.loop_depth = 0
+        for parameter in function.parameters:
+            self._declare(
+                parameter.name,
+                Variable(
+                    parameter.resolved_type,
+                    False,
+                    self._is_collection(parameter.resolved_type),
+                ),
+                parameter.span,
+            )
+        returns = self._check_block(function.body, create_scope=False)
+        if function.resolved_return_type != "Unit" and not returns:
+            return_name = self._display_type(function.resolved_return_type)
+            self._fail(
+                function.span,
+                f"function '{function.name}' may finish without returning {return_name}",
+            )
+
+    def _check_block(self, block: ast.BlockStmt, create_scope: bool = True) -> bool:
+        if create_scope:
+            self.scopes.append({})
+        guaranteed_return = False
+        for statement in block.statements:
+            statement_returns = self._check_statement(statement)
+            if not guaranteed_return:
+                guaranteed_return = statement_returns
+        if create_scope:
+            self.scopes.pop()
+        return guaranteed_return
+
+    def _check_statement(self, statement: ast.Stmt) -> bool:
+        if isinstance(statement, ast.BlockStmt):
+            return self._check_block(statement)
+
+        if isinstance(statement, ast.VarDeclStmt):
+            if statement.annotation is not None:
+                variable_type = self._require_known_type(statement.annotation, statement.span)
+                initializer_type = self._check_expression(statement.initializer, variable_type)
+                self._require_same_type(statement.span, variable_type, initializer_type)
+            else:
+                initializer_type = self._check_expression(statement.initializer)
+                variable_type = initializer_type
+            if variable_type == "Unit":
+                self._fail(statement.span, "variables cannot have type Unit")
+            statement.resolved_type = variable_type
+            self._declare(
+                statement.name,
+                Variable(
+                    variable_type,
+                    statement.mutable,
+                    statement.mutable and self._is_collection(variable_type),
+                ),
+                statement.span,
+            )
+            return False
+
+        if isinstance(statement, ast.AssignStmt):
+            variable = self._find_variable(statement.name, statement.name_span)
+            if not variable.mutable:
+                self._fail(statement.name_span, f"cannot assign to immutable value '{statement.name}'")
+            value_type = self._check_expression(statement.value, variable.type_name)
+            self._require_same_type(statement.value.span, variable.type_name, value_type)
+            return False
+
+        if isinstance(statement, ast.AssignIndexStmt):
+            variable = self._find_variable(statement.name, statement.name_span)
+            if not variable.elements_mutable:
+                self._fail(
+                    statement.name_span,
+                    f"cannot assign to elements of immutable value '{statement.name}'",
+                )
+            statement.is_map = map_types(variable.type_name) is not None
+            element_type = self._check_index(variable.type_name, statement.index, statement.name_span)
+            value_type = self._check_expression(statement.value, element_type)
+            self._require_same_type(statement.value.span, element_type, value_type)
+            statement.element_type = element_type
+            return False
+
+        if isinstance(statement, ast.AssignFieldStmt):
+            root = statement.target
+            while isinstance(root, ast.FieldExpr):
+                root = root.target
+            if not isinstance(root, ast.NameExpr):
+                self._fail(statement.target.span, "field assignment requires a struct variable")
+            variable = self._find_variable(root.name, root.span)
+            if not variable.mutable:
+                self._fail(
+                    root.span,
+                    f"cannot assign to fields of immutable value '{root.name}'",
+                )
+            target_type = self._check_expression(statement.target)
+            value_type = self._check_expression(statement.value, target_type)
+            self._require_same_type(statement.value.span, target_type, value_type)
+            return False
+
+        if isinstance(statement, ast.ReturnStmt):
+            actual_type = "Unit" if statement.value is None else self._check_expression(statement.value, self.return_type)
+            self._require_same_type(statement.span, self.return_type, actual_type)
+            return True
+
+        if isinstance(statement, ast.ExprStmt):
+            self._check_expression(statement.expression)
+            return False
+
+        if isinstance(statement, ast.IfStmt):
+            condition_type = self._check_expression(statement.condition)
+            self._require_same_type(statement.condition.span, "Bool", condition_type)
+            then_returns = self._check_block(statement.then_branch)
+            if statement.else_branch is None:
+                return False
+            else_returns = self._check_block(statement.else_branch)
+            return then_returns and else_returns
+
+        if isinstance(statement, ast.WhileStmt):
+            condition_type = self._check_expression(statement.condition)
+            self._require_same_type(statement.condition.span, "Bool", condition_type)
+            self.loop_depth += 1
+            try:
+                self._check_block(statement.body)
+            finally:
+                self.loop_depth -= 1
+            return False
+
+        if isinstance(statement, (ast.ForStmt, ast.ForEachStmt)):
+            item_type = "Int"
+            pair = None
+            if isinstance(statement, ast.ForStmt):
+                self._require_same_type(statement.start.span, "Int", self._check_expression(statement.start))
+                self._require_same_type(statement.end.span, "Int", self._check_expression(statement.end))
+            else:
+                collection = self._check_expression(statement.collection)
+                pair = map_types(collection)
+                if pair is not None:
+                    item_type = pair[0]
+                elif statement.value_name is not None:
+                    self._fail(statement.value_span, "two-variable iteration requires a Map")
+                elif collection not in ("String", "Bytes"):
+                    item_type = self._array_element_type(collection)
+                    if item_type is None:
+                        self._fail(statement.collection.span, f"{self._display_type(collection)} is not iterable")
+            self.scopes.append({})
+            try:
+                self._declare(statement.name, Variable(item_type, False), statement.name_span)
+                if pair is not None and statement.value_name is not None:
+                    self._declare(statement.value_name, Variable(pair[1], False), statement.value_span)
+                self.loop_depth += 1
+                try:
+                    self._check_block(statement.body)
+                finally:
+                    self.loop_depth -= 1
+            finally:
+                self.scopes.pop()
+            return False
+
+        if isinstance(statement, ast.BreakStmt):
+            if self.loop_depth == 0:
+                self._fail(statement.span, "'break' is only valid inside a loop")
+            return False
+
+        if isinstance(statement, ast.ContinueStmt):
+            if self.loop_depth == 0:
+                self._fail(statement.span, "'continue' is only valid inside a loop")
+            return False
+
+        raise AssertionError(f"unhandled statement: {type(statement).__name__}")
+
+    def _check_index(self, target: str, index: ast.Expr, span: Span) -> str:
+        key, value = map_types(target) or ("Int", self._array_element_type(target))
+        if value is None:
+            self._fail(span, "indexing requires an Array value or a Map")
+        self._require_same_type(index.span, key, self._check_expression(index))
+        return value
+
+    def _check_expression(self, expression: ast.Expr, expected: str | None = None) -> str:
+        if isinstance(expression, ast.IntExpr):
+            if expression.value > MAX_INT:
+                self._fail(expression.span, "integer literal is outside the Int range")
+            expression.inferred_type = "Int"
+            return "Int"
+
+        if isinstance(expression, ast.FloatExpr):
+            if not math.isfinite(expression.value):
+                self._fail(expression.span, "floating-point literal is outside the Float range")
+            expression.inferred_type = "Float"
+            return "Float"
+
+        if isinstance(expression, ast.BoolExpr):
+            expression.inferred_type = "Bool"
+            return "Bool"
+
+        if isinstance(expression, ast.StringExpr):
+            if "\0" in expression.value:
+                self._fail(expression.span, "String literals cannot contain NUL characters in Sakust 0.2")
+            expression.inferred_type = "String"
+            return "String"
+
+        if isinstance(expression, ast.ArrayExpr):
+            hint = self._array_element_type(expected)
+            element_type = hint or "Int"
+            if expression.elements:
+                element_type = self._check_expression(expression.elements[0], hint)
+                if element_type == "Unit":
+                    self._fail(expression.elements[0].span, "Array elements cannot have type Unit")
+                for element in expression.elements[1:]:
+                    actual_type = self._check_expression(element, element_type)
+                    self._require_same_type(element.span, element_type, actual_type)
+            expression.inferred_type = f"Array<{element_type}>"
+            return expression.inferred_type
+
+        if isinstance(expression, ast.MapExpr):
+            pair = map_types(expected)
+            if not expression.entries and pair is None:
+                self._fail(expression.span, "empty Map requires a Map<K, V> type annotation")
+            for key, value in expression.entries:
+                key_type = self._check_expression(key)
+                value_type = self._check_expression(value, pair[1] if pair else None)
+                if pair is None:
+                    self._validate_map_types(key_type, value_type, key.span)
+                    pair = (key_type, value_type)
+                self._require_same_type(key.span, pair[0], key_type)
+                self._require_same_type(value.span, pair[1], value_type)
+            expression.inferred_type = f"Map<{pair[0]}, {pair[1]}>"
+            return expression.inferred_type
+
+        if isinstance(expression, ast.StructExpr):
+            resolved_type = self._require_known_type(expression.type_name, expression.name_span)
+            struct = self.layouts.get(resolved_type)
+            if struct is None:
+                self._fail(expression.name_span, "a struct literal requires a concrete struct type")
+            supplied: dict[str, ast.Expr] = {}
+            for field_name, value in expression.fields:
+                if field_name in supplied:
+                    self._fail(value.span, f"field '{field_name}' is initialized more than once")
+                field = next((item for item in struct.fields if item.name == field_name), None)
+                if field is None:
+                    self._fail(value.span, f"unknown field '{field_name}' on struct '{struct.name}'")
+                value_type = self._check_expression(value, field.resolved_type)
+                self._require_same_type(value.span, field.resolved_type, value_type)
+                supplied[field_name] = value
+            missing = [field.name for field in struct.fields if field.name not in supplied]
+            if missing:
+                self._fail(expression.name_span, f"missing field '{missing[0]}' in struct '{struct.name}'")
+            expression.inferred_type = resolved_type
+            return resolved_type
+
+        if isinstance(expression, ast.NameExpr):
+            variable = self._find_variable(expression.name, expression.span)
+            expression.inferred_type = variable.type_name
+            return variable.type_name
+
+        if isinstance(expression, ast.UnaryExpr):
+            if expression.operator == "-" and isinstance(expression.operand, ast.IntExpr):
+                if expression.operand.value == 2**63:
+                    expression.operand.inferred_type = "Int"
+                    expression.inferred_type = "Int"
+                    return "Int"
+            operand_type = self._check_expression(expression.operand)
+            if expression.operator == "!":
+                self._require_same_type(expression.operand.span, "Bool", operand_type)
+                expression.inferred_type = "Bool"
+                return "Bool"
+            if not self._satisfies(operand_type, "Number"):
+                found = self._display_type(operand_type)
+                self._fail(expression.operand.span, f"unary '-' requires Int or Float, found {found}")
+            expression.inferred_type = operand_type
+            return operand_type
+
+        if isinstance(expression, ast.BinaryExpr):
+            left_type = self._check_expression(expression.left)
+            right_type = self._check_expression(expression.right)
+            result_type = self._binary_result_type(expression, left_type, right_type)
+            expression.inferred_type = result_type
+            return result_type
+
+        if isinstance(expression, ast.IndexExpr):
+            target_type = self._check_expression(expression.target)
+            element_type = self._check_index(target_type, expression.index, expression.target.span)
+            expression.inferred_type = element_type
+            return element_type
+
+        if isinstance(expression, ast.FieldExpr):
+            target_type = self._check_expression(expression.target)
+            struct = self.layouts.get(target_type)
+            if struct is None:
+                type_name = self._display_type(target_type)
+                self._fail(expression.name_span, f"field access requires a struct value, found {type_name}")
+            field = next((item for item in struct.fields if item.name == expression.name), None)
+            if field is None:
+                self._fail(expression.name_span, f"unknown field '{expression.name}' on struct '{struct.name}'")
+            # A type argument supplied by the caller may be opaque to the
+            # generic function. Check only names exposed by the declaration.
+            declaration = self.structs[_type_parts(target_type)[0]]
+            original = next(item for item in declaration.fields if item.name == field.name)
+            self._check_visible_leaves(original.resolved_type, expression.name_span)
+            expression.inferred_type = field.resolved_type
+            return field.resolved_type
+
+        if isinstance(expression, ast.CallExpr):
+            target_module_path = expression.module_path or self.current_module_path
+            signature = self.signatures.get((target_module_path, expression.name))
+            hints = signature.parameters if signature else BUILTIN_SIGNATURES.get(expression.name, (None, ()))[1]
+            bindings: dict[str, str] = {}
+            if expression.type_arguments:
+                if not signature or not signature.declaration.type_parameters:
+                    self._fail(expression.name_span, f"'{expression.name}' is not generic")
+                names = signature.declaration.type_parameters
+                if len(names) != len(expression.type_arguments):
+                    noun = "argument" if len(names) == 1 else "arguments"
+                    self._fail(expression.name_span, f"'{expression.name}' expects {len(names)} type {noun}, "
+                               f"found {len(expression.type_arguments)}")
+                for name, raw in zip(names, expression.type_arguments):
+                    bindings[name] = self._require_known_type(raw, expression.name_span)
+                    if bindings[name] == "Unit":
+                        self._fail(expression.name_span, "function type arguments cannot be Unit")
+                hints = tuple(self._substitute(t, bindings) for t in hints)
+                for t in hints:
+                    self._ensure_type(t, expression.name_span)
+            argument_types = []
+            for i, argument in enumerate(expression.arguments):
+                hint = hints[i] if i < len(hints) and (bindings or "$" not in hints[i]) else None
+                if i == 1 and expression.name == "push":
+                    hint = self._array_element_type(argument_types[0])
+                elif i == 2 and expression.name == "get_or":
+                    pair = map_types(argument_types[0])
+                    hint = pair[1] if pair else None
+                argument_types.append(self._check_expression(argument, hint))
+            if expression.name in ("print", "str"):
+                if expression.module_path:
+                    self._fail(expression.name_span, f"'{expression.name}' cannot be qualified")
+                if len(argument_types) != 1:
+                    self._fail(expression.name_span, f"'{expression.name}' expects 1 argument, found {len(argument_types)}")
+                if argument_types[0] not in ("Int", "Float", "Bool", "String"):
+                    self._fail(expression.arguments[0].span, f"'{expression.name}' accepts only Int, Float, Bool, or String")
+                expression.inferred_type = "Unit" if expression.name == "print" else "String"
+                return expression.inferred_type
+
+            if not expression.module_path and expression.name == "len":
+                if len(argument_types) != 1:
+                    self._fail(expression.name_span, f"'len' expects 1 argument, found {len(argument_types)}")
+                if argument_types[0] not in ("String", "Bytes") and not self._is_collection(argument_types[0]):
+                    self._fail(expression.arguments[0].span, "'len' expects String, Bytes, Array or Map")
+                expression.inferred_type = "Int"
+                return "Int"
+
+            if not expression.module_path and expression.name in ARRAY_BUILTIN_NAMES:
+                return self._check_array_builtin(expression, argument_types)
+
+            if not expression.module_path and expression.name in MAP_BUILTIN_NAMES:
+                count = 2 if expression.name == "has" else 3
+                if len(argument_types) != count:
+                    self._fail(expression.name_span, f"'{expression.name}' expects {count} arguments, found {len(argument_types)}")
+                pair = map_types(argument_types[0])
+                if pair is None:
+                    self._fail(expression.arguments[0].span, f"'{expression.name}' requires a Map")
+                self._require_same_type(expression.arguments[1].span, pair[0], argument_types[1])
+                if count == 3:
+                    self._require_same_type(expression.arguments[2].span, pair[1], argument_types[2])
+                expression.inferred_type = pair[1] if count == 3 else "Bool"
+                return expression.inferred_type
+
+            if not expression.module_path and expression.name in BUILTIN_SIGNATURES:
+                return_type, parameter_types = BUILTIN_SIGNATURES[expression.name]
+                if expression.name in ("byte_at", "slice") and argument_types[:1] == ["Bytes"]:
+                    parameter_types = ("Bytes", *parameter_types[1:])
+                    if expression.name == "slice":
+                        return_type = "Bytes"
+                if len(argument_types) != len(parameter_types):
+                    self._fail(
+                        expression.name_span,
+                        f"'{expression.name}' expects {len(parameter_types)} arguments, "
+                        f"found {len(argument_types)}",
+                    )
+                for argument, actual_type, expected_type in zip(
+                    expression.arguments, argument_types, parameter_types
+                ):
+                    self._require_same_type(argument.span, expected_type, actual_type)
+                expression.inferred_type = return_type
+                return return_type
+
+            if expression.module_path and expression.module_path not in self.imports.get(
+                self.current_module_path, set()
+            ):
+                module_name = ".".join(expression.module_path)
+                self._fail(expression.name_span, f"module '{module_name}' is not imported")
+
+            if signature is None:
+                qualified_name = ".".join((*target_module_path, expression.name))
+                self._fail(expression.name_span, f"unknown function '{qualified_name}'")
+            if target_module_path != self.current_module_path and not signature.declaration.is_public:
+                self._fail(
+                    signature.declaration.name_span or signature.declaration.span,
+                    f"function '{expression.name}' is private",
+                    source=self.modules[target_module_path].source,
+                )
+            if target_module_path != self.current_module_path:
+                for type_name in (*signature.parameters, signature.return_type):
+                    self._check_visible_leaves(type_name, expression.name_span)
+            expression.resolved_module_path = target_module_path
+            expression.resolved_name = expression.name
+            expected_count = len(signature.parameters)
+            actual_count = len(argument_types)
+            if expected_count != actual_count:
+                noun = "argument" if expected_count == 1 else "arguments"
+                self._fail(
+                    expression.name_span,
+                    f"function '{expression.name}' expects {expected_count} {noun}, found {actual_count}",
+                )
+            for argument, actual_type, expected_type in zip(
+                expression.arguments, argument_types, signature.parameters
+            ):
+                self._match_argument(argument.span, expected_type, actual_type, bindings)
+            for name in signature.declaration.type_parameters:
+                if name not in bindings:
+                    self._fail(expression.name_span, f"cannot infer type parameter '{name}'; provide explicit type arguments")
+                constraint = signature.declaration.constraints.get(name)
+                if constraint and not self._satisfies(bindings[name], constraint):
+                    found = self._display_type(bindings[name])
+                    self._fail(expression.name_span, f"{found} does not satisfy {constraint} for '{name}'")
+            return_type = self._substitute(signature.return_type, bindings)
+            if signature.declaration.type_parameters:
+                self._ensure_type(return_type, expression.name_span)
+                if self.current_template is not None:
+                    self._record_type_flows(self.current_template, signature.declaration, bindings, expression.name_span)
+                else:
+                    expression.resolved_name = self._specialize(
+                        signature.declaration, bindings, tuple(argument_types), return_type
+                    )
+            expression.inferred_type = return_type
+            return return_type
+
+        raise AssertionError(f"unhandled expression: {type(expression).__name__}")
+
+    def _match_argument(
+        self, span: Span, expected: str, actual: str, bindings: dict[str, str]
+    ) -> None:
+        if "$" not in expected:
+            self._require_same_type(span, expected, actual)
+            return
+        if expected.startswith("$"):
+            if actual == "Unit":
+                self._fail(span, "parameters cannot have type Unit")
+            bound = bindings.setdefault(expected[1:], actual)
+            self._require_same_type(span, bound, actual)
+            return
+        base, pattern = _type_parts(expected)
+        other, arguments = _type_parts(actual)
+        if base == other and len(pattern) == len(arguments):
+            for part, concrete in zip(pattern, arguments):
+                self._match_argument(span, part, concrete, bindings)
+            return
+        self._require_same_type(span, self._substitute(expected, bindings), actual)
+
+    def _substitute(self, type_name: str, bindings: dict[str, str]) -> str:
+        if "$" not in type_name:
+            return type_name
+        if type_name.startswith("$"):
+            return bindings.get(type_name[1:], type_name)
+        base, args = _type_parts(type_name)
+        return _applied_type(base, tuple(self._substitute(part, bindings) for part in args))
+
+    def _record_field_flows(self, owner: ast.StructDecl, field_type: str, span: Span) -> None:
+        base, args = _type_parts(field_type)
+        if base in self.structs and args:
+            target = self.structs[base]
+            bindings = dict(zip(target.type_parameters, args))
+            self._record_type_flows(owner.name, target, bindings, span)
+        for arg in args:
+            self._record_field_flows(owner, arg, span)
+
+    def _record_type_flows(
+        self, caller: str, callee: ast.FunctionDecl | ast.StructDecl, bindings: dict[str, str], span: Span
+    ) -> None:
+        # A cycle that wraps a parameter creates infinitely many specializations.
+        for parameter, value in bindings.items():
+            target = (*callee.module_path, callee.name, parameter)
+            for variable in self._type_leaves(value):
+                if not variable.startswith("$"):
+                    continue
+                source = (*self.current_module_path, caller, variable[1:])
+                edge = (target, value != variable)
+                stack = [edge]
+                visited = set()
+                while stack:
+                    node, grows = stack.pop()
+                    if node == source and grows:
+                        kind = "structs" if isinstance(callee, ast.StructDecl) else "calls"
+                        self._fail(span, f"recursive generic {kind} cannot grow type arguments indefinitely")
+                    if (node, grows) in visited:
+                        continue
+                    visited.add((node, grows))
+                    for child, wraps in self.type_flows.get(node, ()):
+                        stack.append((child, grows or wraps))
+                self.type_flows.setdefault(source, []).append(edge)
+
+    def _specialize(
+        self,
+        template: ast.FunctionDecl,
+        bindings: dict[str, str],
+        parameters: tuple[str, ...],
+        return_type: str,
+    ) -> str:
+        arguments = ",".join(bindings[name] for name in template.type_parameters)
+        name = f"{template.name}<{arguments}>"
+        key = (template.module_path, name)
+        if key not in self.signatures:
+            instance = deepcopy(template)
+            instance.name = name
+            instance.specialization_of = template.name
+            instance.type_parameters = ()
+            for parameter, type_name in zip(instance.parameters, parameters):
+                parameter.resolved_type = type_name
+            instance.resolved_return_type = return_type
+            self.signatures[key] = FunctionSignature(parameters, return_type, instance)
+            self.pending.append((instance, bindings))
+        return name
+
+    def _satisfies(self, type_name: str, constraint: str) -> bool:
+        allowed = CONSTRAINTS[constraint]
+        if type_name.startswith("$"):
+            bound = self.constraints.get(type_name[1:])
+            return bound is not None and CONSTRAINTS[bound] <= allowed
+        return type_name in allowed
+
+    def _binary_result_type(
+        self, expression: ast.BinaryExpr, left_type: str, right_type: str
+    ) -> str:
+        operator = expression.operator
+        if operator in ("&&", "||"):
+            self._require_same_type(expression.left.span, "Bool", left_type)
+            self._require_same_type(expression.right.span, "Bool", right_type)
+            return "Bool"
+
+        if operator in ("==", "!="):
+            self._require_same_type(expression.right.span, left_type, right_type)
+            if not self._satisfies(left_type, "Equatable"):
+                type_name = self._display_type(left_type)
+                self._fail(expression.span, f"values of type {type_name} cannot be compared")
+            return "Bool"
+
+        self._require_same_type(expression.right.span, left_type, right_type)
+        if operator == "+" and left_type in ("String", "Bytes"):
+            return left_type
+        if operator in ("<", "<=", ">", ">="):
+            if not self._satisfies(left_type, "Ordered"):
+                self._fail(expression.span, f"operator '{operator}' requires Int, Float or String operands")
+            return "Bool"
+        if operator == "%" and left_type != "Int":
+            self._fail(expression.span, "operator '%' requires Int operands")
+        if not self._satisfies(left_type, "Number"):
+            self._fail(expression.span, f"operator '{operator}' requires numeric operands")
+        return left_type
+
+    def _declare(self, name: str, variable: Variable, span: Span) -> None:
+        current_scope = self.scopes[-1]
+        if name in current_scope:
+            self._fail(span, f"'{name}' is already declared in this scope")
+        current_scope[name] = variable
+
+    def _find_variable(self, name: str, span: Span) -> Variable:
+        for scope in reversed(self.scopes):
+            variable = scope.get(name)
+            if variable is not None:
+                return variable
+        self._fail(span, f"unknown variable '{name}'")
+
+    def _require_same_type(self, span: Span, expected: str, actual: str) -> None:
+        if expected != actual:
+            expected_name = self._display_type(expected)
+            actual_name = self._display_type(actual)
+            self._fail(
+                span,
+                f"type mismatch: expected {expected_name}, found {actual_name}; "
+                "implicit conversions are not supported",
+            )
+
+    def _check_array_builtin(
+        self, expression: ast.CallExpr, argument_types: list[str]
+    ) -> str:
+        expected_count = 1 if expression.name in ("pop", "clear") else 2
+        if len(argument_types) != expected_count:
+            self._fail(
+                expression.name_span,
+                f"'{expression.name}' expects {expected_count} arguments, found {len(argument_types)}",
+            )
+
+        first_argument = expression.arguments[0]
+        element_type = self._array_element_type(argument_types[0])
+        if element_type is None:
+            self._fail(first_argument.span, f"'{expression.name}' requires an Array value")
+        if not isinstance(first_argument, ast.NameExpr):
+            self._fail(first_argument.span, f"'{expression.name}' requires an array variable")
+        variable = self._find_variable(first_argument.name, first_argument.span)
+        if not variable.elements_mutable:
+            self._fail(first_argument.span, f"'{expression.name}' requires a mutable array variable")
+
+        if expression.name == "push":
+            self._require_same_type(expression.arguments[1].span, element_type, argument_types[1])
+            result_type = "Unit"
+        elif expression.name == "pop":
+            result_type = element_type
+        elif expression.name == "clear":
+            result_type = "Unit"
+        else:
+            self._require_same_type(expression.arguments[1].span, "Int", argument_types[1])
+            result_type = "Unit"
+        expression.inferred_type = result_type
+        return result_type
+
+    @staticmethod
+    def _array_element_type(type_name: str | None) -> str | None:
+        if type_name is None or not type_name.startswith("Array<") or not type_name.endswith(">"):
+            return None
+        return type_name[6:-1]
+
+    def _is_collection(self, type_name: str) -> bool:
+        return self._array_element_type(type_name) is not None or map_types(type_name) is not None
+
+    def _type_leaves(self, type_name: str):
+        base, args = _type_parts(type_name)
+        yield base
+        for arg in args:
+            yield from self._type_leaves(arg)
+
+    def _check_visible_leaves(self, type_name: str, span: Span) -> None:
+        for leaf in self._type_leaves(type_name):
+            struct = self.structs.get(leaf)
+            if struct is not None and not struct.is_builtin:
+                self._check_type_visibility(struct, span)
+
+    def _validate_map_types(self, key: str, value: str, span: Span) -> None:
+        if key not in ("Int", "Bool", "String") and not key.startswith("$"):
+            self._fail(span, f"Map key must be Int, Bool, or String, found {self._display_type(key)}")
+        if value == "Unit":
+            self._fail(span, "Map values cannot have type Unit")
+
+    def _ensure_type(self, type_name: str, span: Span) -> None:
+        """Materialize named layouts from already resolved, module-qualified types."""
+        pending = [type_name]
+        while pending:
+            current = pending.pop()
+            if current in self.layouts:
+                continue
+            base, args = _type_parts(current)
+            pending.extend(args)
+            if base == "Map":
+                self._validate_map_types(*args, span)
+            declaration = self.structs.get(base)
+            if declaration is None:
+                continue
+            layout = declaration
+            if args:
+                bindings = dict(zip(declaration.type_parameters, args))
+                layout = copy(declaration)
+                layout.type_parameters = ()
+                layout.fields = [copy(field) for field in declaration.fields]
+                for field in layout.fields:
+                    field.resolved_type = self._substitute(field.resolved_type, bindings)
+            # Cache first: Node<T> can contain children of type Array<Node<T>>.
+            self.layouts[current] = layout
+            pending.extend(field.resolved_type for field in layout.fields)
+
+    def _require_known_type(self, type_name: str, span: Span) -> str:
+        resolved = self._resolve_type(type_name, span)
+        self._ensure_type(resolved, span)
+        return resolved
+
+    def _resolve_type(self, type_name: str, span: Span) -> str:
+        base, raw_args = _type_parts(type_name)
+        args = tuple(self._resolve_type(part, span) for part in raw_args)
+        if base == "Map":
+            self._validate_map_types(*args, span)
+        elif base == "Array":
+            if args[0] == "Unit":
+                self._fail(span, "Array elements cannot have type Unit")
+        elif base in SUPPORTED_TYPES or base in self.type_bindings:
+            if args:
+                self._fail(span, f"'{base}' does not accept type arguments")
+            return self.type_bindings.get(base, base)
+        else:
+            base = self._resolve_struct_name(base, span)
+            count = len(self.structs[base].type_parameters)
+            if len(args) != count:
+                noun = "argument" if count == 1 else "arguments"
+                self._fail(span, f"struct '{base}' expects {count} type {noun}, found {len(args)}")
+            if "Unit" in args:
+                self._fail(span, "struct type arguments cannot be Unit")
+        return _applied_type(base, args)
+
+    def _resolve_struct_name(self, type_name: str, span: Span) -> str:
+        if "." in type_name:
+            struct = self.structs.get(type_name)
+            module_path = tuple(type_name.split(".")[:-1])
+            if struct is None:
+                if (
+                    module_path in self.modules
+                    and module_path != self.current_module_path
+                    and module_path not in self.imports.get(self.current_module_path, set())
+                ):
+                    module_name = ".".join(module_path)
+                    self._fail(span, f"module '{module_name}' is not imported")
+                self._fail(span, f"unknown type '{type_name}'")
+            self._check_type_visibility(struct, span)
+            return type_name
+
+        local_type = self._struct_type_name(self.current_module_path, type_name)
+        if local_type in self.structs:
+            return local_type
+
+        imported_paths = self.imports.get(self.current_module_path, set())
+        imported_structs = [
+            self.structs[self._struct_type_name(module_path, type_name)]
+            for module_path in imported_paths
+            if self._struct_type_name(module_path, type_name) in self.structs
+        ]
+        public_structs = [struct for struct in imported_structs if struct.is_public]
+        if len(public_structs) > 1:
+            self._fail(span, f"type '{type_name}' is ambiguous; use a module-qualified type name")
+        if public_structs:
+            return self._struct_type_name(public_structs[0].module_path, type_name)
+        if imported_structs:
+            self._fail(span, f"struct '{type_name}' is private")
+
+        matching_structs = [
+            struct for struct in self.structs.values() if struct.name == type_name
+        ]
+        if len(matching_structs) == 1:
+            struct = matching_structs[0]
+            if struct.module_path not in imported_paths:
+                self._fail(span, f"module containing type '{type_name}' is not imported")
+            self._fail(span, f"struct '{type_name}' is private")
+        if matching_structs:
+            self._fail(
+                span,
+                f"type '{type_name}' is not visible; import its module and qualify the type name",
+            )
+        self._fail(span, f"unknown type '{type_name}'")
+
+    def _check_type_visibility(self, struct: ast.StructDecl, span: Span) -> None:
+        if struct.module_path == self.current_module_path:
+            return
+        if struct.module_path not in self.imports.get(self.current_module_path, set()):
+            module_name = ".".join(struct.module_path)
+            self._fail(span, f"module '{module_name}' is not imported")
+        if not struct.is_public:
+            self._fail(span, f"struct '{struct.name}' is private")
+
+    @staticmethod
+    def _struct_type_name(module_path: tuple[str, ...], name: str) -> str:
+        return ".".join((*module_path, name))
+
+    def _display_type(self, type_name: str | None) -> str:
+        if type_name is None:
+            return "<unresolved>"
+        return type_name.replace("$", "")
+
+    def _order_struct_layouts(self) -> dict[str, ast.StructDecl]:
+        # A C field stored by value needs a complete type, even across imports.
+        ordered = {}
+        states: dict[str, int] = {}
+
+        def visit(type_name: str) -> None:
+            struct = self.layouts[type_name]
+            states[type_name] = 1
+            for field in struct.fields:
+                child_type = field.resolved_type
+                if child_type not in self.layouts:
+                    continue
+                child_state = states.get(child_type, 0)
+                if child_state == 1:
+                    self.current_source = self.modules[struct.module_path].source
+                    self.current_module_path = struct.module_path
+                    self._fail(field.span, "struct fields cannot form a recursive value type")
+                if child_state == 0:
+                    visit(child_type)
+            states[type_name] = 2
+            if "$" not in type_name:
+                ordered[type_name] = struct
+
+        for type_name in self.layouts:
+            if states.get(type_name, 0) == 0:
+                visit(type_name)
+        return ordered
+
+    def _fail(self, span: Span, message: str, source: SourceFile | None = None) -> None:
+        raise CompileError(source or self.current_source, span, message)
+
+    def _eof_span(self) -> Span:
+        return Span(len(self.source.text), len(self.source.text))

@@ -1,0 +1,26 @@
+struct Point {
+    x: Int;
+    y: Int;
+}
+
+struct Segment {
+    start: Point;
+    end: Point;
+}
+
+func translate(point: Point, offset: Int) -> Point {
+    return Point { x: point.x + offset, y: point.y };
+}
+
+func main() -> Int {
+    var segment = Segment {
+        start: Point { x: 2, y: 3 },
+        end: Point { x: 8, y: 9 }
+    };
+    segment.start.x = segment.start.x + 4;
+
+    let shifted = translate(segment.start, 1);
+    print(shifted.x);
+    print(segment.end.y);
+    return 0;
+}

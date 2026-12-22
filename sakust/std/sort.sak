@@ -1,0 +1,65 @@
+// A strict order for sorting, including Float NaNs after all non-NaNs.
+func before<T: Ordered>(a: T, b: T) -> Bool {
+    return a < b || (b != b && a == a);
+}
+
+// Stable, bottom-up merge of original indices. No per-run allocations.
+pub func indices<T: Ordered>(values: Array<T>) -> Array<Int> {
+    let n = len(values);
+    var order: Array<Int> = [];
+    reserve(order, n);
+    for i in 0..n { push(order, i); }
+    if n < 2 { return order; }
+    var scratch: Array<Int> = [];
+    reserve(scratch, n);
+    var width = 1;
+    while width < n {
+        clear(scratch);
+        var start = 0;
+        while start < n {
+            let mid = min(start + width, n);
+            let end = min(mid + width, n);
+            var left = start;
+            var right = mid;
+            while left < mid || right < end {
+                if right < end && (left == mid || before(values[order[right]], values[order[left]])) {
+                    push(scratch, order[right]);
+                    right = right + 1;
+                } else {
+                    push(scratch, order[left]);
+                    left = left + 1;
+                }
+            }
+            start = end;
+        }
+        let prev = order;
+        order = scratch;
+        scratch = prev;
+        width = width * 2;
+    }
+    return order;
+}
+
+pub func sorted<T: Ordered>(values: Array<T>) -> Array<T> {
+    var out: Array<T> = [];
+    reserve(out, len(values));
+    for i in indices(values) { push(out, values[i]); }
+    return out;
+}
+
+pub func sort<T: Ordered>(values: Array<T>) {
+    let result = sorted(values);
+    for i in 0..len(result) { values[i] = result[i]; }
+}
+
+// First position at which needle can be inserted in an already sorted array.
+pub func lower_bound<T: Ordered>(values: Array<T>, needle: T) -> Int {
+    var left = 0;
+    var right = len(values);
+    while left < right {
+        let mid = left + (right - left) / 2;
+        if before(values[mid], needle) { left = mid + 1; }
+        else { right = mid; }
+    }
+    return left;
+}

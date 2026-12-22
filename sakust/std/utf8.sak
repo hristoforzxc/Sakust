@@ -1,0 +1,44 @@
+// String already guarantees a complete, non-NUL UTF-8 sequence. Offsets
+// are byte positions. A Unicode scalar is not necessarily a grapheme.
+func width(s: String, pos: Int) -> Int {
+    assert(pos >= 0 && pos < len(s), "UTF-8 offset out of bounds");
+    let lead = byte_at(s, pos);
+    if lead < 128 { return 1; }
+    assert(lead >= 192, "UTF-8 continuation byte at offset");
+    if lead < 224 { return 2; }
+    if lead < 240 { return 3; }
+    return 4;
+}
+
+pub func next_offset(s: String, pos: Int) -> Int {
+    return pos + width(s, pos);
+}
+
+pub func code_at(s: String, pos: Int) -> Int {
+    let n = width(s, pos);
+    let lead = byte_at(s, pos);
+    if n == 1 { return lead; }
+    var value = lead % 32;
+    if n == 3 { value = lead % 16; }
+    if n == 4 { value = lead % 8; }
+    for i in 1..n { value = value * 64 + byte_at(s, pos + i) % 64; }
+    return value;
+}
+
+pub func count(s: String) -> Int {
+    var n = 0;
+    for b in s {
+        if b < 128 || b >= 192 { n = n + 1; }
+    }
+    return n;
+}
+
+// Unlike slice, start and end here are scalar indices. Scan the prefix once.
+pub func substring(s: String, start: Int, end: Int) -> String {
+    assert(start >= 0 && end >= start, "invalid UTF-8 scalar range");
+    var pos = 0;
+    for i in 0..start { pos = next_offset(s, pos); }
+    let begin = pos;
+    for i in start..end { pos = next_offset(s, pos); }
+    return slice(s, begin, pos);
+}

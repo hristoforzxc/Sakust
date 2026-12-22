@@ -1,0 +1,35 @@
+// FIFO with shared storage. Each item moves between the stacks at most once.
+pub struct Queue<T> {
+    incoming: Array<T>;
+    outgoing: Array<T>;
+}
+
+pub func empty<T>() -> Queue<T> {
+    return Queue<T> { incoming: [], outgoing: [] };
+}
+
+pub func from_array<T>(items: Array<T>) -> Queue<T> {
+    var copy: Array<T> = [];
+    reserve(copy, len(items));
+    for item in items { push(copy, item); }
+    return Queue<T> { incoming: copy, outgoing: [] };
+}
+
+pub func size<T>(q: Queue<T>) -> Int {
+    return len(q.incoming) + len(q.outgoing);
+}
+
+pub func add<T>(q: Queue<T>, item: T) {
+    var stack = q.incoming;
+    push(stack, item);
+}
+
+pub func take<T>(q: Queue<T>) -> T {
+    var head = q.outgoing;
+    if len(head) == 0 {
+        var tail = q.incoming;
+        reserve(head, len(tail));
+        while len(tail) > 0 { push(head, pop(tail)); }
+    }
+    return pop(head);
+}

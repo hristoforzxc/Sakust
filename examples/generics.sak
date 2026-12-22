@@ -1,0 +1,25 @@
+func reversed<T>(values: Array<T>) -> Array<T> {
+    var result: Array<T> = [];
+    let size = len(values);
+    reserve(result, size);
+    for index in 0..size {
+        push(result, values[size - 1 - index]);
+    }
+    return result;
+}
+
+func first_or<T>(values: Array<T>, fallback: T) -> T {
+    if len(values) == 0 {
+        return fallback;
+    }
+    return values[0];
+}
+
+func main() {
+    let numbers = reversed([10, 21, 42]);
+    let words = reversed(["waiting", "ready"]);
+    let empty: Array<String> = [];
+    print(first_or(numbers, 0));
+    print(first_or(words, "missing"));
+    print(first_or(empty, "missing"));
+}

@@ -1,0 +1,110 @@
+// Comma-separated UTF-8 records. Offsets are bytes, not physical line numbers.
+pub struct Cursor {
+    ok: Bool;
+    next: Int;
+    done: Bool;
+    error: String;
+}
+
+pub struct Table {
+    ok: Bool;
+    value: Array<Array<String>>;
+    record: Int;
+    error: String;
+}
+
+func has_bom(text: String) -> Bool {
+    return len(text) >= 3 && byte_at(text, 0) == 239 && byte_at(text, 1) == 187 && byte_at(text, 2) == 191;
+}
+
+func failed(fields: Array<String>, offset: Int, message: String) -> Cursor {
+    clear(fields);
+    return Cursor { ok: false, next: offset, done: false, error: message };
+}
+
+// Reuse the caller's array. Only doubled quotes need a new string buffer.
+pub func read_row(text: String, offset: Int, fields: Array<String>) -> Cursor {
+    clear(fields);
+    let size = len(text);
+    if offset < 0 || offset > size {
+        return failed(fields, offset, "CSV offset out of bounds");
+    }
+    if offset < size && byte_at(text, offset) >= 128 && byte_at(text, offset) < 192 {
+        return failed(fields, offset, "CSV offset is inside a UTF-8 character");
+    }
+    var i = offset;
+    if i == 0 && has_bom(text) { i = 3; }
+    if i == size { return Cursor { ok: true, next: i, done: true, error: "" }; }
+
+    while true {
+        if i < size && byte_at(text, i) == 34 {
+            i = i + 1;
+            let start = i;
+            var escaped = false;
+            while i < size {
+                if byte_at(text, i) != 34 { i = i + 1; continue; }
+                if i + 1 == size || byte_at(text, i + 1) != 34 { break; }
+                escaped = true;
+                i = i + 2;
+            }
+            if i == size { return failed(fields, i, "unterminated CSV quote"); }
+            let field = slice(text, start, i);
+            if escaped { push(fields, replace(field, "\"\"", "\"")); }
+            else { push(fields, field); }
+            i = i + 1;
+        } else {
+            let start = i;
+            while i < size {
+                let b = byte_at(text, i);
+                if b == 44 || b == 13 || b == 10 { break; }
+                if b == 34 { return failed(fields, i, "unexpected quote in CSV field"); }
+                i = i + 1;
+            }
+            push(fields, slice(text, start, i));
+        }
+        if i == size { break; }
+        let delim = byte_at(text, i);
+        i = i + 1;
+        if delim == 44 { continue; }
+        if delim == 10 { break; }
+        if delim == 13 {
+            if i < size && byte_at(text, i) == 10 { i = i + 1; }
+            break;
+        }
+        return failed(fields, i - 1, "unexpected character after CSV quote");
+    }
+    return Cursor { ok: true, next: i, done: false, error: "" };
+}
+
+pub func parse(text: String) -> Table {
+    var rows: Array<Array<String>> = [];
+    var pos = 0;
+    while pos < len(text) {
+        var fields: Array<String> = [];
+        let result = read_row(text, pos, fields);
+        if !result.ok {
+            let record = len(rows) + 1;
+            clear(rows);
+            return Table { ok: false, value: rows, record: record, error: result.error };
+        }
+        if result.done { break; }
+        push(rows, fields);
+        pos = result.next;
+    }
+    return Table { ok: true, value: rows, record: len(rows), error: "" };
+}
+
+// Encode one record without its terminator. A leading BOM in data must survive a round trip.
+pub func row(fields: Array<String>) -> String {
+    var encoded: Array<String> = [];
+    reserve(encoded, len(fields));
+    for field in fields {
+        var quote = (len(fields) == 1 && len(field) == 0) || (len(encoded) == 0 && has_bom(field));
+        for b in field {
+            if b == 44 || b == 34 || b == 10 || b == 13 { quote = true; break; }
+        }
+        if quote { push(encoded, "\"" + replace(field, "\"", "\"\"") + "\""); }
+        else { push(encoded, field); }
+    }
+    return join(encoded, ",");
+}

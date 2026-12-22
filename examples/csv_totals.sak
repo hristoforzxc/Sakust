@@ -1,0 +1,39 @@
+// Group signed integer amounts by exact name, preserving the first-seen order.
+import std.csv;
+
+func input_text() -> IoResult {
+    if arg_count() == 0 || arg_at(0) == "-" { return try_read_stdin(); }
+    return try_read_text(arg_at(0));
+}
+
+func main() -> Int {
+    if arg_count() > 1 { eprint("usage: csv_totals [FILE|-]"); return 2; }
+    let input = input_text();
+    if !input.ok { eprint(input.error); return 1; }
+    var fields: Array<String> = [];
+    let header = std.csv.read_row(input.value, 0, fields);
+    if !header.ok || len(fields) != 2 || fields[0] != "group" || fields[1] != "amount" {
+        eprint("expected CSV header: group,amount");
+        return 1;
+    }
+
+    var totals: Map<String, Int> = {};
+    var cursor = header.next;
+    var record = 1;
+    while cursor < len(input.value) {
+        record = record + 1;
+        let result = std.csv.read_row(input.value, cursor, fields);
+        if !result.ok { eprint("record " + str(record) + ": " + result.error); return 1; }
+        if len(fields) != 2 { eprint("record " + str(record) + ": expected two fields"); return 1; }
+        let amount = try_parse_int(trim(fields[1]));
+        if !amount.ok { eprint("record " + str(record) + ": " + amount.error); return 1; }
+        let group = fields[0];
+        let delta = amount.value;
+        totals[group] = get_or(totals, group, 0) + delta;
+        cursor = result.next;
+    }
+
+    print("group,amount");
+    for name, total in totals { print(std.csv.row([name, str(total)])); }
+    return 0;
+}

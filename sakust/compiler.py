@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from .ast import Program
+from .checker import CheckedProgram, TypeChecker
+from .codegen import CEmitter
+from .lexer import Lexer
+from .native import NativeCompilerError, compile_c_file
+from .parser import Parser
+from .project import Project, ProjectError
+from .source import CompileError, SourceFile
+
+
+@dataclass(frozen=True, slots=True)
+class Compilation:
+    source: SourceFile
+    program: Program
+    checked: CheckedProgram
+    project: Project | None = None
+
+    def emit_c(self) -> str:
+        return CEmitter(self.checked).emit()
+
+    def output_path(self, path: Path) -> Path:
+        output = path.resolve()
+        if self.project:
+            for item in self.project.inputs():
+                if output == item or (output.exists() and item.exists() and output.samefile(item)):
+                    raise NativeCompilerError(f"output would overwrite project input '{item}'")
+        if output.exists():
+            for module in self.program.modules:
+                if output.samefile(module.source.path):
+                    raise NativeCompilerError(f"output would overwrite source file '{module.source.path}'")
+        return output
+
+
+def compile_source_file(path: Path, *, check_library: bool = False, testing: bool = False) -> Compilation:
+    project = None
+    if path.is_dir() or path.name == 'sakust.toml':
+        project = Project(path)
+        project.verify_lock()
+        if project.library:
+            if not (check_library or testing):
+                raise ProjectError(f'{path}: library package has no src/main.sak entry point')
+            # Check a library in its own namespace, just as a consumer sees it.
+            root_path = project.root.directory / 'sakust.toml'
+            root_source = SourceFile(str(root_path), f'import {project.root.name}; func main() {{}}')
+        else:
+            root_path = project.entry
+            root_source = _decode_source(root_path, project.root.sources[root_path])
+    else:
+        root_path = path.resolve()
+        root_source = _read_source_file(path)
+    root_module = Parser(root_source, Lexer(root_source).tokenize()).parse_program().modules[0]
+    modules = [root_module]
+    modules_by_path = {root_module.module_path: root_module}
+    active_paths = {root_path}
+
+    def load_imports(module) -> None:
+        for module_import in module.imports:
+            module_name = "/".join(module_import.module_path)
+            module_path = module_import.module_path
+            contents = None
+            if module_path[0] == 'std':
+                imported_path = Path(__file__).parent.joinpath(*module_path).with_suffix('.sak')
+            elif project:
+                try:
+                    # Check visibility even when this module was already loaded by a sibling.
+                    imported_path, contents = project.module(module.module_path, module_path)
+                except ProjectError as error:
+                    raise CompileError(module.source, module_import.span, str(error)) from error
+            else:
+                imported_path = root_path.parent.joinpath(*module_path).with_suffix('.sak')
+            resolved_path = imported_path.resolve()
+            if resolved_path in active_paths:
+                raise CompileError(module.source, module_import.span, "cyclic module import")
+            if module_import.module_path in modules_by_path:
+                continue
+
+            try:
+                imported_source = (_decode_source(imported_path, contents) if contents is not None else
+                                   _read_source_file(imported_path, allow_missing=True))
+            except FileNotFoundError as error:
+                raise CompileError(
+                    module.source,
+                    module_import.span,
+                    f"module file '{module_name}.sak' was not found",
+                ) from error
+
+            imported_module = Parser(
+                imported_source,
+                Lexer(imported_source).tokenize(),
+                module_import.module_path,
+            ).parse_program().modules[0]
+            modules_by_path[imported_module.module_path] = imported_module
+            modules.append(imported_module)
+            active_paths.add(resolved_path)
+            try:
+                load_imports(imported_module)
+            finally:
+                active_paths.remove(resolved_path)
+
+    load_imports(root_module)
+    program = Program(modules)
+    checked = TypeChecker(root_source).check(program, require_main=not testing)
+    return Compilation(root_source, program, checked, project)
+
+
+def _read_source_file(path: Path, *, allow_missing: bool = False) -> SourceFile:
+    try:
+        return _decode_source(path, path.read_bytes())
+    except OSError as error:
+        if allow_missing and isinstance(error, FileNotFoundError):
+            raise
+        raise NativeCompilerError(f"cannot read '{path}': {error.strerror or error}") from error
+
+
+def _decode_source(path: Path, data: bytes) -> SourceFile:
+    try:
+        text = data.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
+    except UnicodeDecodeError as error:
+        message = f"source file is not valid UTF-8 (invalid byte at offset {error.start})"
+        raise NativeCompilerError(f"{path}: error: {message}") from error
+    return SourceFile(str(path), text)
+
+
+def build_executable(compilation: Compilation, output_path: Path, target: str = "native") -> Path:
+    output_path = compilation.output_path(output_path)
+    with tempfile.TemporaryDirectory(prefix="sakust-") as temporary_directory:
+        c_file = Path(temporary_directory) / "generated.c"
+        c_file.write_text(compilation.emit_c(), encoding="ascii", newline="\n")
+        compile_c_file(c_file, output_path, target)
+    return output_path
+
+
+def run_executable(compilation: Compilation, arguments: list[str] | None = None) -> int:
+    with tempfile.TemporaryDirectory(prefix="sakust-run-") as temporary_directory:
+        output_path = Path(temporary_directory) / (
+            "program.exe" if os.name == "nt" else "program"
+        )
+        build_executable(compilation, output_path)
+        try:
+            return subprocess.run(
+                [str(output_path), *(arguments or [])], check=False
+            ).returncode
+        except OSError as error:
+            raise NativeCompilerError(f"could not start '{output_path}': {error}") from error

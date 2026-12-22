@@ -1,0 +1,16 @@
+// Compact a document, or select one value using a JSON Pointer.
+import std.json;
+
+func main() -> Int {
+    if arg_count() > 1 { eprint("usage: json_get [POINTER]"); return 2; }
+    let input = try_read_stdin();
+    if !input.ok { eprint(input.error); return 1; }
+    let doc = std.json.parse(input.value);
+    if !doc.ok { eprint("JSON byte " + str(doc.offset) + ": " + doc.error); return 1; }
+    var path = "";
+    if arg_count() == 1 { path = arg_at(0); }
+    let selected = std.json.pointer(doc.value, path);
+    if !selected.ok { eprint("pointer byte " + str(selected.offset) + ": " + selected.error); return 1; }
+    print(std.json.stringify(selected.value));
+    return 0;
+}

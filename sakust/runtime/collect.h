@@ -1,0 +1,54 @@
+// Trace only initialized slots. Popped elements, old capacity and stale hash
+// buckets are not roots. The intrusive work list handles cycles and deep trees
+// without a recursive mark stack or allocations during collection.
+static void sk_trace_array(const void *slot) {
+    sk_array *a = *(sk_array *const *)slot;
+    if (a) sk_mark(&a->header);
+}
+
+static void sk_trace_map(const void *slot) {
+    sk_map *m = *(sk_map *const *)slot;
+    if (m) sk_mark(&m->header);
+}
+
+static void sk_collect_heap(const sk_root *roots) {
+    for (const sk_root *r = roots; r; r = r->parent) r->trace(r->slot);
+    while (sk_pending) {
+        sk_header *h = sk_pending;
+        sk_pending = h->pending;
+        if (h->kind == SK_ARRAY) {
+            sk_array *a = (sk_array *)h;
+            if (a->trace) {
+                for (size_t i = 0; i < a->length; ++i) a->trace(a->data + i * a->element_size);
+            }
+        } else if (h->kind == SK_MAP) {
+            sk_map *m = (sk_map *)h;
+            sk_mark(&m->keys->header);
+            sk_mark(&m->values->header);
+            if (m->hashes) sk_mark(&m->hashes->header);
+        }
+    }
+    sk_header **link = &sk_objects;
+    while (*link) {
+        sk_header *h = *link;
+        if (h->marked) {
+            h->marked = false;
+            link = &h->next;
+        } else {
+            *link = h->next;
+            sk_live -= h->bytes;
+            if (h->kind == SK_ARRAY) free(((sk_array *)h)->data);
+            if (h->kind == SK_MAP) free(((sk_map *)h)->buckets);
+            free(h);
+        }
+    }
+    sk_limit = sk_live > SIZE_MAX / 2 ? SIZE_MAX : 2 * sk_live;
+    if (sk_limit < SK_GC_MIN_BYTES) sk_limit = SK_GC_MIN_BYTES;
+}
+
+static void sk_gc_poll(const sk_root *roots) {
+#ifndef SK_GC_STRESS
+    if (sk_live < sk_limit) return;
+#endif
+    sk_collect_heap(roots);
+}

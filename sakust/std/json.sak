@@ -1,0 +1,327 @@
+// A document is one preorder array. Each node points past its subtree, so
+// looking up a sibling never rescans or copies a nested object. Numbers stay
+// as validated decimal text, even outside the range of Int or Float.
+struct Node {
+    tag: String;
+    data: String;
+    key: String;
+    next: Int;
+}
+
+pub struct Value { tree: Array<Node>; index: Int; }
+pub struct Result { ok: Bool; value: Value; offset: Int; error: String; }
+
+struct Token { data: String; next: Int; error: String; }
+
+func token(data: String, next: Int) -> Token {
+    return Token { data: data, next: next, error: "" };
+}
+
+func fail(pos: Int, error: String) -> Token {
+    return Token { data: "", next: pos, error: error };
+}
+
+func peek(s: String, i: Int) -> Int {
+    if i >= len(s) { return -1; }
+    return byte_at(s, i);
+}
+
+func skip_space(s: String, start: Int) -> Int {
+    var i = start;
+    while i < len(s) {
+        let c = byte_at(s, i);
+        if c != 32 && c != 9 && c != 10 && c != 13 { break; }
+        i = i + 1;
+    }
+    return i;
+}
+
+func digit(c: Int) -> Bool { return c >= 48 && c <= 57; }
+
+func number(s: String, start: Int) -> Token {
+    var i = start;
+    if peek(s, i) == 45 { i = i + 1; }
+    if !digit(peek(s, i)) { return fail(i, "expected decimal digit"); }
+    if peek(s, i) == 48 { i = i + 1; }
+    else { while digit(peek(s, i)) { i = i + 1; } }
+    if peek(s, i) == 46 {
+        i = i + 1;
+        if !digit(peek(s, i)) { return fail(i, "expected fraction digits"); }
+        while digit(peek(s, i)) { i = i + 1; }
+    }
+    if peek(s, i) == 69 || peek(s, i) == 101 {
+        i = i + 1;
+        if peek(s, i) == 43 || peek(s, i) == 45 { i = i + 1; }
+        if !digit(peek(s, i)) { return fail(i, "expected exponent digits"); }
+        while digit(peek(s, i)) { i = i + 1; }
+    }
+    return token(slice(s, start, i), i);
+}
+
+func hex4(s: String, start: Int) -> Int {
+    var code = 0;
+    for i in start..start + 4 {
+        let c = peek(s, i);
+        code = code * 16;
+        if digit(c) { code = code + c - 48; continue; }
+        if c >= 65 && c <= 70 { code = code + c - 55; continue; }
+        if c >= 97 && c <= 102 { code = code + c - 87; continue; }
+        return -1;
+    }
+    return code;
+}
+
+func escape(s: String, start: Int) -> Token {
+    let c = peek(s, start + 1);
+    let i = start + 2;
+    if c == 34 || c == 47 || c == 92 { return token(slice(s, i - 1, i), i); }
+    if c == 98 { return token(utf8_char(8), i); }
+    if c == 102 { return token(utf8_char(12), i); }
+    if c == 110 { return token("\n", i); }
+    if c == 114 { return token("\r", i); }
+    if c == 116 { return token("\t", i); }
+    if c != 117 { return fail(start, "invalid escape sequence"); }
+    let first = hex4(s, i);
+    if first < 0 { return fail(start, "invalid Unicode escape"); }
+    if first == 0 { return fail(start, "NUL cannot be represented in a Sakust string"); }
+    if first < 55296 || first > 57343 { return token(utf8_char(first), i + 4); }
+    if first >= 56320 || peek(s, i + 4) != 92 || peek(s, i + 5) != 117 {
+        return fail(start, "unpaired UTF-16 surrogate");
+    }
+    let second = hex4(s, i + 6);
+    if second < 56320 || second > 57343 { return fail(i + 4, "expected low UTF-16 surrogate"); }
+    return token(utf8_char(65536 + (first - 55296) * 1024 + second - 56320), i + 10);
+}
+
+// Quote and backslash are ASCII, so a run ends on a UTF-8 boundary.
+func run_end(s: String, start: Int) -> Int {
+    var i = start;
+    while i < len(s) {
+        let c = byte_at(s, i);
+        if c == 34 || c == 92 || c < 32 { break; }
+        i = i + 1;
+    }
+    return i;
+}
+
+func quoted(s: String, start: Int) -> Token {
+    var i = run_end(s, start + 1);
+    let first = slice(s, start + 1, i);
+    if peek(s, i) == 34 { return token(first, i + 1); }
+    var parts = [first];
+    while i < len(s) {
+        if byte_at(s, i) == 34 { return token(join(parts, ""), i + 1); }
+        if byte_at(s, i) != 92 { return fail(i, "unescaped control character"); }
+        let decoded = escape(s, i);
+        if decoded.error != "" { return decoded; }
+        push(parts, decoded.data);
+        i = run_end(s, decoded.next);
+        if i > decoded.next { push(parts, slice(s, decoded.next, i)); }
+    }
+    return fail(i, "unterminated string");
+}
+
+func literal(s: String, start: Int, expected: String) -> Token {
+    for i in 0..len(expected) {
+        if peek(s, start + i) != byte_at(expected, i) { return fail(start + i, "invalid literal"); }
+    }
+    return token(expected, start + len(expected));
+}
+
+func append_scalar(tree: Array<Node>, tag: String, key: String, item: Token) -> Token {
+    if item.error == "" {
+        push(tree, Node { tag: tag, key: key, data: item.data, next: len(tree) + 1 });
+    }
+    return item;
+}
+
+func parse_value(s: String, start: Int, tree: Array<Node>, key: String, depth: Int) -> Token {
+    let c = peek(s, start);
+    if c == 34 { return append_scalar(tree, "string", key, quoted(s, start)); }
+    if c == 45 || digit(c) { return append_scalar(tree, "number", key, number(s, start)); }
+    if c == 110 { return append_scalar(tree, "null", key, literal(s, start, "null")); }
+    if c == 116 { return append_scalar(tree, "bool", key, literal(s, start, "true")); }
+    if c == 102 { return append_scalar(tree, "bool", key, literal(s, start, "false")); }
+    if c != 91 && c != 123 { return fail(start, "expected a JSON value"); }
+    if depth >= 64 { return fail(start, "maximum nesting depth is 64"); }
+    return group(s, start, tree, key, depth + 1, c == 123);
+}
+
+func group(s: String, start: Int, tree: Array<Node>, key: String, depth: Int, object: Bool) -> Token {
+    var close = 93;
+    var tag = "array";
+    if object { close = 125; tag = "object"; }
+    let index = len(tree);
+    push(tree, Node { tag: tag, key: key, data: "", next: 0 });
+    var i = skip_space(s, start + 1);
+    if peek(s, i) != close {
+        var seen: Map<String, Bool> = {};
+        while true {
+            var name = "";
+            if object {
+                if peek(s, i) != 34 { return fail(i, "expected a member name"); }
+                let field = quoted(s, i);
+                if field.error != "" { return field; }
+                name = field.data;
+                if has(seen, name) { return fail(i, "duplicate member name"); }
+                seen[name] = true;
+                i = skip_space(s, field.next);
+                if peek(s, i) != 58 { return fail(i, "expected ':'"); }
+                i = skip_space(s, i + 1);
+            }
+            let child = parse_value(s, i, tree, name, depth);
+            if child.error != "" { return child; }
+            i = skip_space(s, child.next);
+            if peek(s, i) == close { break; }
+            if peek(s, i) != 44 { return fail(i, "expected comma or closing delimiter"); }
+            i = skip_space(s, i + 1);
+        }
+    }
+    tree[index] = Node { tag: tag, key: key, data: "", next: len(tree) };
+    return token("", i + 1);
+}
+
+func result(tree: Array<Node>, index: Int, pos: Int, error: String) -> Result {
+    return Result { ok: error == "", value: Value { tree: tree, index: index }, offset: pos, error: error };
+}
+
+pub func parse(s: String) -> Result {
+    var tree: Array<Node> = [];
+    let root = parse_value(s, skip_space(s, 0), tree, "", 0);
+    if root.error != "" { return result([], -1, root.next, root.error); }
+    let end = skip_space(s, root.next);
+    if end != len(s) { return result([], -1, end, "trailing input"); }
+    return result(tree, 0, end, "");
+}
+
+pub func kind(v: Value) -> String {
+    if v.index < 0 || v.index >= len(v.tree) { return "invalid"; }
+    return v.tree[v.index].tag;
+}
+
+pub func text(v: Value) -> String {
+    if kind(v) == "invalid" { return ""; }
+    return v.tree[v.index].data;
+}
+
+pub func elements(v: Value) -> Array<Value> {
+    var out: Array<Value> = [];
+    if kind(v) != "array" { return out; }
+    var i = v.index + 1;
+    while i < v.tree[v.index].next {
+        push(out, Value { tree: v.tree, index: i });
+        i = v.tree[i].next;
+    }
+    return out;
+}
+
+pub func get(v: Value, key: String) -> Result {
+    if kind(v) == "object" {
+        var i = v.index + 1;
+        while i < v.tree[v.index].next {
+            let node = v.tree[i];
+            if node.key == key { return result(v.tree, i, 0, ""); }
+            i = node.next;
+        }
+    }
+    return result([], -1, 0, "object member not found");
+}
+
+pub func at(v: Value, index: Int) -> Result {
+    if kind(v) == "array" && index >= 0 {
+        var i = v.index + 1;
+        var n = 0;
+        while i < v.tree[v.index].next {
+            if n == index { return result(v.tree, i, 0, ""); }
+            i = v.tree[i].next;
+            n = n + 1;
+        }
+    }
+    return result([], -1, 0, "array index out of bounds");
+}
+
+// RFC 6901 string form. Decode ~1 before ~0 so ~01 remains the key ~1.
+pub func pointer(root: Value, path: String) -> Result {
+    var current = root;
+    var i = 0;
+    while i < len(path) {
+        if byte_at(path, i) != 47 { return result([], -1, i, "expected '/' in pointer"); }
+        i = i + 1;
+        let start = i;
+        while i < len(path) && byte_at(path, i) != 47 {
+            if byte_at(path, i) == 126 {
+                let c = peek(path, i + 1);
+                if c != 48 && c != 49 { return result([], -1, i, "invalid pointer escape"); }
+                i = i + 1;
+            }
+            i = i + 1;
+        }
+        let key = replace(replace(slice(path, start, i), "~1", "/"), "~0", "~");
+        if kind(current) == "array" {
+            let n = try_parse_int(key);
+            if !n.ok || !digit(peek(key, 0)) || (len(key) > 1 && peek(key, 0) == 48) {
+                return result([], -1, start, "invalid pointer array index");
+            }
+            current = at(current, n.value).value;
+        } else { current = get(current, key).value; }
+        if kind(current) == "invalid" { return result([], -1, start, "pointer target not found"); }
+    }
+    if kind(current) == "invalid" { return result([], -1, i, "invalid pointer root"); }
+    return result(current.tree, current.index, i, "");
+}
+
+func escaped(c: Int) -> String {
+    if c == 34 { return "\\\""; }
+    if c == 92 { return "\\\\"; }
+    if c == 10 { return "\\n"; }
+    if c == 13 { return "\\r"; }
+    if c == 9 { return "\\t"; }
+    if c == 8 { return "\\b"; }
+    if c == 12 { return "\\f"; }
+    let hex = "0123456789abcdef";
+    let hi = c / 16;
+    let lo = c % 16;
+    return "\\u00" + slice(hex, hi, hi + 1) + slice(hex, lo, lo + 1);
+}
+
+func quote_into(s: String, out: Array<String>) {
+    push(out, "\"");
+    var i = 0;
+    while i < len(s) {
+        let end = run_end(s, i);
+        if end > i { push(out, slice(s, i, end)); }
+        if end == len(s) { break; }
+        push(out, escaped(byte_at(s, end)));
+        i = end + 1;
+    }
+    push(out, "\"");
+}
+
+pub func quote(s: String) -> String {
+    var out: Array<String> = [];
+    quote_into(s, out);
+    return join(out, "");
+}
+
+func emit(tree: Array<Node>, index: Int, out: Array<String>) {
+    let node = tree[index];
+    if node.tag == "string" { quote_into(node.data, out); return; }
+    let object = node.tag == "object";
+    if !object && node.tag != "array" { push(out, node.data); return; }
+    if object { push(out, "{"); } else { push(out, "["); }
+    var i = index + 1;
+    while i < node.next {
+        if i != index + 1 { push(out, ","); }
+        if object { quote_into(tree[i].key, out); push(out, ":"); }
+        emit(tree, i, out);
+        i = tree[i].next;
+    }
+    if object { push(out, "}"); } else { push(out, "]"); }
+}
+
+pub func stringify(v: Value) -> String {
+    if kind(v) == "invalid" { return ""; }
+    var out: Array<String> = [];
+    emit(v.tree, v.index, out);
+    return join(out, "");
+}

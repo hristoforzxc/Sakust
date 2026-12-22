@@ -1,0 +1,60 @@
+// Summarize one JSON object per line, then write JSON Lines in group order.
+import series;
+import std.json;
+import std.sort;
+
+func record(line: String, groups: Map<String, series.Summary>) -> String {
+    let doc = std.json.parse(line);
+    if !doc.ok { return "JSON byte " + str(doc.offset) + ": " + doc.error; }
+    let label = std.json.get(doc.value, "group");
+    if !label.ok || std.json.kind(label.value) != "string" { return "expected string group"; }
+    let number = std.json.get(doc.value, "value");
+    if !number.ok || std.json.kind(number.value) != "number" { return "expected numeric value"; }
+    let reading = try_parse_float(std.json.text(number.value));
+    if !reading.ok { return reading.error; }
+    let key = std.json.text(label.value);
+    if has(groups, key) { groups[key] = series.add(groups[key], reading.value); }
+    else {
+        // A view of a short key would otherwise retain the whole input line.
+        groups[copy_text(key)] = series.first(reading.value);
+    }
+    return "";
+}
+
+func main() -> Int {
+    if arg_count() != 0 { eprint("usage: metrics < records.jsonl"); return 2; }
+    var groups: Map<String, series.Summary> = {};
+    var n = 0;
+    while true {
+        let line = try_read_line();
+        if line.done { break; }
+        n = n + 1;
+        if !line.ok { eprint("line " + str(n) + ": " + line.error); return 1; }
+        let error = record(line.value, groups);
+        if error != "" { eprint("line " + str(n) + ": " + error); return 1; }
+    }
+    var names: Array<String> = [];
+    reserve(names, len(groups));
+    for key in groups { push(names, key); }
+    for name in std.sort.sorted(names) {
+        let s = groups[name];
+        print("{\"group\":" + std.json.quote(name) + ",\"count\":" + str(s.count)
+            + ",\"min\":" + float_text(s.low) + ",\"max\":" + float_text(s.high)
+            + ",\"mean\":" + float_text(s.mean) + "}");
+    }
+    return 0;
+}
+
+func test_json_sample() {
+    var groups: Map<String, series.Summary> = {};
+    let error = record("{\"group\":\"west\",\"value\":13.25}", groups);
+    assert(error == "", error);
+    assert(groups["west"].mean == 13.25, "unexpected group average");
+}
+
+func test_invalid_samples_do_not_change_groups() {
+    var groups: Map<String, series.Summary> = {};
+    assert(record("{}", groups) != "", "missing group accepted");
+    assert(record("{\"group\":\"a\",\"value\":null}", groups) != "", "null accepted");
+    assert(len(groups) == 0, "unexpected partial result");
+}

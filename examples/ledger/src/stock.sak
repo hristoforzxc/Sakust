@@ -1,0 +1,57 @@
+// A new event either changes both maps or leaves both intact on a data error.
+pub struct Change { item: String; delta: Int; }
+pub struct Book { totals: Map<String, Int>; seen: Map<String, Change>; limit: Int; }
+
+pub func empty(limit: Int) -> Book {
+    return Book { totals: {}, seen: {}, limit: limit };
+}
+
+pub func apply(book: Book, id: String, item: String, delta: Int) -> String {
+    if len(id) == 0 || len(id) > 128 { return "id must contain 1..128 UTF-8 bytes"; }
+    if len(item) == 0 || len(item) > 256 { return "item must contain 1..256 UTF-8 bytes"; }
+    if delta == 0 { return "zero delta"; }
+    var seen = book.seen;
+    if has(seen, id) {
+        let old = seen[id];
+        if old.item != item || old.delta != delta { return "event id conflict"; }
+        return "";
+    }
+    if len(seen) >= book.limit { return "event limit reached"; }
+
+    var totals = book.totals;
+    let previous = get_or(totals, item, 0);
+    // Negate the non-negative balance, never a potentially minimal Int delta.
+    if delta < -previous { return "insufficient stock"; }
+    if delta > 9223372036854775807 - previous { return "stock overflow"; }
+
+    let key = copy_text(item);
+    totals[key] = previous + delta;
+    seen[copy_text(id)] = Change { item: key, delta: delta };
+    return "";
+}
+
+func test_retry_at_limit() {
+    let book = empty(1);
+    assert(apply(book, "r", "tea", 2) == "", "first event");
+    assert(apply(book, "r", "tea", 2) == "", "retry at limit");
+    assert(apply(book, "r", "tea", 1) != "", "conflicting retry");
+    assert(book.totals["tea"] == 2 && len(book.seen) == 1, "mutated on retry");
+}
+
+func test_rejected_id_can_be_corrected() {
+    let book = empty(2);
+    assert(apply(book, "a", "tea", -1) != "", "overdraft");
+    assert(len(book.totals) == 0 && len(book.seen) == 0, "partial update");
+    assert(apply(book, "a", "tea", 1) == "", "corrected event");
+    assert(apply(book, "b", "tea", -1) == "", "withdraw to zero");
+    assert(book.totals["tea"] == 0, "zero balance disappeared");
+}
+
+func test_integer_boundaries() {
+    let book = empty(2);
+    let top = 9223372036854775807;
+    assert(apply(book, "a", "x", top) == "", "maximum balance");
+    assert(apply(book, "b", "x", 1) != "", "missed overflow");
+    assert(apply(book, "b", "x", -9223372036854775808) != "", "missed overdraft");
+    assert(book.totals["x"] == top && len(book.seen) == 1, "bad state after error");
+}

@@ -1,0 +1,1382 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import ast
+from .checker import ARRAY_BUILTIN_NAMES, BUILTIN_SIGNATURES, MAP_BUILTIN_NAMES, CheckedProgram, map_types
+from .heap_effects import collecting_functions, effects
+
+
+LOOP_UNROLL_FACTOR = 4
+RUNTIME = Path(__file__).with_name("runtime")
+
+
+class CEmitter:
+    def __init__(self, checked: CheckedProgram):
+        self.checked = checked
+        self.sources = {m.module_path: m.source for m in checked.program.modules}
+        self.lines: list[str] = []
+        self.indent = 0
+        self.temporary_count = 0
+        self.constant_ints: dict[str, int] = {}
+        self.structs = checked.struct_layouts
+        self.collectors = collecting_functions(checked.signatures)
+        self.root: str | None = None
+        self.unused_roots: dict[str, tuple[str, int]] = {}
+        self.struct_traces: dict[str, str] = {}
+        self.struct_symbols = {
+            name: f"sk_layout_{index}_{decl.name}" if "<" in name else self._struct_symbol(decl)
+            for index, (name, decl) in enumerate(self.structs.items())
+        }
+        # Specialization names contain Sakust types, not C identifiers. Assign one
+        # short symbol per checked instance, shared by prototypes, bodies and calls.
+        self.specialization_symbols = {
+            key: f"sk_inst_{index}_{signature.declaration.specialization_of}"
+            for index, (key, signature) in enumerate(checked.signatures.items())
+            if signature.declaration.specialization_of is not None
+        }
+
+    def emit(self, *, tests: tuple[ast.FunctionDecl, ...] = ()) -> str:
+        self.unused_roots.clear()
+        self.temporary_count = 0
+        self.lines = [
+            "#define _CRT_SECURE_NO_WARNINGS",
+            "#include <stdbool.h>",
+            "#include <limits.h>",
+            "#include <math.h>",
+            "#include <stdarg.h>",
+            "#include <stdint.h>",
+            "#include <stdio.h>",
+            "#include <stdlib.h>",
+            "#include <string.h>",
+            "#ifdef _WIN32",
+            "#include <fcntl.h>",
+            "#include <io.h>",
+            "#include <windows.h>",
+            "#endif",
+            "#if defined(_MSC_VER) && !defined(__clang__)",
+            "#include <intrin.h>",
+            "#define SK_ADD_OVERFLOW(a,b,out) _add_overflow_i64(0,a,b,out)",
+            "#define SK_SUB_OVERFLOW(a,b,out) _sub_overflow_i64(0,a,b,out)",
+            "#define SK_MUL_OVERFLOW(a,b,out) _mul_overflow_i64(a,b,out)",
+            "#else",
+            "#define SK_ADD_OVERFLOW __builtin_add_overflow",
+            "#define SK_SUB_OVERFLOW __builtin_sub_overflow",
+            "#define SK_MUL_OVERFLOW __builtin_mul_overflow",
+            "#endif",
+            "",
+            "static int64_t sk_program_argc = 0;",
+            "",
+            "static void sk_runtime_error(const char *message) {",
+            '    fprintf(stderr, "Sakust runtime error: %s\\n", message);',
+            "    exit(70);",
+            "}",
+            "",
+            "static int64_t sk_add(int64_t left, int64_t right) {",
+            "    int64_t result;",
+            "    if (SK_ADD_OVERFLOW(left, right, &result)) {",
+            '        sk_runtime_error("Int addition overflow");',
+            "    }",
+            "    return result;",
+            "}",
+            "",
+            "static int64_t sk_neg(int64_t value) {",
+            "    if (value == INT64_MIN) {",
+            '        sk_runtime_error("Int negation overflow");',
+            "    }",
+            "    return -value;",
+            "}",
+            "",
+            "static int64_t sk_sub(int64_t left, int64_t right) {",
+            "    int64_t result;",
+            "    if (SK_SUB_OVERFLOW(left, right, &result)) {",
+            '        sk_runtime_error("Int subtraction overflow");',
+            "    }",
+            "    return result;",
+            "}",
+            "",
+            "static int64_t sk_mul(int64_t left, int64_t right) {",
+            "    int64_t result;",
+            "    if (SK_MUL_OVERFLOW(left, right, &result)) {",
+            '        sk_runtime_error("Int multiplication overflow");',
+            "    }",
+            "    return result;",
+            "}",
+            "",
+            "static int64_t sk_div(int64_t left, int64_t right) {",
+            "    if (right == 0) {",
+            '        sk_runtime_error("division by zero");',
+            "    }",
+            "    if (left == INT64_MIN && right == -1) {",
+            '        sk_runtime_error("Int division overflow");',
+            "    }",
+            "    return left / right;",
+            "}",
+            "",
+            "static int64_t sk_rem(int64_t left, int64_t right) {",
+            "    if (right == 0) {",
+            '        sk_runtime_error("division by zero");',
+            "    }",
+            "    if (left == INT64_MIN && right == -1) {",
+            "        return 0;",
+            "    }",
+            "    return left % right;",
+            "}",
+            "",
+            "static void sk_print_int(int64_t value) {",
+            '    printf("%lld\\n", (long long)value);',
+            "}",
+            "",
+            "static void sk_print_float(double value) {",
+            '    printf("%.15g\\n", value);',
+            "}",
+            "",
+            "static void sk_print_bool(bool value) {",
+            '    printf("%s\\n", value ? "true" : "false");',
+            "}",
+            "",
+            (RUNTIME / "heap.h").read_text(encoding="ascii"),
+            "typedef struct sk_array {",
+            "    sk_header header;",
+            "    sk_trace trace;",
+            "    unsigned char *data;",
+            "    size_t length;",
+            "    size_t capacity;",
+            "    size_t element_size;",
+            "} sk_array;",
+            "",
+            "static sk_array *sk_array_make(size_t element_size, sk_trace trace, size_t length, ...) {",
+            "    if (element_size == 0 || length > SIZE_MAX / element_size) {",
+            '        sk_runtime_error("Array is too large");',
+            "    }",
+            "    sk_array *array = (sk_array *)malloc(sizeof(*array));",
+            "    if (array == NULL) {",
+            '        sk_runtime_error("out of memory");',
+            "    }",
+            "    array->trace = trace;",
+            "    array->length = length;",
+            "    array->capacity = length;",
+            "    array->element_size = element_size;",
+            "    array->data = length == 0 ? NULL : (unsigned char *)malloc(length * element_size);",
+            "    if (length != 0 && array->data == NULL) {",
+            '        sk_runtime_error("out of memory");',
+            "    }",
+            "    sk_track(&array->header, SK_ARRAY, sizeof(*array) + length * element_size);",
+            "    va_list values;",
+            "    va_start(values, length);",
+            "    for (size_t index = 0; index < length; ++index) {",
+            "        const void *value = va_arg(values, const void *);",
+            "        memcpy(array->data + index * element_size, value, element_size);",
+            "    }",
+            "    va_end(values);",
+            "    return array;",
+            "}",
+            "",
+            "static int64_t sk_array_len(const sk_array *array) {",
+            "    if (array->length > (size_t)INT64_MAX) {",
+            '        sk_runtime_error("Array is too long for Int length");',
+            "    }",
+            "    return (int64_t)array->length;",
+            "}",
+            "",
+            "static size_t sk_array_index(const sk_array *array, int64_t index) {",
+            "    if (index < 0 || (uint64_t)index >= array->length) {",
+            '        sk_runtime_error("Array index out of bounds");',
+            "    }",
+            "    return (size_t)index;",
+            "}",
+            "",
+            "static void sk_array_check_element_size(const sk_array *array, size_t element_size) {",
+            "    if (array->element_size != element_size) {",
+            '        sk_runtime_error("Array element type mismatch");',
+            "    }",
+            "}",
+            "",
+            "static void sk_array_get(const sk_array *array, int64_t index, void *result, size_t element_size) {",
+            "    sk_array_check_element_size(array, element_size);",
+            "    memcpy(result, array->data + sk_array_index(array, index) * element_size, element_size);",
+            "}",
+            "",
+            "static void sk_array_set(sk_array *array, int64_t index, const void *value, size_t element_size) {",
+            "    sk_array_check_element_size(array, element_size);",
+            "    memcpy(array->data + sk_array_index(array, index) * element_size, value, element_size);",
+            "}",
+            "",
+            "static void sk_array_push(sk_array *array, const void *value, size_t element_size) {",
+            "    sk_array_check_element_size(array, element_size);",
+            "    if (array->length == array->capacity) {",
+            "        size_t capacity = array->capacity == 0 ? 1 : array->capacity * 2;",
+            "        if (capacity < array->capacity || capacity > SIZE_MAX / element_size) {",
+            '            sk_runtime_error("Array is too large");',
+            "        }",
+            "        unsigned char *data = (unsigned char *)realloc(array->data, capacity * element_size);",
+            "        if (data == NULL) {",
+            '            sk_runtime_error("out of memory");',
+            "        }",
+            "        sk_backing(&array->header, array->capacity * element_size, capacity * element_size);",
+            "        array->data = data;",
+            "        array->capacity = capacity;",
+            "    }",
+            "    memcpy(array->data + array->length * element_size, value, element_size);",
+            "    array->length += 1;",
+            "}",
+            "",
+            "static void sk_array_reserve(sk_array *array, int64_t requested) {",
+            "    if (requested < 0 || (uint64_t)requested > SIZE_MAX / array->element_size) {",
+            '        sk_runtime_error("Array capacity is invalid");',
+            "    }",
+            "    size_t capacity = (size_t)requested;",
+            "    if (capacity <= array->capacity) {",
+            "        return;",
+            "    }",
+            "    unsigned char *data = (unsigned char *)realloc(array->data, capacity * array->element_size);",
+            "    if (data == NULL) {",
+            '        sk_runtime_error("out of memory");',
+            "    }",
+            "    sk_backing(&array->header, array->capacity * array->element_size, capacity * array->element_size);",
+            "    array->data = data;",
+            "    array->capacity = capacity;",
+            "}",
+            "",
+            "static void sk_array_pop(sk_array *array, void *result, size_t element_size) {",
+            "    sk_array_check_element_size(array, element_size);",
+            "    if (array->length == 0) {",
+            '        sk_runtime_error("cannot pop from an empty Array");',
+            "    }",
+            "    array->length -= 1;",
+            "    memcpy(result, array->data + array->length * element_size, element_size);",
+            "}",
+            "static void sk_array_clear(sk_array *array) { array->length = 0; }",
+            "",
+            (RUNTIME / "text.h").read_text(encoding="ascii"),
+            (RUNTIME / "map.h").read_text(encoding="ascii"),
+            (RUNTIME / "collect.h").read_text(encoding="ascii"),
+            "static sk_string *sk_program_argv = NULL;",
+            "",
+            "static int64_t sk_arg_count(void) {",
+            "    return sk_program_argc;",
+            "}",
+            "",
+            "static sk_string sk_arg_at(int64_t index) {",
+            "    if (index < 0 || index >= sk_program_argc) {",
+            '        sk_runtime_error("command-line argument index out of bounds");',
+            "    }",
+            "    return sk_program_argv[(size_t)index];",
+            "}",
+            "",
+            "#ifdef _WIN32",
+            "static sk_string sk_utf8_from_wide(const wchar_t *value) {",
+            "    int length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, -1, NULL, 0, NULL, NULL);",
+            "    if (length == 0) {",
+            '        sk_runtime_error("command-line argument is not valid UTF-16");',
+            "    }",
+            "    char *converted = (char *)malloc((size_t)length);",
+            "    if (converted == NULL) {",
+            '        sk_runtime_error("out of memory");',
+            "    }",
+            "    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, -1, converted, length, NULL, NULL) == 0) {",
+            "        free(converted);",
+            '        sk_runtime_error("could not convert command-line argument to UTF-8");',
+            "    }",
+            "    return sk_view(converted, (size_t)length - 1);",
+            "}",
+            "",
+            "static wchar_t *sk_wide_from_utf8(sk_string value) {",
+            "    if (!value.length || value.length > INT_MAX) return NULL;",
+            "    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data, (int)value.length, NULL, 0);",
+            "    if (length == 0) return NULL;",
+            "    wchar_t *converted = (wchar_t *)malloc(((size_t)length + 1) * sizeof(*converted));",
+            "    if (converted == NULL) {",
+            '        sk_runtime_error("out of memory");',
+            "    }",
+            "    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data, (int)value.length, converted, length) == 0) {",
+            "        free(converted);",
+            '        sk_runtime_error("could not convert file path to UTF-16");',
+            "    }",
+            "    converted[length] = 0;",
+            "    return converted;",
+            "}",
+            "#endif",
+            (RUNTIME / "platform.h").read_text(encoding="ascii"),
+            "",
+            "static int64_t sk_abs(int64_t value) {",
+            "    if (value == INT64_MIN) {",
+            '        sk_runtime_error("Int absolute value overflow");',
+            "    }",
+            "    return value < 0 ? -value : value;",
+            "}",
+            "",
+            "static int64_t sk_min(int64_t left, int64_t right) {",
+            "    return left < right ? left : right;",
+            "}",
+            "",
+            "static int64_t sk_max(int64_t left, int64_t right) {",
+            "    return left > right ? left : right;",
+            "}",
+            "",
+            "static double sk_sqrt(double value) {",
+            "    if (value < 0.0) {",
+            '        sk_runtime_error("sqrt domain error");',
+            "    }",
+            "    return sqrt(value);",
+            "}",
+            "",
+        ]
+        self.lines.extend(self._struct_declarations())
+        self.lines.extend(self._struct_tracers())
+        self.lines.append(f'typedef {self._c_type("LineResult")} sk_line_result;')
+        self.lines.append((RUNTIME / "lines.h").read_text(encoding="ascii"))
+        self.lines.append(f'typedef {self._c_type("IoResult")} sk_io_result_t;')
+        self.lines.append(f'typedef {self._c_type("BytesResult")} sk_bytes_result;')
+        self.lines.append((RUNTIME / "io.h").read_text(encoding="ascii"))
+        self.lines.append(f'typedef {self._c_type("IntResult")} sk_int_result;')
+        self.lines.append(f'typedef {self._c_type("FloatResult")} sk_float_result;')
+        self.lines.append((RUNTIME / "parse.h").read_text(encoding="ascii"))
+        functions = [
+            signature.declaration
+            for signature in self.checked.signatures.values()
+            if not signature.declaration.type_parameters
+        ]
+        for function in functions:
+            self.lines.append(self._prototype(function) + ";")
+        self.lines.append("")
+
+        for function in functions:
+            self._emit_function(function)
+            self.lines.append("")
+
+        self.lines.extend(
+            [
+                "#ifdef _WIN32",
+                "int wmain(int argc, wchar_t **argv) {",
+                "    _setmode(_fileno(stdout), _O_BINARY);",
+                "    _setmode(_fileno(stdin), _O_BINARY);",
+                "    _setmode(_fileno(stderr), _O_BINARY);",
+                "#else",
+                "int main(int argc, char **argv) {",
+                "#endif",
+                "    sk_program_argc = argc > 0 ? (int64_t)argc - 1 : 0;",
+                "    if (sk_program_argc > 0) {",
+                "        sk_program_argv = calloc((size_t)sk_program_argc, sizeof(*sk_program_argv));",
+                "        if (sk_program_argv == NULL) {",
+                '            sk_runtime_error("out of memory");',
+                "        }",
+                "        for (int64_t index = 0; index < sk_program_argc; ++index) {",
+                "#ifdef _WIN32",
+                "            sk_program_argv[index] = sk_utf8_from_wide(argv[(size_t)index + 1]);",
+                "#else",
+                "            const char *arg = argv[(size_t)index + 1];",
+                "            size_t length = strlen(arg);",
+                "            if (!sk_valid_utf8(arg, length)) sk_runtime_error(\"command-line argument is not valid UTF-8\");",
+                "            sk_program_argv[index] = sk_view(arg, length);",
+                "#endif",
+                "        }",
+                "    }",
+            ]
+        )
+        if tests:
+            # Run one test per process; the harness's selector isn't a program argument.
+            self.lines.extend([
+                '    if (sk_program_argc != 1) sk_runtime_error("expected test index");',
+                '    int64_t selected = sk_parse_int(sk_arg_at(0));',
+                '    sk_free_program_arguments();',
+                '    sk_program_argv = NULL;',
+                '    sk_program_argc = 0;',
+                '    switch (selected) {',
+            ])
+            for index, function in enumerate(tests):
+                self.lines.append(f'    case {index}: {self._entry_call(function)}; break;')
+            self.lines.extend(['    default: sk_runtime_error("invalid test index");', '    }'])
+            result = '0'
+        else:
+            main = self.checked.signatures[((), "main")]
+            main_call = self._entry_call(main.declaration)
+            if main.return_type == "Int":
+                self.lines.extend([
+                    f"    int64_t status = {main_call};",
+                    "    if (status < INT_MIN || status > INT_MAX) {",
+                    '        sk_runtime_error("main result is outside the process exit-code range");',
+                    "    }",
+                ])
+                result = '(int)status'
+            else:
+                self.lines.append(f"    {main_call};")
+                result = '0'
+        self.lines.extend(['    sk_collect_heap(NULL);', '    sk_free_program_arguments();',
+                           f'    return {result};', '}'])
+        unused = {index for _, index in self.unused_roots.values()}
+        return "\n".join(line for i, line in enumerate(self.lines) if i not in unused) + "\n"
+
+    def _entry_call(self, function: ast.FunctionDecl) -> str:
+        key = function.module_path, function.name
+        return f"{self._function_symbol(*key)}({'NULL' if key in self.collectors else ''})"
+
+    def _prototype(self, function: ast.FunctionDecl) -> str:
+        parts = [self._parameter(parameter) for parameter in function.parameters]
+        if (function.module_path, function.name) in self.collectors:
+            parts.insert(0, "const sk_root *sk_parent")
+        parameters = ", ".join(parts) or "void"
+        return (
+            f"static {self._c_type(function.resolved_return_type)} "
+            f"{self._function_symbol(function.module_path, function.name)}({parameters})"
+        )
+
+    def _function_symbol(self, module_path: tuple[str, ...], name: str) -> str:
+        specialization = self.specialization_symbols.get((module_path, name))
+        if specialization is not None:
+            return specialization
+        components = (*module_path, name)
+        encoded = "".join(f"{len(component)}_{component}" for component in components)
+        return f"sk_fn_{encoded}"
+
+    def _parameter(self, parameter: ast.Parameter) -> str:
+        return f"{self._c_type(parameter.resolved_type)} sk_v_{parameter.name}"
+
+    def _emit_function(self, function: ast.FunctionDecl) -> None:
+        self.constant_ints = {}
+        self.source = self.sources[function.module_path]
+        self._line(self._prototype(function) + " {")
+        self.indent += 1
+        self.root = None
+        if (function.module_path, function.name) in self.collectors:
+            # The caller's argument temporaries cover all immutable parameters.
+            self.root = "sk_parent"
+            self._line("sk_gc_poll(sk_parent);")
+        for statement in function.body.statements:
+            self._emit_statement(statement)
+        if function.resolved_return_type == "Unit":
+            self._line("return;")
+        self.indent -= 1
+        self._line("}")
+
+    def _emit_statement(self, statement: ast.Stmt) -> None:
+        # A root chain is a C local value, never a mutable global stack. On
+        # break/continue/return no runtime cleanup or unwinding is necessary.
+        outer = self.root
+        self._emit_statement_body(statement)
+        self.root = outer
+        if isinstance(statement, ast.VarDeclStmt):
+            self._root_slot(statement.resolved_type, f"sk_v_{statement.name}")
+
+    def _scoped_statements(self, block: ast.BlockStmt) -> None:
+        outer = self.root
+        for child in block.statements:
+            self._emit_statement(child)
+        self.root = outer
+
+    def _poll_loop(self, *nodes) -> None:
+        if self.root and any(key is None or key in self.collectors for key in effects(nodes)):
+            self._line(f"sk_gc_poll({self._root_argument()});")
+
+    def _emit_statement_body(self, statement: ast.Stmt) -> None:
+        if isinstance(statement, ast.BlockStmt):
+            self._emit_block(statement)
+            self.constant_ints.clear()
+            return
+
+        if isinstance(statement, ast.VarDeclStmt):
+            # The initializer still sees the outer binding when a name is shadowed.
+            value = self._temporary(statement.resolved_type, self._emit_expression(statement.initializer))
+            self._line(f"{self._c_type(statement.resolved_type)} sk_v_{statement.name} = {value};")
+            constant_value = self._constant_int_expression(statement.initializer)
+            if constant_value is None:
+                self.constant_ints.pop(statement.name, None)
+            else:
+                self.constant_ints[statement.name] = constant_value
+            return
+
+        if isinstance(statement, ast.AssignStmt):
+            self._line(f"sk_v_{statement.name} = {self._emit_expression(statement.value)};")
+            constant_value = self._constant_int_expression(statement.value)
+            if constant_value is None:
+                self.constant_ints.pop(statement.name, None)
+            else:
+                self.constant_ints[statement.name] = constant_value
+            return
+
+        if isinstance(statement, ast.AssignIndexStmt):
+            if not (statement.is_map and self._emit_map_accumulation(statement)):
+                self._emit_store(f"sk_v_{statement.name}", statement.index, statement.value, statement.is_map)
+            self.constant_ints.clear()
+            return
+
+        if isinstance(statement, ast.AssignFieldStmt):
+            value = self._temporary(
+                statement.value.inferred_type,
+                self._emit_expression(statement.value),
+            )
+            target = self._emit_expression(statement.target)
+            self._line(f"{target} = {value};")
+            self.constant_ints.clear()
+            return
+
+        if isinstance(statement, ast.ReturnStmt):
+            if statement.value is None:
+                self._line("return;")
+            elif statement.value.inferred_type == "Unit":
+                self._line(self._emit_expression(statement.value) + ";")
+                self._line("return;")
+            else:
+                value = self._emit_expression(statement.value)
+                self._line(f"return {value};")
+            return
+
+        if isinstance(statement, ast.ExprStmt):
+            self._line(self._emit_expression(statement.expression) + ";")
+            return
+
+        if isinstance(statement, ast.IfStmt):
+            self.constant_ints.clear()
+            outer = self.root
+            self._line(f"if ({self._emit_expression(statement.condition)}) {{")
+            self.root = outer
+            self.indent += 1
+            self._scoped_statements(statement.then_branch)
+            self.indent -= 1
+            if statement.else_branch is None:
+                self._line("}")
+                self.constant_ints.clear()
+                return
+            self._line("} else {")
+            self.constant_ints.clear()
+            self.indent += 1
+            self._scoped_statements(statement.else_branch)
+            self.indent -= 1
+            self._line("}")
+            self.constant_ints.clear()
+            return
+
+        if isinstance(statement, ast.WhileStmt):
+            folded_loop = self._fold_constant_loop(statement)
+            if folded_loop is not None:
+                for name, value in folded_loop:
+                    self._line(f"sk_v_{name} = {self._int_literal(value)};")
+                    self.constant_ints[name] = value
+                return
+
+            self.constant_ints.clear()
+            inline_condition = self._inline_condition(statement.condition)
+            if inline_condition is not None:
+                bulk_condition = self._bulk_loop_condition(statement)
+                if bulk_condition is not None:
+                    self._line(f"while ({bulk_condition}) {{")
+                    self.indent += 1
+                    self._emit_loop_body(statement.body, LOOP_UNROLL_FACTOR)
+                    self.indent -= 1
+                    self._line("}")
+                    self._line(f"while ({inline_condition}) {{")
+                    self.indent += 1
+                    self._emit_loop_body(statement.body, 1)
+                    self.indent -= 1
+                    self._line("}")
+                    self.constant_ints.clear()
+                    return
+                self._line(f"while ({inline_condition}) {{")
+                self.indent += 1
+                self._emit_loop_body(statement.body, 1)
+                self.indent -= 1
+                self._line("}")
+                self.constant_ints.clear()
+                return
+            self._line("while (true) {")
+            self.indent += 1
+            self._poll_loop(statement.condition)
+            outer = self.root
+            condition = self._emit_expression(statement.condition)
+            self._line(f"if (!({condition})) break;")
+            self.root = outer
+            self._emit_loop_body(statement.body, 1)
+            self.indent -= 1
+            self._line("}")
+            self.constant_ints.clear()
+            return
+
+        if isinstance(statement, ast.ForEachStmt):
+            self._emit_for_each(statement)
+            return
+
+        if isinstance(statement, ast.ForStmt):
+            self.constant_ints.clear()
+            outer = self.root
+            start = self._temporary("Int", self._emit_expression(statement.start))
+            end = self._temporary("Int", self._emit_expression(statement.end))
+            self.root = outer
+            self._line(
+                f"for (int64_t sk_v_{statement.name} = {start}; "
+                f"sk_v_{statement.name} < {end}; "
+                f"sk_v_{statement.name} = sk_add(sk_v_{statement.name}, INT64_C(1))) {{"
+            )
+            self.indent += 1
+            self._poll_loop(statement.body)
+            self._emit_block(statement.body)
+            self.indent -= 1
+            self._line("}")
+            self.constant_ints.clear()
+            return
+
+        if isinstance(statement, ast.BreakStmt):
+            self._line("break;")
+            return
+
+        if isinstance(statement, ast.ContinueStmt):
+            self._line("continue;")
+            return
+
+        raise AssertionError(f"unhandled statement: {type(statement).__name__}")
+
+    @staticmethod
+    def _length_helper(type_name: str) -> str:
+        if type_name in ("String", "Bytes"):
+            return "sk_len"
+        return "sk_map_len" if map_types(type_name) else "sk_array_len"
+
+    def _emit_store(self, target: str, index: ast.Expr, value: ast.Expr, is_map: bool) -> None:
+        key = self._temporary(index.inferred_type, self._emit_expression(index))
+        item = self._temporary(value.inferred_type, self._emit_expression(value))
+        helper = "sk_map_set" if is_map else "sk_array_set"
+        key_arg = f"&{key}" if is_map else key
+        self._line(f"{helper}({target}, {key_arg}, &{item}, sizeof({item}));")
+
+    @staticmethod
+    def _accumulation(statement: ast.Stmt) -> tuple[ast.Expr, ast.Expr] | None:
+        """Match an update where the lookup cannot move past effects."""
+        if not isinstance(statement, ast.AssignIndexStmt) or not statement.is_map:
+            return None
+        value = statement.value
+        if not (isinstance(value, ast.BinaryExpr) and value.operator == "+" and value.inferred_type == "Int"
+                and isinstance(value.right, (ast.IntExpr, ast.NameExpr))):
+            return None
+        read = value.left
+        if not (isinstance(read, ast.CallExpr) and not read.module_path and read.name == "get_or"):
+            return None
+        table, key, fallback = read.arguments
+        if not (isinstance(table, ast.NameExpr) and table.name == statement.name
+                and isinstance(statement.index, ast.NameExpr) and isinstance(key, ast.NameExpr)
+                and key.name == statement.index.name):
+            return None
+        return fallback, value.right
+
+    def _emit_map_accumulation(self, statement: ast.AssignIndexStmt) -> bool:
+        update = self._accumulation(statement)
+        if update is None:
+            return False
+        fallback, delta = update
+        # Even a hit must evaluate the default first. A call in delta, on the other
+        # hand, may modify or grow the table *after* lookup, so use normal lowering.
+        default = self._temporary("Int", self._emit_expression(fallback))
+        amount = self._emit_expression(delta)
+        self._line(f"sk_map_add_int(sk_v_{statement.name}, &sk_v_{statement.index.name}, {default}, {amount});")
+        return True
+
+    def _emit_word_updates(self, statement: ast.ForEachStmt, text: str) -> bool:
+        # Hash once while finding each token's end. Only stable Int operands can
+        # be hoisted: calls in the default can mutate the map on every hit.
+        if len(statement.body.statements) != 1:
+            return False
+        store = statement.body.statements[0]
+        update = self._accumulation(store)
+        if update is None or store.index.name != statement.name:
+            return False
+        if not all(isinstance(x, (ast.IntExpr, ast.NameExpr)) for x in update):
+            return False
+        default, amount = (self._emit_expression(x) for x in update)
+        self._line(f"sk_map_add_words(sk_v_{store.name}, {text}, {default}, {amount});")
+        return True
+
+    def _emit_for_each(self, statement: ast.ForEachStmt) -> None:
+        self.constant_ints.clear()
+        collection = statement.collection
+        kind = collection.inferred_type
+        name = f"sk_v_{statement.name}"
+        self._line("{")
+        self.indent += 1
+        if (isinstance(collection, ast.CallExpr) and not collection.module_path
+                and collection.name in ("words", "lines")):
+            # The fresh array cannot be aliased. Produce one view at a time.
+            iterator = "sk_next_word" if collection.name == "words" else "sk_next_line"
+            text = self._temporary("String", self._emit_expression(collection.arguments[0]))
+            if collection.name == "words" and self._emit_word_updates(statement, text):
+                self.indent -= 1
+                self._line("}")
+                return
+            self._line("size_t sk_cursor = 0;")
+            self._line(f"sk_string {name};")
+            self._line(f"while ({iterator}({text}, &sk_cursor, &{name})) {{")
+            self.indent += 1
+        else:
+            source = self._temporary(kind, self._emit_expression(collection))
+            end = self._temporary("Int", f"{self._length_helper(kind)}({source})")
+            self._line(f"for (int64_t sk_i = 0; sk_i < {end}; ++sk_i) {{")
+            self.indent += 1
+            if kind in ("String", "Bytes"):
+                self._line(f"int64_t {name} = sk_byte_at({source}, sk_i);")
+            else:
+                pair = map_types(kind)
+                entries = [(name, pair[0], f"{source}->keys")] if pair else [(name, kind[6:-1], source)]
+                if pair and statement.value_name is not None:
+                    entries.append((f"sk_v_{statement.value_name}", pair[1], f"{source}->values"))
+                for variable, item_type, array in entries:
+                    self._line(f"{self._c_type(item_type)} {variable};")
+                    self._line(f"sk_array_get({array}, sk_i, &{variable}, sizeof({variable}));")
+                    self._root_slot(item_type, variable)
+        self._poll_loop(statement.body)
+        self._emit_block(statement.body)
+        self.indent -= 1
+        self._line("}")
+        self.indent -= 1
+        self._line("}")
+        self.constant_ints.clear()
+
+    def _fold_constant_loop(
+        self, statement: ast.WhileStmt
+    ) -> tuple[tuple[str, int], ...] | None:
+        parity_fold = self._fold_constant_parity_loop(statement)
+        if parity_fold is not None:
+            return parity_fold
+
+        condition = statement.condition
+        if not isinstance(condition, ast.BinaryExpr) or condition.operator != "<":
+            return None
+        if not isinstance(condition.left, ast.NameExpr):
+            return None
+        if not isinstance(condition.right, ast.IntExpr):
+            return None
+
+        body = statement.body.statements
+        if len(body) != 2:
+            return None
+        total_update, index_update = body
+        if not isinstance(total_update, ast.AssignStmt) or not isinstance(index_update, ast.AssignStmt):
+            return None
+        index_name = condition.left.name
+        if index_update.name != index_name or total_update.name == index_name:
+            return None
+        if not self._is_unit_increment(index_update.value, index_name):
+            return None
+
+        value = total_update.value
+        if not (
+            isinstance(value, ast.BinaryExpr)
+            and value.operator == "+"
+            and isinstance(value.left, ast.NameExpr)
+            and value.left.name == total_update.name
+            and isinstance(value.right, ast.NameExpr)
+            and value.right.name == index_name
+        ):
+            return None
+
+        initial_index = self.constant_ints.get(index_name)
+        initial_total = self.constant_ints.get(total_update.name)
+        if initial_index is None or initial_total is None:
+            return None
+        limit = condition.right.value
+        if initial_index < 0 or initial_total < 0:
+            return None
+
+        iterations = max(limit - initial_index, 0)
+        final_index = initial_index + iterations
+        final_total = (
+            initial_total
+            + iterations * initial_index
+            + iterations * (iterations - 1) // 2
+        )
+        if final_index > 2**63 - 1 or final_total > 2**63 - 1:
+            return None
+        return ((total_update.name, final_total), (index_name, final_index))
+
+    def _fold_constant_parity_loop(
+        self, statement: ast.WhileStmt
+    ) -> tuple[tuple[str, int], ...] | None:
+        condition = statement.condition
+        if not (
+            isinstance(condition, ast.BinaryExpr)
+            and condition.operator == "<"
+            and isinstance(condition.left, ast.NameExpr)
+            and isinstance(condition.right, ast.IntExpr)
+        ):
+            return None
+        body = statement.body.statements
+        if len(body) != 2 or not isinstance(body[0], ast.IfStmt):
+            return None
+        branch = body[0]
+        index_update = body[1]
+        if not isinstance(index_update, ast.AssignStmt):
+            return None
+        index_name = condition.left.name
+        if index_update.name != index_name or not self._is_unit_increment(
+            index_update.value, index_name
+        ):
+            return None
+        if not self._is_even_index_condition(branch.condition, index_name):
+            return None
+        if branch.else_branch is None:
+            return None
+        if len(branch.then_branch.statements) != 1 or len(branch.else_branch.statements) != 1:
+            return None
+        even_update = branch.then_branch.statements[0]
+        odd_update = branch.else_branch.statements[0]
+        if not isinstance(even_update, ast.AssignStmt) or not isinstance(odd_update, ast.AssignStmt):
+            return None
+        if even_update.name != odd_update.name or even_update.name == index_name:
+            return None
+        total_name = even_update.name
+        if not self._is_accumulation(even_update.value, total_name, index_name, "+"):
+            return None
+        if not self._is_accumulation(odd_update.value, total_name, index_name, "-"):
+            return None
+
+        if self.constant_ints.get(index_name) != 0 or self.constant_ints.get(total_name) != 0:
+            return None
+        limit = condition.right.value
+        if limit < 0:
+            return None
+        pairs = limit // 2
+        final_total = pairs if limit % 2 else -pairs
+        return ((total_name, final_total), (index_name, limit))
+
+    @staticmethod
+    def _is_even_index_condition(expression: ast.Expr, name: str) -> bool:
+        return (
+            isinstance(expression, ast.BinaryExpr)
+            and expression.operator == "=="
+            and isinstance(expression.left, ast.BinaryExpr)
+            and expression.left.operator == "%"
+            and isinstance(expression.left.left, ast.NameExpr)
+            and expression.left.left.name == name
+            and isinstance(expression.left.right, ast.IntExpr)
+            and expression.left.right.value == 2
+            and isinstance(expression.right, ast.IntExpr)
+            and expression.right.value == 0
+        )
+
+    @staticmethod
+    def _is_accumulation(
+        expression: ast.Expr, total_name: str, index_name: str, operator: str
+    ) -> bool:
+        return (
+            isinstance(expression, ast.BinaryExpr)
+            and expression.operator == operator
+            and isinstance(expression.left, ast.NameExpr)
+            and expression.left.name == total_name
+            and isinstance(expression.right, ast.NameExpr)
+            and expression.right.name == index_name
+        )
+
+    @staticmethod
+    def _is_unit_increment(expression: ast.Expr, name: str) -> bool:
+        return (
+            isinstance(expression, ast.BinaryExpr)
+            and expression.operator == "+"
+            and isinstance(expression.left, ast.NameExpr)
+            and expression.left.name == name
+            and isinstance(expression.right, ast.IntExpr)
+            and expression.right.value == 1
+        )
+
+    def _constant_int_expression(self, expression: ast.Expr) -> int | None:
+        if isinstance(expression, ast.IntExpr):
+            return expression.value
+        if isinstance(expression, ast.NameExpr):
+            return self.constant_ints.get(expression.name)
+        if isinstance(expression, ast.UnaryExpr) and expression.operator == "-":
+            value = self._constant_int_expression(expression.operand)
+            if value is None or value == -(2**63):
+                return None
+            return -value
+        if not isinstance(expression, ast.BinaryExpr) or expression.inferred_type != "Int":
+            return None
+        left = self._constant_int_expression(expression.left)
+        right = self._constant_int_expression(expression.right)
+        if left is None or right is None:
+            return None
+        if expression.operator == "+":
+            value = left + right
+        elif expression.operator == "-":
+            value = left - right
+        elif expression.operator == "*":
+            value = left * right
+        elif expression.operator == "/":
+            if right == 0 or (left == -(2**63) and right == -1):
+                return None
+            value = self._truncate_division(left, right)
+        elif expression.operator == "%":
+            if right == 0:
+                return None
+            value = left - self._truncate_division(left, right) * right
+        else:
+            return None
+        if not -(2**63) <= value <= 2**63 - 1:
+            return None
+        return value
+
+    @staticmethod
+    def _truncate_division(left: int, right: int) -> int:
+        quotient = abs(left) // abs(right)
+        if (left < 0) != (right < 0):
+            return -quotient
+        return quotient
+
+    @staticmethod
+    def _int_literal(value: int) -> str:
+        if value == -(2**63):
+            return "(-INT64_C(9223372036854775807) - INT64_C(1))"
+        return f"INT64_C({value})"
+
+    def _emit_loop_body(self, body: ast.BlockStmt, repetitions: int) -> None:
+        for _ in range(repetitions):
+            self.constant_ints.clear()
+            if repetitions > 1:
+                self._line("{")
+                self.indent += 1
+            self._poll_loop(body)
+            self._scoped_statements(body)
+            if repetitions > 1:
+                self.indent -= 1
+                self._line("}")
+        self.constant_ints.clear()
+
+    def _bulk_loop_condition(self, statement: ast.WhileStmt) -> str | None:
+        if self._contains_loop_control(statement.body.statements):
+            return None
+        condition = statement.condition
+        if not isinstance(condition, ast.BinaryExpr):
+            return None
+        if condition.operator not in ("<", "<="):
+            return None
+        if not isinstance(condition.left, ast.NameExpr):
+            return None
+        if not isinstance(condition.right, ast.IntExpr):
+            return None
+        if not self._has_single_direct_unit_increment(statement.body, condition.left.name):
+            return None
+
+        margin = LOOP_UNROLL_FACTOR if condition.operator == "<" else LOOP_UNROLL_FACTOR - 1
+        threshold = condition.right.value - margin
+        if threshold < -(2**63):
+            return None
+        return f"(sk_v_{condition.left.name} <= {self._emit_expression(ast.IntExpr(condition.right.span, threshold))})"
+
+    @staticmethod
+    def _contains_loop_control(statements: list[ast.Stmt]) -> bool:
+        for statement in statements:
+            if isinstance(statement, (ast.BreakStmt, ast.ContinueStmt)):
+                return True
+            if isinstance(statement, ast.BlockStmt):
+                if CEmitter._contains_loop_control(statement.statements):
+                    return True
+            elif isinstance(statement, ast.IfStmt):
+                if CEmitter._contains_loop_control(statement.then_branch.statements):
+                    return True
+                if statement.else_branch is not None and CEmitter._contains_loop_control(
+                    statement.else_branch.statements
+                ):
+                    return True
+        return False
+
+    @staticmethod
+    def _has_single_direct_unit_increment(body: ast.BlockStmt, name: str) -> bool:
+        direct_updates = [
+            statement
+            for statement in body.statements
+            if isinstance(statement, ast.AssignStmt) and statement.name == name
+        ]
+        if len(direct_updates) != 1 or CEmitter._assignment_count(body.statements, name) != 1:
+            return False
+        value = direct_updates[0].value
+        return (
+            isinstance(value, ast.BinaryExpr)
+            and value.operator == "+"
+            and isinstance(value.left, ast.NameExpr)
+            and value.left.name == name
+            and isinstance(value.right, ast.IntExpr)
+            and value.right.value == 1
+        )
+
+    @staticmethod
+    def _assignment_count(statements: list[ast.Stmt], name: str) -> int:
+        count = 0
+        for statement in statements:
+            if isinstance(statement, ast.AssignStmt):
+                count += statement.name == name
+            elif isinstance(statement, ast.BlockStmt):
+                count += CEmitter._assignment_count(statement.statements, name)
+            elif isinstance(statement, ast.IfStmt):
+                count += CEmitter._assignment_count(statement.then_branch.statements, name)
+                if statement.else_branch is not None:
+                    count += CEmitter._assignment_count(statement.else_branch.statements, name)
+            elif isinstance(statement, (ast.WhileStmt, ast.ForStmt, ast.ForEachStmt)):
+                count += CEmitter._assignment_count(statement.body.statements, name)
+        return count
+
+    def _inline_condition(self, expression: ast.Expr) -> str | None:
+        if isinstance(expression, ast.NameExpr):
+            return f"sk_v_{expression.name}"
+        if isinstance(expression, ast.IntExpr):
+            return self._emit_expression(expression)
+        if isinstance(expression, ast.FloatExpr):
+            return self._emit_expression(expression)
+        if isinstance(expression, ast.BoolExpr):
+            return self._emit_expression(expression)
+        if isinstance(expression, ast.BinaryExpr) and expression.operator in {
+            "==",
+            "!=",
+            "<",
+            "<=",
+            ">",
+            ">=",
+        }:
+            left = self._inline_condition(expression.left)
+            right = self._inline_condition(expression.right)
+            if left is not None and right is not None:
+                if expression.left.inferred_type in ("String", "Bytes"):
+                    return self._string_comparison(expression.operator, left, right)
+                return f"({left} {expression.operator} {right})"
+        return None
+
+    def _emit_block(self, block: ast.BlockStmt) -> None:
+        self._line("{")
+        self.indent += 1
+        self._scoped_statements(block)
+        self.indent -= 1
+        self._line("}")
+
+    @staticmethod
+    def _string_comparison(operator: str, left: str, right: str) -> str:
+        if operator in ("<", "<=", ">", ">="):
+            return f"(sk_compare_text({left}, {right}) {operator} 0)"
+        return f"{'!' if operator == '!=' else ''}sk_equal({left}, {right})"
+
+    def _emit_print_concat(self, expression: ast.BinaryExpr) -> str:
+        parts = []
+
+        def collect(node: ast.Expr) -> str:
+            if isinstance(node, ast.BinaryExpr) and node.operator == "+":
+                left = collect(node.left)
+                right = collect(node.right)
+                length = self._new_temp_name()
+                self._line(f"size_t {length} = sk_concat_length({left}, {right});")
+                return length
+            if (isinstance(node, ast.CallExpr) and node.name == "str" and not node.module_path
+                    and node.arguments[0].inferred_type in ("Int", "Float")):
+                arg = node.arguments[0]
+                buf = self._new_temp_name()
+                self._line(f"sk_number_buffer {buf};")
+                value = f"sk_format_{arg.inferred_type.lower()}(&{buf}, {self._emit_expression(arg)})"
+            else:
+                value = self._emit_expression(node)
+            part = self._temporary("String", value)
+            parts.append(part)
+            return f"{part}.length"
+
+        length = collect(expression)
+        array = self._new_temp_name()
+        self._line(f"sk_string {array}[] = {{{', '.join(parts)}}};")
+        return f"sk_print_parts({array}, {len(parts)}, {length})"
+
+    def _emit_expression(self, expression: ast.Expr) -> str:
+        if isinstance(expression, ast.IntExpr):
+            if expression.value == 2**63:
+                return "(-INT64_C(9223372036854775807) - INT64_C(1))"
+            return f"INT64_C({expression.value})"
+        if isinstance(expression, ast.FloatExpr):
+            return repr(expression.value)
+        if isinstance(expression, ast.BoolExpr):
+            return "true" if expression.value else "false"
+        if isinstance(expression, ast.StringExpr):
+            return f"SK_LITERAL({self._c_string(expression.value)})"
+        if isinstance(expression, ast.MapExpr):
+            key_type, value_type = map_types(expression.inferred_type)
+            make = (f"sk_map_make(SK_KEY_{key_type.upper()}, sizeof({self._c_type(value_type)}), "
+                    f"{self._tracer(value_type)})")
+            table = self._temporary(expression.inferred_type, make)
+            for key, value in expression.entries:
+                self._emit_store(table, key, value, True)
+            return table
+        if isinstance(expression, ast.ArrayExpr):
+            array_type = expression.inferred_type
+            if array_type is None:
+                raise AssertionError("unresolved Array literal reached C generation")
+            element_type = array_type[6:-1]
+            element_c_type = self._c_type(element_type)
+            values = [
+                self._temporary(element_type, self._emit_expression(element))
+                for element in expression.elements
+            ]
+            value_addresses = [f"(const void *)&{value}" for value in values]
+            arguments = ", ".join(
+                [f"sizeof({element_c_type})", self._tracer(element_type), str(len(values)), *value_addresses]
+            )
+            return f"sk_array_make({arguments})"
+        if isinstance(expression, ast.StructExpr):
+            if expression.inferred_type is None:
+                raise AssertionError("unresolved struct literal reached C generation")
+            value = self._temporary(expression.inferred_type, "{0}")
+            for field_name, field_value in expression.fields:
+                field = self._temporary(
+                    field_value.inferred_type,
+                    self._emit_expression(field_value),
+                )
+                self._line(f"{value}.sk_f_{field_name} = {field};")
+            return value
+        if isinstance(expression, ast.NameExpr):
+            return f"sk_v_{expression.name}"
+        if isinstance(expression, ast.UnaryExpr):
+            if (
+                expression.operator == "-"
+                and isinstance(expression.operand, ast.IntExpr)
+                and expression.operand.value == 2**63
+            ):
+                return "(-INT64_C(9223372036854775807) - INT64_C(1))"
+            operand = self._emit_expression(expression.operand)
+            if expression.operator == "-" and expression.inferred_type == "Int":
+                return f"sk_neg({operand})"
+            return f"({expression.operator}{operand})"
+        if isinstance(expression, ast.BinaryExpr):
+            if expression.operator in ("&&", "||"):
+                left = self._temporary("Bool", self._emit_expression(expression.left))
+                result = self._temporary("Bool", left)
+                condition = result if expression.operator == "&&" else f"!{result}"
+                self._line(f"if ({condition}) {{")
+                self.indent += 1
+                outer = self.root
+                right = self._emit_expression(expression.right)
+                self._line(f"{result} = {right};")
+                self.root = outer
+                self.indent -= 1
+                self._line("}")
+                return result
+
+            left = self._temporary(
+                expression.left.inferred_type,
+                self._emit_expression(expression.left),
+            )
+            right = self._temporary(
+                expression.right.inferred_type,
+                self._emit_expression(expression.right),
+            )
+            if expression.inferred_type == "Int" and expression.operator in ("+", "-", "*", "/", "%"):
+                helper = {"+": "sk_add", "-": "sk_sub", "*": "sk_mul", "/": "sk_div", "%": "sk_rem"}
+                return f"{helper[expression.operator]}({left}, {right})"
+            if expression.left.inferred_type in ("String", "Bytes"):
+                if expression.operator == "+":
+                    return f"sk_concat({left}, {right})"
+                return self._string_comparison(expression.operator, left, right)
+            return f"({left} {expression.operator} {right})"
+        if isinstance(expression, ast.IndexExpr):
+            target = self._temporary(
+                expression.target.inferred_type, self._emit_expression(expression.target)
+            )
+            index = self._temporary(expression.index.inferred_type, self._emit_expression(expression.index))
+            value_type = expression.inferred_type
+            if value_type is None:
+                raise AssertionError("unresolved Array index reached C generation")
+            value = self._temporary(value_type, "{0}")
+            c_type = self._c_type(value_type)
+            if map_types(expression.target.inferred_type):
+                self._line(f"sk_map_get({target}, &{index}, &{value}, sizeof({c_type}));")
+            else:
+                self._line(f"sk_array_get({target}, {index}, &{value}, sizeof({c_type}));")
+            return value
+        if isinstance(expression, ast.FieldExpr):
+            target = self._emit_expression(expression.target)
+            return f"({target}).sk_f_{expression.name}"
+        if isinstance(expression, ast.CallExpr):
+            if expression.name in ("print", "str"):
+                arg = expression.arguments[0]
+                if expression.name == "print" and arg.inferred_type == "String":
+                    if isinstance(arg, ast.BinaryExpr) and arg.operator == "+":
+                        return self._emit_print_concat(arg)
+                    if isinstance(arg, ast.CallExpr) and not arg.module_path and arg.name == "str":
+                        arg = arg.arguments[0]
+                return f"sk_{expression.name}_{arg.inferred_type.lower()}({self._emit_expression(arg)})"
+            if expression.name == "len" and not expression.module_path:
+                argument = expression.arguments[0]
+                value = self._temporary(argument.inferred_type, self._emit_expression(argument))
+                helper = self._length_helper(argument.inferred_type)
+                return f"{helper}({value})"
+            if expression.name in MAP_BUILTIN_NAMES and not expression.module_path:
+                table, key, *fallback = [
+                    self._temporary(arg.inferred_type, self._emit_expression(arg))
+                    for arg in expression.arguments
+                ]
+                if not fallback:
+                    return f"sk_map_lookup({table}, &{key}, NULL, 0)"
+                value = fallback[0]
+                self._line(f"sk_map_lookup({table}, &{key}, &{value}, sizeof({value}));")
+                return value
+            builtin = None
+            if not expression.module_path:
+                if expression.name in BUILTIN_SIGNATURES:
+                    builtin = f"sk_{expression.name}"
+                    if expression.name == 'slice' and expression.inferred_type == 'Bytes':
+                        builtin = 'sk_slice_bytes'
+                elif expression.name in ARRAY_BUILTIN_NAMES:
+                    builtin = f"sk_array_{expression.name}"
+            if builtin is not None:
+                if expression.name in ("push", "pop", "reserve"):
+                    array_argument = expression.arguments[0]
+                    if not isinstance(array_argument, ast.NameExpr):
+                        raise AssertionError("array mutation builtin requires a variable")
+                    array_type = array_argument.inferred_type
+                    if array_type is None or not array_type.startswith("Array<"):
+                        raise AssertionError("unresolved Array builtin argument")
+                    element_type = array_type[6:-1]
+                    element_c_type = self._c_type(element_type)
+                    if expression.name == "push":
+                        value = self._temporary(
+                            element_type,
+                            self._emit_expression(expression.arguments[1]),
+                        )
+                        return (
+                            f"{builtin}(sk_v_{array_argument.name}, &{value}, "
+                            f"sizeof({element_c_type}))"
+                        )
+                    if expression.name == "pop":
+                        value = self._temporary(element_type, "{0}")
+                        self._line(
+                            f"{builtin}(sk_v_{array_argument.name}, &{value}, "
+                            f"sizeof({element_c_type}));"
+                        )
+                        return value
+                    capacity = self._temporary(
+                        "Int", self._emit_expression(expression.arguments[1])
+                    )
+                    return f"{builtin}(sk_v_{array_argument.name}, {capacity})"
+                arguments = ", ".join(
+                    self._temporary(argument.inferred_type, self._emit_expression(argument))
+                    for argument in expression.arguments
+                )
+                if expression.name == 'assert':
+                    line, column = self.source.location(expression.name_span.start)
+                    location = f'{self.source.path}:{line}:{column}'
+                    arguments += ', ' + self._c_string(location)
+                return f"{builtin}({arguments})"
+            argument_values = []
+            for argument in expression.arguments:
+                argument_value = self._emit_expression(argument)
+                argument_values.append(
+                    self._temporary(argument.inferred_type, argument_value)
+                )
+            if expression.resolved_module_path is None or expression.resolved_name is None:
+                raise AssertionError("unresolved function call reached C generation")
+            if (expression.resolved_module_path, expression.resolved_name) in self.collectors:
+                argument_values.insert(0, self._root_argument())
+            arguments = ", ".join(argument_values)
+            function_symbol = self._function_symbol(
+                expression.resolved_module_path, expression.resolved_name
+            )
+            return f"{function_symbol}({arguments})"
+        raise AssertionError(f"unhandled expression: {type(expression).__name__}")
+
+    @staticmethod
+    def _c_string(value: str) -> str:
+        encoded = value.encode("utf-8")
+        if not encoded:
+            return '""'
+        return '"' + "".join(f"\\{byte:03o}" for byte in encoded) + '"'
+
+    def _c_type(self, type_name: str | None) -> str:
+        mapping = {
+            "Int": "int64_t",
+            "Float": "double",
+            "Bool": "bool",
+            "String": "sk_string",
+            "Bytes": "sk_string",
+            "Unit": "void",
+        }
+        if type_name in mapping:
+            return mapping[type_name]
+        if type_name is not None and type_name.startswith("Array<") and type_name.endswith(">"):
+            return "sk_array *"
+        if map_types(type_name):
+            return "sk_map *"
+        if type_name not in self.struct_symbols:
+            raise AssertionError(f"unresolved type: {type_name}")
+        return self.struct_symbols[type_name]
+
+    def _struct_declarations(self) -> list[str]:
+        if not self.structs:
+            return []
+
+        lines: list[str] = []
+        for symbol in self.struct_symbols.values():
+            lines.append(f"typedef struct {symbol} {symbol};")
+        lines.append("")
+
+        for type_name, struct in self.structs.items():
+            symbol = self.struct_symbols[type_name]
+            lines.append(f"struct {symbol} {{")
+            if struct.fields:
+                for field in struct.fields:
+                    lines.append(f"    {self._c_type(field.resolved_type)} sk_f_{field.name};")
+            else:
+                lines.append("    uint8_t sk_empty;")
+            lines.append("};")
+        lines.append("")
+        return lines
+
+    def _tracer(self, type_name: str) -> str:
+        if type_name in ("String", "Bytes"):
+            return "sk_trace_string"
+        if type_name.startswith("Array<"):
+            return "sk_trace_array"
+        if type_name.startswith("Map<"):
+            return "sk_trace_map"
+        return self.struct_traces.get(type_name, "NULL")
+
+    def _struct_tracers(self) -> list[str]:
+        lines = []
+        # Layouts are already ordered by by-value containment. Collection
+        # handles break recursion and carry their own element tracers.
+        for name, struct in self.structs.items():
+            fields = [(self._tracer(f.resolved_type), f.name) for f in struct.fields]
+            if not any(trace != "NULL" for trace, _ in fields):
+                continue
+            symbol = self.struct_symbols[name]
+            self.struct_traces[name] = f"sk_trace_{symbol}"
+            lines.append(f"static void sk_trace_{symbol}(const void *slot) {{")
+            lines.append(f"    const {symbol} *s = slot;")
+            for trace, field in fields:
+                if trace != "NULL":
+                    lines.append(f"    {trace}(&s->sk_f_{field});")
+            lines.append("}")
+        return lines
+
+    def _root_slot(self, type_name: str, name: str) -> None:
+        if self.root is None:
+            return
+        trace = self._tracer(type_name)
+        if trace != "NULL":
+            link = self._new_temp_name()
+            self.unused_roots[f"&{link}"] = self.root, len(self.lines)
+            self._line(f"const sk_root {link} = {{{self.root}, &{name}, {trace}}};")
+            self.root = f"&{link}"
+
+    def _root_argument(self) -> str:
+        # Keep only chains actually passed to a safe point. Record their slots
+        # at declaration time so a later shadowing binding cannot hide them.
+        assert self.root is not None
+        link = self.root
+        while link in self.unused_roots:
+            link, _ = self.unused_roots.pop(link)
+        return self.root
+
+    @staticmethod
+    def _struct_symbol(struct: ast.StructDecl) -> str:
+        components = (*struct.module_path, struct.name)
+        encoded = "".join(f"{len(component)}_{component}" for component in components)
+        return f"sk_struct_{encoded}"
+
+    def _line(self, text: str) -> None:
+        self.lines.append("    " * self.indent + text)
+
+    def _new_temp_name(self) -> str:
+        name = f"sk_tmp_{self.temporary_count}"
+        self.temporary_count += 1
+        return name
+
+    def _temporary(self, type_name: str | None, value: str) -> str:
+        name = self._new_temp_name()
+        self._line(f"{self._c_type(type_name)} {name} = {value};")
+        self._root_slot(type_name, name)
+        return name

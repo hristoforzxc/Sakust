@@ -1,0 +1,62 @@
+// Strict RIFF/WAVE subset: one fmt and one data chunk, 8/16-bit mono/stereo PCM.
+import std.binary;
+
+func reject(message: String) -> Int { eprint("wav_info: " + message); return 1; }
+
+func inspect(b: Bytes) -> Int {
+    let end = len(b);
+    if end < 12 || slice(b, 0, 4) != encode_utf8("RIFF") || slice(b, 8, 12) != encode_utf8("WAVE") {
+        return reject("expected RIFF/WAVE");
+    }
+    if std.binary.u32le(b, 4) != end - 8 { return reject("incorrect RIFF length"); }
+    var pos = 12;
+    var channels = 0;
+    var rate = 0;
+    var bits = 0;
+    var align = 0;
+    var audio = -1;
+    while pos < end {
+        if end - pos < 8 { return reject("truncated chunk header"); }
+        let tag = slice(b, pos, pos + 4);
+        let size = std.binary.u32le(b, pos + 4);
+        pos = pos + 8;
+        let padded = size + size % 2;
+        if padded > end - pos { return reject("truncated chunk or padding"); }
+        if tag == encode_utf8("fmt ") {
+            if align != 0 || size < 16 { return reject("duplicate or short fmt"); }
+            if std.binary.u16le(b, pos) != 1 { return reject("expected PCM"); }
+            channels = std.binary.u16le(b, pos + 2);
+            rate = std.binary.u32le(b, pos + 4);
+            let byte_rate = std.binary.u32le(b, pos + 8);
+            align = std.binary.u16le(b, pos + 12);
+            bits = std.binary.u16le(b, pos + 14);
+            if channels < 1 || channels > 2 || rate == 0 || (bits != 8 && bits != 16) {
+                return reject("unsupported PCM format");
+            }
+            if align != channels * bits / 8 || byte_rate != rate * align {
+                return reject("inconsistent PCM layout");
+            }
+        } else if tag == encode_utf8("data") {
+            if audio >= 0 { return reject("duplicate data"); }
+            audio = size;
+        }
+        pos = pos + padded;
+    }
+    if align == 0 || audio < 0 { return reject("missing fmt or data"); }
+    if audio % align != 0 { return reject("partial frame"); }
+    print("channels=" + str(channels) + " rate=" + str(rate) + " bits=" + str(bits)
+        + " frames=" + str(audio / align));
+    return 0;
+}
+
+func input() -> BytesResult {
+    if arg_count() == 0 { return try_read_stdin_bytes(); }
+    return try_read_bytes(arg_at(0));
+}
+
+func main() -> Int {
+    if arg_count() > 1 { eprint("usage: wav_info [FILE]"); return 2; }
+    let data = input();
+    if !data.ok { return reject(data.error); }
+    return inspect(data.value);
+}

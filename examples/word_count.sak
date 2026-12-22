@@ -1,0 +1,24 @@
+// Count exact UTF-8 tokens, in order of first appearance.
+func frequencies(text: String) -> Map<String, Int> {
+    var counts: Map<String, Int> = {};
+    for word in words(text) {
+        counts[word] = get_or(counts, word, 0) + 1;
+    }
+    return counts;
+}
+
+func main() -> Int {
+    if arg_count() != 1 {
+        print("usage: word_count FILE");
+        return 2;
+    }
+    let input = try_read_text(arg_at(0));
+    if !input.ok {
+        print(input.error);
+        return 1;
+    }
+    for word, count in frequencies(input.value) {
+        print(word + "\t" + str(count));
+    }
+    return 0;
+}

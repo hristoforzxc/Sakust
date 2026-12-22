@@ -1,0 +1,122 @@
+import json
+import random
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from sakust.compiler import build_executable, compile_source_file
+from sakust.native import compile_c_file
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class JsonTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.root = Path(temp.name)
+        cls.exe = build_executable(compile_source_file(ROOT / 'examples/json_get.sak'), cls.root / 'get.exe')
+
+    def run_get(self, data, *args, code=0):
+        if isinstance(data, str):
+            data = data.encode()
+        result = subprocess.run([self.exe, *args], input=data, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, code, (data[:100], args, result.stdout[:150], result.stderr))
+        if code:
+            self.assertEqual(result.stdout, b'')
+            return result.stderr.decode()
+        self.assertEqual(result.stderr, b'')
+        return result.stdout.decode()
+
+    def test_roundtrip_against_independent_json_with_escaped_and_raw_unicode(self):
+        rng = random.Random(731)
+        chars = '"/\\\r\n\té😀中ё ~β\u2028' + ''.join(map(chr, range(1, 32)))
+
+        def text():
+            return ''.join(rng.choices(chars, k=rng.randrange(16)))
+
+        def value(depth):
+            choice = rng.randrange(7 if depth else 5)
+            if choice == 0:
+                return None
+            if choice == 1:
+                return rng.choice([True, False])
+            if choice == 2:
+                return rng.randrange(-10**30, 10**30)
+            if choice == 3:
+                return rng.uniform(-1e85, 1e85)
+            if choice == 4:
+                return text()
+            if choice == 5:
+                return [value(depth - 1) for _ in range(rng.randrange(7))]
+            return {text(): value(depth - 1) for _ in range(rng.randrange(7))}
+
+        values = [value(5) for _ in range(800)] + [chars, '\U0010ffff', '\ue000', '\ud7ff', '\U00010000']
+        for escaped in (False, True):
+            source = json.dumps(values, ensure_ascii=escaped, indent=1)
+            result = self.run_get(source)
+            self.assertEqual(json.loads(result), values)
+            self.assertEqual(result.count('\n'), 1)
+            self.assertEqual(self.run_get(result), result)
+
+    def test_pointer_exact_names_arrays_and_number_spelling(self):
+        source = r'{"":0,"a/b":[true,null,{"~1":"\ud83d\ude3a"}],"~":-0.0300E+42,"01":1e400,"ё":"\u0436"}'
+        for path, expected in [('/', '0'), ('/a~1b/0', 'true'), ('/a~1b/1', 'null'),
+                               ('/a~1b/2/~01', '"😺"'), ('/~0', '-0.0300E+42'),
+                               ('/01', '1e400'), ('/ё', '"ж"'), ('/a~1b', '[true,null,{"~1":"😺"}]')]:
+            with self.subTest(path=path):
+                self.assertEqual(self.run_get(source, path), expected + '\n')
+        for path in ['#/a', 'foo', '/a~1b/-', '/a~1b/+1', '/a~1b/01', '/a~1b/-0', '/a~1b/',
+                     '/a~1b/3', '/a~1b/1/0', '/a~1b/9223372036854775808', '/~', '/~2', '/missing']:
+            with self.subTest(path=path):
+                self.assertIn('pointer', self.run_get(source, path, code=1))
+        self.assertIn('usage', self.run_get(source, '/a', '/b', code=2))
+        self.assertEqual(self.run_get(' \n\t -0 \r', ''), '-0\n')
+        self.assertEqual(self.run_get(r'"a\/b\u00e9"'), '"a/bé"\n')
+
+    def test_invalid_documents_return_single_diagnostic_and_byte_offset(self):
+        for bad in ['', ' ', '\f0', '0\v', 'null null', '01', '+1', '1.', '--2', '-.1', '-01', '1e', '1e-',
+                    'NaN', 'Infinity', 'TRUE', 'nul', '"a\nb"', '"\\', r'"\q"', r'"\u12"', r'"\u2x34"',
+                    r'"\uD800"', r'"\ud800\u00ff"', r'"\udc00"', r'"\u0000"', '[]x', '[,]', '[1,]',
+                    '[true false]', '[1', '{', '{1:0}', '{"x" 0}', '{"x":}', '{"x":1,}', '{"x":true',
+                    '{"x":0 "y":2}', r'{"a":1,"\u0061":2}', '[0,ёж]', '"ёж"ß']:
+            with self.subTest(source=bad):
+                error = self.run_get(bad, code=1)
+                self.assertRegex(error, r'^JSON byte \d+: .+\n$')
+        self.assertIn('byte 6:', self.run_get('["ё",]', code=1))
+        self.assertIn('UTF-8', self.run_get(b'"\xff"', code=1))
+        self.assertIn('NUL', self.run_get(b'\0', code=1))
+
+    def test_depth_and_wide_collections(self):
+        limit = '[' * 64 + '0' + ']' * 64
+        self.assertEqual(self.run_get(limit), limit + '\n')
+        self.assertIn('depth', self.run_get('[' * 10000 + ']' * 10000, code=1))
+        source = json.dumps([{'name': 'item' + str(i)} for i in range(12000)])
+        self.assertEqual(self.run_get(source, '/11999/name'), '"item11999"\n')
+
+    def test_library_traversal_keeps_string_views_and_distinguishes_missing_from_null(self):
+        path = self.root / 'reader.sak'
+        path.write_text('''
+            import std.json;
+            func main() {
+                let parsed = std.json.parse(read_stdin());
+                let rows = std.json.get(parsed.value, "rows");
+                for row in std.json.elements(rows.value) {
+                    let id = std.json.get(row, "id");
+                    if !id.ok { print("missing"); continue; }
+                    print(std.json.kind(id.value) + ":" + std.json.text(id.value));
+                }
+                print(std.json.at(rows.value, -1).ok);
+                print(std.json.quote(utf8_char(128512)));
+            }
+        ''', encoding='utf-8')
+        c = self.root / 'reader.c'
+        c.write_text('#define SK_GC_STRESS 1\n' + compile_source_file(path).emit_c(), encoding='ascii')
+        exe = self.root / 'reader.exe'
+        compile_c_file(c, exe)
+        source = r'{"rows":[{"id":"\u0416"},{"id":null},{},{"id":42}]}'.encode()
+        self.assertEqual(subprocess.check_output([exe], input=source, timeout=15),
+                         'string:Ж\nnull:null\nmissing\nnumber:42\nfalse\n"😀"\n'.encode())

@@ -1,0 +1,31 @@
+// Online summary for finite measurements. No history of samples is retained.
+pub struct Summary { count: Int; low: Float; high: Float; mean: Float; }
+
+pub func first(value: Float) -> Summary {
+    return Summary { count: 1, low: value, high: value, mean: value };
+}
+
+pub func add(previous: Summary, value: Float) -> Summary {
+    var s = previous;
+    s.count = s.count + 1;
+    if value < s.low { s.low = value; }
+    if value > s.high { s.high = value; }
+    let delta = value - s.mean;
+    let n = to_float(s.count);
+    if is_finite(delta) { s.mean = s.mean + delta / n; }
+    else {
+        // Opposite signs near the binary64 limits can overflow subtraction.
+        s.mean = (s.mean - s.mean / n) + value / n;
+    }
+    return s;
+}
+
+func test_summary() {
+    let s = add(first(13.25), 8.75);
+    assert(s.count == 2 && s.mean == 11.0, "wrong sample count or mean");
+    assert(s.low == 8.75 && s.high == 13.25, "wrong extrema");
+}
+
+func test_opposite_signs() {
+    assert(add(first(1.7e308), -1.7e308).mean == 0.0, "overflow in mean");
+}

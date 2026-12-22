@@ -1,0 +1,67 @@
+// Do not block waiting for a second byte when a pipe delivers a bare CR.
+// Both line and bulk reads resume at the same logical position in stdin.
+static bool sk_after_cr;
+
+static void sk_finish_cr(void) {
+    if (!sk_after_cr) return;
+    sk_after_cr = false;
+    int c = fgetc(stdin);
+    if (c != '\n' && c != EOF) ungetc(c, stdin);
+}
+
+static sk_line_result sk_try_read_line_limit(int64_t limit) {
+    sk_line_result result = {false, SK_LITERAL(""), SK_LITERAL(""), false};
+    if (limit < 0) {
+        result.sk_f_error = SK_LITERAL("negative line limit");
+        return result;
+    }
+    sk_finish_cr();
+    size_t length = 0, capacity = 0;
+    sk_buffer *buffer = NULL;
+    int c;
+    while ((c = fgetc(stdin)) != EOF && c != '\r' && c != '\n') {
+        if (length == (uint64_t)limit) {
+            // Discard the rest of this record so a caller can resume on the next.
+            do { c = fgetc(stdin); } while (c != EOF && c != '\r' && c != '\n');
+            sk_after_cr = c == '\r';
+            result.sk_f_error = ferror(stdin) ? SK_LITERAL("could not read standard input")
+                                              : SK_LITERAL("line exceeds byte limit");
+            free(buffer);
+            return result;
+        }
+        if (length == capacity) {
+            if (capacity > (SIZE_MAX - 1) / 2) {
+                result.sk_f_error = SK_LITERAL("input line is too long");
+                free(buffer);
+                return result;
+            }
+            capacity = capacity ? 2 * capacity : 128;
+            if (capacity > (uint64_t)limit) capacity = (size_t)limit;
+            sk_buffer *larger = sk_resize_buffer(buffer, capacity);
+            if (!larger) {
+                result.sk_f_error = SK_LITERAL("out of memory");
+                free(buffer);
+                return result;
+            }
+            buffer = larger;
+        }
+        buffer->data[length++] = (char)c;
+    }
+    sk_after_cr = c == '\r';
+    if (c == EOF && ferror(stdin)) {
+        result.sk_f_error = SK_LITERAL("could not read standard input");
+    } else if (length && memchr(buffer->data, 0, length)) {
+        result.sk_f_error = SK_LITERAL("input line contains a NUL byte");
+    } else if (length && !sk_valid_utf8(buffer->data, length)) {
+        result.sk_f_error = SK_LITERAL("input line is not valid UTF-8");
+    } else {
+        result.sk_f_ok = true;
+        result.sk_f_done = c == EOF && !length;
+        if (length) result.sk_f_value = sk_publish(buffer, length, capacity);
+        return result;
+    }
+    free(buffer);
+    return result;
+}
+
+static sk_line_result sk_try_read_line(void) { return sk_try_read_line_limit(INT64_MAX); }
