@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 from .source import Span
 
@@ -143,6 +143,7 @@ class CallExpr(Expr):
     type_arguments: tuple[str, ...] = ()
     resolved_module_path: tuple[str, ...] | None = field(default=None, init=False, repr=False)
     resolved_name: str | None = field(default=None, init=False, repr=False)
+    parallel_worker: tuple[tuple[str, ...], str] | None = field(default=None, init=False, repr=False)
 
 
 @dataclass(slots=True)
@@ -250,3 +251,14 @@ class BreakStmt(Stmt):
 @dataclass(slots=True)
 class ContinueStmt(Stmt):
     pass
+
+
+def walk(node):
+    """Visit executable nodes, including expressions in map and struct literals."""
+    if isinstance(node, (tuple, list)):
+        for item in node:
+            yield from walk(item)
+    elif isinstance(node, (Expr, Stmt)):
+        yield node
+        for member in fields(node):
+            yield from walk(getattr(node, member.name))

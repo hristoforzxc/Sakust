@@ -7,6 +7,9 @@ typedef struct sk_header {
     size_t bytes;
     sk_kind kind;
     bool marked;
+#ifdef SK_PARALLEL
+    bool worker_owned;
+#endif
 } sk_header;
 
 typedef void (*sk_trace)(const void *);
@@ -16,29 +19,51 @@ typedef struct sk_root {
     sk_trace trace;
 } sk_root;
 
-static sk_header *sk_objects, *sk_pending;
-static size_t sk_live;
 #define SK_GC_MIN_BYTES ((size_t)512 * 1024)
-static size_t sk_limit = SK_GC_MIN_BYTES;
+typedef struct {
+    sk_header *objects, *pending;
+    size_t live, limit;
+} sk_heap;
+
+#if !defined(SK_PARALLEL) || defined(__wasi__)
+#define SK_LOCAL
+#elif defined(_WIN32)
+#define SK_LOCAL __declspec(thread)
+#else
+#define SK_LOCAL _Thread_local
+#endif
+static SK_LOCAL sk_heap sk_gc = {NULL, NULL, 0, SK_GC_MIN_BYTES};
+#ifdef SK_PARALLEL
+static SK_LOCAL bool sk_in_worker;
+#endif
 
 static void sk_track(sk_header *h, sk_kind kind, size_t bytes) {
     h->kind = kind;
     h->bytes = bytes;
     h->marked = false;
-    h->next = sk_objects;
-    sk_objects = h;
-    sk_live += bytes;
+#ifdef SK_PARALLEL
+    h->worker_owned = sk_in_worker;
+#endif
+    h->next = sk_gc.objects;
+    sk_gc.objects = h;
+    sk_gc.live += bytes;
 }
 
 // Array capacity and map buckets grow independently of their stable handles.
 static void sk_backing(sk_header *h, size_t old_size, size_t new_size) {
     h->bytes = h->bytes - old_size + new_size;
-    sk_live = sk_live - old_size + new_size;
+    sk_gc.live = sk_gc.live - old_size + new_size;
 }
 
 static void sk_mark(sk_header *h) {
-    if (!h || h->marked) return;
+    if (!h) return;
+#ifdef SK_PARALLEL
+    // A worker can borrow a caller's immutable String/Bytes view. Only its
+    // owner may update the mark bit or the intrusive list, even for slices.
+    if (h->worker_owned != sk_in_worker) return;
+#endif
+    if (h->marked) return;
     h->marked = true;
-    h->pending = sk_pending;
-    sk_pending = h;
+    h->pending = sk_gc.pending;
+    sk_gc.pending = h;
 }

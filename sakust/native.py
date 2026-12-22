@@ -146,7 +146,7 @@ def _compiler_environment() -> dict[str, str]:
 
 def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
                    link_c: tuple[Path, ...] = (), header: Path | None = None,
-                   libraries: tuple[str, ...] = ()) -> None:
+                   libraries: tuple[str, ...] = (), threads: bool = False) -> None:
     adapters = []
     stems = {c_file.stem.casefold()}
     for path in link_c:
@@ -189,6 +189,8 @@ def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
                 command.append("-static")
         else:
             raise NativeCompilerError(f"unsupported target: {target}")
+        if threads and target != 'wasm32-wasi':
+            command.append('-pthread')
         if header:
             command.extend(['-include', str(header)])
         command.extend(["-std=c11", "-O2", str(c_file), *adapters])

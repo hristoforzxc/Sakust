@@ -92,7 +92,7 @@ def guest_compiler(files, assets):
     for path in (ROOT / 'sakust').rglob('*'):
         if path.suffix in ('.py', '.h', '.sak') and path.is_file():
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
-    for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'wav_info'):
+    for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'jsonl_get', 'wav_info'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
     for name in ('series', 'metrics', 'ledger'):
         directory = ROOT / 'examples' / name
@@ -117,6 +117,7 @@ python3 -m sakust build word_count.sak -o /words || fail build-words
 python3 -m sakust build csv_totals.sak -o /csv || fail build-csv
 python3 -m sakust build tail_lines.sak -o /tail || fail build-tail
 python3 -m sakust build json_get.sak -o /json || fail build-json
+python3 -m sakust build jsonl_get.sak -o /jsonl || fail build-jsonl
 python3 -m sakust test examples/series || fail test-series
 python3 -m sakust build examples/metrics -o /metrics || fail build-metrics
 python3 -m sakust build wav_info.sak -o /wav || fail build-wav
@@ -163,6 +164,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['csv'] = build('csv_totals', work / 'csv', 'linux-' + cpu)
             files['tail'] = build('tail_lines', work / 'tail', 'linux-' + cpu)
             files['json'] = build('json_get', work / 'json', 'linux-' + cpu)
+            files['jsonl'] = build('jsonl_get', work / 'jsonl', 'linux-' + cpu)
             files['metrics'] = build('metrics', work / 'metrics', 'linux-' + cpu)
             files['wav'] = build('wav_info', work / 'wav', 'linux-' + cpu)
             files['ledger'] = build('ledger', work / 'ledger', 'linux-' + cpu)
@@ -189,6 +191,8 @@ echo 'PASS word_count status=0,1,2 exact-output'
         files['last'] = 'one\n\nёж\n'.encode()
         files['records.json'] = b'{"a/b":[null,{"~1":"\\ud83d\\udc31","n":1.200e400}]}'
         files['want.json'] = '{"~1":"🐱","n":1.200e400}\n'.encode()
+        files['batch.jsonl'] = b''.join(b'{"v":%d.00}\n' % i for i in range(1031))
+        files['values.jsonl'] = b''.join(b'%d.00\n' % i for i in range(1031))
         files['records.jsonl'] = (ROOT / 'examples/metrics/records.jsonl').read_bytes()
         files['sample.wav'] = struct.pack('<4sI8sIHHIIHH4sI', b'RIFF', 40, b'WAVEfmt ', 16, 1, 2,
                                           48000, 192000, 4, 16, b'data', 4) + b'\0\xff\x90\x80'
@@ -212,6 +216,9 @@ echo 'PASS tail_lines 25003 records exact-output'
 /json /a~1b/01 <records.json >actual 2>err
 [ $? -eq 1 ] && [ ! -s actual ] || fail json-error
 echo 'PASS json_get pointer+Unicode+invalid-index exact-output'
+/jsonl 3 /v <batch.jsonl >actual || fail jsonl
+/bin/busybox cmp actual values.jsonl || fail jsonl-order
+echo 'PASS jsonl_get 1031 records, parallel order and numeric spelling'
 /metrics <records.jsonl >actual || fail metrics
 /bin/busybox cmp actual want.jsonl || fail statistics
 echo 'PASS metrics local-package+sort+Float exact-output'

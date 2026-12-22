@@ -13,9 +13,9 @@ static void sk_trace_map(const void *slot) {
 
 static void sk_collect_heap(const sk_root *roots) {
     for (const sk_root *r = roots; r; r = r->parent) r->trace(r->slot);
-    while (sk_pending) {
-        sk_header *h = sk_pending;
-        sk_pending = h->pending;
+    while (sk_gc.pending) {
+        sk_header *h = sk_gc.pending;
+        sk_gc.pending = h->pending;
         if (h->kind == SK_ARRAY) {
             sk_array *a = (sk_array *)h;
             if (a->trace) {
@@ -28,7 +28,7 @@ static void sk_collect_heap(const sk_root *roots) {
             if (m->hashes) sk_mark(&m->hashes->header);
         }
     }
-    sk_header **link = &sk_objects;
+    sk_header **link = &sk_gc.objects;
     while (*link) {
         sk_header *h = *link;
         if (h->marked) {
@@ -36,19 +36,19 @@ static void sk_collect_heap(const sk_root *roots) {
             link = &h->next;
         } else {
             *link = h->next;
-            sk_live -= h->bytes;
+            sk_gc.live -= h->bytes;
             if (h->kind == SK_ARRAY) free(((sk_array *)h)->data);
             if (h->kind == SK_MAP) free(((sk_map *)h)->buckets);
             free(h);
         }
     }
-    sk_limit = sk_live > SIZE_MAX / 2 ? SIZE_MAX : 2 * sk_live;
-    if (sk_limit < SK_GC_MIN_BYTES) sk_limit = SK_GC_MIN_BYTES;
+    sk_gc.limit = sk_gc.live > SIZE_MAX / 2 ? SIZE_MAX : 2 * sk_gc.live;
+    if (sk_gc.limit < SK_GC_MIN_BYTES) sk_gc.limit = SK_GC_MIN_BYTES;
 }
 
 static void sk_gc_poll(const sk_root *roots) {
 #ifndef SK_GC_STRESS
-    if (sk_live < sk_limit) return;
+    if (sk_gc.live < sk_gc.limit) return;
 #endif
     sk_collect_heap(roots);
 }

@@ -90,17 +90,21 @@ def compute():
 def memory():
     sys.path.insert(0, str(PROJECT_ROOT))
     from sakust.compiler import compile_source_file
-    doc = load(f'stream-release-{DATE}.json')
     meter = (PROJECT_ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
     source = compile_source_file(PROJECT_ROOT / 'examples/tail_lines.sak').emit_c()
-    require(doc['meter_sha256'] == sha256(meter.encode()).hexdigest(), 'meter changed')
-    require(doc['emitted_c_sha256'] == sha256(source.encode()).hexdigest(), 'tail C changed')
-    require(doc['window'] == 3, 'tail window')
-    for n, row in zip((10000, 100000, 500000), doc['workloads'], strict=True):
-        require(row['discarded'] == n and row['input_bytes'] == n * 9 + 13, n)
-        require(row['final_bytes'] == [0] * 5, n)
-        require(len(row['peak_bytes']) == 5 and all(0 < x < 2**21 for x in row['peak_bytes']), n)
-    print('PASS compiler output and heap meter hashes, 15 memory samples')
+    for stage, expected in (
+        ('release', 'f55b7732f657297afba21e8057a8834f762db558e7e21ff774f979d344043810'),  # 10664b0
+        ('parallel', sha256(source.encode()).hexdigest()),
+    ):
+        doc = load(f'stream-{stage}-{DATE}.json')
+        require(doc['meter_sha256'] == sha256(meter.encode()).hexdigest(), 'meter changed')
+        require(doc['emitted_c_sha256'] == expected, f'{stage}: tail C changed')
+        require(doc['window'] == 3, 'tail window')
+        for n, row in zip((10000, 100000, 500000), doc['workloads'], strict=True):
+            require(row['discarded'] == n and row['input_bytes'] == n * 9 + 13, n)
+            require(row['final_bytes'] == [0] * 5, n)
+            require(len(row['peak_bytes']) == 5 and all(0 < x < 2**21 for x in row['peak_bytes']), n)
+    print('PASS compiler output and heap meter hashes, 30 memory samples')
 
 
 if __name__ == '__main__':

@@ -71,7 +71,16 @@ BUILTIN_SIGNATURES = {
 }
 ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear"))
 MAP_BUILTIN_NAMES = frozenset(("has", "get_or"))
-BUILTIN_NAMES = frozenset(("print", "str", *BUILTIN_SIGNATURES, *ARRAY_BUILTIN_NAMES, *MAP_BUILTIN_NAMES))
+BUILTIN_NAMES = frozenset(("print", "str", "parallel_map", *BUILTIN_SIGNATURES, *ARRAY_BUILTIN_NAMES, *MAP_BUILTIN_NAMES))
+
+# Stdin has a shared cursor. Workers return values to the caller for ordered
+# output; only the caller can write files, print or start another batch.
+SERIAL_BUILTINS = frozenset({
+    'print', 'eprint', 'write_stdout', 'write_stdout_bytes', 'write_text', 'try_write_text',
+    'write_bytes', 'try_write_bytes', 'read_stdin', 'try_read_stdin', 'read_stdin_bytes',
+    'try_read_stdin_bytes', 'try_read_line', 'try_read_line_limit',
+})
+FunctionKey = tuple[tuple[str, ...], str]
 
 
 def _type_parts(type_name: str) -> tuple[str, tuple[str, ...]]:
@@ -114,6 +123,7 @@ class CheckedProgram:
     program: ast.Program
     signatures: dict[tuple[tuple[str, ...], str], FunctionSignature]
     struct_layouts: dict[str, ast.StructDecl]
+    parallel_workers: tuple[FunctionKey, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +149,8 @@ class TypeChecker:
         self.constraints: dict[str, str] = {}
         self.type_flows: dict[tuple[str, ...], list[tuple[tuple[str, ...], bool]]] = {}
         self.pending: deque[tuple[ast.FunctionDecl, dict[str, str]]] = deque()
+        self.worker_checks: dict[FunctionKey, tuple[SourceFile, Span]] = {}
+        self.parallel_workers: dict[FunctionKey, None] = {}
         self.return_type = "Unit"
         self.loop_depth = 0
 
@@ -147,6 +159,8 @@ class TypeChecker:
         self.type_bindings = {}
         self.type_flows.clear()
         self.pending.clear()
+        self.worker_checks.clear()
+        self.parallel_workers.clear()
         self.modules = {module.module_path: module for module in program.modules}
         self.imports = {
             module.module_path: {module_import.module_path for module_import in module.imports}
@@ -293,7 +307,8 @@ class TypeChecker:
         while self.pending:
             function, bindings = self.pending.popleft()
             self._check_function(function, bindings)
-        return CheckedProgram(program, self.signatures.copy(), self._order_struct_layouts())
+        self._validate_workers()
+        return CheckedProgram(program, self.signatures.copy(), self._order_struct_layouts(), tuple(self.parallel_workers))
 
     def _template_bindings(self, declaration: ast.FunctionDecl | ast.StructDecl) -> dict[str, str]:
         for name in declaration.type_parameters:
@@ -611,6 +626,8 @@ class TypeChecker:
             return field.resolved_type
 
         if isinstance(expression, ast.CallExpr):
+            if not expression.module_path and expression.name == 'parallel_map':
+                return self._check_parallel_map(expression)
             target_module_path = expression.module_path or self.current_module_path
             signature = self.signatures.get((target_module_path, expression.name))
             hints = signature.parameters if signature else BUILTIN_SIGNATURES.get(expression.name, (None, ()))[1]
@@ -692,58 +709,126 @@ class TypeChecker:
                 expression.inferred_type = return_type
                 return return_type
 
-            if expression.module_path and expression.module_path not in self.imports.get(
-                self.current_module_path, set()
-            ):
-                module_name = ".".join(expression.module_path)
-                self._fail(expression.name_span, f"module '{module_name}' is not imported")
-
-            if signature is None:
-                qualified_name = ".".join((*target_module_path, expression.name))
-                self._fail(expression.name_span, f"unknown function '{qualified_name}'")
-            if target_module_path != self.current_module_path and not signature.declaration.is_public:
-                self._fail(
-                    signature.declaration.name_span or signature.declaration.span,
-                    f"function '{expression.name}' is private",
-                    source=self.modules[target_module_path].source,
-                )
-            if target_module_path != self.current_module_path:
-                for type_name in (*signature.parameters, signature.return_type):
-                    self._check_visible_leaves(type_name, expression.name_span)
-            expression.resolved_module_path = target_module_path
-            expression.resolved_name = expression.name
-            expected_count = len(signature.parameters)
-            actual_count = len(argument_types)
-            if expected_count != actual_count:
-                noun = "argument" if expected_count == 1 else "arguments"
-                self._fail(
-                    expression.name_span,
-                    f"function '{expression.name}' expects {expected_count} {noun}, found {actual_count}",
-                )
-            for argument, actual_type, expected_type in zip(
-                expression.arguments, argument_types, signature.parameters
-            ):
-                self._match_argument(argument.span, expected_type, actual_type, bindings)
-            for name in signature.declaration.type_parameters:
-                if name not in bindings:
-                    self._fail(expression.name_span, f"cannot infer type parameter '{name}'; provide explicit type arguments")
-                constraint = signature.declaration.constraints.get(name)
-                if constraint and not self._satisfies(bindings[name], constraint):
-                    found = self._display_type(bindings[name])
-                    self._fail(expression.name_span, f"{found} does not satisfy {constraint} for '{name}'")
-            return_type = self._substitute(signature.return_type, bindings)
-            if signature.declaration.type_parameters:
-                self._ensure_type(return_type, expression.name_span)
-                if self.current_template is not None:
-                    self._record_type_flows(self.current_template, signature.declaration, bindings, expression.name_span)
-                else:
-                    expression.resolved_name = self._specialize(
-                        signature.declaration, bindings, tuple(argument_types), return_type
-                    )
-            expression.inferred_type = return_type
-            return return_type
+            return self._resolve_call(expression, argument_types, bindings)
 
         raise AssertionError(f"unhandled expression: {type(expression).__name__}")
+
+    def _resolve_call(self, expression: ast.CallExpr, argument_types: list[str], bindings: dict[str, str]) -> str:
+        target_module_path = expression.module_path or self.current_module_path
+        signature = self.signatures.get((target_module_path, expression.name))
+        if expression.module_path and expression.module_path not in self.imports.get(self.current_module_path, set()):
+            module_name = ".".join(expression.module_path)
+            self._fail(expression.name_span, f"module '{module_name}' is not imported")
+        if signature is None:
+            qualified_name = ".".join((*target_module_path, expression.name))
+            self._fail(expression.name_span, f"unknown function '{qualified_name}'")
+        if target_module_path != self.current_module_path and not signature.declaration.is_public:
+            self._fail(
+                signature.declaration.name_span or signature.declaration.span,
+                f"function '{expression.name}' is private",
+                source=self.modules[target_module_path].source,
+            )
+        if target_module_path != self.current_module_path:
+            for type_name in (*signature.parameters, signature.return_type):
+                self._check_visible_leaves(type_name, expression.name_span)
+        expression.resolved_module_path = target_module_path
+        expression.resolved_name = expression.name
+        expected_count = len(signature.parameters)
+        actual_count = len(argument_types)
+        if expected_count != actual_count:
+            noun = "argument" if expected_count == 1 else "arguments"
+            self._fail(expression.name_span,
+                       f"function '{expression.name}' expects {expected_count} {noun}, found {actual_count}")
+        for argument, actual_type, expected_type in zip(expression.arguments, argument_types, signature.parameters):
+            self._match_argument(argument.span, expected_type, actual_type, bindings)
+        for name in signature.declaration.type_parameters:
+            if name not in bindings:
+                self._fail(expression.name_span, f"cannot infer type parameter '{name}'; provide explicit type arguments")
+            constraint = signature.declaration.constraints.get(name)
+            if constraint and not self._satisfies(bindings[name], constraint):
+                found = self._display_type(bindings[name])
+                self._fail(expression.name_span, f"{found} does not satisfy {constraint} for '{name}'")
+        return_type = self._substitute(signature.return_type, bindings)
+        if signature.declaration.type_parameters:
+            self._ensure_type(return_type, expression.name_span)
+            if self.current_template is not None:
+                self._record_type_flows(self.current_template, signature.declaration, bindings, expression.name_span)
+            else:
+                expression.resolved_name = self._specialize(
+                    signature.declaration, bindings, tuple(argument_types), return_type
+                )
+        expression.inferred_type = return_type
+        return return_type
+
+    def _check_parallel_map(self, call: ast.CallExpr) -> str:
+        if call.type_arguments or len(call.arguments) != 3:
+            self._fail(call.name_span, 'parallel_map expects 3 arguments: array, workers, function name')
+        items, workers, reference = call.arguments
+        element = self._array_element_type(self._check_expression(items))
+        if element is None:
+            self._fail(items.span, 'parallel_map requires an Array')
+        self._require_same_type(workers.span, 'Int', self._check_expression(workers))
+        # A copy of a struct can still alias a mutable collection. Check the
+        # actual fields of each specialization, not just its type arguments.
+        pending = [element]
+        seen = set()
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            if self._is_collection(name) or name == 'std.sqlite.Database':
+                self._fail(items.span, f'parallel_map cannot share {self._display_type(name)} between workers')
+            if name in self.layouts:
+                pending.extend(field.resolved_type for field in self.layouts[name].fields)
+
+        # A bare name in this position denotes a static call, not a captured
+        # variable. Apply the normal module, privacy and generic call rules.
+        parts = []
+        head = reference
+        while isinstance(head, ast.FieldExpr):
+            parts.append(head.name)
+            head = head.target
+        if not isinstance(head, ast.NameExpr):
+            self._fail(reference.span, 'parallel_map requires a function name, without parentheses')
+        parts.append(head.name)
+        worker = ast.CallExpr(reference.span, parts[0], [items], reference.span, tuple(reversed(parts[1:])))
+        result = self._resolve_call(worker, [element], {})
+        if result == 'Unit':
+            self._fail(reference.span, 'parallel_map worker cannot return Unit')
+        key = worker.resolved_module_path, worker.resolved_name
+        call.parallel_worker = key
+        self.worker_checks.setdefault(key, (self.current_source, reference.span))
+        if self.current_template is None:
+            self.parallel_workers[key] = None
+        call.inferred_type = f'Array<{result}>'
+        return call.inferred_type
+
+    def _validate_workers(self) -> None:
+        # Bodies may refer forward or be mutually recursive. Walk the resolved
+        # graph after the last specialization, including calls in dead branches.
+        visited = set()
+        for entry, (source, span) in self.worker_checks.items():
+            pending = [entry]
+            while pending:
+                key = pending.pop()
+                if key in visited:
+                    continue
+                visited.add(key)
+                module, name = key
+                function = self.signatures[key].declaration
+                if function.body is None and module != ('std', 'http'):
+                    callee = '.'.join((*module, name))
+                    self._fail(span, f"parallel_map worker cannot call extern '{callee}'", source)
+                for node in ast.walk(function.body):
+                    if not isinstance(node, ast.CallExpr):
+                        continue
+                    if node.parallel_worker is not None:
+                        self._fail(span, 'nested parallel_map in a worker is not supported', source)
+                    if node.resolved_name is not None:
+                        pending.append((node.resolved_module_path, node.resolved_name))
+                    elif node.name in SERIAL_BUILTINS:
+                        self._fail(span, f"parallel_map worker cannot call '{node.name}' in '{name}'", source)
 
     def _match_argument(
         self, span: Span, expected: str, actual: str, bindings: dict[str, str]

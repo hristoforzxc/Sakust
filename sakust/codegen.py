@@ -22,6 +22,7 @@ class CEmitter:
         self.constant_ints: dict[str, int] = {}
         self.structs = checked.struct_layouts
         self.collectors = collecting_functions(checked.signatures)
+        self.transforms = {key: f'sk_transform_{i}' for i, key in enumerate(checked.parallel_workers)}
         self.root: str | None = None
         self.unused_roots: dict[str, tuple[str, int]] = {}
         self.struct_traces: dict[str, str] = {}
@@ -88,9 +89,19 @@ class CEmitter:
             "",
             "static int64_t sk_program_argc = 0;",
             "",
+            *(["#define SK_PARALLEL 1"] if self.transforms else []),
+            (RUNTIME / "heap.h").read_text(encoding="ascii"),
+            "static void sk_runtime_exit(void) {",
+            "#ifdef SK_PARALLEL",
+            "    // Global shutdown handlers must never race another worker.",
+            "    if (sk_in_worker) { fflush(stderr); _Exit(70); }",
+            "#endif",
+            "    exit(70);",
+            "}",
+            "",
             "static void sk_runtime_error(const char *message) {",
             '    fprintf(stderr, "Sakust runtime error: %s\\n", message);',
-            "    exit(70);",
+            "    sk_runtime_exit();",
             "}",
             "",
             "static int64_t sk_add(int64_t left, int64_t right) {",
@@ -156,7 +167,6 @@ class CEmitter:
             '    printf("%s\\n", value ? "true" : "false");',
             "}",
             "",
-            (RUNTIME / "heap.h").read_text(encoding="ascii"),
             "typedef struct sk_array {",
             "    sk_header header;",
             "    sk_trace trace;",
@@ -353,6 +363,8 @@ class CEmitter:
         self.lines.append(f'typedef {self._c_type("IntResult")} sk_int_result;')
         self.lines.append(f'typedef {self._c_type("FloatResult")} sk_float_result;')
         self.lines.append((RUNTIME / "parse.h").read_text(encoding="ascii"))
+        if self.transforms:
+            self.lines.append((RUNTIME / 'parallel.h').read_text(encoding='ascii'))
         for path in NATIVE_MODULES:
             if path in self.sources:
                 self._emit_native_module(path)
@@ -367,6 +379,19 @@ class CEmitter:
         for function in functions:
             self.lines.append(self._prototype(function) + ";")
         self.lines.append("")
+
+        for key, wrapper in self.transforms.items():
+            signature = self.checked.signatures[key]
+            args = 'roots, item' if key in self.collectors else 'item'
+            self.lines.extend([
+                f'static void {wrapper}(const sk_root *roots, const void *src, void *dst) {{',
+                '    (void)roots;',
+                f'    {self._c_type(signature.parameters[0])} item;',
+                '    memcpy(&item, src, sizeof(item));',
+                f'    {self._c_type(signature.return_type)} result = {self._function_symbol(*key)}({args});',
+                '    memcpy(dst, &result, sizeof(result));',
+                '}', '',
+            ])
 
         for function in functions:
             self._emit_function(function)
@@ -1237,6 +1262,14 @@ class CEmitter:
             target = self._emit_expression(expression.target)
             return f"({target}).sk_f_{expression.name}"
         if isinstance(expression, ast.CallExpr):
+            if expression.parallel_worker is not None:
+                items, workers, _ = expression.arguments
+                source = self._temporary(items.inferred_type, self._emit_expression(items))
+                count = self._temporary('Int', self._emit_expression(workers))
+                key = expression.parallel_worker
+                output = self.checked.signatures[key].return_type
+                return (f'sk_parallel_map({source}, {count}, {self.transforms[key]}, '
+                        f'sizeof({self._c_type(output)}), {self._tracer(output)})')
             if expression.name in ("print", "str"):
                 arg = expression.arguments[0]
                 if expression.name == "print" and arg.inferred_type == "String":

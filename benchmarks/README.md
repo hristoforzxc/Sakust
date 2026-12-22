@@ -163,6 +163,9 @@ subset of arithmetic-heavy results.
 `tail_lines 3`. It checks the last three records on every run. After 10,000,
 100,000 and 500,000 discarded records, all five runs per size peaked at 524,393
 requested bytes and ended with zero tracked bytes [in the release](stream-release-2026-12-23.json).
+The [rerun after introducing per-thread heaps](stream-parallel-2026-12-23.json)
+gave the same peak and final counts in all 15 runs. This tests the serial
+`tail_lines` program; it does not measure memory use across multiple workers.
 At 500,000 records the [pre-GC run](stream-before-2026-12-23.json) peaked at
 64,500,581 bytes. This meter excludes stack space, CRT internals, allocator
 overhead and OS pages. Do not label it RSS.

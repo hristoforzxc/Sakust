@@ -77,7 +77,7 @@ static void sk_assert(bool condition, sk_string message, const char *location) {
     if (condition) return;
     fprintf(stderr, "%s: assertion failed: ", location);
     sk_eprint(message);
-    exit(70);
+    sk_runtime_exit();
 }
 
 static void sk_print_string(sk_string value) {

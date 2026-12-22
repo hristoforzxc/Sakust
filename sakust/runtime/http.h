@@ -211,14 +211,22 @@ static size_t sk_http_write(char *bytes, size_t size, size_t count, void *arg) {
     return sk_http_append(arg, bytes, n) ? n : 0;
 }
 
+static bool sk_http_initialized;
+
+static void sk_http_init_once(void) {
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) return;
+    if (atexit(curl_global_cleanup)) { curl_global_cleanup(); return; }
+    sk_http_initialized = true;
+}
+
 static bool sk_http_init(void) {
-    static bool initialized;
-    if (!initialized) {
-        if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) return false;
-        if (atexit(curl_global_cleanup)) { curl_global_cleanup(); return false; }
-        initialized = true;
-    }
-    return true;
+#ifdef SK_PARALLEL
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    if (pthread_once(&once, sk_http_init_once)) return false;
+#else
+    if (!sk_http_initialized) sk_http_init_once();
+#endif
+    return sk_http_initialized;
 }
 
 static sk_http_Response sk_http_transfer(bool secure, sk_string host, int64_t port, sk_string target,
