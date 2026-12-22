@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from . import ast
 from .source import CompileError, SourceFile, Span
+from .stdlib import NATIVE_MODULES
 
 RESULT_TYPES = {"IoResult": "String", "IntResult": "Int", "FloatResult": "Float",
                 "LineResult": "String", "BytesResult": "Bytes"}
@@ -230,7 +231,7 @@ class TypeChecker:
                     self._fail(function.span, f"'{function.name}' is reserved for a built-in function")
                 if key == ((), "main") and function.type_parameters:
                     self._fail(function.name_span or function.span, "'main' cannot be generic")
-                if function.body is None:
+                if function.body is None and module.module_path not in NATIVE_MODULES:
                     location = function.name_span or function.span
                     if key == ((), 'main'):
                         self._fail(location, "'main' cannot be extern")

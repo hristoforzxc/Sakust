@@ -5,6 +5,7 @@ from pathlib import Path
 from . import ast
 from .checker import ARRAY_BUILTIN_NAMES, BUILTIN_SIGNATURES, MAP_BUILTIN_NAMES, CheckedProgram, map_types
 from .heap_effects import collecting_functions, effects
+from .stdlib import NATIVE_MODULES
 
 
 LOOP_UNROLL_FACTOR = 4
@@ -39,7 +40,7 @@ class CEmitter:
     def ffi_header(self) -> str:
         declarations = {}
         for func in self.checked.program.functions:
-            if func.body is not None:
+            if func.body is not None or func.module_path in NATIVE_MODULES:
                 continue
             args = []
             for param in func.parameters:
@@ -352,6 +353,9 @@ class CEmitter:
         self.lines.append(f'typedef {self._c_type("IntResult")} sk_int_result;')
         self.lines.append(f'typedef {self._c_type("FloatResult")} sk_float_result;')
         self.lines.append((RUNTIME / "parse.h").read_text(encoding="ascii"))
+        for path in NATIVE_MODULES:
+            if path in self.sources:
+                self._emit_native_module(path)
         header = self.ffi_header()
         if header:
             self.lines.append(header)
@@ -430,6 +434,17 @@ class CEmitter:
         unused = {index for _, index in self.unused_roots.values()}
         return "\n".join(line for i, line in enumerate(self.lines) if i not in unused) + "\n"
 
+    def _emit_native_module(self, path: tuple[str, ...]) -> None:
+        # Let the compiler own layout and tracing. Headers use readable aliases
+        # and never encode a module's name mangling or a field's byte offset.
+        for name, decl in self.structs.items():
+            if decl.module_path != path:
+                continue
+            alias = f'sk_{path[-1]}_{decl.name}'
+            self.lines.append(f'typedef {self._c_type(name)} {alias};')
+            self.lines.append(f'#define {alias}_trace {self._tracer(name)}')
+        self.lines.append((RUNTIME / (path[-1] + '.h')).read_text(encoding='ascii'))
+
     def _entry_call(self, function: ast.FunctionDecl) -> str:
         key = function.module_path, function.name
         return f"{self._function_symbol(*key)}({'NULL' if key in self.collectors else ''})"
@@ -465,7 +480,11 @@ class CEmitter:
             # The caller's argument temporaries cover all immutable parameters.
             self.root = "sk_parent"
             self._line("sk_gc_poll(sk_parent);")
-        if function.body is None:
+        if function.body is None and function.module_path in NATIVE_MODULES:
+            args = ', '.join('sk_v_' + p.name for p in function.parameters)
+            prefix = '' if function.resolved_return_type == 'Unit' else 'return '
+            self._line(f'{prefix}sk_{function.module_path[-1]}_{function.name}({args});')
+        elif function.body is None:
             # Keep the regular call convention and left-to-right temporaries on
             # the Sakust side. Only the wrapper sees the unmanaged C prototype.
             args = []

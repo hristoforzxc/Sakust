@@ -3,6 +3,7 @@
 from dataclasses import fields
 
 from . import ast
+from .stdlib import NATIVE_MODULES
 
 
 ALLOCATING_BUILTINS = frozenset({
@@ -36,6 +37,9 @@ def collecting_functions(signatures):
     callers = {}
     for key, signature in signatures.items():
         if not signature.declaration.type_parameters:
+            if signature.declaration.body is None and key[0] in NATIVE_MODULES:
+                # Runtime calls can return managed arrays, strings and structs.
+                callers.setdefault(None, set()).add(key)
             for target in effects(signature.declaration.body):
                 callers.setdefault(target, set()).add(key)
     pending = [None]

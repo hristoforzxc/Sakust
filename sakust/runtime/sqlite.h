@@ -1,0 +1,216 @@
+// std.sqlite: link winsqlite3.lib (Windows SDK) or -lsqlite3 (Unix).
+#ifdef _WIN32
+#include <winsqlite/winsqlite3.h>
+#else
+#include <sqlite3.h>
+#endif
+
+// Never expose sqlite3* as an Int. A copied token must not start referring to
+// a new connection when a previous connection is closed and its address reused.
+typedef struct sk_sqlite_entry {
+    int64_t id;
+    sqlite3 *db;
+    struct sk_sqlite_entry *next;
+} sk_sqlite_entry;
+
+static sk_sqlite_entry *sk_sqlite_all;
+static int64_t sk_sqlite_serial;
+
+static void sk_sqlite_shutdown(void) {
+    while (sk_sqlite_all) {
+        sk_sqlite_entry *entry = sk_sqlite_all;
+        sk_sqlite_all = entry->next;
+        sqlite3_close(entry->db);
+        free(entry);
+    }
+}
+
+static sk_sqlite_entry **sk_sqlite_find(sk_sqlite_Database handle) {
+    sk_sqlite_entry **p = &sk_sqlite_all;
+    while (*p && (*p)->id != handle.sk_f_token.sk_f_id) p = &(*p)->next;
+    return p;
+}
+
+static sk_sqlite_Status sk_sqlite_error(int code, const char *message) {
+    // SQLite owns the original message until the next call on this database.
+    size_t n = strlen(message);
+    sk_string text = sk_valid_utf8(message, n) ? sk_copy_text(sk_view(message, n)) : SK_LITERAL("SQLite error");
+    sk_sqlite_Status result = {false, code & 255, text};
+    return result;
+}
+
+static sk_sqlite_Status sk_sqlite_ok(void) {
+    sk_sqlite_Status result = {true, 0, SK_LITERAL("")};
+    return result;
+}
+
+static sk_sqlite_OpenResult sk_sqlite_open_timeout(sk_string path, int64_t timeout) {
+    sk_sqlite_OpenResult result = {0};
+    result.sk_f_error = SK_LITERAL("");
+    if (!path.length || path.length > INT_MAX || timeout < 0 || timeout > INT_MAX) {
+        result.sk_f_code = SQLITE_RANGE;
+        result.sk_f_error = SK_LITERAL("invalid SQLite path or busy timeout");
+        return result;
+    }
+    sqlite3 *db = NULL;
+    // A Sakust slice need not have a terminator at its logical end.
+    sk_string name = sk_copy_text(path);
+    int rc = sqlite3_open_v2(name.data, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_busy_timeout(db, (int)timeout);
+    if (rc == SQLITE_OK) rc = sqlite3_exec(db, "PRAGMA foreign_keys = ON", NULL, NULL, NULL);
+    if (rc != SQLITE_OK) {
+        sk_sqlite_Status error = sk_sqlite_error(rc, db ? sqlite3_errmsg(db) : sqlite3_errstr(rc));
+        result.sk_f_code = error.sk_f_code;
+        result.sk_f_error = error.sk_f_error;
+        sqlite3_close(db);
+        return result;
+    }
+    if (sk_sqlite_serial == INT64_MAX || (!sk_sqlite_serial && atexit(sk_sqlite_shutdown))) {
+        sqlite3_close(db);
+        result.sk_f_code = SQLITE_FULL;
+        result.sk_f_error = SK_LITERAL("cannot register SQLite connection");
+        return result;
+    }
+    sk_sqlite_entry *entry = malloc(sizeof(*entry));
+    if (!entry) sk_runtime_error("out of memory");
+    entry->id = ++sk_sqlite_serial;
+    entry->db = db;
+    entry->next = sk_sqlite_all;
+    sk_sqlite_all = entry;
+    result.sk_f_value.sk_f_token.sk_f_id = entry->id;
+    result.sk_f_ok = true;
+    return result;
+}
+
+static sk_sqlite_Status sk_sqlite_close(sk_sqlite_Database handle) {
+    sk_sqlite_entry **slot = sk_sqlite_find(handle);
+    sk_sqlite_entry *entry = *slot;
+    if (!entry) return sk_sqlite_error(SQLITE_MISUSE, "closed SQLite connection");
+    int rc = sqlite3_close(entry->db);  // Roll back any unfinished transaction.
+    if (rc != SQLITE_OK) return sk_sqlite_error(rc, sqlite3_errmsg(entry->db));
+    *slot = entry->next;
+    free(entry);
+    return sk_sqlite_ok();
+}
+
+static int sk_sqlite_bind(sqlite3_stmt *stmt, int index, const sk_sqlite_Value *v) {
+    sk_string kind = v->sk_f_kind;
+    if (sk_equal(kind, SK_LITERAL("integer"))) return sqlite3_bind_int64(stmt, index, v->sk_f_i);
+    if (sk_equal(kind, SK_LITERAL("real"))) {
+        if (!isfinite(v->sk_f_f)) return SQLITE_MISMATCH;  // NaN would turn into NULL.
+        return sqlite3_bind_double(stmt, index, v->sk_f_f);
+    }
+    if (sk_equal(kind, SK_LITERAL("null"))) return sqlite3_bind_null(stmt, index);
+    if (sk_equal(kind, SK_LITERAL("text"))) {
+        sk_string s = v->sk_f_text;
+        if (s.length > INT_MAX) return SQLITE_TOOBIG;
+        return sqlite3_bind_text(stmt, index, s.data, (int)s.length, SQLITE_TRANSIENT);
+    }
+    if (sk_equal(kind, SK_LITERAL("blob"))) {
+        sk_string s = v->sk_f_bytes;
+        if (s.length > INT_MAX) return SQLITE_TOOBIG;
+        return sqlite3_bind_blob(stmt, index, s.data, (int)s.length, SQLITE_TRANSIENT);
+    }
+    return SQLITE_MISMATCH;
+}
+
+// The caller finalizes *stmt on every path, including a rejected SQL tail or
+// parameter. Validate the entire request before the first sqlite3_step.
+static sk_sqlite_Status sk_sqlite_prepare(sqlite3 *db, sk_string sql, sk_array *params,
+                                          bool query, sqlite3_stmt **stmt) {
+    if (!db) return sk_sqlite_error(SQLITE_MISUSE, "closed SQLite connection");
+    if (sql.length > INT_MAX) return sk_sqlite_error(SQLITE_TOOBIG, "SQL is too long");
+    const char *tail;
+    int rc = sqlite3_prepare_v2(db, sql.data, (int)sql.length, stmt, &tail);
+    if (rc != SQLITE_OK) return sk_sqlite_error(rc, sqlite3_errmsg(db));
+    const char *end = sql.data + sql.length;
+    while (tail < end && (*tail == ' ' || (*tail >= '\t' && *tail <= '\r'))) ++tail;
+    if (!*stmt || tail != end) return sk_sqlite_error(SQLITE_MISUSE, "expected one SQL statement");
+    if (query && (!sqlite3_stmt_readonly(*stmt) || !sqlite3_column_count(*stmt)))
+        return sk_sqlite_error(SQLITE_MISUSE, "query requires a read-only statement with columns");
+    if (!query && sqlite3_column_count(*stmt))
+        return sk_sqlite_error(SQLITE_MISUSE, "exec does not accept result columns");
+    if ((size_t)sqlite3_bind_parameter_count(*stmt) != params->length)
+        return sk_sqlite_error(SQLITE_RANGE, "wrong SQL parameter count");
+    sk_array_check_element_size(params, sizeof(sk_sqlite_Value));
+    const sk_sqlite_Value *values = (const sk_sqlite_Value *)params->data;
+    for (size_t i = 0; i < params->length; ++i) {
+        rc = sk_sqlite_bind(*stmt, (int)i + 1, &values[i]);
+        if (rc != SQLITE_OK) return sk_sqlite_error(rc, sqlite3_errstr(rc));
+    }
+    return sk_sqlite_ok();
+}
+
+static sk_sqlite_Status sk_sqlite_exec(sk_sqlite_Database handle, sk_string sql, sk_array *params) {
+    sk_sqlite_entry *entry = *sk_sqlite_find(handle);
+    sqlite3 *db = entry ? entry->db : NULL;
+    sqlite3_stmt *stmt = NULL;
+    sk_sqlite_Status status = sk_sqlite_prepare(db, sql, params, false, &stmt);
+    if (status.sk_f_ok) {
+        int rc = sqlite3_step(stmt);
+        if (rc != SQLITE_DONE) status = sk_sqlite_error(rc, sqlite3_errmsg(db));
+    }
+    int rc = sqlite3_finalize(stmt);
+    if (status.sk_f_ok && rc != SQLITE_OK) return sk_sqlite_error(rc, sqlite3_errmsg(db));
+    return status;
+}
+
+static sk_sqlite_Status sk_sqlite_row(sqlite3_stmt *stmt, sk_array *rows) {
+    sk_array *row = sk_array_make(sizeof(sk_sqlite_Value), sk_sqlite_Value_trace, 0);
+    int cols = sqlite3_column_count(stmt);
+    sk_array_reserve(row, cols);
+    for (int i = 0; i < cols; ++i) {
+        sk_sqlite_Value value = {SK_LITERAL("null"), 0, 0.0, SK_LITERAL(""), SK_LITERAL("")};
+        int type = sqlite3_column_type(stmt, i);
+        if (type == SQLITE_INTEGER) {
+            value.sk_f_kind = SK_LITERAL("integer");
+            value.sk_f_i = sqlite3_column_int64(stmt, i);
+        } else if (type == SQLITE_FLOAT) {
+            value.sk_f_kind = SK_LITERAL("real");
+            value.sk_f_f = sqlite3_column_double(stmt, i);
+        } else if (type == SQLITE_TEXT || type == SQLITE_BLOB) {
+            // Column pointers expire at step/finalize. A zero-length BLOB may
+            // have a null pointer even though the SQL value is not NULL.
+            const void *p = type == SQLITE_TEXT ? (const void *)sqlite3_column_text(stmt, i)
+                                                : sqlite3_column_blob(stmt, i);
+            if (!p && (type == SQLITE_TEXT || sqlite3_errcode(sqlite3_db_handle(stmt)) == SQLITE_NOMEM))
+                return sk_sqlite_error(SQLITE_NOMEM, "cannot read SQLite value");
+            size_t n = (size_t)sqlite3_column_bytes(stmt, i);
+            sk_string s = sk_view(p ? p : "", n);
+            if (type == SQLITE_TEXT) {
+                if (memchr(s.data, 0, n) || !sk_valid_utf8(s.data, n))
+                    return sk_sqlite_error(SQLITE_MISMATCH, "SQLite text must be UTF-8 without NUL");
+                value.sk_f_kind = SK_LITERAL("text");
+                value.sk_f_text = sk_copy_text(s);
+            } else {
+                value.sk_f_kind = SK_LITERAL("blob");
+                value.sk_f_bytes = sk_copy_bytes(s);
+            }
+        }
+        sk_array_push(row, &value, sizeof(value));
+    }
+    sk_array_push(rows, &row, sizeof(row));
+    return sk_sqlite_ok();
+}
+
+static sk_sqlite_Result sk_sqlite_query(sk_sqlite_Database handle, sk_string sql, sk_array *params,
+                                        int64_t max_rows) {
+    sk_sqlite_entry *entry = *sk_sqlite_find(handle);
+    sqlite3 *db = entry ? entry->db : NULL;
+    sqlite3_stmt *stmt = NULL;
+    sk_array *rows = sk_array_make(sizeof(sk_array *), sk_trace_array, 0);
+    sk_sqlite_Status status = max_rows < 0 ? sk_sqlite_error(SQLITE_RANGE, "negative row limit")
+                                            : sk_sqlite_prepare(db, sql, params, true, &stmt);
+    while (status.sk_f_ok) {
+        int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_DONE) break;
+        if (rc != SQLITE_ROW) status = sk_sqlite_error(rc, sqlite3_errmsg(db));
+        else if (sk_array_len(rows) == max_rows) status = sk_sqlite_error(SQLITE_TOOBIG, "row limit exceeded");
+        else status = sk_sqlite_row(stmt, rows);
+    }
+    int rc = sqlite3_finalize(stmt);
+    if (status.sk_f_ok && rc != SQLITE_OK) status = sk_sqlite_error(rc, sqlite3_errmsg(db));
+    if (!status.sk_f_ok) sk_array_clear(rows);
+    sk_sqlite_Result result = {status.sk_f_ok, rows, status.sk_f_code, status.sk_f_error};
+    return result;
+}

@@ -1,0 +1,179 @@
+"""Run native Sakust programs against the system SQLite library and real files."""
+
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from sakust.compiler import compile_source_file
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SQLiteTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='sakust sql ')
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.source = self.root / 'main.sak'
+        self.db = self.root / 'склад 1.db'
+
+    def cli(self, *args, code=0):
+        run = subprocess.run([sys.executable, '-X', 'utf8', '-m', 'sakust', *args], cwd=ROOT,
+                             capture_output=True, timeout=45)
+        self.assertEqual(run.returncode, code, run.stderr.decode(errors='replace'))
+        return run
+
+    def program(self, body, *, stress=False):
+        self.source.write_text('import std.sqlite;\nfunc main() {\n' + body + '\n}', encoding='utf-8')
+        if not stress:
+            return self.cli('run', self.source, '--', self.db).stdout
+        self.cli('check', self.source)
+        compilation = compile_source_file(self.source)
+        c, exe = self.root / 'stress.c', self.root / 'stress.exe'
+        c.write_text('#define SK_GC_STRESS 1\n' + compilation.emit_c(), encoding='ascii')
+        compilation.link(c, exe, 'native', ())
+        return subprocess.check_output([exe, self.db], timeout=15)
+
+    def test_typed_parameters_and_owned_results_survive_gc_and_close(self):
+        output = self.program('''
+            let name = arg_at(0) + "!";
+            let opened = std.sqlite.open(slice(name, 0, len(name) - 1));
+            assert(opened.ok, opened.error);
+            let db = opened.value;
+            assert(std.sqlite.exec(db, "CREATE TABLE t(i, f, s, b, n, e, z)", []).ok, "schema");
+            let buf = bytes_from([9, 0, 255, 1]);
+            let args = [std.sqlite.integer(-9223372036854775808), std.sqlite.real(1.25),
+                        std.sqlite.text(slice("!чай' ?!", 1, 10)), std.sqlite.blob(slice(buf, 1, 3)),
+                        std.sqlite.null(), std.sqlite.text(""), std.sqlite.blob(encode_utf8(""))];
+            let inserted = std.sqlite.exec(db, "INSERT INTO t VALUES(?,?,?,?,?,?,?)", args);
+            assert(inserted.ok, inserted.error);
+            let r = std.sqlite.query(db, "SELECT * FROM t WHERE i = ?1 OR i = ?1;  ", [args[0]], 1);
+            assert(r.ok && len(r.rows) == 1, r.error);
+            assert(std.sqlite.close(db).ok, "close");
+            let row = r.rows[0];
+            for i in 0..100 { let s = copy_text(str(i)); }
+            assert(row[0].kind == "integer" && row[0].i == -9223372036854775808, "int");
+            assert(row[1].kind == "real" && row[1].f == 1.25, "real");
+            assert(row[2].kind == "text", "text");
+            assert(row[3].kind == "blob" && row[3].bytes == bytes_from([0,255]), "blob");
+            assert(row[4].kind == "null", "null");
+            assert(row[5].kind == "text" && len(row[5].text) == 0, "empty text");
+            assert(row[6].kind == "blob" && len(row[6].bytes) == 0, "empty blob");
+            print(row[2].text);
+        ''', stress=True)
+        self.assertEqual(output, "чай' ?\n".encode())
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('select * from t').fetchall(),
+                             [(-2**63, 1.25, "чай' ?", b'\0\xff', None, '', b'')])
+
+    def test_error_recovery_never_returns_partial_rows_or_runs_extra_sql(self):
+        output = self.program('''
+            let db = std.sqlite.open(":memory:").value;
+            assert(std.sqlite.exec(db, "create table t(x integer primary key)", []).ok, "create");
+            assert(!std.sqlite.exec(db, "insert into t values(1); delete from t", []).ok, "tail");
+            assert(!std.sqlite.exec(db, "insert into t values(?)", []).ok, "missing binding");
+            assert(!std.sqlite.exec(db, "insert into t values(2)", [std.sqlite.null()]).ok, "extra binding");
+            assert(!std.sqlite.query(db, "insert into t values(3)", [], 1).ok, "query wrote");
+            assert(!std.sqlite.exec(db, "select 1", []).ok, "discarded row");
+            assert(!std.sqlite.exec(db, "   ", []).ok, "empty SQL");
+            assert(std.sqlite.query(db, "select x from t", [], 0).ok, "unexpected write");
+            assert(std.sqlite.exec(db, "insert into t values(1),(2)", []).ok, "insert");
+            let duplicate = std.sqlite.exec(db, "insert into t values(1)", []);
+            assert(!duplicate.ok && duplicate.code == 19 && len(duplicate.error) > 0, "constraint");
+            let limited = std.sqlite.query(db, "select * from t", [], 1);
+            assert(!limited.ok && len(limited.rows) == 0, "truncation");
+            assert(!std.sqlite.query(db, "select 1", [], -1).ok, "negative budget");
+            for bad in ["select 1 union all select cast(x'80' as text)", "select char(0)"] {
+                let r = std.sqlite.query(db, bad, [], 2);
+                assert(!r.ok && len(r.rows) == 0, "invalid String");
+            }
+            print(std.sqlite.query(db, "select sum(x) from t", [], 1).rows[0][0].i);
+            assert(std.sqlite.close(db).ok, "close");
+        ''')
+        self.assertEqual(output, b'3\n')
+
+    def test_busy_rollback_close_and_stale_handles(self):
+        output = self.program('''
+            let path = arg_at(0);
+            assert(!std.sqlite.open_timeout(path, -1).ok, "timeout");
+            assert(!std.sqlite.open("").ok, "empty file");
+            let a = std.sqlite.open(path).value;
+            let b = std.sqlite.open_timeout(path, 0).value;
+            assert(std.sqlite.exec(a, "create table t(s)", []).ok, "schema");
+            assert(std.sqlite.begin(a).ok, "first writer");
+            assert(std.sqlite.begin(b).code == 5, "second writer");
+            assert(std.sqlite.exec(a, "insert into t values(4)", []).ok, "pending");
+            assert(std.sqlite.rollback(a).ok, "rollback");
+            assert(std.sqlite.begin(b).ok, "lock release");
+            assert(std.sqlite.exec(b, "insert into t values(5)", []).ok, "insert");
+            assert(std.sqlite.commit(b).ok, "commit");
+            assert(std.sqlite.begin(a).ok, "begin again");
+            assert(std.sqlite.exec(a, "insert into t values(6)", []).ok, "pending");
+            assert(std.sqlite.close(a).ok, "close active");
+            let c = std.sqlite.open(path).value;
+            assert(!std.sqlite.close(a).ok, "double close");
+            assert(!std.sqlite.query(a, "select 1", [], 1).ok, "stale handle");
+            print(std.sqlite.query(c, "select sum(s) from t", [], 1).rows[0][0].i);
+            assert(std.sqlite.close(b).ok && std.sqlite.close(c).ok, "cleanup");
+        ''')
+        self.assertEqual(output, b'5\n')
+
+    def test_only_importers_require_native_sqlite_and_ffi_still_works(self):
+        self.source.write_text('''
+            import std.sqlite;
+            extern func twice(x: Int) -> Int;
+            func test_db() {
+                let db = std.sqlite.open(":memory:").value;
+                assert(twice(std.sqlite.query(db, "SELECT 21", [], 1).rows[0][0].i) == 42, "adapter");
+                assert(std.sqlite.close(db).ok, "close");
+            }
+            func main() { test_db(); }
+        ''', encoding='ascii')
+        adapter = self.root / 'double.c'
+        adapter.write_text('int64_t sakust_ffi_twice(int64_t x) { return x * 2; }', encoding='ascii')
+        header = self.cli('emit-c', '--header', self.source).stdout
+        self.assertIn(b'sakust_ffi_twice', header)
+        self.assertNotIn(b'sqlite', header)
+        self.assertIn(b'1 passed', self.cli('test', self.source, '--link-c', adapter).stdout)
+        for target in ['wasm32-wasi', 'linux-x64', 'linux-arm64']:
+            result = self.cli('build', '--target', target, self.source, '--link-c', adapter, code=1)
+            self.assertIn(b'std.sqlite', result.stderr)
+            self.assertIn(b'native', result.stderr)
+
+    def test_abrupt_process_exit_during_write_recovers_original_pages(self):
+        # A separate process bypasses both explicit close and the atexit hook.
+        # Spill more pages than the cache holds, so recovery must use the journal.
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute('create table t(x blob)')
+            db.execute("insert into t values(x'41')")
+            db.commit()
+        self.source.write_text('''
+            import std.sqlite;
+            extern func stop();
+            func main() {
+                let db = std.sqlite.open(arg_at(0)).value;
+                assert(std.sqlite.exec(db, "PRAGMA cache_size = 5", []).ok, "cache");
+                assert(std.sqlite.begin(db).ok, "begin");
+                assert(std.sqlite.exec(db, "UPDATE t SET x=zeroblob(1000000)", []).ok, "write");
+                assert(std.sqlite.exec(db, "INSERT INTO t VALUES(zeroblob(1000000))", []).ok, "insert");
+                stop();
+            }
+        ''', encoding='ascii')
+        adapter = self.root / 'stop.c'
+        adapter.write_text('#include <stdlib.h>\nvoid sakust_ffi_stop(void) { _Exit(42); }', encoding='ascii')
+        self.cli('run', '--link-c', adapter, self.source, '--', self.db, code=42)
+        self.assertTrue(Path(str(self.db) + '-journal').is_file())
+        self.assertEqual(self.program('''
+            let db = std.sqlite.open(arg_at(0)).value;
+            let r = std.sqlite.query(db, "SELECT hex(x) FROM t", [], 1);
+            assert(r.ok, r.error);
+            print(r.rows[0][0].text);
+            assert(std.sqlite.close(db).ok, "close");
+        '''), b'41\n')
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('pragma integrity_check').fetchone(), ('ok',))

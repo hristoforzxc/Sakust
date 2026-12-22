@@ -14,6 +14,7 @@ from .native import NativeCompilerError, compile_c_file
 from .parser import Parser
 from .project import Project, ProjectError
 from .source import CompileError, SourceFile
+from .stdlib import NATIVE_MODULES
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,14 +32,22 @@ class Compilation:
 
     def link(self, c_file: Path, output: Path, target: str, link_c: tuple[Path, ...]) -> None:
         header = None
-        if any(fn.body is None for fn in self.program.functions):
+        libraries = []
+        for module in self.program.modules:
+            if module.module_path in NATIVE_MODULES:
+                if target != 'native':
+                    name = '.'.join(module.module_path)
+                    raise NativeCompilerError(f'{name} requires a native build (target: {target})')
+                windows, unix = NATIVE_MODULES[module.module_path]
+                libraries.append(windows if os.name == 'nt' else unix)
+        if any(fn.body is None and fn.module_path not in NATIVE_MODULES for fn in self.program.functions):
             if not link_c:
                 raise NativeCompilerError('extern declarations require --link-c ADAPTER.c')
             header = c_file.with_name('sakust_ffi.h')
             header.write_text(self.emit_header(), encoding='ascii', newline='\n')
         elif link_c:
             raise NativeCompilerError('--link-c requires at least one extern declaration')
-        compile_c_file(c_file, output, target, link_c=link_c, header=header)
+        compile_c_file(c_file, output, target, link_c=link_c, header=header, libraries=tuple(libraries))
 
     def output_path(self, path: Path) -> Path:
         output = path.resolve()

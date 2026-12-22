@@ -145,7 +145,8 @@ def _compiler_environment() -> dict[str, str]:
 
 
 def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
-                   link_c: tuple[Path, ...] = (), header: Path | None = None) -> None:
+                   link_c: tuple[Path, ...] = (), header: Path | None = None,
+                   libraries: tuple[str, ...] = ()) -> None:
     adapters = []
     stems = {c_file.stem.casefold()}
     for path in link_c:
@@ -172,6 +173,7 @@ def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
             # CL accepts incompatible C definitions with a warning by default.
             command.extend([f'/FI{header}', '/we4142', '/we4028', '/we4029'])
         command.extend([str(c_file), *adapters])
+        command.extend(f'{name}.lib' for name in libraries)
     else:
         if target == "native":
             cc = shutil.which(os.environ.get("CC", "cc"))
@@ -189,7 +191,9 @@ def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
             raise NativeCompilerError(f"unsupported target: {target}")
         if header:
             command.extend(['-include', str(header)])
-        command.extend(["-std=c11", "-O2", str(c_file), *adapters, "-lm", "-o", str(output_path)])
+        command.extend(["-std=c11", "-O2", str(c_file), *adapters])
+        command.extend(f'-l{name}' for name in libraries)
+        command.extend(["-lm", "-o", str(output_path)])
     output_path.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
         command,

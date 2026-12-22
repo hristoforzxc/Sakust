@@ -1,0 +1,33 @@
+// Connections are aliases. Closing one invalidates all copies of its token.
+struct Token { id: Int; }
+pub struct Database { token: Token; }
+pub struct OpenResult { ok: Bool; value: Database; code: Int; error: String; }
+pub struct Status { ok: Bool; code: Int; error: String; }
+pub struct Value { kind: String; i: Int; f: Float; text: String; bytes: Bytes; }
+pub struct Result { ok: Bool; rows: Array<Array<Value>>; code: Int; error: String; }
+
+pub func integer(n: Int) -> Value {
+    return Value { kind: "integer", i: n, f: 0.0, text: "", bytes: encode_utf8("") };
+}
+pub func real(n: Float) -> Value {
+    return Value { kind: "real", i: 0, f: n, text: "", bytes: encode_utf8("") };
+}
+pub func text(s: String) -> Value {
+    return Value { kind: "text", i: 0, f: 0.0, text: s, bytes: encode_utf8("") };
+}
+pub func blob(b: Bytes) -> Value {
+    return Value { kind: "blob", i: 0, f: 0.0, text: "", bytes: b };
+}
+pub func null() -> Value {
+    return Value { kind: "null", i: 0, f: 0.0, text: "", bytes: encode_utf8("") };
+}
+
+pub extern func open_timeout(path: String, timeout_ms: Int) -> OpenResult;
+pub extern func close(db: Database) -> Status;
+pub extern func exec(db: Database, sql: String, params: Array<Value>) -> Status;
+pub extern func query(db: Database, sql: String, params: Array<Value>, max_rows: Int) -> Result;
+
+pub func open(path: String) -> OpenResult { return open_timeout(path, 5000); }
+pub func begin(db: Database) -> Status { return exec(db, "BEGIN IMMEDIATE", []); }
+pub func commit(db: Database) -> Status { return exec(db, "COMMIT", []); }
+pub func rollback(db: Database) -> Status { return exec(db, "ROLLBACK", []); }
