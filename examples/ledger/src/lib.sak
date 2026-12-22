@@ -1,0 +1,42 @@
+import std.json;
+
+pub struct Event { id: String; item: String; delta: Int; }
+pub struct Parsed { value: Event; error: String; }
+
+pub func validate(id: String, item: String, delta: Int) -> String {
+    if len(id) == 0 || len(id) > 128 { return "id must contain 1..128 UTF-8 bytes"; }
+    if len(item) == 0 || len(item) > 256 { return "item must contain 1..256 UTF-8 bytes"; }
+    if delta == 0 { return "zero delta"; }
+    return "";
+}
+
+pub func check_balance(previous: Int, delta: Int) -> String {
+    if previous < 0 { return "invalid stored balance"; }
+    // Negate the non-negative balance, never a potentially minimal Int delta.
+    if delta < -previous { return "insufficient stock"; }
+    if delta > 9223372036854775807 - previous { return "stock overflow"; }
+    return "";
+}
+
+func fail(message: String) -> Parsed {
+    return Parsed { value: Event { id: "", item: "", delta: 0 }, error: message };
+}
+
+pub func parse(line: String) -> Parsed {
+    let parsed = std.json.parse(line);
+    if !parsed.ok { return fail("JSON byte " + str(parsed.offset) + ": " + parsed.error); }
+    let id = std.json.get(parsed.value, "id");
+    let item = std.json.get(parsed.value, "item");
+    let delta = std.json.get(parsed.value, "delta");
+    if !id.ok || std.json.kind(id.value) != "string" { return fail("expected string id"); }
+    if !item.ok || std.json.kind(item.value) != "string" { return fail("expected string item"); }
+    if !delta.ok || std.json.kind(delta.value) != "number" { return fail("expected numeric delta"); }
+    let n = try_parse_int(std.json.text(delta.value));
+    if !n.ok { return fail(n.error); }
+    let event = Event { id: std.json.text(id.value), item: std.json.text(item.value), delta: n.value };
+    return Parsed { value: event, error: validate(event.id, event.item, event.delta) };
+}
+
+pub func format_row(name: String, stock: Int) -> String {
+    return "{\"item\":" + std.json.quote(name) + ",\"stock\":" + str(stock) + "}";
+}

@@ -1,3 +1,5 @@
+import ledger;
+
 // A new event either changes both maps or leaves both intact on a data error.
 pub struct Change { item: String; delta: Int; }
 pub struct Book { totals: Map<String, Int>; seen: Map<String, Change>; limit: Int; }
@@ -7,9 +9,8 @@ pub func empty(limit: Int) -> Book {
 }
 
 pub func apply(book: Book, id: String, item: String, delta: Int) -> String {
-    if len(id) == 0 || len(id) > 128 { return "id must contain 1..128 UTF-8 bytes"; }
-    if len(item) == 0 || len(item) > 256 { return "item must contain 1..256 UTF-8 bytes"; }
-    if delta == 0 { return "zero delta"; }
+    let invalid = ledger.validate(id, item, delta);
+    if invalid != "" { return invalid; }
     var seen = book.seen;
     if has(seen, id) {
         let old = seen[id];
@@ -20,9 +21,8 @@ pub func apply(book: Book, id: String, item: String, delta: Int) -> String {
 
     var totals = book.totals;
     let previous = get_or(totals, item, 0);
-    // Negate the non-negative balance, never a potentially minimal Int delta.
-    if delta < -previous { return "insufficient stock"; }
-    if delta > 9223372036854775807 - previous { return "stock overflow"; }
+    let problem = ledger.check_balance(previous, delta);
+    if problem != "" { return problem; }
 
     let key = copy_text(item);
     totals[key] = previous + delta;

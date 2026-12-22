@@ -1,19 +1,12 @@
+import ledger;
 import ledger.stock;
-import std.json;
 import std.sort;
 
 func record(book: ledger.stock.Book, line: String) -> String {
-    let parsed = std.json.parse(line);
-    if !parsed.ok { return "JSON byte " + str(parsed.offset) + ": " + parsed.error; }
-    let id = std.json.get(parsed.value, "id");
-    let item = std.json.get(parsed.value, "item");
-    let delta = std.json.get(parsed.value, "delta");
-    if !id.ok || std.json.kind(id.value) != "string" { return "expected string id"; }
-    if !item.ok || std.json.kind(item.value) != "string" { return "expected string item"; }
-    if !delta.ok || std.json.kind(delta.value) != "number" { return "expected numeric delta"; }
-    let n = try_parse_int(std.json.text(delta.value));
-    if !n.ok { return n.error; }
-    return ledger.stock.apply(book, std.json.text(id.value), std.json.text(item.value), n.value);
+    let parsed = ledger.parse(line);
+    if parsed.error != "" { return parsed.error; }
+    let event = parsed.value;
+    return ledger.stock.apply(book, event.id, event.item, event.delta);
 }
 
 func report(totals: Map<String, Int>) {
@@ -22,7 +15,7 @@ func report(totals: Map<String, Int>) {
     for key in totals { push(names, key); }
     std.sort.sort(names);
     for name in names {
-        print("{\"item\":" + std.json.quote(name) + ",\"stock\":" + str(totals[name]) + "}");
+        print(ledger.format_row(name, totals[name]));
     }
 }
 

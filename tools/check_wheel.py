@@ -55,6 +55,14 @@ def check(wheel: Path) -> None:
         shutil.copytree(ROOT / 'examples/ledger', cwd / 'ledger', ignore=shutil.ignore_patterns('build'))
         if run('run', 'ledger', data=(cwd / 'ledger/events.jsonl').read_bytes()) != (cwd / 'ledger/expected.jsonl').read_bytes():
             raise ValueError('installed ledger replay failed')
+        shutil.copytree(ROOT / 'examples/ledger_db', cwd / 'ledger_db', ignore=shutil.ignore_patterns('build'))
+        run('build', 'ledger_db', '-o', 'inventory.exe')
+        for data in [(cwd / 'ledger/events.jsonl').read_bytes(), b'']:
+            result = subprocess.run([cwd / 'inventory.exe', 'inventory.db'], cwd=cwd, env=env,
+                                    input=data, capture_output=True, check=True, timeout=30)
+            if result.stderr or result.stdout != (cwd / 'ledger/expected.jsonl').read_bytes():
+                raise ValueError('installed SQLite program failed across restart')
+        print('PASS SQLite inventory, including restart')
         shutil.copytree(ROOT / 'examples/pcm', cwd / 'pcm', ignore=shutil.ignore_patterns('build'))
         if run('run', '--link-c', 'pcm/peak.c', 'pcm/main.sak', data=b'\x00\x80') != b'32768\n':
             raise ValueError('installed C adapter failed')
