@@ -79,10 +79,12 @@ def check_reader(page, root):
     expect(page.locator('article:visible')).to_have_id('ch34')
     page.locator('#ch34 [rel=next]').click()
     expect(page.locator('article:visible')).to_have_id('ch35')
+    page.locator('#ch35 [rel=next]').click()
+    expect(page.locator('article:visible')).to_have_id('ch36')
     with page.expect_download() as event:
-        page.locator('#ch35 a[download]').last.click()
+        page.locator('#ch36 a[download]').last.click()
     latest = event.value
-    assert latest.suggested_filename == '35-csv-sqlite-2.sak'
+    assert latest.suggested_filename == '36-prepared-sql-2.sak'
     assert latest.path().read_bytes() == (root / 'solutions' / latest.suggested_filename).read_bytes()
 
     search = page.locator('#query')

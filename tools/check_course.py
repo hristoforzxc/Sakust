@@ -67,10 +67,10 @@ def examples(page):
         options = json.loads(case[1]) if case else {}
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
                                  'reject', 'inspection', 'library', 'reconcile', 'audit', 'directory', 'csv_file',
-                                 'csv_groups'},
+                                 'csv_groups', 'batch_rollback'},
                 f'{label}: bad options')
         require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit',
-                                               'directory', 'csv_file', 'csv_groups')) <= 1,
+                                               'directory', 'csv_file', 'csv_groups', 'batch_rollback')) <= 1,
                 f'{label}: multiple peers')
         if 'csv_groups' in options:
             data = [b[2].encode() for b in blocks if b[1] == 'csv']
@@ -227,6 +227,21 @@ def csv_lesson(exe, label, want, options):
 
 
 def run_lesson(exe, label, want, options):
+    if 'batch_rollback' in options:
+        check(exe, label, want)
+        source = (exe.parent / 'main.sak').read_text(encoding='utf-8')
+        for old, new, code, output, error in [
+            ('defer cancel_pending(db);', '', 70, b'sale 3: SQLite 19\n', 'still inside transaction'),
+            ('PRIMARY KEY', 'PRIMARY KEY ON CONFLICT ROLLBACK', 0, want, ''),
+        ]:
+            require(source.count(old) == 1, f'{label}: expected one occurrence of {old!r}')
+            variant = exe.parent / 'variant.sak'
+            variant.write_text(source.replace(old, new), encoding='utf-8')
+            app = exe.parent / 'variant.exe'
+            cli('build', variant, '-o', app)
+            check(app, label, output, code=code, error=error)
+        print(f'PASS {label}: pending transaction, automatic rollback and corrected retry', flush=True)
+        return
     if 'csv_groups' in options:
         check(exe, label, want)
         data, expected, overflow = options['csv_groups']

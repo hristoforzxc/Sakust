@@ -784,6 +784,13 @@ run then replaces the original rows with their totals. Use a different output
 path to retain the original data. Exit codes: 0 published, 1 data or I/O error,
 2 usage. [Worked example with overflow and recovery](course/35-csv-sqlite.md).
 
+For repeated writes, call `std.sqlite.prepare_exec(db, sql)` once. Check
+`prepared.ok`, then pass `prepared.value` and a complete array of parameters to
+`std.sqlite.execute` for each row. Check every returned `Status`. A call to
+`std.sqlite.finalize` releases that statement and invalidates its copies.
+Transaction boundaries remain explicit. Use `query` for statements returning
+rows. [Batch import and retry](course/36-prepared-sql.md) · [Benchmark](benchmarks/csv_sqlite.py).
+
 ## Merge a folder of JSON Lines files
 
 ```powershell
