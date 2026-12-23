@@ -1,6 +1,7 @@
 """Install a wheel offline and exercise the installed CLI outside the project."""
 
 import argparse
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
@@ -103,10 +104,13 @@ def check(wheel: Path) -> None:
             if run('run', 'fetch.sak', '--', url, '/item') != '"чай + кофе"\n'.encode():
                 raise ValueError('installed HTTP client produced incorrect JSON')
         print('PASS HTTP client on loopback')
-        shutil.copytree(ROOT / 'examples/inventory_api', cwd / 'inventory_api', ignore=shutil.ignore_patterns('build'))
+        for name in ('inventory_api', 'outbox'):
+            shutil.copytree(ROOT / 'examples' / name, cwd / name, ignore=shutil.ignore_patterns('build'))
         archive = cwd / 'delivery.sakpkg'
         run('pack', 'inventory_api', '-o', archive)
-        for name in ('inventory_api', 'ledger_db', 'ledger'):
+        checkout = cwd / 'outbox.sakpkg'
+        run('pack', 'outbox', '-o', checkout)
+        for name in ('inventory_api', 'ledger_db', 'ledger', 'outbox'):
             shutil.rmtree(cwd / name)
         digest = sha256(archive.read_bytes()).hexdigest()
         report = json.loads(run('inspect', archive, '--json', '--sha256', digest))
@@ -121,6 +125,13 @@ def check(wheel: Path) -> None:
         if (cwd / 'copy.sakpkg').read_bytes() != archive.read_bytes():
             raise ValueError('repacked inventory differs from original')
         print('PASS offline inventory transfer, three test suites and exact repack', digest)
+        checkout_digest = sha256(checkout.read_bytes()).hexdigest()
+        run('unpack', checkout, '--sha256', checkout_digest, '-o', 'checkout')
+        run('test', 'checkout')
+        run('pack', 'checkout', '-o', 'outbox-copy.sakpkg')
+        if (cwd / 'outbox-copy.sakpkg').read_bytes() != checkout.read_bytes():
+            raise ValueError('repacked outbox differs from original')
+        run('build', 'checkout', '-o', 'till.exe')
         run('build', 'shop', '-o', 'api.exe')
         run('build', 'fetch.sak', '-o', 'fetch.exe')
         with running(cwd / 'api.exe', 'inventory.db', '0', '1', cwd=cwd) as url:
@@ -129,6 +140,32 @@ def check(wheel: Path) -> None:
             if result.stderr or result.stdout != b'5\n':
                 raise ValueError('installed HTTP server did not read the CLI snapshot')
         print('PASS Sakust client and server sharing the SQLite ledger with the CLI')
+
+        def till(verb, *args, data=b''):
+            r = subprocess.run([cwd / 'till.exe', verb, 'till.db', *args], cwd=cwd, env=env,
+                               input=data, capture_output=True, timeout=15, check=True)
+            if r.stderr:
+                raise ValueError(r.stderr)
+            return json.loads(r.stdout)
+
+        sale = {'id': 'from-wheel', 'item': 'tea', 'delta': -2}
+        before = datetime.now(timezone.utc).replace(microsecond=0)
+        if till('enqueue', data=json.dumps(sale).encode()) != {'added': 1}:
+            raise ValueError('checkout did not accept the sale')
+        status = till('status')
+        queued = datetime.fromisoformat(status['queued_at'])
+        if status['next'] != sale['id'] or not before <= queued <= datetime.now(timezone.utc):
+            raise ValueError(status)
+        with running(cwd / 'api.exe', 'inventory.db', '0', '2', cwd=cwd) as url:
+            if till('flush', url) != dict(sale, committed=True):
+                raise ValueError('missing receipt from the restored server')
+            result = subprocess.run([cwd / 'fetch.exe', url + '/stock?item=tea', '/stock'], cwd=cwd, env=env,
+                                    capture_output=True, check=True, timeout=15)
+            if result.stderr or result.stdout != b'3\n':
+                raise ValueError('wrong balance after checkout')
+        if till('status') != {'pending': 0, 'confirmed': 1, 'next': None, 'queued_at': None}:
+            raise ValueError('receipt not durable')
+        print('PASS offline outbox transfer, exact repack, UTC timestamp, delivery and receipt', checkout_digest)
         shutil.copyfile(ROOT / 'examples/json_api.sak', cwd / 'json_api.sak')
         run('build', 'json_api.sak', '-o', 'json_api.exe')
         with running(cwd / 'json_api.exe', '0', '2', '2', cwd=cwd) as url:

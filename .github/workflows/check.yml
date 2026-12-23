@@ -41,10 +41,10 @@ jobs:
           npm --prefix editors/vscode ci --ignore-scripts --no-audit --no-fund
           node --check editors/vscode/extension.js
           npm --prefix editors/vscode run package
-      - name: Bundle the five example projects and record file digests
+      - name: Bundle the six example projects and record file digests
         if: runner.os == 'Linux'
         run: |
-          for name in series metrics ledger ledger_db inventory_api; do
+          for name in series metrics ledger ledger_db inventory_api outbox; do
             python -m sakust pack "examples/$name" -o "dist/$name.sakpkg"
           done
           sha256sum dist/*.whl dist/*.sakpkg editors/vscode/*.vsix | tee SHA256SUMS
@@ -69,7 +69,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cd build/download
-          test "$(find . -type f | wc -l)" -eq 8
+          test "$(find . -type f | wc -l)" -eq 9
           sha256sum --check SHA256SUMS
           for file in SHA256SUMS dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix dist/*.sakpkg; do
             cmp "$file" "../../$file"
