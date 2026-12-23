@@ -1,0 +1,166 @@
+import ledger;
+import std.datetime;
+import std.json;
+import std.sqlite;
+import std.time;
+
+// Only the local database owns the sequence. Event IDs belong to the caller
+// and remain reserved here after a successful delivery.
+pub struct Entry { seq: Int; event: ledger.Event; }
+pub enum Head { Empty; Pending(Entry); Failed(String); }
+pub enum Transition { Confirmed; AlreadyConfirmed; Failed(String); }
+
+func rollback_pending(db: std.sqlite.Database) {
+    if std.sqlite.in_transaction(db) { std.sqlite.rollback(db); }
+}
+
+func schema(db: std.sqlite.Database, create: Bool) -> String {
+    let app = std.sqlite.query(db, "PRAGMA application_id", [], 1);
+    if !app.ok { return app.error; }
+    let version = std.sqlite.query(db, "PRAGMA user_version", [], 1);
+    if !version.ok { return version.error; }
+    if len(app.rows) != 1 || len(version.rows) != 1 { return "missing database metadata"; }
+    let tag = app.rows[0][0].i;
+    let v = version.rows[0][0].i;
+    if tag == 1396788049 { // ASCII SAKQ
+        if v != 1 { return "unsupported outbox version"; }
+        return std.sqlite.query(db, "SELECT seq,id,item,delta,queued_ms,confirmed_ms FROM outbox LIMIT 0", [], 0).error;
+    }
+    if !create || tag != 0 || v != 0 { return "not an outbox database"; }
+    let objects = std.sqlite.query(db, "SELECT count(*) FROM sqlite_master", [], 1);
+    if !objects.ok { return objects.error; }
+    if objects.rows[0][0].i != 0 { return "not an outbox database"; }
+    for sql in [
+        "CREATE TABLE outbox(seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, item TEXT NOT NULL, " +
+        "delta INTEGER NOT NULL CHECK(typeof(delta)='integer' AND delta<>0), queued_ms INTEGER NOT NULL, confirmed_ms INTEGER)",
+        "CREATE INDEX pending_seq ON outbox(seq) WHERE confirmed_ms IS NULL",
+        "PRAGMA application_id=1396788049", "PRAGMA user_version=1"
+    ] {
+        let result = std.sqlite.exec(db, sql, []);
+        if !result.ok { return result.error; }
+    }
+    return "";
+}
+
+func same(row: Array<std.sqlite.Value>, e: ledger.Event) -> Bool {
+    return row[0].kind == "text" && row[0].text == e.item && row[1].kind == "integer" && row[1].i == e.delta;
+}
+
+pub func enqueue(db: std.sqlite.Database, batch: Array<ledger.Event>) -> IntResult {
+    let started = std.sqlite.begin(db);
+    if !started.ok { return failure(started.error); }
+    defer rollback_pending(db);
+    let issue = schema(db, true);
+    if issue != "" { return failure(issue); }
+    var added = 0;
+    let stamp = std.sqlite.integer(std.time.unix_ms());
+    for i in 0..len(batch) {
+        let e = batch[i];
+        let id = std.sqlite.text(e.id);
+        let previous = std.sqlite.query(db, "SELECT item,delta FROM outbox WHERE id=?", [id], 1);
+        if !previous.ok { return failure(previous.error); }
+        if len(previous.rows) == 1 {
+            if !same(previous.rows[0], e) { return failure("line " + str(i + 1) + ": event id conflict"); }
+            continue;
+        }
+        let saved = std.sqlite.exec(db, "INSERT INTO outbox(id,item,delta,queued_ms) VALUES(?,?,?,?)",
+            [id, std.sqlite.text(e.item), std.sqlite.integer(e.delta), stamp]);
+        if !saved.ok { return failure(saved.error); }
+        let check = std.sqlite.query(db, "SELECT item,delta FROM outbox WHERE id=? AND confirmed_ms IS NULL", [id], 1);
+        if !check.ok { return failure(check.error); }
+        if len(check.rows) != 1 || !same(check.rows[0], e) { return failure("event not queued"); }
+        added = added + 1;
+    }
+    let committed = std.sqlite.commit(db);
+    if !committed.ok { return failure(committed.error); }
+    return IntResult { ok: true, value: added, error: "" };
+}
+
+func failure(reason: String) -> IntResult { return IntResult { ok: false, value: 0, error: reason }; }
+
+pub func status(db: std.sqlite.Database) -> IoResult {
+    let issue = schema(db, false);
+    if issue != "" { return IoResult { ok: false, value: "", error: issue }; }
+    // Use a single snapshot for the counters and the next ID.
+    let report = std.sqlite.query(db,
+        "SELECT count(*)-count(confirmed_ms),count(confirmed_ms)," +
+        "(SELECT id FROM outbox WHERE confirmed_ms IS NULL ORDER BY seq LIMIT 1)," +
+        "(SELECT queued_ms FROM outbox WHERE confirmed_ms IS NULL ORDER BY seq LIMIT 1) FROM outbox", [], 1);
+    if !report.ok { return IoResult { ok: false, value: "", error: report.error }; }
+    let row = report.rows[0];
+    var id = "null";
+    var timestamp = "null";
+    if row[0].i > 0 {
+        if row[2].kind != "text" || row[3].kind != "integer" {
+            return IoResult { ok: false, value: "", error: "invalid queue head" };
+        }
+        let time = std.datetime.format_utc(row[3].i);
+        if !time.ok { return time; }
+        id = std.json.quote(row[2].text);
+        timestamp = std.json.quote(time.value);
+    }
+    let text = "{\"pending\":" + str(row[0].i) + ",\"confirmed\":" + str(row[1].i) +
+        ",\"next\":" + id + ",\"queued_at\":" + timestamp + "}";
+    return IoResult { ok: true, value: text, error: "" };
+}
+
+pub func high_water(db: std.sqlite.Database) -> IntResult {
+    let issue = schema(db, false);
+    if issue != "" { return failure(issue); }
+    let last = std.sqlite.query(db, "SELECT coalesce(max(seq),0) FROM outbox", [], 1);
+    if !last.ok { return failure(last.error); }
+    return IntResult { ok: true, value: last.rows[0][0].i, error: "" };
+}
+
+pub func head(db: std.sqlite.Database, limit: Int) -> Head {
+    let result = std.sqlite.query(db,
+        "SELECT seq,id,item,delta FROM outbox WHERE confirmed_ms IS NULL AND seq<=? ORDER BY seq LIMIT 1",
+        [std.sqlite.integer(limit)], 1);
+    if !result.ok { return Head::Failed(result.error); }
+    if len(result.rows) == 0 { return Head::Empty; }
+    let row = result.rows[0];
+    if row[0].kind != "integer" || row[1].kind != "text" || row[2].kind != "text" || row[3].kind != "integer" {
+        return Head::Failed("invalid queue row");
+    }
+    let e = ledger.Event { id: row[1].text, item: row[2].text, delta: row[3].i };
+    let error = ledger.validate(e.id, e.item, e.delta);
+    if error != "" { return Head::Failed(error); }
+    return Head::Pending(Entry { seq: row[0].i, event: e });
+}
+
+pub func confirm(db: std.sqlite.Database, entry: Entry) -> Transition {
+    let started = std.sqlite.begin(db);
+    if !started.ok { return Transition::Failed(started.error); }
+    defer rollback_pending(db);
+    let e = entry.event;
+    let key = [std.sqlite.integer(entry.seq), std.sqlite.text(e.id)];
+    let sql = "SELECT item,delta,confirmed_ms FROM outbox WHERE seq=? AND id=?";
+    let current = std.sqlite.query(db, sql, key, 1);
+    if !current.ok { return Transition::Failed(current.error); }
+    if len(current.rows) != 1 || !same(current.rows[0], e) { return Transition::Failed("queue entry changed"); }
+    if current.rows[0][2].kind == "integer" { return Transition::AlreadyConfirmed; }
+    let now = std.time.unix_ms();
+    let saved = std.sqlite.exec(db, "UPDATE outbox SET confirmed_ms=? WHERE seq=? AND confirmed_ms IS NULL",
+        [std.sqlite.integer(now), key[0]]);
+    if !saved.ok { return Transition::Failed(saved.error); }
+    let check = std.sqlite.query(db, sql, key, 1);
+    if !check.ok { return Transition::Failed(check.error); }
+    if len(check.rows) != 1 || !same(check.rows[0], e) || check.rows[0][2].kind != "integer" || check.rows[0][2].i != now {
+        return Transition::Failed("local confirmation not saved");
+    }
+    let committed = std.sqlite.commit(db);
+    if !committed.ok { return Transition::Failed(committed.error); }
+    return Transition::Confirmed;
+}
+
+func test_no_change_after_conflict() {
+    let opened = std.sqlite.open(":memory:");
+    assert(opened.ok, opened.error);
+    let db = opened.value;
+    defer std.sqlite.close(db);
+    let a = ledger.Event { id: "a", item: "x", delta: 3 };
+    let b = ledger.Event { id: "b", item: "x", delta: -1 };
+    assert(enqueue(db, [a, a]).value == 1, "duplicate");
+    assert(!enqueue(db, [b, ledger.Event { id: "a", item: "x", delta: 4 }]).ok, "conflict");
+    assert(high_water(db).value == 1 && !std.sqlite.in_transaction(db), "rollback");
+}

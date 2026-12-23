@@ -1,0 +1,182 @@
+import ledger;
+import outbox.store;
+import std.http;
+import std.json;
+import std.sqlite;
+import std.time;
+import std.url;
+
+func event_json(e: ledger.Event) -> String {
+    return "{\"id\":" + std.json.quote(e.id) + ",\"item\":" + std.json.quote(e.item) + ",\"delta\":" + str(e.delta) + "}";
+}
+
+func valid_receipt(body: Bytes, event: ledger.Event) -> Bool {
+    let text = try_decode_utf8(body);
+    if !text.ok { return false; }
+    let doc = std.json.parse(text.value);
+    if !doc.ok { return false; }
+    let flag = std.json.get(doc.value, "committed");
+    if !flag.ok || std.json.kind(flag.value) != "bool" || std.json.text(flag.value) != "true" { return false; }
+    match ledger.parse(text.value) {
+        Invalid(reason) { return false; }
+        Valid(e) { return e.id == event.id && e.item == event.item && e.delta == event.delta; }
+    }
+}
+
+func http_problem(r: std.http.Response) -> String {
+    let status = "HTTP " + str(r.status);
+    let text = try_decode_utf8(r.body);
+    if !text.ok { return status; }
+    let parsed = std.json.parse(text.value);
+    if !parsed.ok { return status; }
+    let error = std.json.get(parsed.value, "error");
+    if !error.ok || std.json.kind(error.value) != "string" { return status; }
+    // Do not copy arbitrary response text into the cashier's terminal.
+    let message = std.json.text(error.value);
+    if r.status == 409 && (message == "event id conflict" || message == "insufficient stock" || message == "stock overflow") {
+        return status + ": " + message;
+    }
+    if r.status == 503 && message == "database busy" { return status + ": " + message; }
+    return status;
+}
+
+func deliver(url: String, event: ledger.Event, deadline: std.time.Deadline, attempts: Int) -> String {
+    let body = event_json(event);
+    var delay = 50;
+    var reason = "delivery budget exhausted";
+    for i in 0..attempts {
+        let left = std.time.remaining_ms(deadline);
+        if left == 0 { return "delivery budget exhausted"; }
+        let r = std.http.post_json(url, body, 4096, min(2000, left));
+        if r.ok {
+            if r.status == 200 {
+                if !valid_receipt(r.body, event) { return "invalid receipt"; }
+                return "";
+            }
+            reason = http_problem(r);
+            if r.status != 503 { return reason; }
+        } else { reason = r.error; }
+        if i + 1 == attempts { return reason; }
+        if std.time.remaining_ms(deadline) <= delay { return "delivery budget exhausted: " + reason; }
+        std.time.sleep_ms(delay);
+        delay = min(1000, delay * 2);
+    }
+    return reason;
+}
+
+func flush(db: std.sqlite.Database, url: String, budget: Int, attempts: Int) -> String {
+    let deadline = std.time.after_ms(budget);
+    let last = outbox.store.high_water(db);
+    if !last.ok { return last.error; }
+    while true {
+        // The SELECT has finished before the HTTP request or any backoff.
+        match outbox.store.head(db, last.value) {
+            Empty { break; }
+            Failed(message) { return message; }
+            Pending(entry) {
+                let e = entry.event;
+                let problem = deliver(url, e, deadline, attempts);
+                if problem != "" { return "pending " + std.json.quote(e.id) + ": " + problem; }
+                match outbox.store.confirm(db, entry) {
+                    Failed(message) { return message; }
+                    AlreadyConfirmed {}
+                    Confirmed {
+                        let body = event_json(e);
+                        print(slice(body, 0, len(body) - 1) + ",\"committed\":true}");
+                        flush_stdout();
+                    }
+                }
+            }
+        }
+    }
+    return "";
+}
+
+func enqueue(db: std.sqlite.Database) -> String {
+    var batch: Array<ledger.Event> = [];
+    while true {
+        let line = try_read_line_limit(65536);
+        if line.done { break; }
+        let where = "line " + str(len(batch) + 1) + ": ";
+        if !line.ok { return where + line.error; }
+        if len(batch) == 10000 { return where + "batch limit exceeded"; }
+        match ledger.parse(line.value) {
+            Invalid(reason) { return where + reason; }
+            Valid(e) { push(batch, ledger.Event { id: copy_text(e.id), item: copy_text(e.item), delta: e.delta }); }
+        }
+    }
+    if len(batch) == 0 { return "empty batch"; }
+    let added = outbox.store.enqueue(db, batch);
+    if !added.ok { return added.error; }
+    print("{\"added\":" + str(added.value) + "}");
+    return "";
+}
+
+func status(db: std.sqlite.Database) -> String {
+    let report = outbox.store.status(db);
+    if !report.ok { return report.error; }
+    print(report.value);
+    return "";
+}
+
+func usage() -> Int {
+    eprint("usage: outbox enqueue QUEUE < events.jsonl | status QUEUE | flush QUEUE BASE_URL [BUDGET_MS [ATTEMPTS]]");
+    return 2;
+}
+
+func open_queue(path: String, create: Bool) -> std.sqlite.OpenResult {
+    if create { return std.sqlite.open(path); }
+    return std.sqlite.open_existing(path, 1000);
+}
+
+func main() -> Int {
+    if arg_count() < 2 { return usage(); }
+    let verb = arg_at(0);
+    let path = arg_at(1);
+    if path == "" || path == ":memory:" || (len(path) >= 5 && slice(encode_utf8(path), 0, 5) == encode_utf8("file:")) {
+        return usage();
+    }
+    var url = "";
+    var budget = 10000;
+    var attempts = 3;
+    if verb == "flush" {
+        if arg_count() < 3 || arg_count() > 5 { return usage(); }
+        let base = std.url.parse_http(arg_at(2));
+        if !base.ok || base.target != "/" { return usage(); }
+        url = base.scheme + "://" + base.host + ":" + str(base.port) + "/events/receipt";
+        if arg_count() >= 4 {
+            let n = try_parse_int(arg_at(3));
+            if !n.ok || n.value < 1 || n.value > 2147483647 { return usage(); }
+            budget = n.value;
+        }
+        if arg_count() == 5 {
+            let n = try_parse_int(arg_at(4));
+            if !n.ok || n.value < 1 || n.value > 10 { return usage(); }
+            attempts = n.value;
+        }
+    } else {
+        if arg_count() != 2 || (verb != "enqueue" && verb != "status") { return usage(); }
+    }
+    let opened = open_queue(path, verb == "enqueue");
+    if !opened.ok { eprint("open: " + opened.error); return 1; }
+    let db = opened.value;
+    var error = "";
+    if verb == "enqueue" { error = enqueue(db); }
+    else {
+        if verb == "status" { error = status(db); }
+        else { error = flush(db, url, budget, attempts); }
+    }
+    let closed = std.sqlite.close(db);
+    if error != "" { eprint(error); return 1; }
+    if !closed.ok { eprint(closed.error); return 1; }
+    return 0;
+}
+
+func test_receipt_requires_a_committed_matching_event() {
+    let sale = ledger.Event { id: "s", item: "tea", delta: -2 };
+    let body = event_json(sale);
+    assert(!valid_receipt(encode_utf8(body), sale), "echo is not an acknowledgement");
+    let reply = "{\"committed\":true,\"id\":\"s\",\"item\":\"tea\",\"delta\":-2}";
+    assert(valid_receipt(encode_utf8(reply), sale), "field order");
+    assert(!valid_receipt(encode_utf8(replace(reply, "-2", "-3")), sale), "wrong amount");
+}

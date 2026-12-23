@@ -71,7 +71,9 @@ func route(db: std.sqlite.Database, r: std.server.Request) -> Reply {
         if !item.ok || len(item.value) == 0 || len(item.value) > 256 { return problem(400, "invalid item"); }
         return read_stock(db, item.value);
     }
-    if r.method != "POST" || (path != "/events" && path != "/echo") { return problem(404, "not found"); }
+    if r.method != "POST" || (path != "/events" && path != "/events/receipt" && path != "/echo") {
+        return problem(404, "not found");
+    }
     if !is_json(get_or(r.headers, "content-type", "")) { return problem(415, "expected JSON"); }
     let text = try_decode_utf8(r.body);
     if !text.ok { return problem(400, "invalid UTF-8"); }
@@ -82,7 +84,14 @@ func route(db: std.sqlite.Database, r: std.server.Request) -> Reply {
     }
     match ledger.parse(text.value) {
         Invalid(message) { return problem(400, message); }
-        Valid(event) { return change(db, event); }
+        Valid(event) {
+            let reply = change(db, event);
+            if reply.status != 200 || path == "/events" { return reply; }
+            // A replay may see a different balance. Acknowledge the durable
+            // event, which change has verified and committed on both paths.
+            return std.server.reply_json(200, "{\"id\":" + std.json.quote(event.id) +
+                ",\"item\":" + std.json.quote(event.item) + ",\"delta\":" + str(event.delta) + ",\"committed\":true}");
+        }
     }
 }
 

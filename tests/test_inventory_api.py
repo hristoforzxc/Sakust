@@ -205,7 +205,7 @@ class InventoryTests(unittest.TestCase):
 
     def test_failed_commit_returns_no_success_and_id_remains_available(self):
         event = {'id': '1', 'item': 'tea', 'delta': 3}
-        with self.api(3) as url, closing(sqlite3.connect(self.db)) as db:
+        with self.api(4) as url, closing(sqlite3.connect(self.db)) as db:
             db.executescript('''
                 CREATE TABLE pending(id TEXT REFERENCES events(id) DEFERRABLE INITIALLY DEFERRED);
                 CREATE TRIGGER reject AFTER INSERT ON events BEGIN
@@ -213,10 +213,22 @@ class InventoryTests(unittest.TestCase):
                 END;
             ''')
             self.assertEqual(request(url, '/events', event), (500, {'error': 'database error'}))
+            self.assertEqual(request(url, '/events/receipt', event), (500, {'error': 'database error'}))
             self.assertEqual(db.execute('select count(*) from events').fetchone(), (0,))
             self.assertEqual(request(url, '/stock?item=tea')[0], 404)
             db.execute('drop trigger reject')
             self.assertEqual(request(url, '/events', event), (200, {'item': 'tea', 'stock': 3}))
+
+    def test_receipt_identifies_the_event_even_after_another_sale(self):
+        delivery = {'id': 'in', 'item': 'tea', 'delta': 7}
+        sale = {'id': 'out', 'item': 'tea', 'delta': -2}
+        with self.api(5) as url:
+            self.assertEqual(request(url, '/events/receipt', delivery), (200, dict(delivery, committed=True)))
+            self.assertEqual(request(url, '/events', sale), (200, {'item': 'tea', 'stock': 5}))
+            self.assertEqual(request(url, '/events/receipt', delivery), (200, dict(delivery, committed=True)))
+            self.assertEqual(request(url, '/events/receipt', dict(sale, delta=-3)),
+                             (409, {'error': 'event id conflict'}))
+            self.assertEqual(request(url, '/stock?item=tea'), (200, {'item': 'tea', 'stock': 5}))
 
     def test_bad_requests_do_not_change_stock_or_stop_service(self):
         cases = [('/stock', None, 400), ('/stock?item=', None, 400), ('/stock?item=a&item=b', None, 400),
