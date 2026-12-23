@@ -109,7 +109,7 @@ def guest_compiler(files, assets, work):
         if path.suffix in ('.py', '.h', '.sak') and path.is_file():
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     for name in ('word_count', 'csv_totals', 'csv_to_jsonl', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file',
-                 'jsonl_dir', 'wav_info', 'serve_file', 'json_api', 'stock_diff'):
+                 'jsonl_dir', 'wav_info', 'serve_file', 'json_api', 'stock_diff', 'replace_file'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
     # The guest receives neither the checkout nor a sibling series directory.
     for name in ('metrics', 'ledger'):
@@ -161,6 +161,7 @@ python3 -m sakust build propagation.sak -o /propagation || fail build-propagatio
 python3 -m sakust build env_probe.sak -o /envprobe || fail build-envprobe
 python3 -m sakust build tasks.sak -o /tasks || fail build-tasks
 python3 -m sakust build stock_diff.sak -o /stock_diff || fail build-stock-diff
+python3 -m sakust build replace_file.sak -o /replace_file || fail build-replace-file
 echo 'PASS native CC=gcc build'
 '''
 
@@ -216,6 +217,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['envprobe'] = build(ROOT / 'tests/env_probe.sak', work / 'envprobe', 'linux-' + cpu)
             files['tasks'] = build(ROOT / 'tests/tasks.sak', work / 'tasks', 'linux-' + cpu)
             files['stock_diff'] = build('stock_diff', work / 'stock_diff', 'linux-' + cpu)
+            files['replace_file'] = build('replace_file', work / 'replace_file', 'linux-' + cpu)
 
     words = 'ёж 12\v12\r\n🥝\u00a0A\tёж a A 008 8\n'.encode() * 257
     counts = {}
@@ -232,6 +234,17 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
 echo 'PASS word_count status=0,1,2 exact-output'
 '''
     if not options.words:
+        files['rewrite.in'] = b'\xff' * 16383 + '猫猫'.encode() + b'\x00\xe7\x8c'
+        files['rewrite.old'] = files['rewrite.in']
+        files['rewrite.new'] = files['rewrite.in'].replace('猫'.encode(), b'tea')
+        script += '''/replace_file rewrite.in rewrite.in 猫 tea 16391 >actual 2>error
+[ $? -eq 1 ] && [ ! -s actual ] || fail rewrite-limit
+/bin/busybox cmp rewrite.in rewrite.old || fail rewrite-rollback
+/replace_file rewrite.in rewrite.in 猫 tea 16392 >actual || fail rewrite
+[ "$(/bin/busybox cat actual)" = 2 ] || fail rewrite-count
+/bin/busybox cmp rewrite.in rewrite.new || fail rewrite-bytes
+echo 'PASS replace_file split UTF-8, binary suffix, in-place rollback and publication'
+'''
         files['want.tasks'] = b'42\n'
         files['before.jsonl'] = (ROOT / 'examples/ledger/expected.jsonl').read_bytes()
         files['after.jsonl'] = (ROOT / 'examples/stock/after.jsonl').read_bytes()

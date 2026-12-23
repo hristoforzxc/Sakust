@@ -1,0 +1,115 @@
+import std.result;
+
+// The table is read-only once built. Keep the backing array private so that
+// a cursor can be copied and resumed independently on different suffixes.
+struct Table {
+    needle: Bytes;
+    back: Array<Int>;
+}
+
+pub struct Pattern {
+    table: Table;
+}
+
+struct State {
+    pattern: Pattern;
+    overlap: Bool;
+    consumed: Int;
+    matched: Int;
+}
+
+pub struct Cursor {
+    state: State;
+}
+
+// KMP: after a mismatch, try the longest shorter prefix that already matches
+// the suffix of the bytes seen. The input cursor never moves backwards.
+func advance(needle: Bytes, back: Array<Int>, matched: Int, b: Int) -> Int {
+    var n = matched;
+    while byte_at(needle, n) != b {
+        if n == 0 {
+            return 0;
+        }
+        n = back[n - 1];
+    }
+    return n + 1;
+}
+
+func prepare(needle: Bytes) -> Pattern {
+    var back = [0];
+    reserve(back, len(needle));
+    for i in 1..len(needle) {
+        push(back, advance(needle, back, back[i - 1], byte_at(needle, i)));
+    }
+    return Pattern { table: Table { needle: needle, back: back } };
+}
+
+pub func compile(needle: Bytes) -> Result<Pattern, String> {
+    if len(needle) == 0 {
+        return ::Err("empty search pattern");
+    }
+    return ::Ok(prepare(copy_bytes(needle)));
+}
+
+pub func first(pattern: Pattern, data: Bytes) -> Int {
+    let t = pattern.table;
+    var matched = 0;
+    var pos = 0;
+    for b in data {
+        matched = advance(t.needle, t.back, matched, b);
+        pos = pos + 1;
+        if matched == len(t.needle) {
+            return pos - matched;
+        }
+    }
+    return -1;
+}
+
+// As with slice, offsets count UTF-8 bytes. The empty string starts at zero.
+pub func find(text: String, needle: String) -> Int {
+    if len(needle) == 0 {
+        return 0;
+    }
+    if len(needle) > len(text) {
+        return -1;
+    }
+    return first(prepare(encode_utf8(needle)), encode_utf8(text));
+}
+
+pub func contains(text: String, needle: String) -> Bool {
+    return find(text, needle) >= 0;
+}
+
+pub func start(pattern: Pattern, overlap: Bool) -> Cursor {
+    return Cursor { state: State { pattern: pattern, overlap: overlap, consumed: 0, matched: 0 } };
+}
+
+pub func position(cursor: Cursor) -> Int {
+    return cursor.state.consumed;
+}
+
+pub func pending(cursor: Cursor) -> Int {
+    return cursor.state.matched;
+}
+
+// Refill hits with absolute starts of matches completed in this block only.
+pub func feed(cursor: Cursor, data: Bytes, hits: Array<Int>) -> Cursor {
+    clear(hits);
+    let s = cursor.state;
+    let t = s.pattern.table;
+    var pos = s.consumed;
+    var n = s.matched;
+    for b in data {
+        n = advance(t.needle, t.back, n, b);
+        pos = pos + 1;
+        if n == len(t.needle) {
+            push(hits, pos - n);
+            if s.overlap {
+                n = t.back[n - 1];
+            } else {
+                n = 0;
+            }
+        }
+    }
+    return Cursor { state: State { pattern: s.pattern, overlap: s.overlap, consumed: pos, matched: n } };
+}

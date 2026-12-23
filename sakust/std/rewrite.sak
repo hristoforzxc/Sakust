@@ -1,0 +1,95 @@
+import std.fs;
+import std.result;
+import std.search;
+
+func send(out: std.fs.Writer, data: Bytes, left: Int) -> Result<Int, String> {
+    if len(data) > left {
+        return ::Err("output limit exceeded");
+    }
+    if len(data) > 0 {
+        let status = std.fs.write(out, data);
+        if !status.ok {
+            return ::Err(status.error);
+        }
+    }
+    return ::Ok(left - len(data));
+}
+
+// Coordinates are relative to the current block. Only the first gap can
+// start before it. Those bytes are exactly a prefix of the needle, even if
+// the match started several blocks ago. No carry buffer or rescanning.
+func gap(out: std.fs.Writer, needle: Bytes, block: Bytes, lo: Int, hi: Int, left: Int) -> Result<Int, String> {
+    var budget = left;
+    if lo < 0 {
+        budget = send(out, slice(needle, 0, min(hi, 0) - lo), budget)?;
+    }
+    if hi > 0 {
+        budget = send(out, slice(block, max(lo, 0), hi), budget)?;
+    }
+    return ::Ok(budget);
+}
+
+func transform(input: std.fs.Reader, out: std.fs.Writer, p: std.search.Pattern,
+    needle: Bytes, replacement: Bytes, limit: Int) -> Result<Int, String> {
+    var cursor = std.search.start(p, false);
+    var hits: Array<Int> = [];
+    var left = limit;
+    var count = 0;
+    while true {
+        let chunk = std.fs.read(input, 16384);
+        if !chunk.ok {
+            return ::Err(chunk.error);
+        }
+        if chunk.done {
+            break;
+        }
+        let base = std.search.position(cursor);
+        var lo = 0 - std.search.pending(cursor);
+        cursor = std.search.feed(cursor, chunk.value, hits);
+        for hit in hits {
+            let hi = hit - base;
+            if lo < hi {
+                left = gap(out, needle, chunk.value, lo, hi, left)?;
+            }
+            left = send(out, replacement, left)?;
+            count = count + 1;
+            lo = hi + len(needle);
+        }
+        let safe = len(chunk.value) - std.search.pending(cursor);
+        if lo < safe {
+            left = gap(out, needle, chunk.value, lo, safe, left)?;
+        }
+    }
+    // A partial match at EOF is ordinary data and still counts against limit.
+    send(out, slice(needle, 0, std.search.pending(cursor)), left)?;
+    return ::Ok(count);
+}
+
+// Publish only after the input closed successfully, including in-place edits.
+pub func file(source: String, target: String, needle: Bytes, replacement: Bytes, limit: Int) -> Result<Int, String> {
+    if limit < 0 {
+        return ::Err("negative output limit");
+    }
+    let pattern = std.search.compile(needle)?;
+    let opened = std.fs.open(source);
+    if !opened.ok {
+        return ::Err(opened.error);
+    }
+    let staged = std.fs.stage(target);
+    if !staged.ok {
+        std.fs.close(opened.value);
+        return ::Err(staged.error);
+    }
+    defer std.fs.discard(staged.value);
+    let result = transform(opened.value, staged.value, pattern, needle, replacement, limit);
+    let closed = std.fs.close(opened.value);
+    let count = result?;
+    if !closed.ok {
+        return ::Err(closed.error);
+    }
+    let published = std.fs.commit(staged.value);
+    if !published.ok {
+        return ::Err(published.error);
+    }
+    return ::Ok(count);
+}

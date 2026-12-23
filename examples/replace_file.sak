@@ -1,0 +1,29 @@
+import std.result;
+import std.rewrite;
+
+func usage() -> Int {
+    eprint("usage: replace_file INPUT OUTPUT OLD NEW MAX_BYTES");
+    return 2;
+}
+
+func main() -> Int {
+    if arg_count() != 5 || arg_at(2) == "" {
+        return usage();
+    }
+    let limit = try_parse_int(arg_at(4));
+    if !limit.ok || limit.value < 0 {
+        return usage();
+    }
+    let needle = encode_utf8(arg_at(2));
+    let replacement = encode_utf8(arg_at(3));
+    match std.rewrite.file(arg_at(0), arg_at(1), needle, replacement, limit.value) {
+        Ok(count) {
+            print(count);
+            return 0;
+        }
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+    }
+}

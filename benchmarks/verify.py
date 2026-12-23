@@ -13,6 +13,7 @@ from word_count import SAKUST, SOURCES, corpora, reference
 import jsonl_bench
 import csv_sqlite
 import stock_diff
+import rewrite_file
 
 
 HERE = Path(__file__).resolve().parent
@@ -177,6 +178,26 @@ def stock_reports():
         print(f'Stock {label}: serial {serial:.3f}, task {task:.3f}, Python {python:.3f} ms, {serial/task:.2f}x')
 
 
+def rewrites():
+    doc = load(f'rewrite-file-{DATE}.json')
+    require((doc['runs'], doc['warmups']) == (10, 2), 'rewrite settings')
+    require(doc['sources'] == hashes(rewrite_file.SOURCES), 'rewrite sources')
+    program = rewrite_file.compile_source_file(rewrite_file.PROGRAM)
+    c = rewrite_file.benchmark_c(program)
+    require(doc['emitted_c_sha256'] == sha256(c.encode()).hexdigest(), 'rewrite generated C')
+    require(set(doc['workloads']) == {'sparse-32', 'sparse-256', 'dense'}, 'rewrite data sets')
+    for label, data, old, new, n, want in rewrite_file.corpora():
+        row = doc['workloads'][label]
+        require(row['data'] == rewrite_file.describe(data, old, new, n, want), (label, 'rewrite data'))
+        require(all(0 < row[k] <= 2**21 for k in ('peak_bytes', 'rejected_peak_bytes')), label)
+        times = row['runtime']
+        require(set(times) == {'sakust', 'python'}, (label, 'rewrite implementations'))
+        for name, values in times.items():
+            stats(values, doc['runs'], (label, name))
+        print(f"Rewrite {label}: {n} replacements, Sakust {times['sakust']['median_ms']:.3f}, "
+              f"Python {times['python']['median_ms']:.3f} ms, heap peak {row['peak_bytes']}")
+
+
 def memory():
     meter = (PROJECT_ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
     for stage, expected in (
@@ -202,4 +223,5 @@ if __name__ == '__main__':
     json_lines()
     csv_reports()
     stock_reports()
+    rewrites()
     memory()
