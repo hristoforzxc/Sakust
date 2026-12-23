@@ -297,6 +297,30 @@ static int sk_server_request(sk_socket fd, sk_server_Request *r, int limit, int6
     return 0;
 }
 
+// An early rejection can leave part of a header or upload in the receive
+// queue. A hard close can reset TCP before the peer sees the HTTP status.
+// Half-close first (RFC 9112 section 9.6). Discard only within the same
+// reply budget, even if the client never finishes writing.
+static void sk_server_reject(sk_socket fd, int status, int64_t deadline) {
+    char response[128];
+    int n = snprintf(response, sizeof(response),
+                     "HTTP/1.1 %d Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", status);
+    if (n <= 0 || (size_t)n >= sizeof(response) || !sk_server_write(fd, response, (size_t)n, deadline)) return;
+#ifdef _WIN32
+    if (shutdown(fd, SD_SEND)) return;
+#else
+    if (shutdown(fd, SHUT_WR)) return;
+#endif
+    char tail[4096];
+    int remaining = 256 * 1024;
+    while (remaining > 0) {
+        int room = remaining < (int)sizeof(tail) ? remaining : (int)sizeof(tail);
+        n = sk_server_read(fd, tail, room, deadline);
+        if (n <= 0) break;
+        remaining -= n;
+    }
+}
+
 static sk_server_Request sk_server_receive(sk_server_Listener server, int64_t max_bytes, int64_t timeout_ms) {
     sk_server_Request r = {0};
     r.sk_f_method = r.sk_f_target = r.sk_f_body = SK_LITERAL("");
@@ -322,11 +346,7 @@ static sk_server_Request sk_server_receive(sk_server_Listener server, int64_t ma
     // Time waiting for a connection does not consume its read budget.
     int status = sk_server_request(e->client, &r, (int)max_bytes, sk_server_now() + timeout_ms);
     if (status) {
-        char response[128];
-        int n = snprintf(response, sizeof(response),
-                         "HTTP/1.1 %d Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", status);
-        if (n > 0 && (size_t)n < sizeof(response))
-            sk_server_write(e->client, response, (size_t)n, sk_server_now() + sk_min(timeout_ms, 250));
+        sk_server_reject(e->client, status, sk_server_now() + sk_min(timeout_ms, 250));
         sk_server_drop(e);
         r.sk_f_status = status;
         r.sk_f_error = sk_concat(SK_LITERAL("request rejected: HTTP "), sk_str_int(status));

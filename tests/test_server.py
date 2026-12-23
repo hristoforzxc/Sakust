@@ -149,6 +149,24 @@ class ServerTests(unittest.TestCase):
                     self.assertEqual(r.status, 400)
             self.assertEqual(exchange(url)[:2], (200, b'GET / - '))
 
+    def test_rejection_delivers_status_and_eof_before_client_finishes_writing(self):
+        # Both requests have a tail beyond the 16 KiB header buffer. Closing
+        # with unread bytes can turn the final response into a TCP reset.
+        requests = [(b'GET / HTTP/1.0\r\nX: ' + b'a' * 49152 + b'\r\n\r\n', 431),
+                    (b'POST / HTTP/1.0\r\nContent-Length: 65537\r\n\r\n' + b'b' * 49152, 413)]
+        with running(self.build(), '3', '4000') as url:
+            for data, expected in requests:
+                with self.subTest(status=expected), connect(url) as conn:
+                    conn.sendall(data)
+                    with HTTPResponse(conn) as r:
+                        r.begin()
+                        self.assertEqual((r.status, r.read()), (expected, b''))
+                    self.assertEqual(conn.recv(1), b'')
+                    # Keep the write side open. A drain waiting for EOF forever
+                    # would prevent the server from handling the next request.
+                    if expected == 413:
+                        self.assertEqual(exchange(url)[:2], (200, b'GET / - '))
+
     def test_slow_request_has_one_deadline_and_releases_the_listener(self):
         with running(self.build(), '2', '750') as url, connect(url) as conn:
             start = time.monotonic()
