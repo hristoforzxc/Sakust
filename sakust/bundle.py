@@ -13,7 +13,7 @@ import struct
 import tempfile
 from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
 
-from .compiler import check_package_sources
+from .compiler import Compilation, check_package_sources
 from .project import Project, ProjectError, module_identifier, package_name, package_version
 
 
@@ -35,7 +35,7 @@ def _json(index) -> bytes:
     return (json.dumps(index, sort_keys=True, separators=(',', ':')) + '\n').encode('ascii')
 
 
-def _portable(name: str) -> bool:
+def portable_name(name: str) -> bool:
     return len(name) <= 200 and module_identifier(name) and not DEVICE.fullmatch(name)
 
 
@@ -50,7 +50,7 @@ def _validate(index, path: Path) -> dict[str, str]:
     _require(len({name.lower() for name in packages}) == len(packages), 'package names differ only in case')
     files = {}
     for name, info in packages.items():
-        _require(_portable(package_name(name, path)), f'non-portable package name {name!r}')
+        _require(portable_name(package_name(name, path)), f'non-portable package name {name!r}')
         _require(isinstance(info, dict) and info.keys() == {'version', 'dependencies', 'sources'},
                  f'invalid package record for {name}')
         package_version(info['version'], path)
@@ -65,7 +65,7 @@ def _validate(index, path: Path) -> dict[str, str]:
         spellings = {}
         for module, digest in sources.items():
             parts = module.removesuffix('.sak').split('/')
-            _require(module.endswith('.sak') and len(module) <= 512 and all(map(_portable, parts)),
+            _require(module.endswith('.sak') and len(module) <= 512 and all(map(portable_name, parts)),
                      f'non-portable module path {module!r}')
             # Account for case-insensitive directories as well as leaf names.
             prefix = ''
@@ -132,16 +132,19 @@ def _check_directory(data: bytes) -> None:
              and size <= count * 800 and offset + size + ZIP_END.size == len(data), 'invalid archive directory')
 
 
-def pack(directory: Path, output: Path | None) -> tuple[Path, str]:
+def checked_archive(directory: Path) -> tuple[Compilation, bytes]:
     _require(directory.is_dir() or directory.name == 'sakust.toml', 'expected package directory or sakust.toml')
     compilation = check_package_sources(directory)
-    project = compilation.project
-    root = project.root
+    return compilation, _archive(compilation.project)
+
+
+def pack(directory: Path, output: Path | None) -> tuple[Path, str]:
+    compilation, data = checked_archive(directory)
+    root = compilation.project.root
     if output is None:
         output = root.directory / 'build' / f'{root.name}-{root.version}.sakpkg'
     _require(output.suffix == '.sakpkg' and not output.is_symlink(), 'output must be a regular .sakpkg file')
     output = compilation.output_path(output)
-    data = _archive(project)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         draft = Path(temp) / 'bundle'
@@ -161,6 +164,10 @@ class Bundle:
     def read(cls, path: Path, expected: str | None = None) -> Bundle:
         with path.open('rb') as stream:
             data = stream.read(MAX_BYTES + 1)
+        return cls.from_bytes(data, path, expected)
+
+    @classmethod
+    def from_bytes(cls, data: bytes, path: Path, expected: str | None = None) -> Bundle:
         _require(len(data) <= MAX_BYTES, 'archive exceeds 64 MiB')
         digest = sha256(data).hexdigest()
         _require(expected is None or digest == expected.lower(), f'SHA-256 mismatch; got {digest}')

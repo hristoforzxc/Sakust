@@ -49,6 +49,20 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument('archive', type=Path, help='source .sakpkg')
         command.add_argument('--sha256', help='require this SHA-256 for the whole file')
 
+    search = commands.add_parser('search', help='find source packages by name, version or description')
+    search.add_argument('query', nargs='?', default='')
+    search.add_argument('--json', action='store_true', help='print release records as JSON')
+    fetch = commands.add_parser('fetch', help='restore an exact release and its dependencies in a new directory')
+    fetch.add_argument('selector', metavar='NAME@VERSION')
+    fetch.add_argument('-o', '--output', type=Path, required=True, help='new directory to create')
+    fetch.add_argument('--sha256', help='require this SHA-256 before downloading the archive')
+    for command in (search, fetch):
+        command.add_argument('--registry', help='directory or HTTPS base URL (default: Sakust on GitHub)')
+    publish = commands.add_parser('publish', help='publish a checked package to a local registry')
+    publish.add_argument('directory', type=Path, nargs='?', default=Path('.'))
+    publish.add_argument('--registry', required=True, help='local registry directory')
+    publish.add_argument('--description', default='', help='one line, up to 200 characters')
+
     test = commands.add_parser('test', help='build and run test_* functions in isolated processes')
     test.add_argument('source', type=Path, nargs='?', default=Path('.'))
     test.add_argument('--filter', default='', help='substring of the qualified test name')
@@ -107,6 +121,24 @@ def main(arguments: list[str] | None = None) -> int:
             return 0
         if options.command == 'lock':
             print(f'locked {Project(options.directory).write_lock()}')
+            return 0
+        if options.command in ('search', 'fetch', 'publish'):
+            from dataclasses import asdict
+            from . import registry
+            base = registry.DEFAULT if options.registry is None else options.registry
+            if options.command == 'search':
+                hits = registry.search(base, options.query)
+                if options.json:
+                    print(json.dumps([asdict(r) for r in hits], sort_keys=True))
+                else:
+                    for hit in hits:
+                        print(hit.selector + ('  ' + hit.description if hit.description else ''))
+            elif options.command == 'fetch':
+                item = registry.fetch(base, options.selector, options.output, options.sha256)
+                print(f'fetched {item.selector} to {options.output}\nsha256 {item.sha256}')
+            else:
+                item = registry.publish(base, options.directory, options.description)
+                print(f'published {item.selector}\nsha256 {item.sha256}')
             return 0
         if options.command == 'pack':
             from .bundle import pack
