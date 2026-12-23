@@ -118,6 +118,7 @@ def guest_compiler(files, assets, work):
     for name in ('main.sak', 'peak.c'):
         files['examples/pcm/' + name] = (ROOT / 'examples/pcm' / name).read_bytes()
     files['clock.sak'] = (ROOT / 'tests/clock.sak').read_bytes()
+    files['propagation.sak'] = (ROOT / 'tests/propagation.sak').read_bytes()
     return '''export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 mount -t devtmpfs devtmpfs /dev || fail dev
 mount -t proc proc /proc || fail proc
@@ -152,6 +153,7 @@ python3 -m sakust test examples/ledger || fail test-ledger
 python3 -m sakust build examples/ledger -o /ledger || fail build-ledger
 python3 -m sakust build examples/pcm/main.sak --link-c examples/pcm/peak.c -o /pcm || fail build-pcm
 python3 -m sakust build clock.sak -o /clock || fail build-clock
+python3 -m sakust build propagation.sak -o /propagation || fail build-propagation
 echo 'PASS native CC=gcc build'
 '''
 
@@ -201,6 +203,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['ledger'] = build(restored('ledger', work), work / 'ledger', 'linux-' + cpu)
             files['pcm'] = build('pcm/main', work / 'pcm', 'linux-' + cpu, '--link-c', 'examples/pcm/peak.c')
             files['clock'] = build(ROOT / 'tests/clock.sak', work / 'clock', 'linux-' + cpu)
+            files['propagation'] = build(ROOT / 'tests/propagation.sak', work / 'propagation', 'linux-' + cpu)
 
     words = 'ёж 12\v12\r\n🥝\u00a0A\tёж a A 008 8\n'.encode() * 257
     counts = {}
@@ -217,6 +220,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
 echo 'PASS word_count status=0,1,2 exact-output'
 '''
     if not options.words:
+        files['want.propagation'] = b'30\ninvalid decimal Int\n0\nInt parsing overflow\nexpected two numbers\n0\n-1\n'
         files['input.csv'] = 'group,amount\r\n"x,y",42\nёж,-9\n"x,y",-11\n"a\nb",+7'.encode()
         files['want.csv'] = 'group,amount\n"x,y",31\nёж,-9\n"a\nb",7\n'.encode()
         files['records'] = b'old\r\n' * 25000 + 'one\r\n\nёж'.encode()
@@ -279,6 +283,9 @@ echo 'PASS ledger replay exact-output'
 echo 'PASS C11 adapter int16 minimum exact-output'
 /clock >actual || fail clock
 echo 'PASS UTC before epoch, wall clock round trip, deadline and worker delays'
+/propagation >actual || fail propagation
+/bin/busybox cmp actual want.propagation || fail propagation-out
+echo 'PASS Result and Option propagation in parallel workers and indexed records'
 /bin/busybox ip link set lo up || fail loopback
 /bin/busybox mkfifo ready || fail fifo
 /serve sample.wav 0 >ready &

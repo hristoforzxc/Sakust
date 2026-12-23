@@ -1246,7 +1246,37 @@ class CEmitter:
         self._line(f"sk_string {array}[] = {{{', '.join(parts)}}};")
         return f"sk_print_parts({array}, {len(parts)}, {length})"
 
+    def _emit_propagation(self, expression: ast.PropagateExpr) -> str:
+        # A call, index or nested ? is evaluated once. Keep its active payload
+        # alive, but release the producer's argument roots before cleanup.
+        value = self._capture(expression.operand)
+        self._line(f'if ({value}.sk_tag == {expression.failure_tag}) {{')
+        self.indent += 1
+        outer = self.root
+        # This branch never resumes the enclosing expression. Drop unfinished
+        # calls (even a partially captured defer) and retain the caller, every
+        # already registered capture and the outgoing value across cleanup.
+        if self.root is not None:
+            self.root = 'sk_parent'
+            for call, saved in self.deferred:
+                for arg, slot in zip(self._value_arguments(call), saved, strict=True):
+                    self._root_slot(arg.inferred_type, slot)
+        # The enclosing function can return a different success type, so its
+        # tagged union may have a different size and alignment from the input.
+        result = self._temporary(expression.return_type, '{0}')
+        self._line(f'{result}.sk_tag = {expression.failure_tag};')
+        if expression.failure_type is not None:
+            self._line(f'{result}.sk_data.sk_f_Err = {value}.sk_data.sk_f_Err;')
+        self._cleanup(0)
+        self._line(f'return {result};')
+        self.root = outer
+        self.indent -= 1
+        self._line('}')
+        return f'{value}.sk_data.sk_f_{expression.success_name}'
+
     def _emit_expression(self, expression: ast.Expr) -> str:
+        if isinstance(expression, ast.PropagateExpr):
+            return self._emit_propagation(expression)
         if isinstance(expression, ast.IntExpr):
             if expression.value == 2**63:
                 return "(-INT64_C(9223372036854775807) - INT64_C(1))"

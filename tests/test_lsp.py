@@ -259,6 +259,63 @@ class LanguageServerTests(unittest.TestCase):
         self.assertEqual(replies[3]['result'], [])
         self.assertIn('String', next(c['detail'] for c in replies[4]['result'] if c['label'] == 'Ready'))
 
+    def test_contextual_variant_completion_and_navigation_use_the_expected_enum(self):
+        p = self.path
+        prefix = 'enum A<T> { Good(T); Missing; } enum B { Other; } func g<T>(x:T) -> A<T> { return ::'
+        source = prefix + 'Good(x); } func main() {}'
+        nested = 'import std.option; import std.result; func f() -> Result<Option<Int>, String> { return ::Ok(::'
+        unknown = 'enum A { Zero; } func main() { let a = ::'
+        replies, reports = self.exchange(START + opened(p, source) +
+            query('definition', 1, p, 0, len(prefix)) + query('hover', 2, p, 0, len(prefix)) +
+            changed(p, prefix) + query('completion', 3, p, 0, len(prefix)) +
+            changed(p, nested, 3) + query('completion', 4, p, 0, len(nested)) +
+            changed(p, unknown, 4) + query('completion', 5, p, 0, len(unknown)) + STOP)
+        self.assertFalse(reports[0]['diagnostics'], reports)
+        self.assertEqual(replies[1]['result']['range'], region(0, 12, 16))
+        self.assertIn('A<T>::Good(T)', replies[2]['result']['contents']['value'])
+        self.assertEqual({c['label'] for c in replies[3]['result']}, {'Good', 'Missing'})
+        self.assertEqual({c['detail'] for c in replies[4]['result']},
+                         {'std.option.Option<Int>::Some(Int)', 'std.option.Option<Int>::None'})
+        self.assertEqual(replies[5]['result'], [])
+
+    def test_propagation_in_unused_generic_uses_the_actual_error_type(self):
+        p = self.path
+        lines = ['import std.result; import std.option;',
+                 'func wrap<T>(r: Result<T, String>) -> Result<Array<T>, String> {',
+                 '    return Result<Array<T>, String>::Ok([r?]);', '}',
+                 'func wrap_opt<T>(r: Option<T>) -> Option<Array<T>> {',
+                 '    return Option<Array<T>>::Some([r?]);', '}', 'func main() {}']
+        replies, reports = self.exchange(START + opened(p, '\n'.join(lines)) +
+            query('hover', 1, p, 2, lines[2].index('?')) + query('hover', 2, p, 5, lines[5].index('?')) +
+            query('definition', 3, p, 2, lines[2].index('?')) + STOP)
+        self.assertFalse(any(r['diagnostics'] for r in reports), reports)
+        self.assertIn('::Err(String)', replies[1]['result']['contents']['value'])
+        self.assertIn('-> T; return std.option.Option<Array<T>>::None', replies[2]['result']['contents']['value'])
+        self.assertTrue(replies[3]['result']['uri'].endswith('/std/result.sak'))
+
+    def test_propagation_hover_members_and_diagnostic_after_emoji(self):
+        p = self.path
+        lines = ['import std.result;', 'struct Row { amount: Int; }',
+                 'func amount(row: Result<Row, String>) -> Result<Int, String> {',
+                 '    print("🍵"); return Result<Int, String>::Ok(row?.amount);', '}', 'func main() {}']
+        source = '\n'.join(lines)
+        col = lines[3].index('?') + 1  # UTF-16
+        changed_type = source.replace('-> Result<Int, String>', '-> Result<Int, Bool>')
+        replies, reports = self.exchange(START + opened(p, source) + query('hover', 1, p, 3, col) +
+            query('completion', 2, p, 3, col + 2) + query('definition', 3, p, 3, col + 2) +
+            query('rename', 4, p, 3, col - 2, newName='entry') + changed(p, changed_type) + STOP)
+        self.assertFalse(reports[0]['diagnostics'], reports)
+        hover = replies[1]['result']
+        self.assertEqual(hover['range'], region(3, col, col + 1))
+        self.assertIn('Row', hover['contents']['value'])
+        self.assertIn('Err(String)', hover['contents']['value'])
+        self.assertIn(('amount', 'Int'), [(e['label'], e['detail']) for e in replies[2]['result']])
+        self.assertEqual(replies[3]['result']['range'], region(1, 13, 19))
+        self.assertEqual(len(replies[4]['result']['changes'][p.as_uri()]), 2)
+        error, = reports[-1]['diagnostics']
+        self.assertEqual(error['range'], region(3, col, col + 1))
+        self.assertIn('expected Bool, found String', error['message'])
+
     def test_match_completions_omit_handled_cases_and_follow_nested_scope(self):
         p = self.path
         a = ('import std.option; import std.result; func main() { '

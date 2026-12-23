@@ -90,11 +90,38 @@ async function exercise() {
     assert.equal(rename.get(uri).length, 2);
     assert.ok(await vscode.workspace.applyEdit(rename));
     assert.ok(doc.lineAt(3).text.includes('Found(quantity) { print(quantity); }'));
+    const propagation = [
+        'import std.result;',
+        'func wrap<T>(r: Result<T, String>) -> Result<Array<T>, Bool> {',
+        '    return ::Ok([r?]);',
+        '}',
+        'func main() {}',
+    ];
+    const wrongType = waitForDiagnostics(uri, errors => errors.some(d => d.message.includes('expected Bool, found String')));
+    const all = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+    assert.ok(await editor.edit(change => change.replace(all, propagation.join('\n'))));
+    const [mismatch] = await wrongType;
+    assert.equal(doc.getText(mismatch.range), '?');
+    const accepted = waitForDiagnostics(uri, errors => errors.length === 0);
+    assert.ok(await editor.edit(change => change.replace(doc.lineAt(1).range, propagation[1].replace('Bool', 'String'))));
+    await accepted;
+    const [info] = await execute('vscode.executeHoverProvider', uri, mismatch.range.start);
+    // The language client renders LSP plaintext with MarkdownString.appendText,
+    // which escapes parentheses and > and replaces spaces with &nbsp;.
+    const expected = 'std.result.Result<T, String>? -> T; return std.result.Result<Array<T>, String>::Err(String)';
+    const hoverText = info.contents.map(item => item.value || item);
+    assert.ok(hoverText.includes(new vscode.MarkdownString().appendText(expected).value), JSON.stringify(hoverText));
+    const [origin] = await execute('vscode.executeDefinitionProvider', uri, mismatch.range.start);
+    assert.ok((origin.uri || origin.targetUri).path.endsWith('/std/result.sak'));
+    const shorthand = new vscode.Position(2, propagation[2].indexOf('Ok'));
+    const contextual = await execute('vscode.executeCompletionItemProvider', uri, shorthand, ':');
+    assert.ok(contextual.items.some(c => c.label === 'Ok' && c.detail.includes('::Ok(Array<T>)')));
+    assert.ok(contextual.items.some(c => c.label === 'Err' && c.detail.includes('::Err(String)')));
     assert.ok(doc.isDirty);
     await execute('workbench.action.files.revert');
     return {ok: true, editor: vscode.version, client: extension.packageJSON.version, references: refs.length,
-            definition: 'helper.sak, Found', diagnostic: [diagnostic.message, incomplete.message],
-            completion: 'echo, value: Int, missing arm, Found(Int)', rename: 'reading, quantity'};
+            definition: 'helper.sak, Found, Result::Err', diagnostic: [diagnostic.message, incomplete.message, mismatch.message],
+            completion: 'echo, value: Int, missing arm, Found(Int), ::Ok(Array<T>), ::Err(String)', rename: 'reading, quantity'};
 }
 
 exports.run = async () => {

@@ -39,6 +39,52 @@ class HeapTests(unittest.TestCase):
         data = b'ignored\r\n' * 100000 + 'one\ntwo\r\nёж'.encode()
         self.run_metered(ROOT / 'examples/tail_lines.sak', 'one\ntwo\nёж\n'.encode(), data, '3')
 
+    def test_propagated_error_releases_input_before_deferred_allocation(self):
+        self.run_metered('''
+            import std.result;
+            func failure(s: String) -> Result<Int, String> {
+                return Result<Int, String>::Err(copy_text(slice(s, 0, 3)));
+            }
+            func cleanup() {
+                let line = try_read_line_limit(1200000);
+                assert(line.ok, line.error);
+                print(len(line.value));
+            }
+            func work() -> Result<Bool, String> {
+                defer cleanup();
+                return Result<Bool, String>::Ok(failure(try_read_line_limit(1200000).value)? == 0);
+            }
+            func main() {
+                match work() { Err(problem) { print(problem); } Ok(v) { print(v); } }
+            }
+        ''', b'1100000\nbad\n', b'bad' + b'a' * 1099997 + b'\n' + b'b' * 1100000 + b'\n', stress=True)
+
+    def test_propagation_keeps_only_registered_captures_and_error_during_cleanup(self):
+        self.run_metered('''
+            import std.result;
+            func consume(text: String, n: Int) { print(len(text) + n); }
+            func read_again() {
+                let line = try_read_line_limit(1200000);
+                assert(line.ok, line.error);
+                print(len(line.value));
+            }
+            func attempt(register: Bool) -> Result<Int, String> {
+                defer print(copy_text("still here"));
+                defer read_again();
+                if register {
+                    defer consume(try_read_line_limit(1200000).value, std.result.integer("x")?);
+                } else {
+                    consume(try_read_line_limit(1200000).value, std.result.integer("x")?);
+                }
+                return Result<Int, String>::Ok(0);
+            }
+            func main() {
+                for flag in [false, true] {
+                    match attempt(flag) { Ok(n) { print(n); } Err(s) { print(s); } }
+                }
+            }
+        ''', b'1100000\nstill here\ninvalid decimal Int\n' * 2, (b'a' * 1100000 + b'\n') * 4, stress=True)
+
     def test_owned_keys_release_large_input_buffers(self):
         self.run_metered('''
             func main() {

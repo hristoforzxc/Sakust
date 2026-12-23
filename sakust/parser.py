@@ -288,7 +288,7 @@ class Parser:
             if i != start and not depth:
                 if kind == 'LEFT_BRACE':
                     return True
-                if kind not in ('DOT', 'IDENTIFIER', 'LEFT_BRACKET'):
+                if kind not in ('DOT', 'IDENTIFIER', 'LEFT_BRACKET', 'QUESTION'):
                     return False
             if kind in opening:
                 depth += 1
@@ -517,6 +517,9 @@ class Parser:
             expression.span = Span(opening.span.start, closing.span.end)
             return self._postfix_suffix(expression)
 
+        if self._check('DOUBLE_COLON'):
+            separator = self._peek().span
+            return self._variant_expression(separator.start, None, separator)
         if self._match("IDENTIFIER"):
             name = self._previous()
             segments = [name]
@@ -526,15 +529,7 @@ class Parser:
             suffix = self._after_type_arguments(segments)
             if suffix == 'DOUBLE_COLON':
                 type_name = self._named_type(segments)
-                self._advance()
-                variant = self._consume('IDENTIFIER', "expected a variant after '::'")
-                payload = None
-                end = variant.span.end
-                if self._match('LEFT_PAREN'):
-                    payload = self._expression()
-                    end = self._consume('RIGHT_PAREN', "expected ')' after the variant payload").span.end
-                return self._postfix_suffix(ast.VariantExpr(Span(name.span.start, end), type_name,
-                                                            segments[-1].span, variant.text, variant.span, payload))
+                return self._variant_expression(name.span.start, type_name, segments[-1].span)
             if allow_struct_literals and suffix == "LEFT_BRACE":
                 type_name = self._named_type(segments)
                 self._consume("LEFT_BRACE", "expected '{' after the struct type")
@@ -588,6 +583,17 @@ class Parser:
 
         self._fail(self._peek(), "expected an expression")
 
+    def _variant_expression(self, start: int, type_name: str | None, type_span: Span) -> ast.Expr:
+        self._consume('DOUBLE_COLON', "expected '::' before a variant")
+        variant = self._consume('IDENTIFIER', "expected a variant after '::'")
+        payload = None
+        end = variant.span.end
+        if self._match('LEFT_PAREN'):
+            payload = self._expression()
+            end = self._consume('RIGHT_PAREN', "expected ')' after the variant payload").span.end
+        return self._postfix_suffix(ast.VariantExpr(Span(start, end), type_name, type_span,
+                                                    variant.text, variant.span, payload))
+
     def _after_type_arguments(self, segments: list[Token]) -> str | None:
         # Do not consume comparison operators in expressions like x < y && y > z.
         if not self._check("LESS"):
@@ -615,6 +621,10 @@ class Parser:
 
     def _postfix_suffix(self, expression: ast.Expr) -> ast.Expr:
         while True:
+            if self._match('QUESTION'):
+                operator = self._previous().span
+                expression = ast.PropagateExpr(Span(expression.span.start, operator.end), expression, operator)
+                continue
             if self._match("LEFT_BRACKET"):
                 index = self._expression()
                 closing = self._consume("RIGHT_BRACKET", "expected ']' after the array index")

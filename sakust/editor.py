@@ -138,6 +138,13 @@ class Index:
                 elif isinstance(node, ast.MatchStmt):
                     for arm in node.arms:
                         yield self._variant(node.value.inferred_type, arm, arm.payload_type)
+                elif isinstance(node, ast.PropagateExpr):
+                    owner = node.operand.inferred_type
+                    enum = self.structs[owner.partition('<')[0]]
+                    variant = enum.fields[node.failure_tag]
+                    failure = variant_detail(node.return_type, variant.name, node.failure_type)
+                    detail = f'{owner}? -> {node.inferred_type}; return {failure}'.replace('$', '')
+                    yield Symbol(node.operator_span, detail, self._location(enum, field_name(variant)))
                 elif isinstance(node, ast.StructExpr):
                     struct = self.structs.get(node.inferred_type.partition('<')[0])
                     if struct:
@@ -237,7 +244,7 @@ class _CompletionChecker(TypeChecker):
                 getattr(expression, 'name_span', None) != self.cursor):
             return super()._check_expression(expression, expected)
         if isinstance(expression, ast.VariantExpr):
-            self._members(self._require_known_type(expression.type_name, expression.type_span), variants=True)
+            self._members(self._variant_owner(expression, expected), variants=True)
         elif isinstance(expression, ast.FieldExpr):
             self._members(self._check_expression(expression.target), variants=False)
         else:

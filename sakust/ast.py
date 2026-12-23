@@ -127,8 +127,8 @@ class StructExpr(Expr):
 
 @dataclass(slots=True)
 class VariantExpr(Expr):
-    type_name: str
-    type_span: Span
+    type_name: str | None
+    type_span: Span  # The leading :: for a constructor with contextual type.
     name: str
     name_span: Span
     payload: Expr | None
@@ -168,6 +168,16 @@ class CallExpr(Expr):
     resolved_module_path: tuple[str, ...] | None = field(default=None, init=False, repr=False)
     resolved_name: str | None = field(default=None, init=False, repr=False)
     parallel_worker: tuple[tuple[str, ...], str] | None = field(default=None, init=False, repr=False)
+
+
+@dataclass(slots=True)
+class PropagateExpr(Expr):
+    operand: Expr
+    operator_span: Span
+    return_type: str = field(init=False)
+    success_name: str = field(init=False)
+    failure_type: str | None = field(init=False)
+    failure_tag: int = field(init=False)
 
 
 @dataclass(slots=True)

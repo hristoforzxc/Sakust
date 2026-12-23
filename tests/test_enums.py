@@ -180,6 +180,63 @@ class EnumTests(unittest.TestCase):
                 func main() { parallel_map([Flag::Yes], 1, work); }
             ''')
 
+    def test_contextual_variants_use_the_expected_type_even_with_overlapping_names(self):
+        (self.root / 'items.sak').write_text('''
+            pub enum Cell<T> { Value(T); Empty; }
+            pub func make<T>(x: T) -> Cell<T> { return ::Value(x); }
+            pub func use(cell: Cell<String>) -> String {
+                match cell { Value(v) { return v; } Empty { return "-"; } }
+            }
+        ''', encoding='utf-8')
+        self.assertEqual(self.output('''
+            import items;
+            import std.result;
+            enum Cell { Value(Bool); Empty; }
+            struct Row { id: Cell; value: items.Cell<String>; }
+            func wrap<T>(s: items.Cell<T>) -> items.Cell<items.Cell<T>> { return ::Value(s); }
+            func parse(text: String) -> Result<items.Cell<Int>, String> {
+                if text == "" { return ::Ok(::Empty); }
+                return ::Ok(::Value(std.result.integer(text)?));
+            }
+            func main() {
+                var r = Row { id: ::Value(true), value: ::Empty };
+                match r.id { Value(v) { print(v); } Empty {} }
+                r.value = ::Value(copy_text("one"));
+                var a: Array<items.Cell<String>> = [r.value, ::Empty];
+                push(a, ::Value("three"));
+                a[1] = ::Value("two");
+                var m: Map<Int, items.Cell<String>> = {0: ::Value("old")};
+                m[0] = ::Empty;
+                for x in a { print(items.use(x)); }
+                print(items.use(m[0]));
+                print(items.use(::Value("four")));
+                let nested = wrap<String>(::Value("five"));
+                match nested { Value(v) { print(items.use(v)); } Empty {} }
+                for v in [items.make("six"), ::Empty] { print(items.use(v)); }
+                for text in ["12", "", "X"] {
+                    match parse(text) {
+                        Ok(c) { match c { Empty { print("empty"); } Value(n) { print(n); } } }
+                        Err(s) { print(s); }
+                    }
+                }
+            }
+        '''), b'true\none\ntwo\nthree\n-\nfour\nfive\nsix\n-\n12\nempty\ninvalid decimal Int\n')
+
+    def test_contextual_variant_needs_an_enum_context_and_checks_its_payload(self):
+        header = 'enum A { Value(Int); Empty; } enum B { Other; } func id<T>(x:T) -> T {return x;} func main(){ '
+        for statement, message in [
+            ('let a = ::Empty;', 'cannot infer the enum type'),
+            ('let b = [::Empty, A::Value(5)];', 'cannot infer the enum type'),
+            ('let a: A = id(::Empty);', 'cannot infer the enum type'),
+            ('let a: Int = ::Value(1);', 'requires an enum, found Int'),
+            ('let a: B = ::Empty;', "unknown variant 'Empty' on enum 'B'"),
+            ('let a: A = ::Value(false);', 'expected Int, found Bool'),
+            ('let a: A = ::Value;', 'requires a payload'),
+            ('let a: A = ::Empty(3);', 'has no payload'),
+        ]:
+            with self.subTest(statement=statement), self.assertRaisesRegex(CompileError, message):
+                self.compile(header + statement + '}')
+
     def test_invalid_patterns_and_construction_are_compile_errors(self):
         header = 'enum Item { Empty; Some(Int); } func main() { let x = Item::Empty; '
         for stmt, error in [
@@ -222,7 +279,8 @@ class EnumTests(unittest.TestCase):
             pub enum Token { Data(Array<Secret>); None; }
             pub func read() -> Token { return Token::Data([]); }
         ''', encoding='utf-8')
-        for stmt in ['api.Token::Data([]);', 'match api.read() { Data(xs) { print(len(xs)); } None {} }']:
+        for stmt in ['api.Token::Data([]);', 'let t: api.Token = ::Data([]);',
+                     'match api.read() { Data(xs) { print(len(xs)); } None {} }']:
             with self.subTest(stmt=stmt), self.assertRaisesRegex(CompileError, "'Secret' is private"):
                 self.compile('import api; func main() { ' + stmt + ' }')
 

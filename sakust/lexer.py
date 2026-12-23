@@ -47,6 +47,7 @@ class Lexer:
         "*": "STAR",
         "/": "SLASH",
         "%": "PERCENT",
+        "?": "QUESTION",
     }
     _DOUBLE_CHARACTER_TOKENS = {
         "::": "DOUBLE_COLON",

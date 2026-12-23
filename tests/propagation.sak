@@ -1,0 +1,26 @@
+import std.option;
+import std.result;
+
+struct Price { cents: Int; }
+
+func total(text: String) -> Result<Int, String> {
+    let parts = split(text, ":");
+    if len(parts) != 2 { return ::Err("expected two numbers"); }
+    let price = std.result.integer(parts[0])?;
+    let units = std.result.integer(parts[1])?;
+    return ::Ok(price * units);
+}
+
+func cents(data: Map<String, Array<Price>>, key: String) -> Option<Int> {
+    return ::Some(std.option.get(data, key)?[0].cents);
+}
+
+func main() {
+    let rows = parallel_map(["10:3", "bad:2", "0:5", "2:9223372036854775808", "1"], 3, total);
+    for row in rows {
+        match row { Ok(n) { print(n); } Err(reason) { print(reason); } }
+    }
+    let prices = {"zero": [Price { cents: 0 }]};
+    print(std.option.unwrap_or(cents(prices, "zero"), -1));
+    print(std.option.unwrap_or(cents(prices, "absent"), -1));
+}

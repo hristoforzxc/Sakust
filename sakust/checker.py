@@ -576,7 +576,55 @@ class TypeChecker:
         self._require_same_type(index.span, key, self._check_expression(index))
         return value
 
+    def _variant_owner(self, expression: ast.VariantExpr, expected: str | None) -> str:
+        if expression.type_name is not None:
+            return self._require_known_type(expression.type_name, expression.type_span)
+        if expected is None:
+            self._fail(expression.type_span, f"cannot infer the enum type for '::{expression.name}'; "
+                       'specify the enum type or add a type annotation')
+        # The context is already resolved, including any type arguments from
+        # the caller. Do not look up a short name in the current module again.
+        declaration = self.structs.get(_type_parts(expected)[0])
+        if declaration and declaration.is_enum:
+            self._check_type_visibility(declaration, expression.type_span)
+        return expected
+
+    def _check_propagation(self, expression: ast.PropagateExpr) -> str:
+        span = expression.operator_span
+        subject = self._check_expression(expression.operand)
+        family, args = _type_parts(subject)
+        if family == 'std.result.Result':
+            success, failure, arity = 'Ok', 'Err', 2
+        elif family == 'std.option.Option':
+            success, failure, arity = 'Some', 'None', 1
+        else:
+            self._fail(span, "'?' requires std.result.Result or std.option.Option, "
+                       f'found {self._display_type(subject)}')
+        destination, outputs = _type_parts(self.return_type)
+        if destination != family:
+            self._fail(span, f"'?' requires a function returning {family}, found {self._display_type(self.return_type)}")
+
+        # Resolve tags by declaration, including when the editor is checking a
+        # modified library buffer. Never treat an unrelated two-arm enum as std.
+        declaration = self.structs[family]
+        parameters = declaration.type_parameters
+        payloads = {v.name: v.type_name for v in declaration.fields}
+        if (not declaration.is_enum or len(parameters) != arity or
+                payloads != {success: parameters[0], failure: parameters[1] if arity == 2 else None}):
+            self._fail(span, f"'?' requires the standard variants of {family}")
+        if arity == 2:
+            self._require_same_type(span, outputs[1], args[1])
+        expression.failure_tag, variant = self._variants(subject, span, "'?'")[failure]
+        expression.success_name = success
+        expression.failure_type = variant.resolved_type if variant.type_name is not None else None
+        expression.return_type = self.return_type
+        expression.inferred_type = args[0]
+        return args[0]
+
     def _check_expression(self, expression: ast.Expr, expected: str | None = None) -> str:
+        if isinstance(expression, ast.PropagateExpr):
+            return self._check_propagation(expression)
+
         if isinstance(expression, ast.IntExpr):
             if expression.value > MAX_INT:
                 self._fail(expression.span, "integer literal is outside the Int range")
@@ -628,7 +676,7 @@ class TypeChecker:
             return expression.inferred_type
 
         if isinstance(expression, ast.VariantExpr):
-            subject = self._require_known_type(expression.type_name, expression.type_span)
+            subject = self._variant_owner(expression, expected)
             variants = self._variants(subject, expression.type_span, 'variant construction')
             expression.tag, variant = self._variant(subject, variants, expression.name, expression.name_span)
             if variant.type_name is None:
