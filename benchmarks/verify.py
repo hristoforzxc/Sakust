@@ -6,10 +6,12 @@ import math
 from pathlib import Path
 from statistics import median, pstdev
 import sys
+import tempfile
 
 from run_benchmarks import PROJECT_ROOT, WORKLOADS
 from word_count import SAKUST, SOURCES, corpora, reference
 import jsonl_bench
+import csv_sqlite
 
 
 HERE = Path(__file__).resolve().parent
@@ -120,6 +122,29 @@ def json_lines():
             print(f'JSON Lines {stage} {name}: {one:.3f} / {four:.3f} ms, {one / four:.2f}x')
 
 
+def csv_reports():
+    doc = load(f'csv-sqlite-{DATE}.json')
+    require((doc['runs'], doc['warmups'], doc['rows']) == (9, 2, 65536), 'CSV run settings')
+    require(doc['sources'] == hashes(csv_sqlite.SOURCES), 'CSV benchmark sources')
+    with tempfile.TemporaryDirectory() as d:
+        generated = {k: sha256(csv_sqlite.benchmark_c(p).encode()).hexdigest()
+                     for k, p in csv_sqlite.variants(Path(d)).items()}
+    require(generated == doc['emitted_c_sha256'], 'CSV compiled variants')
+    require(set(doc['workloads']) == {'repeated', 'distinct'}, 'CSV workloads')
+    for label, groups, data, want in csv_sqlite.corpora():
+        row = doc['workloads'][label]
+        for name in generated:
+            require(doc['prepare_calls'][name][label] == csv_sqlite.expected_calls(name, groups), (label, name))
+        require(data.count(b'\n') == 65537 and want.count(b'\n') == groups + 1, label)
+        require(all(row[k] == v for k, v in csv_sqlite.corpus_info(groups, data, want).items()), (label, 'CSV data'))
+        times = row['runtime']
+        require(set(times) == set(csv_sqlite.NAMES), (label, 'CSV implementations'))
+        for name, values in times.items():
+            stats(values, doc['runs'], (label, name))
+        single, prepared, python = (times[k]['median_ms'] for k in csv_sqlite.NAMES)
+        print(f'CSV {label}: exec {single:.3f}, prepared {prepared:.3f}, Python {python:.3f} ms, {single/prepared:.2f}x')
+
+
 def memory():
     meter = (PROJECT_ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
     for stage, expected in (
@@ -143,4 +168,5 @@ if __name__ == '__main__':
     words()
     compute()
     json_lines()
+    csv_reports()
     memory()

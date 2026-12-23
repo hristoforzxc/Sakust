@@ -17,6 +17,27 @@ These are allocation requests inside the generated program. RSS, stack,
 library internals and elapsed time are outside the experiment.
 [Results and Python compatibility](../docs/comparison.ru.md#потоковый-csv).
 
+## CSV to SQLite: cost of preparing the same UPSERT per row
+
+```bash
+python benchmarks/csv_sqlite.py --output csv-local.json
+python benchmarks/verify.py
+```
+
+The first command builds two native variants from the same `csv_totals_db.sak`
+and runs a Python peer with the default SQLite statement cache. Each reads
+65,536 valid ASCII sales, uses one transaction, fetches 32 groups per query
+and replaces a pre-existing file. We rotate launch order for two warmup and
+nine measured rounds per corpus. Each sample includes process startup through
+exit. The harness sets up the files and checks all output bytes outside the
+timer. Separate instrumented builds count explicit `sqlite3_prepare_v2` calls
+and verify the same output on each input. The timed C embeds logical module
+paths in assertion messages so its hash survives checkout relocation.
+The Python peer only covers this input format. The SQLite versions
+in the two runtimes can differ. The second command checks the [published
+samples](csv-sqlite-2026-12-23.json), source files, generated C and corpora.
+[Medians and limitations](../docs/comparison.ru.md#время-импорта-csv-в-sqlite).
+
 ## Word count: ten implementations
 
 Each program reads the same file, validates UTF-8, rejects NUL, counts exact
