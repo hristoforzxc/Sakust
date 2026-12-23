@@ -1,6 +1,6 @@
 # Sakust 0.2.0
 
-**[Начать с нуля: курс на русском](course/README.md)** · [Справочник](docs/reference.ru.md) · [Сравнение с 50 языками](docs/comparison.ru.md) · [Измерения](benchmarks/README.md)
+**[Начать с нуля: курс на русском](course/README.md)** · [VS Code](course/27-editor.md) · [Справочник](docs/reference.ru.md) · [Сравнение с 50 языками](docs/comparison.ru.md) · [Измерения](benchmarks/README.md)
 
 Sakust is a statically typed language for CLI tools and local services. Its Python
 compiler checks `.sak` source, specializes generic functions and types, and
@@ -27,7 +27,7 @@ Output: `tea: 2`, then `coffee: 1`. A map iterates in first insertion order.
 
 ## Build requirements
 
-Use Python 3.11+ (examples use 3.12). `check` and `emit-c` need only the
+Use Python 3.11+ (examples use 3.12). `check`, `lsp` and `emit-c` need only the
 standard library. For `run`, `test` and native builds, install:
 
 - **Windows x64:** Visual Studio Build Tools with Desktop development with C++,
@@ -68,6 +68,31 @@ py -3.12 tools/check_wheel.py dist/sakust-0.2.0-py3-none-any.whl
 
 `tools/check_wheel.py` checks packaged runtime headers and library modules,
 installs into a fresh environment and builds programs outside the repository.
+
+## Edit Sakust in VS Code
+
+Install the CLI above. Download the `sakust-0.2.0` artifact from a successful
+[GitHub Actions run](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml)
+and install the extracted `.vsix` using **Extensions: Install from VSIX**.
+To build the [extension](editors/vscode/) locally, use Node.js 22:
+
+```powershell
+npm.cmd --prefix editors/vscode ci --ignore-scripts
+npm.cmd --prefix editors/vscode run package
+code.cmd --install-extension editors/vscode/sakust-0.2.0.vsix
+(Resolve-Path .venv/Scripts/sakust.exe).Path
+```
+
+Paste the printed path in the **Sakust: Server Path** user setting and reload
+the window. On Linux use `npm`, `code` and the absolute path to `.venv/bin/sakust`.
+Open `examples/metrics/src/main.sak` and press F12 on `first` in `series.first`
+to see the implementation in the local library. F2 renames local variables,
+parameters and loop bindings. The server checks for accidental name capture.
+
+For another LSP client, run `sakust lsp` over stdin/stdout. The server uses
+UTF-16 positions, full document sync and local `file:` URIs. It reports the first
+error per open root and indexes successful roots and their imports. See the
+[editor lab](course/27-editor.md) for diagnostics, completions and lock files.
 
 ## Run
 
@@ -644,6 +669,8 @@ checks. See [the interop lab](course/15-ffi.md) for ownership and tests.
   matching `runtime/*.h` implementation for each imported native module.
 - `sakust/compiler.py` owns the end-to-end pipeline, including recursive module
   loading; `sakust/cli.py` dispatches commands to it, `project.py` and `testing.py`.
+- `sakust/lsp.py` handles editor messages and document versions. `sakust/editor.py`
+  uses the compiler's bindings to resolve names, complete expressions and check renames.
 - `examples/` contains real Sakust programs; `tests/` checks parsing, typing,
   locations, native compilation, program output, and the CLI.
 
