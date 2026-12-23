@@ -1,0 +1,94 @@
+import ledger;
+import std.sqlite;
+
+// Caller holds BEGIN IMMEDIATE. Only an empty, unclaimed database may be initialized.
+pub func schema(db: std.sqlite.Database) -> String {
+    if !std.sqlite.in_transaction(db) { return "schema requires a transaction"; }
+    let app = std.sqlite.query(db, "PRAGMA application_id", [], 1);
+    if !app.ok { return app.error; }
+    let version = std.sqlite.query(db, "PRAGMA user_version", [], 1);
+    if !version.ok { return version.error; }
+    if len(app.rows) != 1 || len(version.rows) != 1 { return "missing database metadata"; }
+    let tag = app.rows[0][0].i;
+    let v = version.rows[0][0].i;
+    if tag == 1396788044 { // ASCII SAKL
+        if v != 1 { return "unsupported database version: " + str(v); }
+        // Check that both sets of columns exist before announcing readiness.
+        let probe = std.sqlite.query(db, "SELECT b.item, b.stock, e.id, e.item, e.delta FROM balances b, events e LIMIT 0", [], 0);
+        return probe.error;
+    }
+    let objects = std.sqlite.query(db, "SELECT count(*) FROM sqlite_master", [], 1);
+    if !objects.ok { return objects.error; }
+    if tag != 0 || v != 0 || objects.rows[0][0].i != 0 { return "not a ledger database"; }
+    for sql in [
+        "CREATE TABLE balances(item TEXT PRIMARY KEY NOT NULL, stock INTEGER NOT NULL CHECK(typeof(stock)='integer' AND stock>=0))",
+        "CREATE TABLE events(id TEXT PRIMARY KEY NOT NULL, item TEXT NOT NULL REFERENCES balances(item), delta INTEGER NOT NULL CHECK(typeof(delta)='integer' AND delta<>0))",
+        "PRAGMA application_id = 1396788044",
+        "PRAGMA user_version = 1"
+    ] {
+        let result = std.sqlite.exec(db, sql, []);
+        if !result.ok { return result.error; }
+    }
+    return "";
+}
+
+// The caller owns the write transaction. Keep business conflicts separate
+// from database failures, including messages supplied by SQLite triggers.
+pub struct Applied { conflict: Bool; error: String; }
+
+func failure(message: String) -> Applied { return Applied { conflict: false, error: message }; }
+
+pub func apply(db: std.sqlite.Database, event: ledger.Event) -> Applied {
+    if !std.sqlite.in_transaction(db) { return failure("apply requires a transaction"); }
+    let invalid = ledger.validate(event.id, event.item, event.delta);
+    if invalid != "" { return Applied { conflict: true, error: invalid }; }
+    let id = std.sqlite.text(event.id);
+    let item = std.sqlite.text(event.item);
+    let seen = std.sqlite.query(db, "SELECT item, delta FROM events WHERE id=?", [id], 1);
+    if !seen.ok { return failure(seen.error); }
+    if len(seen.rows) == 1 {
+        let old = seen.rows[0];
+        if old[0].kind != "text" || old[1].kind != "integer" { return failure("invalid stored event"); }
+        if old[0].text != event.item || old[1].i != event.delta {
+            return Applied { conflict: true, error: "event id conflict" };
+        }
+        return Applied { conflict: false, error: "" };
+    }
+
+    let balance = std.sqlite.query(db, "SELECT stock FROM balances WHERE item=?", [item], 1);
+    if !balance.ok { return failure(balance.error); }
+    var previous = 0;
+    var write = "INSERT INTO balances(stock, item) VALUES(?, ?)";
+    if len(balance.rows) == 1 {
+        if balance.rows[0][0].kind != "integer" || balance.rows[0][0].i < 0 { return failure("invalid stored balance"); }
+        previous = balance.rows[0][0].i;
+        write = "UPDATE balances SET stock=? WHERE item=?";
+    }
+    let error = ledger.check_balance(previous, event.delta);
+    if error != "" { return Applied { conflict: true, error: error }; }
+    let expected = previous + event.delta;
+    let updated = std.sqlite.exec(db, write, [std.sqlite.integer(expected), item]);
+    if !updated.ok { return failure(updated.error); }
+    let saved = std.sqlite.exec(db, "INSERT INTO events(id, item, delta) VALUES(?, ?, ?)",
+                                [id, item, std.sqlite.integer(event.delta)]);
+    if !saved.ok { return failure(saved.error); }
+    // A trigger may silently skip a statement or rewrite a row. Check the
+    // actual pair before letting either frontend commit the transaction.
+    let pair = std.sqlite.query(db,
+        "SELECT e.item, e.delta, b.stock FROM events e JOIN balances b ON b.item=e.item WHERE e.id=?",
+        [id], 1);
+    if !pair.ok { return failure(pair.error); }
+    if len(pair.rows) != 1 { return failure("missing event or balance after write"); }
+    let row = pair.rows[0];
+    if row[0].kind != "text" || row[0].text != event.item || row[1].kind != "integer" ||
+       row[1].i != event.delta || row[2].kind != "integer" || row[2].i != expected {
+        return failure("unexpected event or balance after write");
+    }
+    return Applied { conflict: false, error: "" };
+}
+
+pub func disk_path(path: String) -> Bool {
+    // A URI can select an in-memory database. Byte five need not be a UTF-8 boundary.
+    return path != "" && path != ":memory:" &&
+           (len(path) < 5 || slice(encode_utf8(path), 0, 5) != encode_utf8("file:"));
+}

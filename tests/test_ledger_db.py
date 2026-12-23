@@ -81,6 +81,27 @@ class DurableLedgerTests(unittest.TestCase):
         self.assertIn(results, ([8, 10], [9, 10]))
         self.assertEqual(self.invoke(), b'{"item":"x","stock":10}\n')
 
+    def test_silent_trigger_cannot_commit_a_balance_without_an_event_or_vice_versa(self):
+        initial = self.invoke(event('initial', 'a', 5))
+        change = event('sale', 'a', -1)
+        with closing(sqlite3.connect(self.db)) as db:
+            for action, statement in [
+                ('BEFORE INSERT ON events', "SELECT raise(abort, '')"),
+                ('BEFORE INSERT ON events', 'SELECT raise(ignore)'),
+                ('BEFORE UPDATE ON balances', 'SELECT raise(ignore)'),
+                ('AFTER INSERT ON events', 'UPDATE events SET delta = 42 WHERE id = new.id'),
+            ]:
+                with self.subTest(action=action, statement=statement):
+                    db.execute(f'CREATE TRIGGER refuse {action} BEGIN {statement}; END')
+                    try:
+                        self.invoke(change, 1, b'line 1:')
+                        self.assertEqual(self.invoke(), initial)
+                        self.assertEqual(db.execute('select id from events').fetchall(), [('initial',)])
+                    finally:
+                        db.execute('DROP TRIGGER refuse')
+        for _ in range(2):
+            self.assertEqual(self.invoke(change), b'{"item":"a","stock":4}\n')
+
     def test_deferred_constraint_at_commit_discards_snapshot_and_both_writes(self):
         self.invoke(event('initial', 'a', 5))
         with closing(sqlite3.connect(self.db)) as db:

@@ -1,68 +1,12 @@
 import ledger;
+import ledger_db;
 import std.sqlite;
 
-// Caller holds BEGIN IMMEDIATE. Only an empty, unclaimed database may be initialized.
-func schema(db: std.sqlite.Database) -> String {
-    let app = std.sqlite.query(db, "PRAGMA application_id", [], 1);
-    if !app.ok { return app.error; }
-    let version = std.sqlite.query(db, "PRAGMA user_version", [], 1);
-    if !version.ok { return version.error; }
-    if len(app.rows) != 1 || len(version.rows) != 1 { return "missing database metadata"; }
-    let tag = app.rows[0][0].i;
-    let v = version.rows[0][0].i;
-    if tag == 1396788044 { // ASCII SAKL
-        if v != 1 { return "unsupported database version: " + str(v); }
-        return "";
-    }
-    let objects = std.sqlite.query(db, "SELECT count(*) FROM sqlite_master", [], 1);
-    if !objects.ok { return objects.error; }
-    if tag != 0 || v != 0 || objects.rows[0][0].i != 0 { return "not a ledger database"; }
-    for sql in [
-        "CREATE TABLE balances(item TEXT PRIMARY KEY NOT NULL, stock INTEGER NOT NULL CHECK(typeof(stock)='integer' AND stock>=0))",
-        "CREATE TABLE events(id TEXT PRIMARY KEY NOT NULL, item TEXT NOT NULL REFERENCES balances(item), delta INTEGER NOT NULL CHECK(typeof(delta)='integer' AND delta<>0))",
-        "PRAGMA application_id = 1396788044",
-        "PRAGMA user_version = 1"
-    ] {
-        let result = std.sqlite.exec(db, sql, []);
-        if !result.ok { return result.error; }
-    }
-    return "";
-}
-
-func apply(db: std.sqlite.Database, event: ledger.Event) -> String {
-    let id = std.sqlite.text(event.id);
-    let item = std.sqlite.text(event.item);
-    let seen = std.sqlite.query(db, "SELECT item, delta FROM events WHERE id=?", [id], 1);
-    if !seen.ok { return seen.error; }
-    if len(seen.rows) == 1 {
-        let old = seen.rows[0];
-        if old[0].text != event.item || old[1].i != event.delta { return "event id conflict"; }
-        return "";
-    }
-
-    let balance = std.sqlite.query(db, "SELECT stock FROM balances WHERE item=?", [item], 1);
-    if !balance.ok { return balance.error; }
-    var previous = 0;
-    var write = "INSERT INTO balances(stock, item) VALUES(?, ?)";
-    if len(balance.rows) == 1 {
-        if balance.rows[0][0].kind != "integer" { return "invalid stored balance"; }
-        previous = balance.rows[0][0].i;
-        write = "UPDATE balances SET stock=? WHERE item=?";
-    }
-    let error = ledger.check_balance(previous, event.delta);
-    if error != "" { return error; }
-    let updated = std.sqlite.exec(db, write, [std.sqlite.integer(previous + event.delta), item]);
-    if !updated.ok { return updated.error; }
-    let saved = std.sqlite.exec(db, "INSERT INTO events(id, item, delta) VALUES(?, ?, ?)",
-                                [id, item, std.sqlite.integer(event.delta)]);
-    return saved.error;
-}
-
 func write_batch(db: std.sqlite.Database, batch: Array<ledger.Event>) -> String {
-    let problem = schema(db);
+    let problem = ledger_db.schema(db);
     if problem != "" { return problem; }
     for i in 0..len(batch) {
-        let error = apply(db, batch[i]);
+        let error = ledger_db.apply(db, batch[i]).error;
         if error != "" { return "line " + str(i + 1) + ": " + error; }
     }
     // Snapshot our own balances before another writer can run. Publish only
@@ -89,15 +33,8 @@ func process(db: std.sqlite.Database, batch: Array<ledger.Event>) -> String {
     return error;
 }
 
-func disk_path(path: String) -> Bool {
-    // Some SQLite builds interpret file: URIs, including mode=memory. The
-    // fifth byte of an ordinary UTF-8 path need not be a character boundary.
-    return path != "" && path != ":memory:" &&
-           (len(path) < 5 || slice(encode_utf8(path), 0, 5) != encode_utf8("file:"));
-}
-
 func main() -> Int {
-    if arg_count() != 1 || !disk_path(arg_at(0)) {
+    if arg_count() != 1 || !ledger_db.disk_path(arg_at(0)) {
         eprint("usage: ledger_db DATABASE < events.jsonl");
         return 2;
     }

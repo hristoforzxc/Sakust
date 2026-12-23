@@ -33,6 +33,8 @@ static sk_sqlite_entry **sk_sqlite_find(sk_sqlite_Database handle) {
 
 static sk_sqlite_Status sk_sqlite_error(int code, const char *message) {
     // SQLite owns the original message until the next call on this database.
+    // RAISE(ABORT, '') can supply an empty diagnostic despite a real error.
+    if (!message || !*message) message = sqlite3_errstr(code);
     size_t n = strlen(message);
     sk_string text = sk_valid_utf8(message, n) ? sk_copy_text(sk_view(message, n)) : SK_LITERAL("SQLite error");
     sk_sqlite_Status result = {false, code & 255, text};
@@ -80,6 +82,11 @@ static sk_sqlite_OpenResult sk_sqlite_open_timeout(sk_string path, int64_t timeo
     result.sk_f_value.sk_f_token.sk_f_id = entry->id;
     result.sk_f_ok = true;
     return result;
+}
+
+static bool sk_sqlite_in_transaction(sk_sqlite_Database handle) {
+    sk_sqlite_entry *entry = *sk_sqlite_find(handle);
+    return entry && !sqlite3_get_autocommit(entry->db);
 }
 
 static sk_sqlite_Status sk_sqlite_close(sk_sqlite_Database handle) {

@@ -39,6 +39,21 @@ class SQLiteTests(unittest.TestCase):
         compilation.link(c, exe, 'native', ())
         return subprocess.check_output([exe, self.db], timeout=15)
 
+    def test_empty_error_text_and_automatic_rollback_are_distinct_from_success(self):
+        output = self.program('''
+            let db = std.sqlite.open(":memory:").value;
+            assert(std.sqlite.exec(db, "CREATE TABLE t(x)", []).ok, "create");
+            let sql = "CREATE TRIGGER no BEFORE INSERT ON t BEGIN SELECT raise(rollback, ''); END";
+            assert(std.sqlite.exec(db, sql, []).ok, "trigger");
+            assert(!std.sqlite.in_transaction(db), "initial");
+            assert(std.sqlite.begin(db).ok && std.sqlite.in_transaction(db), "begin");
+            let result = std.sqlite.exec(db, "INSERT INTO t VALUES(1)", []);
+            assert(!result.ok && result.code == 19 && result.error != "", "lost error");
+            print(std.sqlite.in_transaction(db));
+            assert(std.sqlite.close(db).ok && !std.sqlite.in_transaction(db), "closed");
+        ''')
+        self.assertEqual(output, b'false\n')
+
     def test_typed_parameters_and_owned_results_survive_gc_and_close(self):
         output = self.program('''
             let name = arg_at(0) + "!";
