@@ -1,5 +1,8 @@
 import std.result;
 
+// First occurrence at or after offset, or -1 for no match or invalid input.
+pub extern func byte(data: Bytes, value: Int, offset: Int) -> Int;
+
 // The table is read-only once built. Keep the backing array private so that
 // a cursor can be copied and resumed independently on different suffixes.
 struct Table {
@@ -53,10 +56,17 @@ pub func compile(needle: Bytes) -> Result<Pattern, String> {
 
 pub func first(pattern: Pattern, data: Bytes) -> Int {
     let t = pattern.table;
+    let lead = byte_at(t.needle, 0);
     var matched = 0;
     var pos = 0;
-    for b in data {
-        matched = advance(t.needle, t.back, matched, b);
+    while pos < len(data) {
+        if matched == 0 {
+            pos = byte(data, lead, pos);
+            if pos < 0 {
+                return -1;
+            }
+        }
+        matched = advance(t.needle, t.back, matched, byte_at(data, pos));
         pos = pos + 1;
         if matched == len(t.needle) {
             return pos - matched;
@@ -97,13 +107,22 @@ pub func feed(cursor: Cursor, data: Bytes, hits: Array<Int>) -> Cursor {
     clear(hits);
     let s = cursor.state;
     let t = s.pattern.table;
-    var pos = s.consumed;
+    let lead = byte_at(t.needle, 0);
+    let end = s.consumed + len(data);
+    var i = 0;
     var n = s.matched;
-    for b in data {
-        n = advance(t.needle, t.back, n, b);
-        pos = pos + 1;
+    while i < len(data) {
+        // Never skip the continuation of a partial match from the last block.
+        if n == 0 && byte_at(data, i) != lead {
+            i = byte(data, lead, i + 1);
+            if i < 0 {
+                break;
+            }
+        }
+        n = advance(t.needle, t.back, n, byte_at(data, i));
+        i = i + 1;
         if n == len(t.needle) {
-            push(hits, pos - n);
+            push(hits, s.consumed + i - n);
             if s.overlap {
                 n = t.back[n - 1];
             } else {
@@ -111,5 +130,5 @@ pub func feed(cursor: Cursor, data: Bytes, hits: Array<Int>) -> Cursor {
             }
         }
     }
-    return Cursor { state: State { pattern: s.pattern, overlap: s.overlap, consumed: pos, matched: n } };
+    return Cursor { state: State { pattern: s.pattern, overlap: s.overlap, consumed: end, matched: n } };
 }

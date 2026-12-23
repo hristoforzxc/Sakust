@@ -31,8 +31,10 @@ def collecting_functions(signatures):
     callers = {}
     for key, signature in signatures.items():
         if not signature.declaration.type_parameters:
-            if signature.declaration.body is None and key[0] in NATIVE_MODULES:
+            if (signature.declaration.body is None and key[0] in NATIVE_MODULES
+                    and key != (('std', 'search'), 'byte')):
                 # Runtime calls can return managed arrays, strings and structs.
+                # The search primitive only reads an existing buffer with memchr.
                 callers.setdefault(None, set()).add(key)
             for target in effects(signature.declaration.body):
                 callers.setdefault(target, set()).add(key)

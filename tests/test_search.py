@@ -137,6 +137,52 @@ class SearchTests(unittest.TestCase):
         ''', stress=True)
         self.assertEqual(self.invoke(data=b'X\x00\xff\x00!'), b'0:0\n3:2\n6:1\n4:0\n')
 
+    def test_byte_search_respects_slice_and_start_in_workers(self):
+        self.build('''
+            import std.search;
+            func find(data: Bytes) -> Array<Int> {
+                var positions: Array<Int> = [];
+                for n in [-1, 0, 1, 2, 3, 4, 5, 9223372036854775807] {
+                    push(positions, std.search.byte(data, 255, n));
+                }
+                for b in [-1, 0, 256, 511] {
+                    push(positions, std.search.byte(data, b, 0));
+                }
+                return positions;
+            }
+            func main() {
+                let data = slice(read_stdin_bytes(), 1, 5);
+                for row in parallel_map([data, encode_utf8("")], 2, find) {
+                    for n in row { print(n); }
+                }
+            }
+        ''', stress=True)
+        out = self.invoke(data=b'\xff\xff\x00\xff!\xff')
+        self.assertEqual(out, b'-1\n0\n2\n2\n-1\n-1\n-1\n-1\n-1\n1\n-1\n-1\n' + b'-1\n' * 12)
+
+    def test_long_mismatch_after_split_prefix_keeps_the_next_match(self):
+        self.build('''
+            import std.search; import std.result;
+            func main() {
+                match std.search.compile(encode_utf8("aba")) {
+                    Err(e) { assert(false, e); }
+                    Ok(p) {
+                        var hits = [99];
+                        let saved = std.search.feed(std.search.start(p, true), encode_utf8("ab"), hits);
+                        let bytes = read_stdin_bytes();
+                        print(std.search.first(p, bytes));
+                        let end = std.search.feed(saved, bytes, hits);
+                        print(std.search.position(end));
+                        print(std.search.pending(end));
+                        for n in hits { print(n); }
+                    }
+                }
+            }
+        ''', stress=True)
+        self.assertEqual(self.invoke(data=b'\xff' * 8192 + b'ababa' + b'\x00' * 65536),
+                         b'8192\n73735\n0\n8194\n8196\n')
+        self.assertEqual(self.invoke(data=b'a' + b'\xff' * 32767 + b'ab'), b'-1\n32772\n2\n0\n')
+
     def test_in_place_matches_python_including_split_scalars_overlap_and_final_prefix(self):
         self.build()
         cases = [(b'', 'n', ''), (b'aaaaa', 'aa', 'aaa'), (b'abcabc', 'abc', ''),
@@ -220,6 +266,21 @@ class SearchTests(unittest.TestCase):
         (self.root / 'src').write_bytes(b'xxx')
         self.assertEqual(self.invoke(), bad + b'3\n')
         self.assertEqual((self.root / 'out').read_bytes(), b'')
+
+    @unittest.skipUnless(ZIG and shutil.which('node'), 'requires Zig and Node.js WASI')
+    def test_wasi_offset_above_32_bits_cannot_wrap_to_the_first_byte(self):
+        source = self.root / 'wide.sak'
+        source.write_text('''import std.search;
+            func main() {
+                let data = bytes_from([255, 0, 255]);
+                for offset in [0, 1, 2, 3, 4294967296, 4294967297, 9223372036854775807] {
+                    print(std.search.byte(data, 255, offset));
+                }
+            }''', 'utf-8')
+        wasm = build_executable(compile_source_file(source), self.root / 'wide.wasm', 'wasm32-wasi')
+        p = subprocess.run(['node', '--no-warnings', ROOT / 'tests/wasi.cjs', wasm], cwd=self.root,
+                           capture_output=True, timeout=20)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'0\n2\n2\n-1\n-1\n-1\n-1\n', b''))
 
     @unittest.skipUnless(ZIG and shutil.which('node'), 'requires Zig and Node.js WASI')
     def test_wasi_rewrite_in_preopened_directory(self):

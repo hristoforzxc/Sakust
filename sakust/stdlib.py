@@ -9,14 +9,16 @@ NATIVE_MODULES = {
     ('std', 'fs'): ('bcrypt', None),
     ('std', 'csv_stream'): (None, None),  # borrows the std.fs cursor
     ('std', 'http'): ('winhttp', 'curl'),
+    ('std', 'search'): (None, None),
     ('std', 'server'): ('ws2_32', None),
     ('std', 'sqlite'): ('winsqlite3', 'sqlite3'),
     ('std', 'task'): (None, None),
     ('std', 'time'): (None, None),
 }
 
-WASI_MODULES = frozenset({('std', 'dir'), ('std', 'env'), ('std', 'fs'), ('std', 'csv_stream'), ('std', 'time')})
-WORKER_MODULES = frozenset({('std', 'dir'), ('std', 'http'), ('std', 'time')})
+WASI_MODULES = frozenset({('std', 'dir'), ('std', 'env'), ('std', 'fs'), ('std', 'csv_stream'),
+                          ('std', 'search'), ('std', 'time')})
+WORKER_MODULES = frozenset({('std', 'dir'), ('std', 'http'), ('std', 'search'), ('std', 'time')})
 SERIAL_HANDLES = frozenset({
     'std.fs.Reader', 'std.fs.Writer', 'std.sqlite.Database', 'std.sqlite.Statement',
     'std.server.Listener', 'std.server.Request', 'std.task.Task',

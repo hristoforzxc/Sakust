@@ -14,6 +14,7 @@ import jsonl_bench
 import csv_sqlite
 import stock_diff
 import rewrite_file
+import rewrite_ab
 
 
 HERE = Path(__file__).resolve().parent
@@ -179,23 +180,37 @@ def stock_reports():
 
 
 def rewrites():
+    # 05c0719 predates the native byte search. Preserve its recorded hashes.
     doc = load(f'rewrite-file-{DATE}.json')
     require((doc['runs'], doc['warmups']) == (10, 2), 'rewrite settings')
-    require(doc['sources'] == hashes(rewrite_file.SOURCES), 'rewrite sources')
-    program = rewrite_file.compile_source_file(rewrite_file.PROGRAM)
-    c = rewrite_file.benchmark_c(program)
-    require(doc['emitted_c_sha256'] == sha256(c.encode()).hexdigest(), 'rewrite generated C')
+    initial = hashes(rewrite_file.SOURCES)
+    initial['search.sak'] = '3e31b69aae055868ae00127b75194f38d178fe3514ed28cda40c17c8ef05c9a8'
+    require(doc['sources'] == initial, 'rewrite sources')
+    require(doc['emitted_c_sha256'] == 'e2ba630a2ad3003c46a8df55b29582b01e3a504bd33b86201a536eb5e3caff90',
+            'original rewrite C')
+    rewrite_series(doc, ('sakust', 'python'))
+
+    ab = load(f'rewrite-skip-{DATE}.json')
+    require((ab['runs'], ab['warmups']) == (12, 3), 'rewrite comparison settings')
+    require(ab['sources'] == hashes(rewrite_ab.SOURCES), 'rewrite comparison sources')
+    generated = {k: sha256(rewrite_file.benchmark_c(p).encode()).hexdigest()
+                 for k, p in rewrite_ab.variants().items()}
+    require(generated == ab['emitted_c_sha256'] and generated['scalar'] != generated['skip'], 'rewrite variants')
+    rewrite_series(ab, rewrite_ab.NAMES)
+
+
+def rewrite_series(doc, names):
     require(set(doc['workloads']) == {'sparse-32', 'sparse-256', 'dense'}, 'rewrite data sets')
     for label, data, old, new, n, want in rewrite_file.corpora():
         row = doc['workloads'][label]
         require(row['data'] == rewrite_file.describe(data, old, new, n, want), (label, 'rewrite data'))
         require(all(0 < row[k] <= 2**21 for k in ('peak_bytes', 'rejected_peak_bytes')), label)
         times = row['runtime']
-        require(set(times) == {'sakust', 'python'}, (label, 'rewrite implementations'))
+        require(set(times) == set(names), (label, 'rewrite implementations'))
         for name, values in times.items():
             stats(values, doc['runs'], (label, name))
-        print(f"Rewrite {label}: {n} replacements, Sakust {times['sakust']['median_ms']:.3f}, "
-              f"Python {times['python']['median_ms']:.3f} ms, heap peak {row['peak_bytes']}")
+        summary = ', '.join(f"{name} {times[name]['median_ms']:.3f} ms" for name in names)
+        print(f"Rewrite {label}: {n} replacements, {summary}, heap peak {row['peak_bytes']}")
 
 
 def memory():
