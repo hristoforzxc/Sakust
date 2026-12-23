@@ -78,4 +78,4 @@ python tools/check_course.py --chapter 37
 python -m unittest discover -s tests -p test_fmt.py -v
 ```
 
-[Глава 36](36-prepared-sql.md) · [Оглавление](README.md) · [Команды Sakust](../docs/reference.ru.md#команды)
+[Глава 36](36-prepared-sql.md) · [Оглавление](README.md) · [Команды Sakust](../docs/reference.ru.md#команды) · [Далее: переменные окружения](38-environment.md)

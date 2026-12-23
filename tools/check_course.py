@@ -6,6 +6,7 @@ from hashlib import sha256
 from http.client import HTTPConnection
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -39,8 +40,8 @@ def cli(*args):
     return result.stdout.replace(b'\r\n', b'\n')
 
 
-def check(exe, label, want, data=b'', args=(), code=0, error=''):
-    run = subprocess.run([exe, *args], input=data, cwd=exe.parent, capture_output=True, timeout=15)
+def check(exe, label, want, data=b'', args=(), code=0, error='', env=None):
+    run = subprocess.run([exe, *args], input=data, cwd=exe.parent, env=env, capture_output=True, timeout=15)
     require(run.returncode == code and run.stdout == want and
             (error.encode() in run.stderr if error else not run.stderr),
             f'{label}: expected exit {code}, stdout {want!r}, error {error!r}; '
@@ -67,10 +68,13 @@ def examples(page):
         options = json.loads(case[1]) if case else {}
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
                                  'reject', 'inspection', 'library', 'reconcile', 'audit', 'directory', 'csv_file',
-                                 'csv_groups', 'batch_rollback', 'fmt'},
+                                 'csv_groups', 'batch_rollback', 'fmt', 'env'},
                 f'{label}: bad options')
+        if 'env' in options:
+            require(set(options) == {'env'} and len(options['env']) == 1 and
+                    set(options['env']) <= {'SHOP_LABEL', 'SHOP_WORKERS'}, f'{label}: expected one shop setting')
         require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit',
-                                               'directory', 'csv_file', 'csv_groups', 'batch_rollback', 'fmt')) <= 1,
+                                               'directory', 'csv_file', 'csv_groups', 'batch_rollback', 'fmt', 'env')) <= 1,
                 f'{label}: multiple peers')
         if 'csv_groups' in options:
             data = [b[2].encode() for b in blocks if b[1] == 'csv']
@@ -227,6 +231,21 @@ def csv_lesson(exe, label, want, options):
 
 
 def run_lesson(exe, label, want, options):
+    if 'env' in options:
+        name, value = next(iter(options['env'].items()))
+        base = {key: text for key, text in os.environ.items() if key.upper() != name}
+        check(exe, label, want, env={**base, name: value})
+        if name == 'SHOP_LABEL':
+            check(exe, label, b'Daily sales\n007: 120\n', env=base)
+            check(exe, label, b'007: 120\n', env={**base, name: ''})
+        elif name == 'SHOP_WORKERS':
+            check(exe, label, b'4\n', env=base)
+            for raw, out in [('1', b'1\n'), ('64', b'64\n'), ('+8', b'8\n')]:
+                check(exe, label, out, env={**base, name: raw})
+            for raw in ('', '65', '0', '-1', '1.5', ' 4', '9223372036854775808'):
+                check(exe, label, b'', code=2, error='SHOP_WORKERS: expected 1..64', env={**base, name: raw})
+        print(f'PASS {label}: {name} defaults, explicit values and boundaries', flush=True)
+        return
     if 'fmt' in options:
         source = (exe.parent / 'main.sak').read_text(encoding='utf-8')
         compact = exe.parent / 'compact.sak'

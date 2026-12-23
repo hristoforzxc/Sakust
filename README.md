@@ -15,6 +15,8 @@ to publish a complete report even when the input is too large to fit in memory.
 Use [std.dir](course/33-directories.md) to process an entire folder in UTF-8 name order.
 Use [enums and exhaustive `match`](course/29-enums.md) to distinguish a missing
 entry, a valid zero and a malformed value without inventing a placeholder.
+Use [process environment settings](course/38-environment.md) for scheduled runs,
+and read them before launching parallel workers.
 Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
 and `return ::Ok(value);` when the signature already specifies the result type.
 
@@ -79,7 +81,7 @@ with `sudo apt-get install libsqlite3-dev libcurl4-openssl-dev` to run the
 full suite and course. The driver links each library only when imported.
 `std.url` also works on the cross targets. `std.server` uses Winsock on Windows
 and libc on Linux, including both static Linux targets. It is unavailable on WASI.
-`std.dir`, `std.fs`, `std.csv_stream`, `std.time` and `std.datetime` build for all targets. For manual MSVC
+`std.dir`, `std.env`, `std.fs`, `std.csv_stream`, `std.time` and `std.datetime` build for all targets. For manual MSVC
 builds using `std.fs`, link `bcrypt.lib`. On WASI the host must grant access to the directory.
 Directory enumeration needs `fd_readdir`; use Wasmtime on Windows, where Node 22.23.4
 returns `ENOSYS` for that operation. [WASI example](docs/reference.ru.md#stddir).
@@ -809,6 +811,17 @@ Transaction boundaries remain explicit. Use `query` for statements returning
 rows. [Batch import and retry](course/36-prepared-sql.md) · [Benchmark](benchmarks/csv_sqlite.py).
 
 ## Merge a folder of JSON Lines files
+
+For a scheduled job, run `jsonl_dir --env`. Set `SAKUST_JSONL_INPUT` to the
+input directory and `SAKUST_JSONL_OUTPUT` to the destination `.ndjson` path.
+An absent or empty `SAKUST_JSONL_POINTER` selects whole documents. Positional
+arguments keep their existing behavior and ignore these settings. Configuration
+errors for the paths return 2. A missing field in a record returns 1 and leaves
+the last published report intact. See [the environment lab](course/38-environment.md).
+
+In your own program, `import std.env;` and call `std.env.get(name)`. Check `ok`
+for errors, then `found` to distinguish an absent variable from an empty `value`.
+Read settings before starting workers. A WASI host supplies its own environment.
 
 ```powershell
 python -m sakust build examples/jsonl_dir.sak -o build/jsonl_dir.exe

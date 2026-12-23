@@ -123,3 +123,16 @@ lost — решение для учебной базы до 10 000 квитан�
 завершиться с кодом 0 и ничего не вывести:
 
   & $sakust fmt --check .\solutions\37-format-1.sak
+
+6. Повтори первый отчёт с настройками из окружения (глава 38)
+
+  $env:SAKUST_JSONL_INPUT = (Resolve-Path .\src\examples\metrics).Path
+  $env:SAKUST_JSONL_OUTPUT = Join-Path $PWD.Path 'scheduled.ndjson'
+  $env:SAKUST_JSONL_POINTER = '/value'
+  .\bin\jsonl_dir.exe --env
+  $LASTEXITCODE
+  Get-Content $env:SAKUST_JSONL_OUTPUT
+
+Ожидай код 0 и те же три строки: 13.25, -2, 8.75. При повторном запуске
+программа заменит scheduled.ndjson. Настройки действуют в текущем окне
+PowerShell и передаются запущенным из него программам.

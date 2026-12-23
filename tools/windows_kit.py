@@ -62,6 +62,13 @@ def smoke(kit):
     report = bin_dir / 'values.ndjson'
     args = [data / 'metrics', report, '/value']
     check(bin_dir / 'jsonl_dir.exe', 'kit batch', b'', args=args)
+    environment_report = bin_dir / 'scheduled.ndjson'
+    scheduled_names = {'SAKUST_JSONL_INPUT', 'SAKUST_JSONL_OUTPUT', 'SAKUST_JSONL_POINTER'}
+    scheduled = {key: value for key, value in os.environ.items() if key.upper() not in scheduled_names}
+    scheduled.update(SAKUST_JSONL_INPUT=str(data / 'metrics'), SAKUST_JSONL_OUTPUT=str(environment_report),
+                     SAKUST_JSONL_POINTER='/value')
+    check(bin_dir / 'jsonl_dir.exe', 'kit scheduled batch', b'', args=['--env'], env=scheduled)
+    require(environment_report.read_bytes() == b'13.25\n-2\n8.75\n', 'scheduled environment changed the report')
     (data / 'metrics/ёж.jsonl').write_bytes(b'{"value":3}\n{}\n')
     check(bin_dir / 'jsonl_dir.exe', 'kit failure', b'', args=args, code=1, error='"ёж.jsonl": line 2:')
     require(report.read_bytes() == b'13.25\n-2\n8.75\n', 'old report lost')

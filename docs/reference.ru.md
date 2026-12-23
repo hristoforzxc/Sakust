@@ -183,10 +183,17 @@
 | [std.server](../sakust/std/server.sak) | Приём HTTP на `127.0.0.1` в Windows и Linux, включая статические сборки Linux. [Сервер и касса](../course/24-server.md). |
 | [std.fs](../sakust/std/fs.sak) | Чтение файла порциями и публикация через временный файл в том же каталоге. [Практикум](../course/26-files.md). |
 | [std.dir](../sakust/std/dir.sak) | Чтение одного уровня каталога, определение типа и построение пути. [Отчёт из нескольких выгрузок](../course/33-directories.md). |
+| [std.env](../sakust/std/env.sak) | `get(name)` читает одну переменную окружения. [Запуск отчёта](../course/38-environment.md). |
 | [std.option](../sakust/std/option.sak) | `Option<T>`, `at`, `get`, `unwrap_or`. [Варианты и типы](#stdoption-и-stdresult). |
 | [std.result](../sakust/std/result.sak) | `Result<T,E>`, `integer`, `decimal`, `collect`. [Примеры с ошибками](../course/29-enums.md). |
 | [std.time](../sakust/std/time.sak) | Системные и монотонные часы, паузы и сроки на всех целях. |
 | [std.datetime](../sakust/std/datetime.sak) | Перевод между Unix-миллисекундами и календарными датами. [Задания с ответами](../course/31-outbox.md). |
+
+### std.env
+
+`std.env.get(name: String) → std.env.Lookup { ok: Bool; found: Bool; value: String; error: String; }`. Сначала проверяй `ok`. При `false` получишь причину в `error`, `found == false` и пустое `value`. При успехе `error` пуст. Если `found == false`, переменная отсутствует. При `found == true` значение скопировано в строку Sakust и может быть пустым. Пробелы, переводы строк и `=` в значении сохраняются. Пустое имя и имя с `=` недопустимы.
+
+Windows использует широкие строки среды выполнения C и сравнивает имена без учёта регистра. Linux и WASI читают окружение через `getenv` с проверкой UTF-8. В WASI набор переменных определяет хост. Вызывай `get` перед `parallel_map` и `parallel_serve`: исполнителям чтение окружения недоступно. Модуль не меняет настройки процесса и не читает файлы `.env`.
 
 ### Часы и календарь
 
