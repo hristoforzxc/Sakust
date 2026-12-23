@@ -4,10 +4,8 @@ import std.json;
 import std.server;
 import std.sqlite;
 
-struct Reply { status: Int; body: String; }
-
 func problem(status: Int, reason: String) -> Reply {
-    return Reply { status: status, body: "{\"error\":" + std.json.quote(reason) + "}" };
+    return std.server.reply_json(status, "{\"error\":" + std.json.quote(reason) + "}");
 }
 
 func db_error() -> Reply { return problem(500, "database error"); }
@@ -18,11 +16,19 @@ func stock(db: std.sqlite.Database, item: String) -> Reply {
     if len(result.rows) == 0 { return problem(404, "not found"); }
     let n = result.rows[0][0];
     if n.kind != "integer" || n.i < 0 { return db_error(); }
-    return Reply { status: 200, body: ledger.format_row(item, n.i) };
+    return std.server.reply_json(200, ledger.format_row(item, n.i));
 }
 
 func rollback_pending(db: std.sqlite.Database) {
     if std.sqlite.in_transaction(db) { std.sqlite.rollback(db); }
+}
+
+func read_stock(db: std.sqlite.Database, item: String) -> Reply {
+    // A read snapshot does not need the single writer slot.
+    if !std.sqlite.exec(db, "BEGIN", []).ok { return db_error(); }
+    defer rollback_pending(db);
+    if ledger_db.verify_schema(db) != "" { return db_error(); }
+    return stock(db, item);
 }
 
 // The reply is a snapshot taken inside the transaction, even on replay.
@@ -34,6 +40,7 @@ func change(db: std.sqlite.Database, event: ledger.Event) -> Reply {
         return db_error();
     }
     defer rollback_pending(db);
+    if ledger_db.verify_schema(db) != "" { return db_error(); }
     let applied = ledger_db.apply(db, event);
     if applied.error != "" {
         if applied.conflict { return problem(409, applied.error); }
@@ -61,7 +68,7 @@ func route(db: std.sqlite.Database, r: std.server.Request) -> Reply {
     if path == "/stock" && (r.method == "GET" || r.method == "HEAD") {
         let item = std.server.param(r, "item");
         if !item.ok || len(item.value) == 0 || len(item.value) > 256 { return problem(400, "invalid item"); }
-        return stock(db, item.value);
+        return read_stock(db, item.value);
     }
     if r.method != "POST" || (path != "/events" && path != "/echo") { return problem(404, "not found"); }
     if !is_json(get_or(r.headers, "content-type", "")) { return problem(415, "expected JSON"); }
@@ -70,7 +77,7 @@ func route(db: std.sqlite.Database, r: std.server.Request) -> Reply {
     if path == "/echo" {
         let doc = std.json.parse(text.value);
         if !doc.ok { return problem(400, "invalid JSON"); }
-        return Reply { status: 200, body: std.json.stringify(doc.value) };
+        return std.server.reply_json(200, std.json.stringify(doc.value));
     }
     let event = ledger.parse(text.value);
     if event.error != "" { return problem(400, event.error); }
@@ -86,36 +93,27 @@ func initialize(db: std.sqlite.Database) -> String {
     return std.sqlite.commit(db).error;
 }
 
-func serve(db: std.sqlite.Database, port: Int, limit: Int) -> Int {
+func handle(r: std.server.Request, path: String) -> Reply {
+    let opened = std.sqlite.open_existing(path, 1000);
+    if !opened.ok { return db_error(); }
+    let db = opened.value;
+    let reply = route(db, r);
+    let pending = std.sqlite.in_transaction(db);
+    let closed = std.sqlite.close(db);
+    if pending || !closed.ok { return db_error(); }
+    return reply;
+}
+
+func serve(path: String, port: Int, limit: Int) -> Int {
     let s = std.server.listen(port);
     if !s.ok { eprint(s.error); return 1; }
     print("http://127.0.0.1:" + str(s.port));
     flush_stdout();
-    var remaining = limit;
-    while true {
-        let r = std.server.receive(s, 65536, 5000);
-        if r.idle { continue; }
-        if r.ok {
-            let reply = route(db, r);
-            // A rollback failure must not let another request see uncommitted data.
-            if std.sqlite.in_transaction(db) {
-                std.server.close(s);
-                eprint("transaction still active after request");
-                return 1;
-            }
-            let sent = std.server.json(r, reply.status, reply.body, 5000);
-            if !sent.ok { eprint(sent.error); }
-        } else if r.status == 0 {
-            eprint(r.error);
-            std.server.close(s);
-            return 1;
-        }
-        if remaining > 0 {
-            remaining = remaining - 1;
-            if remaining == 0 { break; }
-        }
-    }
-    if !std.server.close(s).ok { return 1; }
+    let report = parallel_serve(s, 4, 65536, 5000, limit, path, handle);
+    let closed = std.server.close(s);
+    if !report.ok { eprint(report.error); return 1; }
+    if !closed.ok { eprint(closed.error); return 1; }
+    if report.failed != 0 { eprint("failed HTTP replies: " + str(report.failed)); }
     return 0;
 }
 
@@ -139,11 +137,10 @@ func main() -> Int {
     if !opened.ok { eprint(opened.error); return 1; }
     let db = opened.value;
     let problem = initialize(db);
-    var code = 1;
-    if problem == "" { code = serve(db, port, limit); } else { eprint(problem); }
     let closed = std.sqlite.close(db);
+    if problem != "" { eprint(problem); return 1; }
     if !closed.ok { eprint(closed.error); return 1; }
-    return code;
+    return serve(arg_at(0), port, limit);
 }
 
 func test_replay_returns_current_stock() {
@@ -153,7 +150,7 @@ func test_replay_returns_current_stock() {
     assert(change(db, first).status == 200, "delivery");
     let sale = ledger.Event { id: "sell", item: "tea", delta: -4 };
     assert(change(db, sale).status == 200, "sale");
-    assert(change(db, first).body == "{\"item\":\"tea\",\"stock\":0}", "stale reply");
+    assert(decode_utf8(change(db, first).body) == "{\"item\":\"tea\",\"stock\":0}", "stale reply");
     assert(std.sqlite.close(db).ok, "close");
 }
 

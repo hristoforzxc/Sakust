@@ -1,8 +1,9 @@
 import ledger;
 import std.sqlite;
 
-// Caller holds BEGIN IMMEDIATE. Only an empty, unclaimed database may be initialized.
-pub func schema(db: std.sqlite.Database) -> String {
+// A freshly opened path may no longer refer to the database checked at startup.
+// Verify the format inside the same transaction as the read or write.
+func check_schema(db: std.sqlite.Database, create: Bool) -> String {
     if !std.sqlite.in_transaction(db) { return "schema requires a transaction"; }
     let app = std.sqlite.query(db, "PRAGMA application_id", [], 1);
     if !app.ok { return app.error; }
@@ -17,6 +18,7 @@ pub func schema(db: std.sqlite.Database) -> String {
         let probe = std.sqlite.query(db, "SELECT b.item, b.stock, e.id, e.item, e.delta FROM balances b, events e LIMIT 0", [], 0);
         return probe.error;
     }
+    if !create { return "not a ledger database"; }
     let objects = std.sqlite.query(db, "SELECT count(*) FROM sqlite_master", [], 1);
     if !objects.ok { return objects.error; }
     if tag != 0 || v != 0 || objects.rows[0][0].i != 0 { return "not a ledger database"; }
@@ -31,6 +33,11 @@ pub func schema(db: std.sqlite.Database) -> String {
     }
     return "";
 }
+
+// Caller holds BEGIN IMMEDIATE. Only an empty, unclaimed database may be initialized.
+pub func schema(db: std.sqlite.Database) -> String { return check_schema(db, true); }
+
+pub func verify_schema(db: std.sqlite.Database) -> String { return check_schema(db, false); }
 
 // The caller owns the write transaction. Keep business conflicts separate
 // from database failures, including messages supplied by SQLite triggers.

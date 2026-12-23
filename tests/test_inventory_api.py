@@ -2,9 +2,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPResponse
 import json
 from pathlib import Path
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -53,6 +54,27 @@ class InventoryTests(unittest.TestCase):
     def api(self, count):
         return running(self.exe, self.db, '0', str(count))
 
+    def test_partial_upload_cannot_hold_up_a_sale_or_its_concurrent_retries(self):
+        sale = {'id': 'sale', 'item': 'tea', 'delta': -2}
+        data = json.dumps(sale).encode()
+        with self.api(11) as url:
+            self.assertEqual(request(url, '/events', dict(sale, id='in', delta=7))[0], 200)
+            with socket.create_connection(('127.0.0.1', int(url.rsplit(':', 1)[1])), timeout=6) as slow:
+                slow.sendall(b'POST /events HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: '
+                             + str(len(data)).encode() + b'\r\n\r\n' + data[:-1])
+                with ThreadPoolExecutor(8) as pool:
+                    attempts = [pool.submit(request, url, '/events', sale) for _ in range(8)]
+                    for attempt in attempts:
+                        self.assertEqual(attempt.result(), (200, {'item': 'tea', 'stock': 5}))
+                slow.sendall(data[-1:])
+                with HTTPResponse(slow) as r:
+                    r.begin()
+                    self.assertEqual((r.status, r.read()), (200, b'{"item":"tea","stock":5}'))
+            self.assertEqual(request(url, '/stock?item=tea'), (200, {'item': 'tea', 'stock': 5}))
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('select id, delta from events order by id').fetchall(), [('in', 7), ('sale', -2)])
+            self.assertEqual(db.execute('select * from balances').fetchall(), [('tea', 5)])
+
     def test_restart_retry_and_shared_cli_snapshot(self):
         item = 'чай + кофе & "сок" = 5%'
         path = '/stock?item=' + quote_plus(item)
@@ -78,6 +100,29 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual(db.execute('select count(*) from events').fetchone(), (4,))
             self.assertEqual(db.execute('pragma integrity_check').fetchone(), ('ok',))
 
+    def test_reopening_a_missing_or_unrelated_ledger_neither_creates_nor_changes_it(self):
+        event = {'id': 'sale', 'item': 'tea', 'delta': 7}
+        original = self.db.with_suffix('.old')
+        with self.api(5) as url:
+            self.db.rename(original)
+            self.assertEqual(request(url, '/events', event)[0], 500)
+            self.assertFalse(self.db.exists())
+            with closing(sqlite3.connect(self.db)) as db:
+                db.executescript('''
+                    create table balances(item text primary key, stock integer);
+                    create table events(id text primary key, item text, delta integer);
+                    insert into balances values('tea', 20);
+                ''')
+                self.assertEqual(request(url, '/stock?item=tea')[0], 500)
+                self.assertEqual(request(url, '/events', event)[0], 500)
+                self.assertEqual(db.execute('select stock from balances').fetchall(), [(20,)])
+                self.assertEqual(db.execute('select * from events').fetchall(), [])
+                db.executescript('PRAGMA application_id=1396788044; PRAGMA user_version=2;')
+                self.assertEqual(request(url, '/events', event)[0], 500)
+                self.assertEqual(db.execute('select stock from balances').fetchall(), [(20,)])
+            original.replace(self.db)
+            self.assertEqual(request(url, '/events', event), (200, {'item': 'tea', 'stock': 7}))
+
     def test_two_servers_commit_one_copy_of_each_id(self):
         with self.api(10) as a, self.api(10) as b, ThreadPoolExecutor(max_workers=4) as pool:
             jobs = [pool.submit(request, url, '/events', {'id': str(i), 'item': 'tea', 'delta': 1})
@@ -86,6 +131,25 @@ class InventoryTests(unittest.TestCase):
                 self.assertEqual(job.result()[0], 200)
         self.assertEqual(subprocess.check_output([self.cli, self.db], input=b'', timeout=8),
                          b'{"item":"tea","stock":10}\n')
+
+    def test_simultaneous_sales_cannot_both_buy_the_last_item(self):
+        with self.api(4) as url, ThreadPoolExecutor(2) as pool:
+            self.assertEqual(request(url, '/events', {'id': 'in', 'item': 'tea', 'delta': 1})[0], 200)
+            jobs = [pool.submit(request, url, '/events', {'id': name, 'item': 'tea', 'delta': -1})
+                    for name in ('left', 'right')]
+            self.assertCountEqual([job.result() for job in jobs],
+                                  [(200, {'item': 'tea', 'stock': 0}), (409, {'error': 'insufficient stock'})])
+            self.assertEqual(request(url, '/stock?item=tea'), (200, {'item': 'tea', 'stock': 0}))
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('select count(*),sum(delta) from events').fetchone(), (2, 0))
+
+    def test_read_uses_a_snapshot_while_another_writer_holds_the_lock(self):
+        with self.api(2) as url, closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(request(url, '/events', {'id': 'in', 'item': 'tea', 'delta': 3})[0], 200)
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('update balances set stock = 100')
+            self.assertEqual(request(url, '/stock?item=tea'), (200, {'item': 'tea', 'stock': 3}))
+            db.rollback()
 
     def test_retry_after_an_unread_reply_and_server_restart(self):
         event = {'id': '1', 'item': 'tea', 'delta': 7}
