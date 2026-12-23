@@ -178,10 +178,10 @@ func compare(queue: std.sqlite.Database, shop: std.sqlite.Database) -> String {
 }
 
 func audit() -> String {
-    let queue = std.sqlite.open_existing(arg_at(0), 1000);
+    let queue = std.sqlite.open_readonly(arg_at(0), 1000);
     if !queue.ok { return queue.error; }
     defer std.sqlite.close(queue.value);
-    let shop = std.sqlite.open_existing(arg_at(1), 1000);
+    let shop = std.sqlite.open_readonly(arg_at(1), 1000);
     if !shop.ok { return shop.error; }
     defer std.sqlite.close(shop.value);
     return compare(queue.value, shop.value);
@@ -236,7 +236,7 @@ python -m sakust run examples/fetch_json.sak -- "$base/stock?item=tea" /stock
 5
 ```
 
-Если бы склад снова начислил первую поставку, получилось бы `7 + 7 - 2 = 12`. Повтори `flush` после остановки сервера. Команда завершится с кодом 0 без вывода: для пустой очереди сетевое соединение не требуется. `audit` тоже больше ничего не выведет, поскольку ищет только строки с `confirmed_ms IS NULL`.
+Если бы склад снова начислил первую поставку, получилось бы `7 + 7 - 2 = 12`. Повтори `flush` после остановки сервера. Команда завершится с кодом 0 без вывода: для пустой очереди сетевое соединение не требуется. Учебная программа `audit.sak` тоже больше ничего не выведет, поскольку ищет только строки с `confirmed_ms IS NULL`. Встроенная команда `till.exe audit` из следующей главы проверит ещё и три подтверждённые записи.
 
 ### Почему нужен отдельный ответ
 
@@ -297,4 +297,4 @@ python tools/check_course.py --chapter 31
 
 Для эксплуатации тебе ещё нужны правила выдачи уникальных номеров между кассами, хранения истории и восстановления обеих баз из согласованных копий. Журнал подтверждений растёт, а после завершения `flush` никто сам не запускает следующую отправку. Отдельно договорись, кто и с каким интервалом будет её запускать и как оператор заметит застрявшую продажу.
 
-[Оглавление](README.md) · [Часы и календарь](../docs/reference.ru.md#часы-и-календарь) · [Проверки времени](../tests/test_time.py) · [Код кассы](../examples/outbox/src/main.sak)
+[Далее: как передать ошибку и сверить подтверждённые продажи](32-propagation.md) · [Оглавление](README.md) · [Часы и календарь](../docs/reference.ru.md#часы-и-календарь) · [Проверки времени](../tests/test_time.py) · [Код кассы](../examples/outbox/src/main.sak)

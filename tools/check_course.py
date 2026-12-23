@@ -21,6 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 COURSE = ROOT / 'course'
 BLOCK = re.compile(r'^```(\S*)\n(.*?)^```[ \t]*$', re.M | re.S)
 CASE = re.compile(r'<!-- case: (.+?) -->\s*\Z')
+AUDIT = re.compile(r'<!-- audit: (\w+) -->\s*\Z')
+RECEIPTS = (b'{"id":"s1","item":"tea","delta":7,"committed":true}\n'
+            b'{"id":"s2","item":"coffee","delta":3,"committed":true}\n'
+            b'{"id":"s3","item":"tea","delta":-2,"committed":true}\n')
 
 
 def require(ok, message):
@@ -62,10 +66,16 @@ def examples(page):
         case = CASE.search(doc[:block.start()])
         options = json.loads(case[1]) if case else {}
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
-                                 'reject', 'inspection', 'library', 'reconcile'},
+                                 'reject', 'inspection', 'library', 'reconcile', 'audit'},
                 f'{label}: bad options')
-        require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile')) <= 1,
+        require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit')) <= 1,
                 f'{label}: multiple peers')
+        if 'audit' in options:
+            reports = [(tag[1], b[1], b[2].encode()) for b in blocks if (tag := AUDIT.search(doc[:b.start()]))]
+            require([(name, kind) for name, kind, _ in reports] == [
+                ('before', 'json'), ('full', 'json'), ('restored', 'json'), ('balances', 'jsonl')],
+                f'{label}: expected three checkout reports and the recovered balances in order')
+            options['audit'] = {name: data for name, _, data in reports}
         if 'inspection' in options:
             published = re.search(r'^sha256 ([0-9a-f]{64})$', doc, re.M)
             require(published, f'{label}: expected a published SHA-256 before inspecting the archive')
@@ -85,7 +95,62 @@ def get(url, path, status, expected):
         client.close()
 
 
+def audit_lesson(exe, label, want, reports):
+    # Compare the same queue to the same partial ledger before and after
+    # acquiring real receipts from a separate, complete ledger.
+    root = exe.parent
+    till, importer, server = root / 'till.exe', root / 'import.exe', root / 'api.exe'
+    for project, out in [('outbox', till), ('ledger_db', importer), ('inventory_api', server)]:
+        cli('build', 'examples/' + project, '-o', out)
+    rows = (ROOT / 'examples/ledger/events.jsonl').read_bytes()
+    first = rows.splitlines()[0]
+    stock = b'{"item":"tea","stock":7}\n'
+    conflict = b'{"id":"s1","item":"tea","delta":8}'
+    check(till, label, b'{"added":3}\n', rows, ['enqueue', 'q.db'])
+    check(importer, label, stock, first, ['partial.db'])
+    check(till, label, reports['before'], args=['audit', 'q.db', 'partial.db'])
+    check(exe, label, b'', args=['q.db', 'partial.db'])
+    with running(server, 'full.db', '0', '3', cwd=root) as url:
+        check(till, label, RECEIPTS, args=['flush', 'q.db', url])
+    originals = {path: path.read_bytes() for path in (root / 'q.db', root / 'full.db', root / 'partial.db')}
+    check(till, label, b'{"pending":0,"confirmed":3,"next":null,"queued_at":null}\n', args=['status', 'q.db'])
+    check(till, label, reports['full'], args=['audit', 'q.db', 'full.db'])
+    check(till, label, reports['restored'], args=['audit', 'q.db', 'partial.db'], code=3)
+    check(till, label, b'', args=['audit', 'q.db', 'absent.db'], code=1, error='ledger open:')
+    check(till, label, b'', args=['audit', 'q.db'], code=2, error='usage: outbox')
+    require(not (root / 'absent.db').exists(), f'{label}: audit created a missing ledger')
+    check(exe, label, want, args=['q.db', 'partial.db'])
+    check(exe, label, b'', args=['q.db', 'full.db'])
+    check(importer, label, b'{"item":"tea","stock":8}\n', conflict, ['other.db'])
+    check(exe, label, want, args=['q.db', 'other.db'])
+    check(till, label, b'{"pending":{"recorded":0,"missing":0,"conflict":0},'
+          b'"confirmed":{"recorded":0,"missing":2,"conflict":1},'
+          b'"first_issue":{"id":"s1","confirmed":true,"state":"conflict"}}\n',
+          args=['audit', 'q.db', 'other.db'], code=3)
+    check(exe, label, b'', args=['q.db', 'absent.db'], code=1, error='ledger open')
+    require(not (root / 'absent.db').exists(), f'{label}: lost created a missing ledger')
+    print(f'PASS {label}: three published audit reports, missing IDs, conflict and open failure', flush=True)
+
+    # A late conflict must roll back both the new event and its balance.
+    candidate = 'candidate.db'
+    check(importer, label, stock, first, [candidate])
+    check(importer, label, b'', rows.splitlines()[1] + b'\n' + conflict, [candidate], 1, 'line 2: event id conflict')
+    check(till, label, reports['restored'], args=['audit', 'q.db', candidate], code=3)
+    check(exe, label, want, args=['q.db', candidate])
+    check(importer, label, stock, args=[candidate])
+    for _ in range(2):
+        check(importer, label, reports['balances'], rows, [candidate])
+    check(till, label, reports['full'], args=['audit', 'q.db', candidate])
+    check(exe, label, b'', args=['q.db', candidate])
+    for path, before in originals.items():
+        require(path.read_bytes() == before, f'{label}: changed {path.name} during recovery')
+    print(f'PASS {label}: rollback, recovery, replay and three unchanged original databases', flush=True)
+
+
 def run_lesson(exe, label, want, options):
+    if 'audit' in options:
+        audit_lesson(exe, label, want, options['audit'])
+        return
     if 'inspection' in options:
         name = options['inspection']
         archive = exe.parent / 'delivery.sakpkg'
@@ -266,11 +331,11 @@ def labs(base):
     till = build('outbox')
     queue = base / 'queue.db'
     check(till, 'enqueue with replay', b'{"added":3}\n', rows, ['enqueue', queue])
-    receipts = (b'{"id":"s1","item":"tea","delta":7,"committed":true}\n'
-                b'{"id":"s2","item":"coffee","delta":3,"committed":true}\n'
-                b'{"id":"s3","item":"tea","delta":-2,"committed":true}\n')
+    check(till, 'server committed before local receipt',
+          b'{"pending":{"recorded":3,"missing":0,"conflict":0},'
+          b'"confirmed":{"recorded":0,"missing":0,"conflict":0},"first_issue":null}\n', args=['audit', queue, db])
     with running(server, base / 'new.db', '0', '4') as api:
-        check(till, 'ordered receipts', receipts, args=['flush', queue, api, '10000', '3'])
+        check(till, 'ordered receipts', RECEIPTS, args=['flush', queue, api, '10000', '3'])
         get(api, '/stock?item=tea', 200, b'{"item":"tea","stock":5}')
     check(till, 'confirmed replay', b'{"added":0}\n', rows, ['enqueue', queue])
     check(till, 'offline empty flush', b'', args=['flush', queue, api])

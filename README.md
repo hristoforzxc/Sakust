@@ -14,6 +14,8 @@ Use [block-scoped `defer`](course/25-defer.md) and [streaming files](course/26-f
 to publish a complete report even when the input is too large to fit in memory.
 Use [enums and exhaustive `match`](course/29-enums.md) to distinguish a missing
 entry, a valid zero and a malformed value without inventing a placeholder.
+Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
+and `return ::Ok(value);` when the signature already specifies the result type.
 
 ```sakust
 func main() {
@@ -93,6 +95,8 @@ Open `examples/metrics/src/main.sak` and press F12 on `first` in `series.first`
 to see the implementation in the local library. F2 renames local variables,
 parameters, loop bindings and `match` bindings. The server checks for accidental
 name capture. Use Ctrl+Space between `match` arms for the remaining variants.
+After `return ::` the editor offers variants of the declared return type.
+Hover over `?` for its value type and early return; F12 opens `Err` or `None`.
 
 For another LSP client, run `sakust lsp` over stdin/stdout. The server uses
 UTF-16 positions, full document sync and local `file:` URIs. It reports the first
@@ -463,7 +467,8 @@ has either no payload or one typed value (use a struct for several fields).
 `match` is a statement. It evaluates the subject once, requires one arm per
 variant and binds the payload to an immutable name inside that arm only. Adding
 a variant makes every incomplete `match` fail at check time. Use `pub enum` to
-export a type, and supply all type arguments when constructing a generic value.
+export a type. Give all type arguments in an explicit constructor. If the
+context already supplies the enum type, start the constructor with `::`.
 
 [std.option](sakust/std/option.sak) provides `Option<T>::Some(value)` and
 `Option<T>::None`, safe array lookup `at`, map lookup `get` and eager `unwrap_or`.
@@ -471,8 +476,38 @@ export a type, and supply all type arguments when constructing a generic value.
 `Result<T, E>::Err(error)`, checked `integer` and `decimal` conversions and
 `collect` for an array of results. It returns the first error in input order or
 all values, including an empty array for empty input. Qualify `std.result.Result`
-if `std.json.Result` is also in scope. See [the inventory parser](examples/ledger/src/lib.sak)
+if `std.json.Result` or `std.sqlite.Result` is also in scope. See [the inventory parser](examples/ledger/src/lib.sak)
 and [its three callers](course/29-enums.md).
+
+### Passing an error to the caller
+
+```sakust
+import std.result;
+
+func percent(text: String) -> Result<String, String> {
+    let n = std.result.integer(text)?;
+    if n < 0 || n > 100 { return ::Err("outside 0..100"); }
+    return ::Ok(str(n) + "%");
+}
+
+func main() {
+    for input in ["0", "oops", "125"] {
+        match percent(input) {
+            Ok(label) { print(label); }
+            Err(problem) { print(problem); }
+        }
+    }
+}
+```
+
+The output is `0%`, `invalid decimal Int`, then `outside 0..100`. The `?`
+evaluates its operand once. `Ok(n)` gives the expression an `Int` value.
+`Err(reason)` exits `percent` with the same error. The function can change the
+success type, but the error types must match. `Option` works the same way with
+`Some` and `None`. An early return runs registered `defer` calls in reverse order.
+For a standalone binding, use `let x: Option<Int> = ::None;` after importing
+`std.option`. `let x = ::None;` lacks an expected type. See
+[the exercises](course/32-propagation.md) for nested results and cleanup.
 
 ### Types, operators, and output
 
@@ -489,7 +524,7 @@ and [its three callers](course/29-enums.md).
 | `Unit` | Function with no return value. |
 
 All binary operators associate from left to right. Precedence, highest to
-lowest, is unary `!`/`-`, `*`/`/`/`%`, `+`/`-`, `<`/`<=`/`>`/`>=`, `==`/`!=`,
+lowest, is postfix `[]`/`.`/`?`, unary `!`/`-`, `*`/`/`/`%`, `+`/`-`, `<`/`<=`/`>`/`>=`, `==`/`!=`,
 `&&`, `||`. Parentheses override precedence.
 
 - `Int` and `Float` support `+`, `-`, `*`, and `/` with two operands of the
@@ -753,6 +788,7 @@ Four input lines give three pending events. In another terminal run:
 ```powershell
 .\build\till.exe flush build/till.db http://127.0.0.1:8877 10000 3
 .\build\till.exe status build/till.db
+.\build\till.exe audit build/till.db build/shop.db
 ```
 
 `flush` prints one receipt per newly confirmed row. The final status is
@@ -766,6 +802,15 @@ within a shared 10,000 ms budget here. A conflict stops the queue at that row.
 Keep using the same inventory database: the URL is supplied at each run, and
 each store has its own history of accepted IDs. [Chapter 31](course/31-outbox.md)
 walks through killing the client after the server commits and reconciling both files.
+
+`audit QUEUE LEDGER` opens both files read-only. In this example the JSON report
+has `confirmed.recorded = 3` and `first_issue = null`. It checks queued IDs in
+sequence order, 256 per page. Exit `3` means a conflicting event or a locally
+confirmed event missing from the ledger. Exit `0` also allows pending entries
+that have yet to reach the server. Exit `1` means the check failed without a
+report; `2` indicates usage. The [audit](examples/outbox/src/audit.sak) reads
+one snapshot per database. For a fixed cutoff, stop writers or use coordinated
+backups. It does not change confirmations or check unrelated inventory events.
 
 ## Answering another client during an upload
 
@@ -936,7 +981,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [serve_file](examples/serve_file.sak) — serve one selected file at `/file` until the first successful GET.
 - [json_api](examples/json_api.sak) — `json_api [PORT [CONNECTIONS [WORKERS]]]`. POST a UTF-8 document to `/select?path=/items/0` or check `GET /health`. An empty `path=` selects the entire document.
 - [inventory_api](examples/inventory_api/src/main.sak) — apply stock changes over HTTP using the [same transactions](examples/ledger_db/src/lib.sak) as the CLI.
-- [outbox](examples/outbox/src/main.sak) — queue sales in [SQLite](examples/outbox/src/store.sak) and resume after losing a receipt.
+- [outbox](examples/outbox/src/main.sak) — queue sales in [SQLite](examples/outbox/src/store.sak), resume after losing a receipt and [check the ledger](examples/outbox/src/audit.sak).
 - [wav_info](examples/wav_info.sak) — inspect 8/16-bit mono/stereo PCM in a RIFF file.
 - [metrics](examples/metrics/src/main.sak) — group JSON Lines with a [local library](examples/series/src/lib.sak).
 - [ledger](examples/ledger/src/main.sak) — replay inventory events with deduplication, a size budget and sorted JSON Lines output. Pass `[--output REPORT] [MAX_EVENTS]` to publish to a file or limit distinct events.
