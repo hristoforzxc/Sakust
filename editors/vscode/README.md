@@ -1,0 +1,21 @@
+# Sakust for VS Code
+
+Open a local `.sak` file to check unsaved code, look up types, jump to definitions (F12), find references (Shift+F12) and list declarations (Ctrl+Shift+O). After `import std.sort;` type `std.sort.` inside a function to see public members.
+
+Use Ctrl+Space in an expression for locals or after `.` for accessible fields. F2 renames a parameter, loop variable or local binding. Sakust checks the edited source in memory and refuses an edit that would make a reference point to another declaration, even if the types match.
+
+Install the CLI from the [Sakust repository](https://github.com/hristoforzxc/Sakust). Run `sakust lsp --help` to confirm that the installed version includes the language server. If the executable is outside `PATH`, set **Sakust: Server Path** in user settings to its absolute path (e.g. `C:\dev\Sakust\.venv\Scripts\sakust.exe` or `/home/me/Sakust/.venv/bin/sakust`), then reload the window. Use the executable alone, without quotes or arguments. The client runs `sakust lsp` over stdio in trusted workspaces. Checking needs Python 3.11+, no C compiler.
+
+The server checks a file and its imports. Each root reports its first error. Fix it to restore semantic navigation. References cover successfully checked open roots and their imports. A dependency edit affects callers before saving; once saved, review the change and update the consumer's lock with `sakust lock DIR`.
+
+## Build from the repository root
+
+Use Node.js 22 and npm. VS Code installs the VSIX with its own copy of the language client.
+
+```sh
+npm --prefix editors/vscode ci --ignore-scripts
+npm --prefix editors/vscode run package
+code --install-extension editors/vscode/sakust-0.2.0.vsix
+```
+
+[Практикум по навигации и диагностике на русском](https://github.com/hristoforzxc/Sakust/blob/main/course/27-editor.md)

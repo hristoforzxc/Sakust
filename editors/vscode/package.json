@@ -1,0 +1,29 @@
+{
+  "name": "sakust",
+  "displayName": "Sakust",
+  "description": "Check Sakust files as you type, inspect types and follow definitions across modules.",
+  "version": "0.2.0",
+  "publisher": "hristoforzxc",
+  "license": "UNLICENSED",
+  "repository": {"type": "git", "url": "https://github.com/hristoforzxc/Sakust.git", "directory": "editors/vscode"},
+  "engines": {"vscode": "^1.91.0"},
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "capabilities": {"untrustedWorkspaces": {"supported": false}, "virtualWorkspaces": {"supported": false}},
+  "contributes": {
+    "languages": [{"id": "sakust", "aliases": ["Sakust", "sakust"], "extensions": [".sak"], "configuration": "./language-configuration.json"}],
+    "grammars": [{"language": "sakust", "scopeName": "source.sakust", "path": "./sakust.tmLanguage.json"}],
+    "configuration": {
+      "title": "Sakust",
+      "properties": {
+        "sakust.serverPath": {
+          "type": "string", "scope": "machine", "default": "sakust",
+          "description": "Sakust CLI executable (no arguments). Reload the window after changing it."
+        }
+      }
+    }
+  },
+  "dependencies": {"vscode-languageclient": "12.0.0"},
+  "scripts": {"package": "vsce package --skip-license --githubBranch main"},
+  "devDependencies": {"@vscode/vsce": "4.1.1"}
+}
