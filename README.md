@@ -18,6 +18,7 @@ entry, a valid zero and a malformed value without inventing a placeholder.
 Use [process environment settings](course/38-environment.md) for scheduled runs,
 and read them before launching parallel workers.
 Start a [background task](course/39-tasks.md) to read one file while the main thread reads another.
+Use [streaming search and replacement](course/40-search.md) for binary files, including matches split across reads.
 Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
 and `return ::Ok(value);` when the signature already specifies the result type.
 
@@ -39,7 +40,7 @@ Open a successful [Actions run](https://github.com/hristoforzxc/Sakust/actions/w
 and download **sakust-0.2.0-windows-x64** under Artifacts. Sign in to GitHub
 to download it. Extract the whole ZIP. Open `index.html` for the searchable
 Russian course and [START.ru.txt](tools/book/START.ru.txt) for the commands.
-The twelve Windows programs in `bin` run without a compiler. `install` contains
+The thirteen Windows programs in `bin` run without a compiler. `install` contains
 the CLI wheel and VS Code extension. Use `src` as the working directory for
 the lessons. `solutions` contains the tested examples. `COMMIT` identifies
 the source revision and `SHA256SUMS` covers every other file except itself.
@@ -59,7 +60,7 @@ py -3.12 tools/check_book.py dist/windows-x64
 ```
 
 The builder extracts `dist/windows-x64.zip` into a temporary directory,
-checks the files byte for byte and runs the twelve extracted programs there.
+checks the files byte for byte and runs the thirteen extracted programs there.
 The Windows job also compares the downloaded Actions artifact with its input.
 
 ## Build requirements
@@ -754,6 +755,36 @@ stable directory and a filesystem supporting same-directory replacement.
 This does not preserve destination metadata, coordinate competing writers
 or guarantee durability after power loss. [File API](docs/reference.ru.md#stdfs).
 
+## Find a delimiter or replace a byte sequence
+
+```sakust
+import std.search;
+
+func main() {
+    let packet = bytes_from([65, 0, 66, 0]);
+    print(std.search.byte(packet, 0, 2));
+    print(std.search.find("чай=12", "="));
+}
+```
+
+This prints `3` and `6`. Both positions count bytes from zero. A missing match
+returns `-1`. For a sequence spanning reads, use `std.search.compile` once and
+pass the cursor returned by `feed` into the next call. Each call refills the
+output array with absolute starts of matches completed in that block.
+
+```bash
+python -m sakust run examples/replace_file.sak -- examples/stock/after.jsonl stock-copy.jsonl tea green 1024
+```
+
+This creates or replaces `stock-copy.jsonl` and prints `1`. The command treats
+the two text arguments as literal UTF-8 byte sequences. It leaves all other bytes
+intact, including NUL and invalid UTF-8. Matches are non-overlapping. The last
+argument limits the entire output in bytes. Use the same input and output path
+for in-place replacement. A limit or read error leaves the old file intact.
+The [publication rules](#publishing-a-complete-file) apply even with zero matches.
+Use `std.rewrite.file` with `Bytes` to handle arbitrary binary patterns and
+replacements. [API](docs/reference.ru.md#stdsearch) · [Benchmarks](benchmarks/README.md#binary-file-replacement).
+
 ## Stream CSV into JSON Lines
 
 ```powershell
@@ -1168,6 +1199,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [csv_to_jsonl](examples/csv_to_jsonl.sak) — `INPUT.csv|- OUTPUT.jsonl`. Convert a header and records into one JSON object per line.
 - [csv_totals_db](examples/csv_totals_db.sak) — `INPUT.csv|- OUTPUT.csv`. Aggregate signed amounts with a private temporary SQLite database.
 - [tail_lines](examples/tail_lines.sak) — maintain a sliding window from stdin.
+- [replace_file](examples/replace_file.sak) — `INPUT OUTPUT OLD NEW MAX_BYTES`. Stream a literal replacement and print the count after publication.
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.
 - [jsonl_get](examples/jsonl_get.sak) — select one value per JSON Lines record in parallel, preserving the valid prefix. Try `Get-Content examples/metrics/records.jsonl | python -m sakust run examples/jsonl_get.sak -- 3 /value`.
 - [jsonl_file](examples/jsonl_file.sak) — `INPUT OUTPUT [POINTER]`. Stream a complete JSON Lines snapshot to a file or compact it in place.

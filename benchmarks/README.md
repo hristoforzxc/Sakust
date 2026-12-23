@@ -2,6 +2,41 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## Binary file replacement
+
+```bash
+python benchmarks/rewrite_file.py
+python benchmarks/rewrite_ab.py --output rewrite-ab-local.json
+python benchmarks/verify.py
+```
+
+The [memory check](rewrite_file.py) builds [replace_file](../examples/replace_file.sak)
+with the test allocator and a 2 MiB budget. It checks the count, exit status,
+output bytes, preservation of the old destination one byte below the required
+limit, and zero live allocations on both exits. Stacks, library internals and
+the operating system's file cache are outside this measurement.
+
+The [comparison](rewrite_ab.py) changes the `feed` loop in memory for the
+scalar baseline. With no prefix pending, the current version skips to the next
+possible first byte with `memchr`. The [Python peer](rewrite_peer.py) reads
+the entire file, counts matches, checks the size, calls `bytes.replace` and
+publishes through a sibling temporary file. Each command starts a new process.
+The harness rotates the order, warms up three times, then times twelve runs
+per implementation. It verifies each output after stopping the clock.
+
+| Input bytes | Replacements | Scalar Sakust | Current Sakust | Python | Current peak bytes |
+|---:|---:|---:|---:|---:|---:|
+| 1,048,578 | 32 | 8.551 ms | 6.620 ms | 45.505 ms | 525,877 |
+| 8,388,610 | 256 | 30.527 ms | 19.627 ms | 65.097 ms | 525,877 |
+| 1,048,576 | 209,715 | 23.026 ms | 22.343 ms | 46.078 ms | 525,797 |
+
+Medians on Windows 10 x64, Ryzen 5 5600X, MSVC 14.44.35207, CPython 3.12.7.
+Each `猫` in the first two cases straddles a 16 KiB boundary. The dense case
+replaces `aba` in repeated `ababa`; the small difference between the two Sakust
+medians falls within the run-to-run variation. [Samples and digests](rewrite-skip-2026-12-23.json).
+The [initial series](rewrite-file-2026-12-23.json) from `05c0719` had large
+outliers. Use the same-session comparison above to assess the loop change.
+
 ## Stock snapshots
 
 ```bash

@@ -96,6 +96,14 @@ def check(wheel: Path) -> None:
                 data / 'stock/changes.jsonl').read_bytes():
             raise ValueError('installed stock_diff changed the inventory report')
         print('PASS installed std.task input lifetime, cancellation and streamed comparison')
+        shutil.copyfile(ROOT / 'examples/replace_file.sak', cwd / 'replace_file.sak')
+        binary = cwd / 'fixture.bin'
+        original = b'\xff' * 16383 + 'чай'.encode() + b'\x00\r\n'
+        binary.write_bytes(original)
+        if (run('run', 'replace_file.sak', '--', binary, binary, 'чай', 'tea', '16389') != b'1\n' or
+                binary.read_bytes() != original.replace('чай'.encode(), b'tea')):
+            raise ValueError('installed std.rewrite lost a split match or changed surrounding bytes')
+        print('PASS installed std.search and std.rewrite across a split UTF-8 character')
         rows = (cwd / 'metrics/records.jsonl').read_bytes()
         expected = (b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
                     b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')

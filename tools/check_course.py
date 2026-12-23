@@ -68,13 +68,14 @@ def examples(page):
         options = json.loads(case[1]) if case else {}
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
                                  'reject', 'inspection', 'library', 'reconcile', 'audit', 'directory', 'csv_file',
-                                 'csv_groups', 'batch_rollback', 'fmt', 'env'},
+                                 'csv_groups', 'batch_rollback', 'fmt', 'env', 'rewrite'},
                 f'{label}: bad options')
         if 'env' in options:
             require(set(options) == {'env'} and len(options['env']) == 1 and
                     set(options['env']) <= {'SHOP_LABEL', 'SHOP_WORKERS'}, f'{label}: expected one shop setting')
         require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit',
-                                               'directory', 'csv_file', 'csv_groups', 'batch_rollback', 'fmt', 'env')) <= 1,
+                                               'directory', 'csv_file', 'csv_groups', 'batch_rollback', 'fmt', 'env',
+                                               'rewrite')) <= 1,
                 f'{label}: multiple peers')
         if 'csv_groups' in options:
             data = [b[2].encode() for b in blocks if b[1] == 'csv']
@@ -231,6 +232,19 @@ def csv_lesson(exe, label, want, options):
 
 
 def run_lesson(exe, label, want, options):
+    if 'rewrite' in options:
+        path = exe.parent / 'sample.bin'
+        original = bytes.fromhex(options['rewrite'])
+        expected = original.replace(b'\r\n', b'\n')
+        path.write_bytes(original)
+        check(exe, label, b'', args=[path, str(len(expected) - 1)], code=1, error='output limit exceeded')
+        require(path.read_bytes() == original, f'{label}: failed rewrite changed source')
+        check(exe, label, want, args=[path, str(len(expected))])
+        require(path.read_bytes() == expected, f'{label}: wrong output bytes')
+        check(exe, label, b'0\n', args=[path, str(len(expected))])
+        require(path.read_bytes() == expected, f'{label}: repeat changed the fixture')
+        print(f'PASS {label}: one byte short, exact budget and repeat on binary input', flush=True)
+        return
     if 'env' in options:
         name, value = next(iter(options['env'].items()))
         base = {key: text for key, text in os.environ.items() if key.upper() != name}
@@ -420,6 +434,17 @@ def readme(base):
     print(f'PASS README: {len(sources)} blocks')
 
 
+def check_rewrite(exe):
+    source = exe.parent / 'rewrite.bin'
+    data = b'\x00' * 16383 + b'ababa\r\n\xffab'
+    source.write_bytes(data)
+    args = [source, source, 'aba', 'X']
+    check(exe, 'rewrite limit', b'', args=[*args, '16390'], code=1, error='output limit exceeded')
+    require(source.read_bytes() == data, 'late error changed the input')
+    check(exe, 'rewrite in place', b'1\n', args=[*args, '16391'])
+    require(source.read_bytes() == data.replace(b'aba', b'X'), 'split match or final prefix lost')
+
+
 def labs(base):
     def build(name, *extra):
         exe = base / (Path(name).stem + '.exe')
@@ -437,6 +462,7 @@ def labs(base):
     changes = build('stock_diff.sak')
     check(changes, 'task report', fixture('stock/changes.jsonl'), args=[old, new])
     check(changes, 'no changes', b'', args=[new, new])
+    check_rewrite(build('replace_file.sak'))
     check(build('tail_lines.sak'), 'tail', b'b\nc\n', b'a\rb\r\nc', ['2'])
     check(build('csv_totals.sak'), 'CSV', b'group,amount\n"a,b",3\n',
           b'group,amount\r\n"a,b",5\n"a,b",-2')
@@ -517,7 +543,7 @@ def labs(base):
         overlap(api, '/select?path=/a~1b/0', '{"a/b":[1.50]}', '1.50', '/health', '{"ok":true}')
     for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox']:
         cli('test', 'examples/' + package)
-    print('PASS 20 command-line programs, 6 package suites')
+    print('PASS 21 command-line programs, 6 package suites')
 
 
 def links(pages):

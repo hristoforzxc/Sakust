@@ -150,3 +150,19 @@ PowerShell и передаются запущенным из него прогр
 0 единиц, появился cocoa с остатком 2. Во второй раз изменений нет, вывод пуст.
 Оба кода — 0. Код 1 означает ошибку чтения или данных, 2 — неверные аргументы.
 Программа читает до 65 536 байт на строку и хранит в памяти остатки обоих списков.
+
+8. Измени копию выгрузки с ограничением размера (глава 40)
+
+  $copy = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllBytes($copy, [Text.Encoding]::ASCII.GetBytes('ababa'))
+  .\bin\replace_file.exe $copy $copy aba X 2
+  $LASTEXITCODE
+  [IO.File]::ReadAllText($copy)
+  .\bin\replace_file.exe $copy $copy aba X 3
+  $LASTEXITCODE
+  [IO.File]::ReadAllText($copy)
+  Remove-Item -LiteralPath $copy
+
+С лимитом 2 программа выдаст в stderr «output limit exceeded». Код 1, в файле
+осталось ababa. С лимитом 3 получишь число замен 1, код 0 и текст Xba.
+Второе вхождение aba начинается внутри первого, поэтому в замену не попадает.

@@ -11,13 +11,14 @@ import tempfile
 import venv
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from check_course import ROOT, audit_lesson, check, examples, require
+from check_course import ROOT, audit_lesson, check, check_rewrite, examples, require
 
 
 PROGRAMS = {
     'jsonl_dir': 'jsonl_dir.sak', 'word_count': 'word_count.sak',
     'csv_totals': 'csv_totals.sak', 'csv_to_jsonl': 'csv_to_jsonl.sak', 'json_get': 'json_get.sak',
     'csv_totals_db': 'csv_totals_db.sak', 'stock_diff': 'stock_diff.sak',
+    'replace_file': 'replace_file.sak',
     'till': 'outbox', 'ledger': 'ledger', 'import': 'ledger_db', 'api': 'inventory_api',
 }
 PACKAGES = ('series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox')
@@ -86,9 +87,10 @@ def smoke(kit):
     check(bin_dir / 'stock_diff.exe', 'kit stock changes', (data / 'stock/changes.jsonl').read_bytes(), args=[old, new])
     check(bin_dir / 'stock_diff.exe', 'kit no changes', b'', args=[new, new])
     check(bin_dir / 'stock_diff.exe', 'kit missing snapshot', b'', args=['missing', new], code=1, error='could not open')
+    check_rewrite(bin_dir / 'replace_file.exe')
     [(name, _, expected, options)] = [e for e in examples(kit / 'src/course/32-propagation.md') if 'audit' in e[3]]
     audit_lesson(bin_dir / 'lost.exe', name, expected, options['audit'], prebuilt=True)
-    print('PASS twelve unpacked Windows programs, including stock_diff, CSV reports and checkout recovery')
+    print('PASS thirteen unpacked Windows programs, including replace_file, stock_diff and checkout recovery')
 
 
 def compile_kit(kit, env_dir, wheel, vsix, solutions):
