@@ -16,7 +16,8 @@ from check_course import ROOT, audit_lesson, check, examples, require
 
 PROGRAMS = {
     'jsonl_dir': 'jsonl_dir.sak', 'word_count': 'word_count.sak',
-    'csv_totals': 'csv_totals.sak', 'json_get': 'json_get.sak',
+    'csv_totals': 'csv_totals.sak', 'csv_to_jsonl': 'csv_to_jsonl.sak', 'json_get': 'json_get.sak',
+    'csv_totals_db': 'csv_totals_db.sak',
     'till': 'outbox', 'ledger': 'ledger', 'import': 'ledger_db', 'api': 'inventory_api',
 }
 PACKAGES = ('series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox')
@@ -51,6 +52,12 @@ def smoke(kit):
     (bin_dir / 'слова.txt').write_bytes('чай coffee чай'.encode())
     check(bin_dir / 'word_count.exe', 'kit tokens', 'чай\t2\ncoffee\t1\n'.encode(), args=['слова.txt'])
     check(bin_dir / 'csv_totals.exe', 'kit CSV', b'group,amount\n"a,b",3\n', b'group,amount\n"a,b",5\n"a,b",-2')
+    totals = bin_dir / 'totals.csv'
+    grouped = bin_dir / 'csv_totals_db.exe'
+    check(grouped, 'kit SQLite CSV', b'', b'group,amount\n007,4\n7,1\n007,-2', ['-', totals])
+    check(grouped, 'kit SQLite overflow', b'', b'group,amount\nx,-9223372036854775808\nx,-1',
+          ['-', totals], 1, 'record 3: integer overflow')
+    require(totals.read_bytes() == b'group,amount\n007,2\n7,1\n', 'overflow replaced the report')
     check(bin_dir / 'json_get.exe', 'kit JSON', b'1.50\n', b'{"a/b":[1.50]}', ['/a~1b/0'])
     report = bin_dir / 'values.ndjson'
     args = [data / 'metrics', report, '/value']
@@ -58,11 +65,19 @@ def smoke(kit):
     (data / 'metrics/ёж.jsonl').write_bytes(b'{"value":3}\n{}\n')
     check(bin_dir / 'jsonl_dir.exe', 'kit failure', b'', args=args, code=1, error='"ёж.jsonl": line 2:')
     require(report.read_bytes() == b'13.25\n-2\n8.75\n', 'old report lost')
+    converted = bin_dir / 'incoming'
+    converted.mkdir()
+    source = b'id,note\r\n007,"left\r\nright"\r\n008,null\r\n'
+    args = ['-', converted / 'rows.jsonl']
+    check(bin_dir / 'csv_to_jsonl.exe', 'kit convert', b'', source, args)
+    check(bin_dir / 'csv_to_jsonl.exe', 'kit rollback', b'', source + b'009', args, 1, 'record 4:')
+    check(bin_dir / 'jsonl_dir.exe', 'kit select', b'', args=[converted, report, '/id'])
+    require(report.read_bytes() == b'"007"\n"008"\n', 'conversion changed identifiers')
     check(bin_dir / 'ledger.exe', 'kit ledger', (data / 'ledger/expected.jsonl').read_bytes(),
           (data / 'ledger/events.jsonl').read_bytes(), ['3'])
     [(name, _, expected, options)] = [e for e in examples(kit / 'src/course/32-propagation.md') if 'audit' in e[3]]
     audit_lesson(bin_dir / 'lost.exe', name, expected, options['audit'], prebuilt=True)
-    print('PASS nine unpacked Windows programs, including a late failure and checkout recovery')
+    print('PASS eleven unpacked Windows programs, including CSV conversion, aggregation and checkout recovery')
 
 
 def compile_kit(kit, env_dir, wheel, vsix, solutions):

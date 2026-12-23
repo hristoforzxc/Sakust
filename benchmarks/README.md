@@ -2,6 +2,21 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## CSV totals: repeated and distinct groups
+
+Run `python benchmarks/csv_memory.py` from the project root with the native
+toolchain. The harness feeds 64 distinct groups with 65,536 padding spaces
+each, then 20,000 or 500,000 updates to one group. It checks every output
+byte from stdin and file runs, the 2 MiB live allocation budget and a zero
+final balance. It repeats both cases with collection at every safe point.
+The last experiment feeds 8,193 distinct names totaling 2,138,373 bytes.
+The map must exhaust the budget before printing (exit 70). `csv_totals_db`
+must publish the exact result (exit 0). This part needs native SQLite with
+UPSERT support. The meter excludes SQLite's cache and any temporary files.
+These are allocation requests inside the generated program. RSS, stack,
+library internals and elapsed time are outside the experiment.
+[Results and Python compatibility](../docs/comparison.ru.md#потоковый-csv).
+
 ## Word count: ten implementations
 
 Each program reads the same file, validates UTF-8, rejects NUL, counts exact

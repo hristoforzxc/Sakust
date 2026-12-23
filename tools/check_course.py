@@ -66,10 +66,20 @@ def examples(page):
         case = CASE.search(doc[:block.start()])
         options = json.loads(case[1]) if case else {}
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
-                                 'reject', 'inspection', 'library', 'reconcile', 'audit', 'directory'},
+                                 'reject', 'inspection', 'library', 'reconcile', 'audit', 'directory', 'csv_file',
+                                 'csv_groups'},
                 f'{label}: bad options')
-        require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit', 'directory')) <= 1,
+        require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit',
+                                               'directory', 'csv_file', 'csv_groups')) <= 1,
                 f'{label}: multiple peers')
+        if 'csv_groups' in options:
+            data = [b[2].encode() for b in blocks if b[1] == 'csv']
+            require(len(data) == 3, f'{label}: expected input, grouped output and overflowing input')
+            options['csv_groups'] = data
+        if 'csv_file' in options:
+            data = [b[2].encode() for b in blocks if b[1] == 'jsonl']
+            require(len(data) == 2, f'{label}: expected converted rows and selected IDs')
+            options['outputs'] = data
         if 'directory' in options:
             data = [b[2].encode() for b in blocks if b[1] == 'jsonl']
             require(len(data) == 3, f'{label}: expected two input files and one report')
@@ -188,7 +198,52 @@ def directory_lesson(exe, label, want, mode, files):
     print(f'PASS {label}: directory, replay, late failure, bad target and recovery', flush=True)
 
 
+def csv_lesson(exe, label, want, options):
+    root = exe.parent
+    source = root / 'shop.csv'
+    source.write_bytes(options['csv_file'].encode())
+    check(exe, label, want, args=[source])
+    folder = root / 'incoming'
+    folder.mkdir()
+    rows, selected = folder / 'shop.jsonl', root / 'ids.ndjson'
+    expected, ids = options['outputs']
+    convert, merge = root / 'convert.exe', root / 'merge.exe'
+    cli('build', 'examples/csv_to_jsonl.sak', '-o', convert)
+    cli('build', 'examples/jsonl_dir.sak', '-o', merge)
+    check(convert, label, b'', args=[source, rows])
+    require(rows.read_bytes() == expected, f'{label}: wrong converted rows')
+    source.write_bytes(source.read_bytes() + b'009,one\r\n')
+    for app, args in [(exe, [source]), (convert, [source, rows])]:
+        check(app, label, b'', args=args, code=1, error='record 4: expected 3 fields, got 2')
+    require(list(folder.iterdir()) == [rows] and rows.read_bytes() == expected, f'{label}: failed replacement')
+    check(merge, label, b'', args=[folder, selected, '/id'])
+    require(selected.read_bytes() == ids, f'{label}: lost leading zeros')
+    source.write_bytes(options['csv_file'].encode() + b'009,one,\r\n')
+    check(exe, label, b'3\n', args=[source])
+    check(convert, label, b'', args=[source, rows])
+    check(merge, label, b'', args=[folder, selected, '/id'])
+    require(selected.read_bytes() == ids + b'"009"\n', f'{label}: missing corrected record')
+    print(f'PASS {label}: CSV, JSON Lines, rollback, ID selection and recovery', flush=True)
+
+
 def run_lesson(exe, label, want, options):
+    if 'csv_groups' in options:
+        check(exe, label, want)
+        data, expected, overflow = options['csv_groups']
+        app = exe.parent / 'group.exe'
+        target = exe.parent / 'totals.csv'
+        cli('build', 'examples/csv_totals_db.sak', '-o', app)
+        check(app, label, b'', data, ['-', target])
+        require(target.read_bytes() == expected, f'{label}: unexpected group order or amount')
+        check(app, label, b'', overflow, ['-', target], 1, 'record 3: integer overflow')
+        require(target.read_bytes() == expected, f'{label}: overflow replaced the old file')
+        check(app, label, b'', args=[target, target])
+        require(target.read_bytes() == expected, f'{label}: grouping again changed totals')
+        print(f'PASS {label}: grouped CSV, overflow and in-place replay', flush=True)
+        return
+    if 'csv_file' in options:
+        csv_lesson(exe, label, want, options)
+        return
     if 'directory' in options:
         directory_lesson(exe, label, want, options['directory'], options['files'])
         return
@@ -326,6 +381,12 @@ def labs(base):
     check(build('tail_lines.sak'), 'tail', b'b\nc\n', b'a\rb\r\nc', ['2'])
     check(build('csv_totals.sak'), 'CSV', b'group,amount\n"a,b",3\n',
           b'group,amount\r\n"a,b",5\n"a,b",-2')
+    converted = base / 'converted.jsonl'
+    check(build('csv_to_jsonl.sak'), 'CSV conversion', b'', b'id,note\r\n007,"a\r\nb"', ['-', converted])
+    require(converted.read_bytes() == b'{"id":"007","note":"a\\r\\nb"}\n', 'wrong CSV conversion')
+    report = base / 'totals.csv'
+    check(build('csv_totals_db.sak'), 'CSV groups', b'', b'group,amount\n007,4\n7,1\n007,-2', ['-', report])
+    require(report.read_bytes() == b'group,amount\n007,2\n7,1\n', 'wrong paged CSV totals')
     check(build('json_get.sak'), 'pointer', b'1.50\n', b'{"a/b":[1.50]}', ['/a~1b/0'])
     select = build('jsonl_get.sak')
     check(select, 'parallel values', b'13.25\n-2\n8.75\n', fixture('metrics/records.jsonl'), ['3', '/value'])
@@ -397,7 +458,7 @@ def labs(base):
         overlap(api, '/select?path=/a~1b/0', '{"a/b":[1.50]}', '1.50', '/health', '{"ok":true}')
     for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox']:
         cli('test', 'examples/' + package)
-    print('PASS 17 command-line programs, 6 package suites')
+    print('PASS 19 command-line programs, 6 package suites')
 
 
 def links(pages):

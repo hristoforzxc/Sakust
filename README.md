@@ -36,7 +36,7 @@ Open a successful [Actions run](https://github.com/hristoforzxc/Sakust/actions/w
 and download **sakust-0.2.0-windows-x64** under Artifacts. Sign in to GitHub
 to download it. Extract the whole ZIP. Open `index.html` for the searchable
 Russian course and [START.ru.txt](tools/book/START.ru.txt) for the commands.
-The nine Windows programs in `bin` run without a compiler. `install` contains
+The eleven Windows programs in `bin` run without a compiler. `install` contains
 the CLI wheel and VS Code extension. Use `src` as the working directory for
 the lessons. `solutions` contains the tested examples. `COMMIT` identifies
 the source revision and `SHA256SUMS` covers every other file except itself.
@@ -56,7 +56,7 @@ py -3.12 tools/check_book.py dist/windows-x64
 ```
 
 The builder extracts `dist/windows-x64.zip` into a temporary directory,
-checks the files byte for byte and runs the nine extracted programs there.
+checks the files byte for byte and runs the eleven extracted programs there.
 The Windows job also compares the downloaded Actions artifact with its input.
 
 ## Build requirements
@@ -79,7 +79,7 @@ with `sudo apt-get install libsqlite3-dev libcurl4-openssl-dev` to run the
 full suite and course. The driver links each library only when imported.
 `std.url` also works on the cross targets. `std.server` uses Winsock on Windows
 and libc on Linux, including both static Linux targets. It is unavailable on WASI.
-`std.dir`, `std.fs`, `std.time` and `std.datetime` build for all targets. For manual MSVC
+`std.dir`, `std.fs`, `std.csv_stream`, `std.time` and `std.datetime` build for all targets. For manual MSVC
 builds using `std.fs`, link `bcrypt.lib`. On WASI the host must grant access to the directory.
 Directory enumeration needs `fd_readdir`; use Wasmtime on Windows, where Node 22.23.4
 returns `ENOSYS` for that operation. [WASI example](docs/reference.ru.md#stddir).
@@ -733,6 +733,57 @@ stable directory and a filesystem supporting same-directory replacement.
 This does not preserve destination metadata, coordinate competing writers
 or guarantee durability after power loss. [File API](docs/reference.ru.md#stdfs).
 
+## Stream CSV into JSON Lines
+
+```powershell
+python -m sakust build examples/csv_to_jsonl.sak -o build/csv_to_jsonl.exe
+@('id,note','007,"tea, green"','008,null') | .\build\csv_to_jsonl.exe - build/shop.jsonl
+Get-Content build/shop.jsonl
+```
+
+```jsonl
+{"id":"007","note":"tea, green"}
+{"id":"008","note":"null"}
+```
+
+`csv_to_jsonl INPUT.csv|- OUTPUT.jsonl` takes a UTF-8 file or stdin. Use
+distinct input and output paths with the indicated lowercase suffixes.
+Column names must be unique and nonempty. Each data row must have the
+header's width. Values stay strings, including empty fields and numbers.
+Both the source record and the encoded JSON object have a 65,536-byte limit,
+excluding the final line ending. A bad record leaves the old file intact.
+A header alone publishes an empty file. The result feeds `jsonl_dir` below.
+
+`std.csv_stream.next` reads one logical record from stdin or a borrowed
+`std.fs.Reader`. It preserves CR, LF and CRLF inside quoted fields. The
+`csv_totals [FILE|-]` example now keeps one record and one total per distinct
+group, with a 16 MiB input limit per record. It prints only after validating
+the entire input. [Exercises](course/34-streaming-csv.md) · [Memory check](benchmarks/csv_memory.py).
+
+### Group more names than fit in a map
+
+```powershell
+python -m sakust build examples/csv_totals_db.sak -o build/csv_totals_db.exe
+@('group,amount','007,4','7,1','007,-2') | .\build\csv_totals_db.exe - build/totals.csv
+Get-Content build/totals.csv
+```
+
+```csv
+group,amount
+007,2
+7,1
+```
+
+`csv_totals_db INPUT.csv|- OUTPUT.csv` uses `std.sqlite.open_temporary()` on
+native Windows and Linux with SQLite 3.24.0 or newer. SQLite manages the cache
+and any temporary storage. The program reads up to 32 groups per query, in
+first appearance order. Each input and output record must fit in 65,536 bytes
+before its terminator. Every signed sum must fit in `Int`, including intermediate
+values. The program accepts the same path twice for in-place grouping. A successful
+run then replaces the original rows with their totals. Use a different output
+path to retain the original data. Exit codes: 0 published, 1 data or I/O error,
+2 usage. [Worked example with overflow and recovery](course/35-csv-sqlite.md).
+
 ## Merge a folder of JSON Lines files
 
 ```powershell
@@ -1003,7 +1054,7 @@ Each worker has its own heap. Input elements may include immutable text and
 bytes but no arrays, maps, file handles, SQLite connections or server handles,
 even inside structs or inactive enum variants. Return
 new collections or an error value to the caller. The compiler rejects nested
-parallel work, access to standard streams, file writes, native `std.fs`, SQLite or server calls and user
+parallel work, access to standard streams, file writes, native `std.fs`, `std.csv_stream`, SQLite or server calls and user
 C adapters from workers. Workers can use `std.time` and `std.dir`. Whole-file reads and HTTP requests may overlap. Result
 order does not imply request order. [Chapter 23](course/23-parallel.md)
 demonstrates error reporting and the limits of this model.
@@ -1026,6 +1077,8 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [examples/generics.sak](examples/generics.sak) — reverse an array and read its
   first element with a fallback, for both `Int` and `String`.
 - [word_count](examples/word_count.sak) and [csv_totals](examples/csv_totals.sak) — exact token counts and quoted CSV fields.
+- [csv_to_jsonl](examples/csv_to_jsonl.sak) — `INPUT.csv|- OUTPUT.jsonl`. Convert a header and records into one JSON object per line.
+- [csv_totals_db](examples/csv_totals_db.sak) — `INPUT.csv|- OUTPUT.csv`. Aggregate signed amounts with a private temporary SQLite database.
 - [tail_lines](examples/tail_lines.sak) — maintain a sliding window from stdin.
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.
 - [jsonl_get](examples/jsonl_get.sak) — select one value per JSON Lines record in parallel, preserving the valid prefix. Try `Get-Content examples/metrics/records.jsonl | python -m sakust run examples/jsonl_get.sak -- 3 /value`.

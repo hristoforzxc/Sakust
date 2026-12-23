@@ -265,4 +265,4 @@ python -m unittest discover -s tests -p test_dir.py -v
 
 Первая команда берёт обе выгрузки и ожидаемый отчёт из этой главы, проверяет повтор, отказ, неверный путь и исправление. Вторая дополнительно сравнивает 2 048 значений с реализацией на Python. Для проверки WebAssembly нужны Zig, Node.js и пакет `wasmtime` из [справочника](../docs/reference.ru.md#stddir).
 
-[Глава 32](32-propagation.md) · [Оглавление](README.md) · [Тесты каталогов](../tests/test_dir.py)
+[Глава 32](32-propagation.md) · [Оглавление](README.md) · [Тесты каталогов](../tests/test_dir.py) · [Далее: потоковый CSV](34-streaming-csv.md)
