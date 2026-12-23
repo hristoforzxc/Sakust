@@ -321,27 +321,46 @@ static void sk_server_reject(sk_socket fd, int status, int64_t deadline) {
     }
 }
 
-static sk_server_Request sk_server_receive(sk_server_Listener server, int64_t max_bytes, int64_t timeout_ms) {
+static sk_server_Request sk_server_empty_request(void) {
     sk_server_Request r = {0};
     r.sk_f_method = r.sk_f_target = r.sk_f_body = SK_LITERAL("");
     r.sk_f_headers = sk_map_make(SK_KEY_STRING, sizeof(sk_string), sk_trace_string);
-    r.sk_f_error = SK_LITERAL("invalid server limit or timeout");
-    if (max_bytes < 0 || max_bytes > 16777216 || timeout_ms < 1 || timeout_ms > INT_MAX) return r;
+    r.sk_f_error = SK_LITERAL("");
+    return r;
+}
+
+static sk_string sk_server_check(sk_server_Listener server, int64_t max_bytes, int64_t timeout_ms,
+                                 sk_server_entry **entry) {
+    if (max_bytes < 0 || max_bytes > 16777216 || timeout_ms < 1 || timeout_ms > INT_MAX)
+        return SK_LITERAL("invalid server limit or timeout");
     sk_server_entry *e = sk_server_all;
     while (e && e->id != server.sk_f_token.sk_f_id) e = e->next;
-    if (!e) { r.sk_f_error = SK_LITERAL("closed listener"); return r; }
-    if (e->pending) { r.sk_f_error = SK_LITERAL("request still pending"); return r; }
+    if (!e) return SK_LITERAL("closed listener");
+    if (e->pending) return SK_LITERAL("request still pending");
+    *entry = e;
+    return SK_LITERAL("");
+}
+
+static int sk_server_accept(sk_socket listener, sk_socket *client, int64_t deadline) {
+    for (;;) {
+        int ready = sk_server_wait(listener, false, deadline);
+        if (ready <= 0) return ready;
+        *client = accept(listener, NULL, NULL);
+        if (*client != SK_NO_SOCKET) return 1;
+        if (!sk_server_again()) return -1;
+    }
+}
+
+static sk_server_Request sk_server_receive(sk_server_Listener server, int64_t max_bytes, int64_t timeout_ms) {
+    sk_server_Request r = sk_server_empty_request();
+    sk_server_entry *e;
+    r.sk_f_error = sk_server_check(server, max_bytes, timeout_ms, &e);
+    if (r.sk_f_error.length) return r;
     r.sk_f_error = SK_LITERAL("cannot accept connection");
     if (sk_server_serial == INT64_MAX) return r;
-    int64_t deadline = sk_server_now() + timeout_ms;
-    for (;;) {
-        int ready = sk_server_wait(e->listener, false, deadline);
-        if (ready < 0) return r;
-        if (!ready) { r.sk_f_idle = true; r.sk_f_error = SK_LITERAL(""); return r; }
-        e->client = accept(e->listener, NULL, NULL);
-        if (e->client != SK_NO_SOCKET) break;
-        if (!sk_server_again()) return r;
-    }
+    int ready = sk_server_accept(e->listener, &e->client, sk_server_now() + timeout_ms);
+    if (ready < 0) return r;
+    if (!ready) { r.sk_f_idle = true; r.sk_f_error = SK_LITERAL(""); return r; }
     if (!sk_server_nonblock(e->client)) { sk_server_drop(e); return r; }
     // Time waiting for a connection does not consume its read budget.
     int status = sk_server_request(e->client, &r, (int)max_bytes, sk_server_now() + timeout_ms);
@@ -360,19 +379,20 @@ static sk_server_Request sk_server_receive(sk_server_Listener server, int64_t ma
     return r;
 }
 
-static sk_server_Status sk_server_respond(sk_server_Request request, int64_t status, sk_string media,
-                                          sk_string body, int64_t timeout_ms) {
-    sk_server_entry *e = sk_server_pending(request);
-    if (!e) return sk_server_status(SK_LITERAL("no pending response"));
-    sk_string error = SK_LITERAL("invalid HTTP response");
+// Only an invalid response is known to have written zero bytes. Never send
+// a second status line after an I/O failure, which may be a partial write.
+typedef enum { SK_REPLY_INVALID, SK_REPLY_FAILED, SK_REPLY_SENT } sk_reply_result;
+
+static sk_reply_result sk_server_send(sk_socket fd, bool head, int64_t status, sk_string media,
+                                      sk_string body, int64_t timeout_ms) {
     char header[512];
     int n;
     bool no_content = status == 204 || status == 304;
     if (status < 200 || status > 599 || timeout_ms < 1 || timeout_ms > INT_MAX ||
         (!media.length || media.length > 255 || !sk_trim(media).length) ||
-        ((no_content || status == 205) && body.length)) goto done;
+        ((no_content || status == 205) && body.length)) return SK_REPLY_INVALID;
     for (size_t i = 0; i < media.length; ++i) {
-        if (media.data[i] < 32 || (unsigned char)media.data[i] > 126) goto done;
+        if (media.data[i] < 32 || (unsigned char)media.data[i] > 126) return SK_REPLY_INVALID;
     }
     if (no_content) {
         n = snprintf(header, sizeof(header), "HTTP/1.1 %d \r\nConnection: close\r\n\r\n", (int)status);
@@ -381,12 +401,20 @@ static sk_server_Status sk_server_respond(sk_server_Request request, int64_t sta
                      "Content-Type: %.*s\r\nContent-Length: %zu\r\n\r\n",
                      (int)status, (int)media.length, media.data, body.length);
     }
-    if (n < 0 || (size_t)n >= sizeof(header)) goto done;
+    if (n < 0 || (size_t)n >= sizeof(header)) return SK_REPLY_INVALID;
     int64_t deadline = sk_server_now() + timeout_ms;
-    error = SK_LITERAL("could not send HTTP response");
-    if (sk_server_write(e->client, header, (size_t)n, deadline) &&
-        (e->head || sk_server_write(e->client, body.data, body.length, deadline))) error = SK_LITERAL("");
-done:
+    if (!sk_server_write(fd, header, (size_t)n, deadline) ||
+        (!head && !sk_server_write(fd, body.data, body.length, deadline))) return SK_REPLY_FAILED;
+    return SK_REPLY_SENT;
+}
+
+static sk_server_Status sk_server_respond(sk_server_Request request, int64_t status, sk_string media,
+                                          sk_string body, int64_t timeout_ms) {
+    sk_server_entry *e = sk_server_pending(request);
+    if (!e) return sk_server_status(SK_LITERAL("no pending response"));
+    sk_reply_result sent = sk_server_send(e->client, e->head, status, media, body, timeout_ms);
     sk_server_drop(e);
-    return sk_server_status(error);
+    if (sent == SK_REPLY_INVALID) return sk_server_status(SK_LITERAL("invalid HTTP response"));
+    if (sent == SK_REPLY_FAILED) return sk_server_status(SK_LITERAL("could not send HTTP response"));
+    return sk_server_status(SK_LITERAL(""));
 }

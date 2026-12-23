@@ -11,7 +11,7 @@ import venv
 from zipfile import ZipFile
 
 from course_api import serve
-from local_server import running
+from local_server import overlap, running
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,6 +92,11 @@ def check(wheel: Path) -> None:
             if result.stderr or result.stdout != b'5\n':
                 raise ValueError('installed HTTP server did not read the CLI snapshot')
         print('PASS Sakust client and server sharing the SQLite ledger with the CLI')
+        shutil.copyfile(ROOT / 'examples/json_api.sak', cwd / 'json_api.sak')
+        run('build', 'json_api.sak', '-o', 'json_api.exe')
+        with running(cwd / 'json_api.exe', '0', '2', '2', cwd=cwd) as url:
+            overlap(url, '/select?path=/1', '[false,"чай"]', '"чай"', '/health', '{"ok":true}')
+        print('PASS installed parallel server during an unfinished upload')
         shutil.copytree(ROOT / 'examples/pcm', cwd / 'pcm', ignore=shutil.ignore_patterns('build'))
         if run('run', '--link-c', 'pcm/peak.c', 'pcm/main.sak', data=b'\x00\x80') != b'32768\n':
             raise ValueError('installed C adapter failed')

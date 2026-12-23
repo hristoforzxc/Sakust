@@ -8,7 +8,7 @@ ALLOCATING_BUILTINS = frozenset({
     'read_text', 'try_read_text', 'read_stdin', 'try_read_stdin', 'try_read_line', 'try_read_line_limit',
     'join', 'split', 'words', 'lines', 'replace', 'str', 'utf8_char', 'copy_text', 'float_text',
     'bytes_from', 'copy_bytes', 'read_bytes', 'try_read_bytes', 'read_stdin_bytes', 'try_read_stdin_bytes',
-    'parallel_map',
+    'parallel_map', 'parallel_serve',
 })
 
 

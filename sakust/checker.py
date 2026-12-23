@@ -72,7 +72,8 @@ BUILTIN_SIGNATURES = {
 }
 ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear"))
 MAP_BUILTIN_NAMES = frozenset(("has", "get_or"))
-BUILTIN_NAMES = frozenset(("print", "str", "parallel_map", *BUILTIN_SIGNATURES, *ARRAY_BUILTIN_NAMES, *MAP_BUILTIN_NAMES))
+BUILTIN_NAMES = frozenset(("print", "str", "parallel_map", "parallel_serve", *BUILTIN_SIGNATURES,
+                           *ARRAY_BUILTIN_NAMES, *MAP_BUILTIN_NAMES))
 
 # Stdin has a shared cursor. Workers return values to the caller for ordered
 # output; only the caller can write files, print or start another batch.
@@ -125,6 +126,11 @@ class CheckedProgram:
     signatures: dict[tuple[tuple[str, ...], str], FunctionSignature]
     struct_layouts: dict[str, ast.StructDecl]
     parallel_workers: tuple[FunctionKey, ...] = ()
+    server_handlers: tuple[FunctionKey, ...] = ()
+
+    @property
+    def threaded(self) -> bool:
+        return bool(self.parallel_workers or self.server_handlers)
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,8 +161,9 @@ class TypeChecker:
         self.constraints: dict[str, str] = {}
         self.type_flows: dict[tuple[str, ...], list[tuple[tuple[str, ...], bool]]] = {}
         self.pending: deque[tuple[ast.FunctionDecl, dict[str, str]]] = deque()
-        self.worker_checks: dict[FunctionKey, tuple[SourceFile, Span]] = {}
+        self.worker_checks: dict[tuple[str, FunctionKey], tuple[SourceFile, Span]] = {}
         self.parallel_workers: dict[FunctionKey, None] = {}
+        self.server_handlers: dict[FunctionKey, None] = {}
         self.return_type = "Unit"
         self.loop_depth = 0
 
@@ -167,6 +174,7 @@ class TypeChecker:
         self.pending.clear()
         self.worker_checks.clear()
         self.parallel_workers.clear()
+        self.server_handlers.clear()
         self.modules = {module.module_path: module for module in program.modules}
         self.imports = {
             module.module_path: {module_import.module_path for module_import in module.imports}
@@ -314,7 +322,8 @@ class TypeChecker:
             function, bindings = self.pending.popleft()
             self._check_function(function, bindings)
         self._validate_workers()
-        return CheckedProgram(program, self.signatures.copy(), self._order_struct_layouts(), tuple(self.parallel_workers))
+        return CheckedProgram(program, self.signatures.copy(), self._order_struct_layouts(),
+                              tuple(self.parallel_workers), tuple(self.server_handlers))
 
     def _template_bindings(self, declaration: ast.FunctionDecl | ast.StructDecl) -> dict[str, str]:
         for name in declaration.type_parameters:
@@ -640,6 +649,8 @@ class TypeChecker:
         if isinstance(expression, ast.CallExpr):
             if not expression.module_path and expression.name == 'parallel_map':
                 return self._check_parallel_map(expression)
+            if not expression.module_path and expression.name == 'parallel_serve':
+                return self._check_parallel_serve(expression)
             target_module_path = expression.module_path or self.current_module_path
             signature = self.signatures.get((target_module_path, expression.name))
             hints = signature.parameters if signature else BUILTIN_SIGNATURES.get(expression.name, (None, ()))[1]
@@ -780,6 +791,37 @@ class TypeChecker:
         if element is None:
             self._fail(items.span, 'parallel_map requires an Array')
         self._require_same_type(workers.span, 'Int', self._check_expression(workers))
+        self._check_shared(call.name, items, element)
+        result = self._resolve_worker(call, [items], [element])
+        if result == 'Unit':
+            self._fail(reference.span, 'parallel_map worker cannot return Unit')
+        call.inferred_type = f'Array<{result}>'
+        return call.inferred_type
+
+    def _check_parallel_serve(self, call: ast.CallExpr) -> str:
+        if ('std', 'server') not in self.imports[self.current_module_path]:
+            self._fail(call.name_span, 'parallel_serve requires import std.server;')
+        if call.type_arguments or len(call.arguments) not in (6, 7):
+            self._fail(call.name_span, 'parallel_serve expects listener, workers, max_bytes, timeout_ms, '
+                       'connections, optional context and a function name')
+        for arg, expected in zip(call.arguments[:5], ('std.server.Listener', 'Int', 'Int', 'Int', 'Int')):
+            self._require_same_type(arg.span, expected, self._check_expression(arg, expected))
+        # The runtime constructs the first argument. Point a signature error
+        # at the handler, and any context mismatch at the actual argument.
+        args = [call.arguments[-1]]
+        types = ['std.server.Request']
+        if len(call.arguments) == 7:
+            context = call.arguments[5]
+            actual = self._check_expression(context)
+            self._check_shared(call.name, context, actual)
+            args.append(context)
+            types.append(actual)
+        result = self._resolve_worker(call, args, types)
+        self._require_same_type(call.arguments[-1].span, 'std.server.Reply', result)
+        call.inferred_type = 'std.server.ServeResult'
+        return call.inferred_type
+
+    def _check_shared(self, operation: str, value: ast.Expr, element: str) -> None:
         # A copy of a struct can still alias a mutable collection. Check the
         # actual fields of each specialization, not just its type arguments.
         pending = [element]
@@ -790,57 +832,58 @@ class TypeChecker:
                 continue
             seen.add(name)
             if self._is_collection(name) or name in SERIAL_HANDLES:
-                self._fail(items.span, f'parallel_map cannot share {self._display_type(name)} between workers')
+                self._fail(value.span, f'{operation} cannot share {self._display_type(name)} between workers')
             if name in self.layouts:
                 pending.extend(field.resolved_type for field in self.layouts[name].fields)
 
+    def _resolve_worker(self, call: ast.CallExpr, args: list[ast.Expr], types: list[str]) -> str:
         # A bare name in this position denotes a static call, not a captured
         # variable. Apply the normal module, privacy and generic call rules.
+        reference = call.arguments[-1]
         parts = []
         head = reference
         while isinstance(head, ast.FieldExpr):
             parts.append(head.name)
             head = head.target
         if not isinstance(head, ast.NameExpr):
-            self._fail(reference.span, 'parallel_map requires a function name, without parentheses')
+            self._fail(reference.span, f'{call.name} requires a function name, without parentheses')
         parts.append(head.name)
-        worker = ast.CallExpr(reference.span, parts[0], [items], reference.span, tuple(reversed(parts[1:])))
-        result = self._resolve_call(worker, [element], {})
-        if result == 'Unit':
-            self._fail(reference.span, 'parallel_map worker cannot return Unit')
+        worker = ast.CallExpr(reference.span, parts[0], args, reference.name_span, tuple(reversed(parts[1:])))
+        result = self._resolve_call(worker, types, {})
         key = worker.resolved_module_path, worker.resolved_name
         call.parallel_worker = key
-        self.worker_checks.setdefault(key, (self.current_source, reference.span))
+        self.worker_checks.setdefault((call.name, key), (self.current_source, reference.span))
         if self.current_template is None:
-            self.parallel_workers[key] = None
-        call.inferred_type = f'Array<{result}>'
-        return call.inferred_type
+            registry = self.server_handlers if call.name == 'parallel_serve' else self.parallel_workers
+            registry[key] = None
+        return result
 
     def _validate_workers(self) -> None:
         # Bodies may refer forward or be mutually recursive. Walk the resolved
         # graph after the last specialization, including calls in dead branches.
         visited = set()
-        for entry, (source, span) in self.worker_checks.items():
+        for (operation, entry), (source, span) in self.worker_checks.items():
             pending = [entry]
             while pending:
                 key = pending.pop()
-                if key in visited:
+                if (operation, key) in visited:
                     continue
-                visited.add(key)
+                visited.add((operation, key))
                 module, name = key
                 function = self.signatures[key].declaration
-                if function.body is None and module != ('std', 'http'):
+                local_db = operation == 'parallel_serve' and module == ('std', 'sqlite')
+                if function.body is None and module != ('std', 'http') and not local_db:
                     callee = '.'.join((*module, name))
-                    self._fail(span, f"parallel_map worker cannot call extern '{callee}'", source)
+                    self._fail(span, f"{operation} worker cannot call extern '{callee}'", source)
                 for node in ast.walk(function.body):
                     if not isinstance(node, ast.CallExpr):
                         continue
                     if node.parallel_worker is not None:
-                        self._fail(span, 'nested parallel_map in a worker is not supported', source)
+                        self._fail(span, f'nested {node.name} in a {operation} worker is not supported', source)
                     if node.resolved_name is not None:
                         pending.append((node.resolved_module_path, node.resolved_name))
                     elif node.name in SERIAL_BUILTINS:
-                        self._fail(span, f"parallel_map worker cannot call '{node.name}' in '{name}'", source)
+                        self._fail(span, f"{operation} worker cannot call '{node.name}' in '{name}'", source)
 
     def _match_argument(
         self, span: Span, expected: str, actual: str, bindings: dict[str, str]

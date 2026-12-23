@@ -39,6 +39,26 @@ class SQLiteTests(unittest.TestCase):
         compilation.link(c, exe, 'native', ())
         return subprocess.check_output([exe, self.db], timeout=15)
 
+    def test_open_existing_does_not_create_a_database_on_a_missing_path(self):
+        output = self.program('''
+            let path = arg_at(0);
+            assert(!std.sqlite.open_existing(":memory:", 0).ok, "temporary database");
+            assert(!std.sqlite.open_existing("file::memory:", 0).ok, "URI");
+            let first = std.sqlite.open_existing(path, 1000);
+            assert(!first.ok && first.code != 0 && first.error != "", "created missing database");
+            assert(!try_read_bytes(path).ok, "stray file");
+            let created = std.sqlite.open(path).value;
+            assert(std.sqlite.exec(created, "create table t(i)", []).ok, "create");
+            assert(std.sqlite.close(created).ok, "close");
+            let db = std.sqlite.open_existing(path, 0);
+            assert(db.ok, db.error);
+            assert(std.sqlite.exec(db.value, "insert into t values(11)", []).ok, "write");
+            print(std.sqlite.close(db.value).ok);
+        ''', stress=True)
+        self.assertEqual(output, b'true\n')
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('select * from t').fetchall(), [(11,)])
+
     def test_empty_error_text_and_automatic_rollback_are_distinct_from_success(self):
         output = self.program('''
             let db = std.sqlite.open(":memory:").value;

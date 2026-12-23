@@ -52,7 +52,7 @@ class Compilation:
         elif link_c:
             raise NativeCompilerError('--link-c requires at least one extern declaration')
         compile_c_file(c_file, output, target, link_c=link_c, header=header, libraries=tuple(libraries),
-                       threads=bool(self.checked.parallel_workers))
+                       threads=self.checked.threaded)
 
     def output_path(self, path: Path) -> Path:
         output = path.resolve()

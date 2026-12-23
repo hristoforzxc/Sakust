@@ -101,7 +101,8 @@ def json_lines():
     for stage, expected in (
         ('before', '23a21a5c6be19768eaf195a63504713c7b584dfca19055c7b2bd08f30cc57509'),  # 184804e
         ('release', '621e04367be1d5a38731b1224401e3c6533d32b136f0ce0199a742ad93999992'),  # 239be73
-        ('fs', emitted_hash(jsonl_bench.PROGRAM)),
+        ('fs', 'dd8a4b1db539b0266e74c154d3062c1861f85ee55f3e68f042a0f454fa05ee32'),  # c9e51f5
+        ('threads', emitted_hash(jsonl_bench.PROGRAM)),
     ):
         doc = load(f'jsonl-{stage}-{DATE}.json')
         require(doc['sources'] == hashes(jsonl_bench.SOURCES), (stage, 'JSON Lines sources'))

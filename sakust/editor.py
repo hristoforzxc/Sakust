@@ -118,7 +118,7 @@ class Index:
                         detail = f'{node.name}({args}) -> {node.inferred_type}'.replace('$', '')
                         yield Symbol(node.name_span, detail, None)
                     if node.parallel_worker:
-                        yield self._function(node.arguments[2].name_span, node.parallel_worker)
+                        yield self._function(node.arguments[-1].name_span, node.parallel_worker)
                 elif isinstance(node, ast.StructExpr):
                     struct = self.structs.get(node.inferred_type.partition('<')[0])
                     if struct:

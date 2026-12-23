@@ -174,12 +174,12 @@ formatting and output capture. It excludes building and comparing the bytes.
 
 | Implementation | small | wide |
 |---|---:|---:|
-| Sakust, 1 worker | 38.946 | 212.551 |
-| Sakust, 4 workers | 25.476 | 117.326 |
-| Rust, 1 thread | 18.102 | 166.471 |
-| Rust, 4 Rayon threads | 11.803 | 82.597 |
-| CPython 3.12.7 | 76.176 | 223.314 |
-| Node 22.23.4 | 64.062 | 183.575 |
+| Sakust, 1 worker | 37.491 | 210.167 |
+| Sakust, 4 workers | 25.140 | 114.694 |
+| Rust, 1 thread | 18.178 | 163.435 |
+| Rust, 4 Rayon threads | 11.682 | 83.186 |
+| CPython 3.12.7 | 75.874 | 224.099 |
+| Node 22.23.4 | 64.702 | 182.821 |
 
 [Sakust](../examples/jsonl_get.sak) splits batches into contiguous ranges and
 starts workers for each batch. [Rust](jsonl/src/main.rs) uses `serde_json`
@@ -195,10 +195,12 @@ building an index. For four workers, `wide` fell from 332.151 to 116.629 ms
 (−64.9%). That change includes both optimizations. Compare 212.348 with
 116.629 to measure parallel speedup in the second run (1.82×).
 
-The table uses the [third run](jsonl-fs-2026-12-23.json), after the shared
-line reader gained per-stream CR handling. Four workers ran 1.53× and 1.81×
-as fast as one. This still measures `jsonl_get` on redirected stdin. It does
-not time staging or replacing a destination file with `jsonl_file`.
+The [third run](jsonl-fs-2026-12-23.json) added per-stream CR handling.
+The table uses the [fourth run](jsonl-threads-2026-12-23.json), after the
+compiler started using the same thread launcher for array transforms and HTTP
+handlers. Four workers ran 1.49× and 1.83× as fast as one. These ratios compare
+worker counts within one run. This measures `jsonl_get` on redirected stdin,
+not HTTP latency or the cost of replacing a file with `jsonl_file`.
 
 Reproduce with Python, Node, the native C toolchain, Rust and Cargo installed.
 Fetch the pinned crates once, then the runner builds offline. `verify.py`

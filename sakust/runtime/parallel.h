@@ -1,12 +1,5 @@
 // A blocking fork/join. The caller's heap is frozen until every range has
 // finished. Ranges only share immutable input and disjoint output storage.
-#ifdef _WIN32
-#include <process.h>
-#elif !defined(__wasi__)
-#include <pthread.h>
-#endif
-
-enum { SK_WORKERS = 64, SK_WORKER_STACK = 4 * 1024 * 1024 };
 typedef void (*sk_transform)(const sk_root *, const void *, void *);
 typedef struct {
     sk_transform apply;
@@ -14,10 +7,8 @@ typedef struct {
     sk_array *output;
     size_t start, next, stop;
     sk_heap retained;
-#ifdef _WIN32
-    HANDLE thread;
-#elif !defined(__wasi__)
-    pthread_t thread;
+#ifndef __wasi__
+    sk_thread thread;
 #endif
 } sk_range;
 
@@ -50,38 +41,15 @@ static void sk_run_range(sk_range *range) {
     sk_in_worker = false;
 }
 
-#ifdef _WIN32
-static unsigned __stdcall sk_worker_main(void *arg) {
+#ifndef __wasi__
+static SK_THREAD_ENTRY sk_worker_main(void *arg) {
     sk_run_range(arg);
     return 0;
 }
 
 static bool sk_launch(sk_range *part) {
-    part->thread = (HANDLE)_beginthreadex(NULL, SK_WORKER_STACK, sk_worker_main, part,
-                                          STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    return part->thread != NULL;
+    return sk_thread_launch(&part->thread, sk_worker_main, part);
 }
-
-static bool sk_join_range(sk_range *part) {
-    return WaitForSingleObject(part->thread, INFINITE) == WAIT_OBJECT_0 && CloseHandle(part->thread);
-}
-#elif !defined(__wasi__)
-static void *sk_worker_main(void *arg) {
-    sk_run_range(arg);
-    return NULL;
-}
-
-static bool sk_launch(sk_range *part) {
-    pthread_attr_t attr;
-    if (pthread_attr_init(&attr)) return false;
-    // musl's default thread stack can be too small for nested JSON parsers.
-    bool ok = !pthread_attr_setstacksize(&attr, SK_WORKER_STACK) &&
-              !pthread_create(&part->thread, &attr, sk_worker_main, part);
-    pthread_attr_destroy(&attr);
-    return ok;
-}
-
-static bool sk_join_range(sk_range *part) { return !pthread_join(part->thread, NULL); }
 #endif
 
 static sk_array *sk_parallel_map(const sk_array *input, int64_t workers, sk_transform apply,
@@ -113,7 +81,7 @@ static sk_array *sk_parallel_map(const sk_array *input, int64_t workers, sk_tran
     while (started + 1 < count && sk_launch(&parts[started])) ++started;
     for (size_t i = started; i < count; ++i) sk_run_range(&parts[i]);
     for (size_t i = 0; i < started; ++i) {
-        if (!sk_join_range(&parts[i])) {
+        if (!sk_thread_join(parts[i].thread)) {
             fputs("Sakust runtime error: cannot join parallel_map worker\n", stderr);
             fflush(stderr);
             _Exit(70);

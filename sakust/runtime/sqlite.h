@@ -13,8 +13,10 @@ typedef struct sk_sqlite_entry {
     struct sk_sqlite_entry *next;
 } sk_sqlite_entry;
 
-static sk_sqlite_entry *sk_sqlite_all;
-static int64_t sk_sqlite_serial;
+// A server worker cannot import a Database from the caller. Its token space
+// is local and the pool closes leftover connections at each request boundary.
+static SK_LOCAL sk_sqlite_entry *sk_sqlite_all;
+static SK_LOCAL int64_t sk_sqlite_serial;
 
 static void sk_sqlite_shutdown(void) {
     while (sk_sqlite_all) {
@@ -46,18 +48,32 @@ static sk_sqlite_Status sk_sqlite_ok(void) {
     return result;
 }
 
-static sk_sqlite_OpenResult sk_sqlite_open_timeout(sk_string path, int64_t timeout) {
+static sk_sqlite_OpenResult sk_sqlite_connect(sk_string path, int64_t timeout, bool create) {
     sk_sqlite_OpenResult result = {0};
     result.sk_f_error = SK_LITERAL("");
-    if (!path.length || path.length > INT_MAX || timeout < 0 || timeout > INT_MAX) {
+    if (!path.length || path.length > INT_MAX || timeout < 0 || timeout > INT_MAX ||
+        (!create && (sk_equal(path, SK_LITERAL(":memory:")) ||
+                     (path.length >= 5 && !memcmp(path.data, "file:", 5))))) {
         result.sk_f_code = SQLITE_RANGE;
         result.sk_f_error = SK_LITERAL("invalid SQLite path or busy timeout");
         return result;
     }
+    bool register_shutdown = !sk_sqlite_serial;
+#ifdef SK_PARALLEL
+    if (sk_in_worker) {
+        register_shutdown = false;
+        if (!sqlite3_threadsafe()) {
+            result.sk_f_code = SQLITE_MISUSE;
+            result.sk_f_error = SK_LITERAL("SQLite was built without thread support");
+            return result;
+        }
+    }
+#endif
     sqlite3 *db = NULL;
     // A Sakust slice need not have a terminator at its logical end.
     sk_string name = sk_copy_text(path);
-    int rc = sqlite3_open_v2(name.data, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL);
+    int flags = SQLITE_OPEN_READWRITE | (create ? SQLITE_OPEN_CREATE : 0);
+    int rc = sqlite3_open_v2(name.data, &db, flags, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_busy_timeout(db, (int)timeout);
     if (rc == SQLITE_OK) rc = sqlite3_exec(db, "PRAGMA foreign_keys = ON", NULL, NULL, NULL);
     if (rc != SQLITE_OK) {
@@ -67,7 +83,7 @@ static sk_sqlite_OpenResult sk_sqlite_open_timeout(sk_string path, int64_t timeo
         sqlite3_close(db);
         return result;
     }
-    if (sk_sqlite_serial == INT64_MAX || (!sk_sqlite_serial && atexit(sk_sqlite_shutdown))) {
+    if (sk_sqlite_serial == INT64_MAX || (register_shutdown && atexit(sk_sqlite_shutdown))) {
         sqlite3_close(db);
         result.sk_f_code = SQLITE_FULL;
         result.sk_f_error = SK_LITERAL("cannot register SQLite connection");
@@ -82,6 +98,14 @@ static sk_sqlite_OpenResult sk_sqlite_open_timeout(sk_string path, int64_t timeo
     result.sk_f_value.sk_f_token.sk_f_id = entry->id;
     result.sk_f_ok = true;
     return result;
+}
+
+static sk_sqlite_OpenResult sk_sqlite_open_timeout(sk_string path, int64_t timeout) {
+    return sk_sqlite_connect(path, timeout, true);
+}
+
+static sk_sqlite_OpenResult sk_sqlite_open_existing(sk_string path, int64_t timeout) {
+    return sk_sqlite_connect(path, timeout, false);
 }
 
 static bool sk_sqlite_in_transaction(sk_sqlite_Database handle) {

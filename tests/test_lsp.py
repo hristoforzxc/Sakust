@@ -114,6 +114,19 @@ class LanguageServerTests(unittest.TestCase):
             query('references', 1, self.path, 0, source.index('xs'), context={'includeDeclaration': False}) + STOP)
         self.assertEqual([loc['range'] for loc in replies[1]['result']], [region(0, 34, 36)])
 
+    def test_imported_parallel_server_handler_has_a_definition_and_concrete_context_type(self):
+        module = self.root / 'routes.sak'
+        module.write_text('import std.server;\npub func serve<T>(r: Request, state: T) -> Reply {'
+                          'return std.server.reply_text(200, r.method);}', encoding='utf-8')
+        source = ('import std.server; import routes; func main() {'
+                  'parallel_serve(std.server.listen(0), 2, 0, 500, 2, "tea", routes.serve);}')
+        column = source.rindex('serve')
+        replies, reports = self.exchange(START + opened(self.path, source) +
+            query('definition', 1, self.path, 0, column) + query('hover', 2, self.path, 0, column) + STOP)
+        self.assertFalse(any(r['diagnostics'] for r in reports), reports)
+        self.assertEqual(replies[1]['result'], {'uri': module.as_uri(), 'range': region(1, 9, 14)})
+        self.assertIn('state: String', replies[2]['result']['contents']['value'])
+
     def test_utf16_diagnostic_versions_ignore_stale_edit_and_clear_on_close(self):
         p = self.path
         bad = 'func main() {\r\n\tprint("ёж😀"); print(gone);\r\n}'

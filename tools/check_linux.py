@@ -94,7 +94,8 @@ def guest_compiler(files, assets):
     for path in (ROOT / 'sakust').rglob('*'):
         if path.suffix in ('.py', '.h', '.sak') and path.is_file():
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
-    for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file', 'wav_info', 'serve_file'):
+    for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file',
+                 'wav_info', 'serve_file', 'json_api'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
     for name in ('series', 'metrics', 'ledger'):
         directory = ROOT / 'examples' / name
@@ -122,6 +123,7 @@ python3 -m sakust build json_get.sak -o /json || fail build-json
 python3 -m sakust build jsonl_get.sak -o /jsonl || fail build-jsonl
 python3 -m sakust build jsonl_file.sak -o /snapshot || fail build-snapshot
 python3 -m sakust build serve_file.sak -o /serve || fail build-server
+python3 -m sakust build json_api.sak -o /api || fail build-api
 python3 -m sakust test examples/series || fail test-series
 python3 -m sakust build examples/metrics -o /metrics || fail build-metrics
 python3 -m sakust build wav_info.sak -o /wav || fail build-wav
@@ -171,6 +173,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['jsonl'] = build('jsonl_get', work / 'jsonl', 'linux-' + cpu)
             files['snapshot'] = build('jsonl_file', work / 'snapshot', 'linux-' + cpu)
             files['serve'] = build('serve_file', work / 'serve', 'linux-' + cpu)
+            files['api'] = build('json_api', work / 'api', 'linux-' + cpu)
             files['metrics'] = build('metrics', work / 'metrics', 'linux-' + cpu)
             files['wav'] = build('wav_info', work / 'wav', 'linux-' + cpu)
             files['ledger'] = build('ledger', work / 'ledger', 'linux-' + cpu)
@@ -197,6 +200,8 @@ echo 'PASS word_count status=0,1,2 exact-output'
         files['last'] = 'one\n\nёж\n'.encode()
         files['records.json'] = b'{"a/b":[null,{"~1":"\\ud83d\\udc31","n":1.200e400}]}'
         files['want.json'] = '{"~1":"🐱","n":1.200e400}\n'.encode()
+        files['want.health'] = b'{"ok":true}'
+        files['want.node'] = b'1.200e400'
         files['batch.jsonl'] = b''.join(b'{"v":%d.00}\n' % i for i in range(1031))
         files['values.jsonl'] = b''.join(b'%d.00\n' % i for i in range(1031))
         files['bad.jsonl'] = files['batch.jsonl'] + b'{}'
@@ -258,6 +263,17 @@ read -r url <ready || fail server-start
 wait "$server" || fail server-exit
 /bin/busybox cmp actual sample.wav || fail server-body
 echo 'PASS serve_file HTTP via guest loopback exact-output'
+/api 0 2 2 >ready &
+server=$!
+read -r url <ready || fail api-start
+/bin/busybox wget -T 10 -q -O health "$url/health" &
+health=$!
+/bin/busybox wget -T 10 -q -O node --post-file=records.json "$url/select?path=/a~1b/1/n" || fail api-select
+wait "$health" || fail api-health
+wait "$server" || fail api-exit
+/bin/busybox cmp health want.health || fail api-health-body
+/bin/busybox cmp node want.node || fail api-node-body
+echo 'PASS json_api two workers GET + POST, JSON Pointer and numeric spelling'
 '''
     files['init'] = (script + 'echo SAKUST_DONE\n/bin/busybox reboot -f\n').encode()
     ramdisk = work / 'initramfs.gz'

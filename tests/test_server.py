@@ -1,12 +1,15 @@
 """Use real clients and compiled Sakust servers on OS-assigned loopback ports."""
 
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection, HTTPResponse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 
@@ -76,13 +79,275 @@ class ServerTests(unittest.TestCase):
         self.source.write_text(source, encoding='utf-8')
         return compile_source_file(self.source)
 
-    def build(self, source=ECHO):
+    def build(self, source=ECHO, *, fail_launch=False):
         compilation = self.compile(source)
         c = self.root / 'test.c'
-        c.write_text('#define SK_GC_STRESS 1\n' + compilation.emit_c(), encoding='ascii')
+        code = compilation.emit_c()
+        if fail_launch:
+            launch = 'sk_thread_launch(&threads[started], sk_serve_worker, &slots[started])'
+            self.assertEqual(code.count(launch), 1)
+            code = code.replace(launch, 'started != 1 && ' + launch)
+        c.write_text('#define SK_GC_STRESS 1\n' + code, encoding='ascii')
         exe = self.root / 'test.exe'
         compilation.link(c, exe, 'native', ())
         return exe
+
+    def test_parallel_serve_finishes_another_request_during_a_partial_upload(self):
+        exe = self.build('''
+            import std.server;
+            struct Config { prefix: String; suffix: Bytes; }
+            func handle(r: Request, config: Config) -> Reply {
+                let label = get_or(r.headers, "x-label", "-");
+                let data = encode_utf8(config.prefix + std.server.path(r) + label) + r.body + config.suffix;
+                return Reply {status: 201, content_type: "application/octet-stream", body: slice(data, 1, len(data))};
+            }
+            func main() {
+                let s = std.server.listen(0);
+                defer std.server.close(s);
+                let config = Config {prefix: copy_text("!чай"), suffix: bytes_from([0,255])};
+                print("http://127.0.0.1:" + str(s.port));
+                flush_stdout();
+                let result = parallel_serve(s, 2, 65536, 10000, 3, config, handle);
+                assert(result.ok && result.accepted == 3 && result.replied == 3, result.error);
+                assert(config.prefix == "!чай" && len(config.suffix) == 2, "caller heap");
+                let last = std.server.receive(s, 0, 5000);
+                assert(last.ok && std.server.text(last, 200, config.prefix, 1000).ok, "reuse listener");
+            }
+        ''')
+        with running(exe) as url, connect(url) as slow:
+            slow.sendall(b'POST /one HTTP/1.0\r\nContent-Length: 4\r\nX-Label: 1\r\n\r\n\x00\x7f')
+            # The fast client has to finish first. Timing a small speedup would
+            # also pass for a server that just timed out the first request.
+            prefix = 'чай'.encode()
+            status, body, headers = exchange(url, target='/two?a', headers={'X-Label': '2'})
+            self.assertEqual((status, body, headers['Content-Type']),
+                             (201, prefix + b'/two2\0\xff', 'application/octet-stream'))
+            self.assertEqual(exchange(url, 'HEAD', '/three')[:2], (201, b''))
+            slow.sendall(b'ab')
+            with HTTPResponse(slow) as r:
+                r.begin()
+                self.assertEqual((r.status, r.read()), (201, prefix + b'/one1\x00\x7fab\0\xff'))
+            self.assertEqual(exchange(url)[:2], (200, b'!' + prefix))
+
+    def test_parallel_serve_bounds_handlers_and_does_not_serialize_them(self):
+        exe = self.build('''
+            import std.http;
+            import std.server;
+            func handle(r: Request, url: String) -> Reply {
+                let got = std.http.get(url + r.target, 80, 5000);
+                return Reply {status: got.status, content_type: "text/plain", body: got.body};
+            }
+            func main() {
+                let s = std.server.listen(0);
+                print("http://127.0.0.1:" + str(s.port)); flush_stdout();
+                let report = parallel_serve(s, 2, 0, 5000, 8, arg_at(0), handle);
+                assert(report.ok && report.replied == 8, report.error);
+                std.server.close(s);
+            }
+        ''')
+        gate = threading.Barrier(2, timeout=3)
+        lock = threading.Lock()
+        active = peak = 0
+        seen = []
+
+        class Peer(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                nonlocal active, peak
+                with lock:
+                    active += 1
+                    peak = max(peak, active)
+                    seen.append(self.path)
+                try:
+                    gate.wait()
+                    data = self.path.encode()
+                except threading.BrokenBarrierError:
+                    data = b'no overlap'
+                finally:
+                    with lock:
+                        active -= 1
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), Peer) as peer:
+            t = threading.Thread(target=peer.serve_forever, args=(0.05,), daemon=True)
+            t.start()
+            paths = [f'/p{i}' for i in range(8)]
+            try:
+                with running(exe, f'http://127.0.0.1:{peer.server_port}') as url, ThreadPoolExecutor(8) as pool:
+                    jobs = [pool.submit(exchange, url, target=p) for p in paths]
+                    for p, job in zip(paths, jobs):
+                        self.assertEqual(job.result()[:2], (200, p.encode()))
+            finally:
+                peer.shutdown()
+                t.join(5)
+        self.assertEqual(peak, 2)
+        self.assertCountEqual(seen, paths)
+
+    def test_parallel_serve_counts_rejected_connections_and_invalid_replies(self):
+        exe = self.build('''
+            import std.server;
+            func handle(r: Request) -> Reply {
+                if r.target == "/invalid" { return std.server.reply_text(204, "forbidden"); }
+                return std.server.reply_json(404, "null");
+            }
+            func main() {
+                let s = std.server.listen(0);
+                print("http://127.0.0.1:" + str(s.port)); flush_stdout();
+                let result = parallel_serve(s, 2, 3, 600, 4, handle);
+                assert(result.ok && result.accepted == 4 && result.replied == 1, result.error);
+                assert(result.rejected == 2 && result.failed == 1, "rejections vs failures");
+                assert(std.server.close(s).ok, "close");
+            }
+        ''')
+        with running(exe) as url:
+            self.assertEqual(exchange(url, 'POST', body=b'1234')[:2], (413, b''))
+            with connect(url) as conn:
+                conn.sendall(b'POST / HTTP/1.0\r\nContent-Length: 2\r\n\r\na')
+                with HTTPResponse(conn) as r:
+                    r.begin()
+                    self.assertEqual((r.status, r.read()), (408, b''))
+            self.assertEqual(exchange(url, target='/invalid')[:2], (500, b''))
+            status, data, headers = exchange(url)
+            self.assertEqual((status, data, headers['Content-Type']), (404, b'null', 'application/json; charset=utf-8'))
+
+    def test_parallel_serve_rejects_invalid_options_and_pending_or_closed_listener(self):
+        exe = self.build('''
+            import std.server;
+            func handle(r: Request) -> Reply { return std.server.reply_text(200, "wrong"); }
+            func main() {
+                let s = std.server.listen(0);
+                for n in [0, 65, 4294967297] { assert(!parallel_serve(s, n, 0, 50, 1, handle).ok, "workers"); }
+                for n in [-1, 16777217] { assert(!parallel_serve(s, 2, n, 50, 1, handle).ok, "limit"); }
+                for n in [0, 2147483648] { assert(!parallel_serve(s, 2, 0, n, 1, handle).ok, "time"); }
+                assert(!parallel_serve(s, 2, 0, 50, -1, handle).ok, "count");
+                print("http://127.0.0.1:" + str(s.port)); flush_stdout();
+                let r = std.server.receive(s, 0, 4000);
+                assert(r.ok && !parallel_serve(s, 2, 0, 50, 1, handle).ok, "pending");
+                assert(std.server.text(r, 200, "kept", 1000).ok, "answer");
+                std.server.close(s);
+                assert(!parallel_serve(s, 1, 0, 50, 1, handle).ok, "closed");
+            }
+        ''')
+        with running(exe) as url:
+            self.assertEqual(exchange(url)[:2], (200, b'kept'))
+
+    def test_partial_pool_start_leaves_all_connections_for_the_caller(self):
+        exe = self.build('''
+            import std.server;
+            func handle(r: Request) -> Reply { return std.server.reply_text(200, "wrong"); }
+            func main() {
+                let s = std.server.listen(0);
+                print("http://127.0.0.1:" + str(s.port)); flush_stdout();
+                let failed = parallel_serve(s, 3, 0, 1000, 0, handle);
+                assert(!failed.ok && failed.error != "" && failed.accepted == 0, "partial startup");
+                let r = std.server.receive(s, 0, 4000);
+                assert(r.ok && std.server.text(r, 200, "fallback", 1000).ok, "fallback");
+                std.server.close(s);
+            }
+        ''', fail_launch=True)
+        with running(exe) as url:
+            self.assertEqual(exchange(url)[:2], (200, b'fallback'))
+
+    def test_handlers_release_unclosed_transactions_without_closing_the_callers_database(self):
+        exe = self.build('''
+            import std.server;
+            import std.sqlite;
+            func handle(r: Request, path: String) -> Reply {
+                let db = std.sqlite.open_existing(path, 0).value;
+                assert(std.sqlite.begin(db).ok, "previous handler still owns the writer lock");
+                let rows = std.sqlite.query(db, "SELECT count(*) FROM t", [], 1).rows;
+                assert(std.sqlite.exec(db, "INSERT INTO t VALUES(1)", []).ok, "insert");
+                // Deliberately leave an unfinished transaction in this worker.
+                return std.server.reply_text(200, str(rows[0][0].i));
+            }
+            func main() {
+                let db = std.sqlite.open(arg_at(0)).value;
+                assert(std.sqlite.exec(db, "CREATE TABLE t(x)", []).ok, "schema");
+                let s = std.server.listen(0);
+                print("http://127.0.0.1:" + str(s.port)); flush_stdout();
+                let report = parallel_serve(s, 1, 0, 3000, 3, arg_at(0), handle);
+                assert(report.ok && report.replied == 3, report.error);
+                assert(std.sqlite.begin(db).ok, "caller connection lost or still locked");
+                assert(std.sqlite.query(db, "SELECT count(*) FROM t", [], 1).rows[0][0].i == 0, "commit");
+                assert(std.sqlite.close(db).ok && std.server.close(s).ok, "close");
+            }
+        ''')
+        with running(exe, self.root / 'transactions.db') as url:
+            for _ in range(3):
+                self.assertEqual(exchange(url)[:2], (200, b'0'))
+
+    def test_json_api_selects_values_and_remains_available_during_an_upload(self):
+        exe = build_executable(compile_source_file(ROOT / 'examples/json_api.sak'), self.root / 'json-api.exe')
+        for args in [('65536',), ('0', '-1'), ('0', '0'), ('0', '2', '0'), ('0', '2', '65'), ('oops',)]:
+            with self.subTest(args=args):
+                p = subprocess.run([exe, *args], capture_output=True, timeout=5)
+                self.assertEqual((p.returncode, p.stdout), (2, b''))
+        cases = [('/select?path=', b' [1, false] ', 200, b'[1,false]'),
+                 ('/select?path=%2Fa~1b%2F1', b'{"a/b":[null,1.2300e12]}', 200, b'1.2300e12'),
+                 ('/select?path=%2Fname', '{"name":"чай"}'.encode(), 200, '"чай"'.encode()),
+                 ('/select?path=/x', b'{"x":null}', 200, b'null'),
+                 ('/select?path=/x', b'{}', 422, b'{"error":"pointer"}'),
+                 ('/select?path=/a&path=/b', b'{}', 400, b'{"error":"path"}'),
+                 ('/select', b'{}', 400, b'{"error":"path"}'),
+                 ('/select?path=', b'\xff', 400, b'{"error":"utf8"}'),
+                 ('/select?path=', b'{"a":1,"a":2}', 400, b'{"error":"json"}'),
+                 ('/other', b'{}', 404, b'{"error":"route"}')]
+        with running(exe, '0', str(len(cases) + 2), '2') as url, connect(url) as slow:
+            slow.sendall(b'POST /select?path=/0 HTTP/1.0\r\nContent-Length: 3\r\n\r\n[1')
+            self.assertEqual(exchange(url, target='/health')[:2], (200, b'{"ok":true}'))
+            slow.sendall(b']')
+            with HTTPResponse(slow) as response:
+                response.begin()
+                self.assertEqual((response.status, response.read()), (200, b'1'))
+            for path, data, status, body in cases:
+                with self.subTest(path=path, data=data):
+                    got, payload, headers = exchange(url, 'POST', path, data)
+                    self.assertEqual((got, payload, headers['Content-Type']),
+                                     (status, body, 'application/json; charset=utf-8'))
+
+    def test_parallel_map_does_not_inherit_sqlite_permission_from_a_server_handler(self):
+        with self.assertRaisesRegex(CompileError, 'parallel_map.*sqlite'):
+            self.compile('''
+                import std.server;
+                import std.sqlite;
+                func helper(n: Int) -> Bool { return std.sqlite.open(":memory:").ok; }
+                func handle(r: Request) -> Reply { return std.server.reply_text(200, str(helper(1))); }
+                func main() {
+                    let s = std.server.listen(0);
+                    parallel_serve(s, 3, 100, 500, 1, handle);
+                    parallel_map([1], 1, helper);
+                }
+            ''')
+
+    def test_server_handler_signature_and_effects_are_checked_transitively(self):
+        good = 'func f(r: Request) -> Reply {return std.server.reply_text(200, r.method);}'
+        for declaration, args, reason in [
+            (good, 'f()', 'function name'), (good, 'true, f', 'expects 1 argument'),
+            ('func f(x: Int) -> Int {return x;}', 'f', 'std.server.Request'),
+            ('func f(r: Request) -> Int {return 0;}', 'f', 'std.server.Reply'),
+            ('func f(r: Request) -> Reply {defer hidden(); return std.server.reply_text(200, "");}'
+             'func hidden(){print(1);}', 'f', 'print'),
+            ('func f(r: Request) -> Reply {std.server.discard(r); return std.server.reply_text(200, "");}',
+             'f', 'std.server.discard'),
+            ('extern func foreign(); func f(r: Request) -> Reply {foreign(); return std.server.reply_text(200, "");}',
+             'f', 'foreign'),
+            ('func f(r: Request) -> Reply {parallel_map([2], 1, id); return std.server.reply_text(200, "");}'
+             'func id(i: Int) -> Int {return i;}', 'f', 'nested'),
+            ('struct Box<T>{v:T;} func f(r: Request, b: Box<Array<Int>>) -> Reply {return std.server.reply_text(200, "");}',
+             'Box<Array<Int>> {v:[1]}, f', 'cannot share Array'),
+            ('import std.sqlite; func f(r: Request, db: std.sqlite.Database) -> Reply {return std.server.reply_text(200, "");}',
+             'std.sqlite.open(":memory:").value, f', 'cannot share std.sqlite.Database'),
+        ]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(CompileError, reason):
+                self.compile('import std.server; ' + declaration + ' func main() {let s = std.server.listen(0);'
+                             'parallel_serve(s, 2, 0, 50, 1, ' + args + ');}')
+        with self.assertRaisesRegex(CompileError, 'import std.server'):
+            self.compile('func main(){parallel_serve(1,2,3,4,5,f);}')
 
     def test_binary_body_and_query_views_survive_collection(self):
         data = bytes(range(256)) * 256

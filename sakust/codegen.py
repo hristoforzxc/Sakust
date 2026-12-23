@@ -23,6 +23,7 @@ class CEmitter:
         self.structs = checked.struct_layouts
         self.collectors = collecting_functions(checked.signatures)
         self.transforms = {key: f'sk_transform_{i}' for i, key in enumerate(checked.parallel_workers)}
+        self.handlers = {key: f'sk_handler_{i}' for i, key in enumerate(checked.server_handlers)}
         self.root: str | None = None
         self.deferred: list[tuple[ast.CallExpr, list[str]]] = []
         self.loop_start = 0
@@ -101,7 +102,7 @@ class CEmitter:
             "",
             "static int64_t sk_program_argc = 0;",
             "",
-            *(["#define SK_PARALLEL 1"] if self.transforms else []),
+            *(["#define SK_PARALLEL 1"] if self.checked.threaded else []),
             (RUNTIME / "heap.h").read_text(encoding="ascii"),
             "static void sk_runtime_exit(void) {",
             "#ifdef SK_PARALLEL",
@@ -375,11 +376,17 @@ class CEmitter:
         self.lines.append(f'typedef {self._c_type("IntResult")} sk_int_result;')
         self.lines.append(f'typedef {self._c_type("FloatResult")} sk_float_result;')
         self.lines.append((RUNTIME / "parse.h").read_text(encoding="ascii"))
+        if self.checked.threaded:
+            self.lines.append((RUNTIME / 'threads.h').read_text(encoding='ascii'))
         if self.transforms:
             self.lines.append((RUNTIME / 'parallel.h').read_text(encoding='ascii'))
         for path in NATIVE_MODULES:
             if path in self.sources:
                 self._emit_native_module(path)
+        if self.handlers:
+            if ('std', 'sqlite') in self.sources:
+                self.lines.append('#define SK_SERVE_SQLITE 1')
+            self.lines.append((RUNTIME / 'serve.h').read_text(encoding='ascii'))
         header = self.ffi_header()
         if header:
             self.lines.append(header)
@@ -402,6 +409,19 @@ class CEmitter:
                 '    memcpy(&item, src, sizeof(item));',
                 f'    {self._c_type(signature.return_type)} result = {self._function_symbol(*key)}({args});',
                 '    memcpy(dst, &result, sizeof(result));',
+                '}', '',
+            ])
+
+        for key, wrapper in self.handlers.items():
+            signature = self.checked.signatures[key]
+            args = ['roots', 'request'] if key in self.collectors else ['request']
+            if len(signature.parameters) == 2:
+                args.append(f'*(const {self._c_type(signature.parameters[1])} *)context')
+            self.lines.extend([
+                f'static sk_server_Reply {wrapper}(const sk_root *roots, sk_server_Request request, const void *context) {{',
+                '    (void)roots;',
+                '    (void)context;',
+                f"    return {self._function_symbol(*key)}({', '.join(args)});",
                 '}', '',
             ])
 
@@ -1325,12 +1345,15 @@ class CEmitter:
 
     @staticmethod
     def _value_arguments(call: ast.CallExpr) -> list[ast.Expr]:
-        # The last operand of parallel_map names a static function, not a value.
-        return call.arguments[:2] if call.parallel_worker is not None else call.arguments
+        # The last operand of a parallel operation names a static function.
+        return call.arguments[:-1] if call.parallel_worker is not None else call.arguments
 
     def _call_with_values(self, call: ast.CallExpr, values: list[str]) -> str:
         if call.parallel_worker is not None:
             key = call.parallel_worker
+            if call.name == 'parallel_serve':
+                context = '&' + values[5] if len(values) == 6 else 'NULL'
+                return f"sk_parallel_serve({', '.join(values[:5])}, {context}, {self.handlers[key]})"
             output = self.checked.signatures[key].return_type
             return (f'sk_parallel_map({values[0]}, {values[1]}, {self.transforms[key]}, '
                     f'sizeof({self._c_type(output)}), {self._tracer(output)})')

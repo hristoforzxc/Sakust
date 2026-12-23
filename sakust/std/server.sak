@@ -17,6 +17,25 @@ pub struct Request {
 }
 pub struct Status { ok: Bool; error: String; }
 
+// parallel_serve owns each socket. A handler returns data, never a live token.
+pub struct Reply { status: Int; content_type: String; body: Bytes; }
+pub struct ServeResult {
+    ok: Bool;
+    error: String;
+    accepted: Int;
+    replied: Int;
+    rejected: Int;
+    failed: Int;
+}
+
+pub func reply_text(status: Int, body: String) -> Reply {
+    return Reply {status: status, content_type: "text/plain; charset=utf-8", body: encode_utf8(body)};
+}
+
+pub func reply_json(status: Int, body: String) -> Reply {
+    return Reply {status: status, content_type: "application/json; charset=utf-8", body: encode_utf8(body)};
+}
+
 pub extern func listen(port: Int) -> Listener;
 pub extern func receive(server: Listener, max_bytes: Int, timeout_ms: Int) -> Request;
 pub extern func respond(request: Request, status: Int, content_type: String, body: Bytes, timeout_ms: Int) -> Status;

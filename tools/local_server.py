@@ -1,9 +1,36 @@
 """Run a finite Sakust server that announces its OS-assigned loopback port."""
 
 from contextlib import contextmanager
+from http.client import HTTPConnection, HTTPResponse
 import re
+import socket
 import subprocess
 import threading
+
+
+def overlap(url, upload, data, expected, probe, ready):
+    """Release the final byte only after the other client receives its reply."""
+    body = data.encode()
+    if len(body) < 2:
+        raise ValueError('an overlap case needs two nonempty body fragments')
+    with socket.create_connection(('127.0.0.1', int(url.rsplit(':', 1)[1])), timeout=5) as slow:
+        head = f'POST {upload} HTTP/1.0\r\nContent-Length: {len(body)}\r\n\r\n'.encode('ascii')
+        slow.sendall(head + body[:-1])
+        fast = HTTPConnection(url.removeprefix('http://'), timeout=5)
+        try:
+            fast.request('GET', probe)
+            with fast.getresponse() as response:
+                result = response.read()
+                if (response.status, result) != (200, ready.encode()):
+                    raise ValueError((probe, response.status, result[:80]))
+        finally:
+            fast.close()
+        slow.sendall(body[-1:])
+        with HTTPResponse(slow) as response:
+            response.begin()
+            result = response.read()
+            if (response.status, result) != (200, expected.encode()):
+                raise ValueError((upload, response.status, result[:80]))
 
 
 @contextmanager
