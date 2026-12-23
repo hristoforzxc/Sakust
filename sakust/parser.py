@@ -28,11 +28,13 @@ class Parser:
         source: SourceFile,
         tokens: list[Token],
         module_path: tuple[str, ...] = (),
+        *, layout: dict[int, str] | None = None,
     ):
         self.source = source
         self.tokens = tokens
         self.current = 0
         self.module_path = module_path
+        self.layout = layout
         self.type_names: list[tuple[str, Span]] = []
         # Only declarations and imported module paths can be called, including
         # forward references. A comma in a<b,b>(a) is otherwise an argument
@@ -85,6 +87,7 @@ class Parser:
     def _type_parameters(self, owner: str, constraints: dict[str, str] | None = None) -> tuple[str, ...]:
         type_parameters: list[str] = []
         if self._match("LESS"):
+            self._mark(self._previous(), 'TYPE_OPEN')
             while True:
                 type_parameter = self._consume(
                     "IDENTIFIER", "expected a type parameter name"
@@ -97,7 +100,7 @@ class Parser:
                     constraints[type_parameter.text] = constraint.text
                 if not self._match("COMMA"):
                     break
-            self._consume("GREATER", f"expected '>' after {owner} type parameters")
+            self._mark(self._consume("GREATER", f"expected '>' after {owner} type parameters"), 'TYPE_CLOSE')
         return tuple(type_parameters)
 
     def _function(
@@ -151,7 +154,7 @@ class Parser:
     def _struct(self, is_public: bool, declaration_start: Token) -> ast.StructDecl:
         name = self._consume("IDENTIFIER", "expected a struct name")
         type_parameters = self._type_parameters("struct")
-        self._consume("LEFT_BRACE", "expected '{' after the struct name")
+        self._mark(self._consume("LEFT_BRACE", "expected '{' after the struct name"), 'BLOCK_OPEN')
         fields: list[ast.StructField] = []
         while not self._check("RIGHT_BRACE") and not self._check("EOF"):
             field_name = self._consume("IDENTIFIER", "expected a struct field name")
@@ -162,6 +165,7 @@ class Parser:
                 ast.StructField(field_name.text, field_type, Span(field_name.span.start, semicolon.span.end))
             )
         closing = self._consume("RIGHT_BRACE", "expected '}' after the struct declaration")
+        self._mark(closing, 'BLOCK_CLOSE')
         return ast.StructDecl(
             name.text,
             fields,
@@ -175,7 +179,7 @@ class Parser:
     def _enum(self, public: bool, start: Token) -> ast.StructDecl:
         name = self._consume('IDENTIFIER', 'expected an enum name')
         parameters = self._type_parameters('enum')
-        self._consume('LEFT_BRACE', "expected '{' after the enum name")
+        self._mark(self._consume('LEFT_BRACE', "expected '{' after the enum name"), 'BLOCK_OPEN')
         variants = []
         while not self._check('RIGHT_BRACE') and not self._check('EOF'):
             variant = self._consume('IDENTIFIER', 'expected a variant name')
@@ -186,6 +190,7 @@ class Parser:
             end = self._consume('SEMICOLON', "expected ';' after the variant")
             variants.append(ast.StructField(variant.text, payload, Span(variant.span.start, end.span.end)))
         closing = self._consume('RIGHT_BRACE', "expected '}' after the enum declaration")
+        self._mark(closing, 'BLOCK_CLOSE')
         if not variants:
             self._fail(name, 'an enum requires at least one variant')
         return ast.StructDecl(name.text, variants, Span(start.span.start, closing.span.end), public,
@@ -195,9 +200,10 @@ class Parser:
         if self._check("GREATER_EQUAL"):
             # The '=' in 'let b: Box<Int>=...' starts the initializer.
             end = self._peek().span.end
+            self._mark(self._peek(), 'TYPE_CLOSE_ASSIGN')
             self.tokens[self.current] = Token("EQUAL", "=", Span(end - 1, end))
         else:
-            self._consume("GREATER", message)
+            self._mark(self._consume("GREATER", message), 'TYPE_CLOSE')
 
     def _named_type(self, segments: list[Token]) -> str:
         name = ".".join(segment.text for segment in segments)
@@ -207,6 +213,7 @@ class Parser:
     def _type_arguments(self) -> tuple[str, ...]:
         if not self._match("LESS"):
             return ()
+        self._mark(self._previous(), 'TYPE_OPEN')
         arguments = [self._parse_type()]
         while self._match("COMMA"):
             arguments.append(self._parse_type())
@@ -217,7 +224,7 @@ class Parser:
         type_token = self._peek()
         if type_token.kind in ("TYPE_ARRAY", "TYPE_MAP"):
             self._advance()
-            self._consume("LESS", f"expected '<' after '{type_token.text}'")
+            self._mark(self._consume("LESS", f"expected '<' after '{type_token.text}'"), 'TYPE_OPEN')
             element_type = self._parse_type()
             if type_token.kind == "TYPE_MAP":
                 self._consume("COMMA", "expected ',' after the Map key type")
@@ -298,7 +305,7 @@ class Parser:
 
     def _match_statement(self, keyword: Token) -> ast.MatchStmt:
         value = self._expression(allow_struct_literals=False)
-        self._consume('LEFT_BRACE', "expected '{' before the match arms")
+        self._mark(self._consume('LEFT_BRACE', "expected '{' before the match arms"), 'BLOCK_OPEN')
         arms = []
         while not self._check('RIGHT_BRACE') and not self._check('EOF'):
             variant = self._consume('IDENTIFIER', 'expected a variant name in match')
@@ -310,15 +317,18 @@ class Parser:
             arms.append(ast.MatchArm(variant.text, variant.span, binding.text if binding else None,
                                      binding.span if binding else None, body))
         end = self._consume('RIGHT_BRACE', "expected '}' after the match arms")
+        self._mark(end, 'BLOCK_CLOSE')
         return ast.MatchStmt(Span(keyword.span.start, end.span.end), value, arms)
 
     def _block(self, opening: Token | None = None) -> ast.BlockStmt:
         if opening is None:
             opening = self._consume("LEFT_BRACE", "expected '{' before a function body")
+        self._mark(opening, 'BLOCK_OPEN')
         statements: list[ast.Stmt] = []
         while not self._check("RIGHT_BRACE") and not self._check("EOF"):
             statements.append(self._statement())
         closing = self._consume("RIGHT_BRACE", "expected '}' after the block")
+        self._mark(closing, 'BLOCK_CLOSE')
         return ast.BlockStmt(Span(opening.span.start, closing.span.end), statements)
 
     def _variable_declaration(self, keyword: Token) -> ast.VarDeclStmt:
@@ -347,7 +357,7 @@ class Parser:
 
     def _index_assignment(self) -> ast.AssignIndexStmt:
         name = self._advance()
-        self._consume("LEFT_BRACKET", "expected '[' after the array name")
+        self._mark(self._consume("LEFT_BRACKET", "expected '[' after the array name"), 'INDEX_OPEN')
         index = self._expression()
         self._consume("RIGHT_BRACKET", "expected ']' after the array index")
         self._consume("EQUAL", "expected '=' after the array index")
@@ -470,6 +480,7 @@ class Parser:
     def _unary_expression(self, allow_struct_literals: bool) -> ast.Expr:
         if self._match("BANG", "MINUS"):
             operator = self._previous()
+            self._mark(operator, 'UNARY')
             operand = self._unary_expression(allow_struct_literals)
             return ast.UnaryExpr(Span(operator.span.start, operand.span.end), operator.text, operand)
         return self._primary_expression(allow_struct_literals)
@@ -512,6 +523,7 @@ class Parser:
             return self._postfix_suffix(ast.ArrayExpr(Span(opening.span.start, closing.span.end), elements))
         if self._match("LEFT_PAREN"):
             opening = self._previous()
+            self._mark(opening, 'GROUP_OPEN')
             expression = self._expression()
             closing = self._consume("RIGHT_PAREN", "expected ')' after the expression")
             expression.span = Span(opening.span.start, closing.span.end)
@@ -584,7 +596,9 @@ class Parser:
         self._fail(self._peek(), "expected an expression")
 
     def _variant_expression(self, start: int, type_name: str | None, type_span: Span) -> ast.Expr:
-        self._consume('DOUBLE_COLON', "expected '::' before a variant")
+        prefix = self._consume('DOUBLE_COLON', "expected '::' before a variant")
+        if type_name is None:
+            self._mark(prefix, 'CONTEXT_VARIANT')
         variant = self._consume('IDENTIFIER', "expected a variant after '::'")
         payload = None
         end = variant.span.end
@@ -626,6 +640,7 @@ class Parser:
                 expression = ast.PropagateExpr(Span(expression.span.start, operator.end), expression, operator)
                 continue
             if self._match("LEFT_BRACKET"):
+                self._mark(self._previous(), 'INDEX_OPEN')
                 index = self._expression()
                 closing = self._consume("RIGHT_BRACKET", "expected ']' after the array index")
                 expression = ast.IndexExpr(
@@ -640,6 +655,10 @@ class Parser:
                 continue
             break
         return expression
+
+    def _mark(self, token: Token, role: str) -> None:
+        if self.layout is not None:
+            self.layout[token.span.start] = role
 
     def _match(self, *kinds: str) -> bool:
         if any(self._check(kind) for kind in kinds):

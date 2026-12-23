@@ -61,7 +61,7 @@ The Windows job also compares the downloaded Actions artifact with its input.
 
 ## Build requirements
 
-Use Python 3.11+ (examples use 3.12). `check`, `lsp` and `emit-c` need only the
+Use Python 3.11+ (examples use 3.12). `check`, `fmt`, `lsp` and `emit-c` need only the
 standard library. For `run`, `test` and native builds, install:
 
 - **Windows x64:** Visual Studio Build Tools with Desktop development with C++,
@@ -134,6 +134,23 @@ For another LSP client, run `sakust lsp` over stdin/stdout. The server uses
 UTF-16 positions, full document sync and local `file:` URIs. It reports the first
 error per open root and indexes successful roots and their imports. See the
 [editor lab](course/27-editor.md) for diagnostics, completions and lock files.
+
+## Format a file or package
+
+```sh
+sakust fmt --stdout examples/metrics/src/main.sak
+sakust fmt examples/metrics
+sakust fmt --check examples/metrics
+```
+
+`fmt` reads syntax without resolving imports or linking code. A package target
+selects its own `.sak` files under `src`, including unimported modules. The check
+prints paths that need formatting and exits with 1. A syntax error goes to
+stderr; the formatter validates every selected source before writing any changes.
+Format Document in VS Code uses the same four-space layout on the unsaved buffer.
+When formatting a library used by another package, refresh the consumer's lock
+after reviewing the changes: the lock records source bytes.
+[Exercises and CI example](course/37-format.md).
 
 ## Run
 

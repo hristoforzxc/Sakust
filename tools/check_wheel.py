@@ -54,6 +54,16 @@ def check(wheel: Path) -> None:
         run('init', 'demo')
         if run('run', 'demo') != b'Hello, demo!\n':
             raise ValueError('init/run failed')
+        source = cwd / 'format.sak'
+        mixed = b'func main(){print("// keep  ");}\n'
+        want = b'func main() {\n    print("// keep  ");\n}\n'
+        source.write_bytes(mixed)
+        if run('fmt', '--stdout', source) != want or source.read_bytes() != mixed:
+            raise ValueError('formatter preview changed the source or literal')
+        run('fmt', source)
+        if run('fmt', '--check', source) or source.read_bytes() != want:
+            raise ValueError('installed formatter did not produce stable output')
+        print('PASS installed formatter preview, rewrite and check')
         (cwd / 'numbers.sak').write_text('''
             import std.option;
             import std.result;

@@ -67,10 +67,10 @@ def examples(page):
         options = json.loads(case[1]) if case else {}
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
                                  'reject', 'inspection', 'library', 'reconcile', 'audit', 'directory', 'csv_file',
-                                 'csv_groups', 'batch_rollback'},
+                                 'csv_groups', 'batch_rollback', 'fmt'},
                 f'{label}: bad options')
         require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit',
-                                               'directory', 'csv_file', 'csv_groups', 'batch_rollback')) <= 1,
+                                               'directory', 'csv_file', 'csv_groups', 'batch_rollback', 'fmt')) <= 1,
                 f'{label}: multiple peers')
         if 'csv_groups' in options:
             data = [b[2].encode() for b in blocks if b[1] == 'csv']
@@ -227,6 +227,26 @@ def csv_lesson(exe, label, want, options):
 
 
 def run_lesson(exe, label, want, options):
+    if 'fmt' in options:
+        source = (exe.parent / 'main.sak').read_text(encoding='utf-8')
+        compact = exe.parent / 'compact.sak'
+        original = ''.join(line.strip() for line in source.splitlines()).encode()
+        compact.write_bytes(original)
+        require(cli('fmt', '--stdout', compact) == source.encode(), f'{label}: wrong formatting preview')
+        require(compact.read_bytes() == original, f'{label}: preview wrote to disk')
+        check_fmt = [sys.executable, '-X', 'utf8', '-m', 'sakust', 'fmt', '--check', compact]
+        result = subprocess.run(check_fmt, capture_output=True, timeout=15)
+        require(result.returncode == 1 and result.stdout and not result.stderr and compact.read_bytes() == original,
+                f'{label}: check must reject and preserve compact source')
+        cli('fmt', compact)
+        require(compact.read_bytes() == source.encode(), f'{label}: unexpected file bytes')
+        require(not cli('fmt', '--check', compact), f'{label}: second pass differs')
+        rebuilt = exe.parent / 'formatted.exe'
+        cli('build', compact, '-o', rebuilt)
+        for app in (exe, rebuilt):
+            check(app, label, want)
+        print(f'PASS {label}: preview, check, stable file and unchanged program output', flush=True)
+        return
     if 'batch_rollback' in options:
         check(exe, label, want)
         source = (exe.parent / 'main.sak').read_text(encoding='utf-8')

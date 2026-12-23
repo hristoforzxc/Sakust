@@ -6,6 +6,8 @@ Use Ctrl+Space in an expression for locals or after `.` for accessible fields. A
 
 Inside a function returning `Result<Int, String>`, type `return ::` and press Ctrl+Space for `Ok(Int)` and `Err(String)`. Hover over `?` to see the extracted type and the early return. F12 on `?` opens `Err` or `None` in the installed standard library. [Walkthrough in Russian](https://github.com/hristoforzxc/Sakust/blob/main/course/32-propagation.md).
 
+Run **Format Document** from the command palette to format the current buffer. The formatter uses four spaces and the same syntax rules as `sakust fmt`. It can format a file with type errors and leaves incomplete syntax untouched. Select **Sakust** in **Format Document With…** if another extension is configured for `.sak` files.
+
 Install the CLI from the [Sakust repository](https://github.com/hristoforzxc/Sakust). Run `sakust lsp --help` to confirm that the installed version includes the language server. If the executable is outside `PATH`, set **Sakust: Server Path** in user settings to its absolute path (e.g. `C:\dev\Sakust\.venv\Scripts\sakust.exe` or `/home/me/Sakust/.venv/bin/sakust`), then reload the window. Use the executable alone, without quotes or arguments. The client runs `sakust lsp` over stdio in trusted workspaces. Checking needs Python 3.11+, no C compiler.
 
 The server checks a file and its imports. Each root reports its first error. Fix it to restore semantic navigation. References cover successfully checked open roots and their imports. A dependency edit affects callers before saving; once saved, review the change and update the consumer's lock with `sakust lock DIR`.

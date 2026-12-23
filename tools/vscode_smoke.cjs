@@ -117,11 +117,26 @@ async function exercise() {
     const contextual = await execute('vscode.executeCompletionItemProvider', uri, shorthand, ':');
     assert.ok(contextual.items.some(c => c.label === 'Ok' && c.detail.includes('::Ok(Array<T>)')));
     assert.ok(contextual.items.some(c => c.label === 'Err' && c.detail.includes('::Err(String)')));
+    const unformatted = 'func main(){print("ёж😀");}';
+    const buffer = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+    assert.ok(await editor.edit(change => change.replace(buffer, unformatted)));
+    const opts = { tabSize: 2, insertSpaces: false };
+    const formatting = await execute('vscode.executeFormatDocumentProvider', uri, opts);
+    // VS Code can split a language server's full-document edit into smaller edits.
+    assert.ok(formatting.length);
+    assert.ok(await editor.edit(change => {
+        for (const edit of formatting) change.replace(edit.range, edit.newText);
+    }));
+    const eol = doc.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+    assert.equal(doc.getText(), ['func main() {', '    print("ёж😀");', '}', ''].join(eol));
+    const secondPass = await execute('vscode.executeFormatDocumentProvider', uri, opts);
+    assert.equal(secondPass?.length ?? 0, 0);
     assert.ok(doc.isDirty);
     await execute('workbench.action.files.revert');
     return {ok: true, editor: vscode.version, client: extension.packageJSON.version, references: refs.length,
             definition: 'helper.sak, Found, Result::Err', diagnostic: [diagnostic.message, incomplete.message, mismatch.message],
-            completion: 'echo, value: Int, missing arm, Found(Int), ::Ok(Array<T>), ::Err(String)', rename: 'reading, quantity'};
+            completion: 'echo, value: Int, missing arm, Found(Int), ::Ok(Array<T>), ::Err(String)',
+            rename: 'reading, quantity', formatting: 'unsaved Unicode document, stable second pass'};
 }
 
 exports.run = async () => {

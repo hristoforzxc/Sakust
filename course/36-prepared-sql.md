@@ -196,4 +196,4 @@ python -m unittest discover -s tests -p test_sqlite.py -k prepare -v
 
 Первая команда сверит вывод обоих решений. Вторая проверит повторное выполнение после ошибки привязки, блокировки, отката и смены схемы, а также закрытие соединения с несколькими командами.
 
-[Глава 35](35-csv-sqlite.md) · [Оглавление](README.md) · [Справочник SQLite](../docs/reference.ru.md#работа-с-sqlite)
+[Глава 35](35-csv-sqlite.md) · [Оглавление](README.md) · [Справочник SQLite](../docs/reference.ru.md#работа-с-sqlite) · [Далее: формат исходников](37-format.md)

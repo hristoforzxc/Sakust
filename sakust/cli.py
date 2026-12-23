@@ -25,6 +25,12 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser('lsp', help='serve editor requests using the Language Server Protocol over stdio')
 
+    fmt = commands.add_parser('fmt', help='format a source file or the sources of one package')
+    modes = fmt.add_mutually_exclusive_group()
+    modes.add_argument('--check', action='store_true', help='exit 1 if formatting would change a source')
+    modes.add_argument('--stdout', action='store_true', help='preview one file without writing it')
+    fmt.add_argument('source', help='.sak file, package directory, sakust.toml or - for stdin')
+
     init = commands.add_parser('init', help='create an application or library package')
     init.add_argument('directory', type=Path, nargs='?', default=Path('.'))
     init.add_argument('--lib', action='store_true', help='create src/lib.sak instead of src/main.sak')
@@ -93,6 +99,9 @@ def main(arguments: list[str] | None = None) -> int:
         if options.command == 'lsp':
             from .lsp import serve
             return serve(sys.stdin.buffer, sys.stdout.buffer)
+        if options.command == 'fmt':
+            from .format_cli import run_format
+            return run_format(options.source, check=options.check, stdout=options.stdout)
         if options.command == 'init':
             print(f'created {init_package(options.directory, options.lib)}')
             return 0

@@ -80,6 +80,9 @@ class Document:
     version: int
     text: Text
     data: bytes
+    bom: bool
+    crlf: bool
+    mixed_eol: bool
 
 
 class Workspace:
@@ -121,8 +124,13 @@ class Workspace:
                 content = doc['text']
             if not isinstance(content, str):
                 raise ValueError('invalid document')
+            bom = content.startswith('\ufeff')
+            remainder = content.replace('\r\n', '')
+            crlf = '\r\n' in content and '\r' not in remainder and '\n' not in remainder
+            mixed_eol = not crlf and '\r' in content
             content = content.removeprefix('\ufeff').replace('\r\n', '\n').replace('\r', '\n')
-            self.open[path] = Document(doc['uri'], version, Text(SourceFile(str(path), content)), content.encode())
+            self.open[path] = Document(doc['uri'], version, Text(SourceFile(str(path), content)), content.encode(),
+                                       bom, crlf, mixed_eol)
         self.refresh(path)
 
     def refresh(self, changed):
@@ -201,7 +209,24 @@ class Workspace:
         index = self.indexes.get(path)
         if event == 'textDocument/documentSymbol':
             return self._outline(path, index)
-        text = self.open[path].text
+        doc = self.open[path]
+        text = doc.text
+        if event == 'textDocument/formatting':
+            from .formatter import format_source
+            try:
+                formatted = format_source(text.source)
+            except (CompileError, RecursionError, ValueError):
+                return []
+            if formatted == text.source.text and not doc.mixed_eol:
+                return []
+            region = text.range(Span(0, len(text.source.text)))
+            if doc.bom:
+                region['start']['character'] = 1
+                if region['end']['line'] == 0:
+                    region['end']['character'] += 1
+            if doc.crlf:
+                formatted = formatted.replace('\n', '\r\n')
+            return [{'range': region, 'newText': formatted}]
         offset = text.offset(params['position'])
         if event == 'textDocument/completion':
             return completions(path, text.source, offset, self.buffers(), index)
@@ -248,12 +273,13 @@ CAPABILITIES = {
     'positionEncoding': 'utf-16', 'textDocumentSync': {'openClose': True, 'change': 1, 'save': True},
     'definitionProvider': True, 'hoverProvider': True, 'referencesProvider': True,
     'renameProvider': {'prepareProvider': True},
+    'documentFormattingProvider': True,
     'documentSymbolProvider': True, 'completionProvider': {'triggerCharacters': ['.', ':']},
 }
 EVENTS = {'textDocument/didOpen', 'textDocument/didChange', 'textDocument/didSave',
           'textDocument/didClose', 'workspace/didChangeWatchedFiles'}
 QUERIES = {'textDocument/' + name for name in (
-    'hover', 'definition', 'references', 'documentSymbol', 'completion', 'prepareRename', 'rename')}
+    'hover', 'definition', 'references', 'documentSymbol', 'completion', 'prepareRename', 'rename', 'formatting')}
 
 
 def read_frame(stream):

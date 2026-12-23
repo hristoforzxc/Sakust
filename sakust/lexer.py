@@ -61,11 +61,12 @@ class Lexer:
         "||": "OR_OR",
     }
 
-    def __init__(self, source: SourceFile):
+    def __init__(self, source: SourceFile, *, comments: list[Token] | None = None):
         self.source = source
         self.text = source.text
         self.current = 0
         self.tokens: list[Token] = []
+        self.comments = comments
 
     def tokenize(self) -> list[Token]:
         while not self._at_end():
@@ -125,8 +126,10 @@ class Lexer:
                 self._advance()
                 continue
             if self._peek() == "/" and self._peek_next() == "/":
+                start = self.current
                 while not self._at_end() and self._peek() != "\n":
                     self._advance()
+                self._comment('LINE_COMMENT', start)
                 continue
             if self._peek() == "/" and self._peek_next() == "*":
                 comment_start = self.current
@@ -140,8 +143,13 @@ class Lexer:
                     self._fail(comment_start, "unterminated block comment")
                 self._advance()
                 self._advance()
+                self._comment('BLOCK_COMMENT', comment_start)
                 continue
             return
+
+    def _comment(self, kind: str, start: int) -> None:
+        if self.comments is not None:
+            self.comments.append(Token(kind, self.text[start:self.current], Span(start, self.current)))
 
     def _identifier(self, start: int) -> None:
         while self._peek().isascii() and (

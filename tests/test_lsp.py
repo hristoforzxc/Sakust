@@ -78,6 +78,30 @@ class LanguageServerTests(unittest.TestCase):
                 reports.append(packet['params'])
         return replies, reports
 
+    def test_format_unsaved_text_with_type_errors_and_skip_broken_syntax(self):
+        self.path.write_bytes(b'func main() {}\n')
+        source = 'func main(){missing("😀");}'
+        want = 'func main() {\n    missing("😀");\n}\n'
+        def request(ident):
+            return message('textDocument/formatting', ident, textDocument={'uri': self.path.as_uri()},
+                           options={'tabSize': 4, 'insertSpaces': True})
+        replies, reports = self.exchange(START + opened(self.path, source) + request(1) +
+            changed(self.path, want) + request(2) + changed(self.path, 'func main(', 3) + request(3) + STOP)
+        self.assertTrue(replies[0]['result']['capabilities'].get('documentFormattingProvider'))
+        self.assertEqual(replies[1]['result'], [{'range': region(0, 0, len(source) + 1), 'newText': want}])
+        self.assertEqual(replies[2]['result'], [])
+        self.assertEqual(replies[3]['result'], [])
+        self.assertIn('missing', reports[0]['diagnostics'][0]['message'])
+        self.assertEqual(self.path.read_bytes(), b'func main() {}\n')
+
+    def test_formatting_keeps_document_bom_crlf_and_utf16_end(self):
+        source = '\ufefffunc main(){\r\nprint("😀");}'
+        request = message('textDocument/formatting', 1, textDocument={'uri': self.path.as_uri()},
+                          options={'tabSize': 2, 'insertSpaces': False})
+        replies, _ = self.exchange(START + opened(self.path, source) + request + STOP)
+        self.assertEqual(replies[1]['result'], [{'range': {'start': position(0, 1), 'end': position(1, 13)},
+            'newText': 'func main() {\r\n    print("😀");\r\n}\r\n'}])
+
     def test_lifecycle_and_unknown_requests(self):
         replies, reports = self.exchange(message('unknown', 1) + START + message('unknown', 2) +
             message('$/cancelRequest', id=2) + message('shutdown', 3) + message('unknown', 4) + message('exit'))
