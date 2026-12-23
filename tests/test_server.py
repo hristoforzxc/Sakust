@@ -261,8 +261,9 @@ class ServerTests(unittest.TestCase):
                 let db = std.sqlite.open_existing(path, 0).value;
                 assert(std.sqlite.begin(db).ok, "previous handler still owns the writer lock");
                 let rows = std.sqlite.query(db, "SELECT count(*) FROM t", [], 1).rows;
-                assert(std.sqlite.exec(db, "INSERT INTO t VALUES(1)", []).ok, "insert");
-                // Deliberately leave an unfinished transaction in this worker.
+                let stmt = std.sqlite.prepare_exec(db, "INSERT INTO t VALUES(?)");
+                assert(stmt.ok && std.sqlite.execute(stmt.value, [std.sqlite.integer(1)]).ok, "insert");
+                // Deliberately leave the transaction and statement in this worker.
                 return std.server.reply_text(200, str(rows[0][0].i));
             }
             func main() {
@@ -342,6 +343,9 @@ class ServerTests(unittest.TestCase):
              'Box<Array<Int>> {v:[1]}, f', 'cannot share Array'),
             ('import std.sqlite; func f(r: Request, db: std.sqlite.Database) -> Reply {return std.server.reply_text(200, "");}',
              'std.sqlite.open(":memory:").value, f', 'cannot share std.sqlite.Database'),
+            ('import std.sqlite; func f(r: Request, stmt: std.sqlite.Statement) -> Reply {return std.server.reply_text(200, "");}',
+             'std.sqlite.prepare_exec(std.sqlite.open_temporary().value, "BEGIN").value, f',
+             'cannot share std.sqlite.Statement'),
         ]:
             with self.subTest(reason=reason), self.assertRaisesRegex(CompileError, reason):
                 self.compile('import std.server; ' + declaration + ' func main() {let s = std.server.listen(0);'

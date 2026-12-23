@@ -16,5 +16,6 @@ NATIVE_MODULES = {
 WASI_MODULES = frozenset({('std', 'dir'), ('std', 'fs'), ('std', 'csv_stream'), ('std', 'time')})
 WORKER_MODULES = frozenset({('std', 'dir'), ('std', 'http'), ('std', 'time')})
 SERIAL_HANDLES = frozenset({
-    'std.fs.Reader', 'std.fs.Writer', 'std.sqlite.Database', 'std.server.Listener', 'std.server.Request',
+    'std.fs.Reader', 'std.fs.Writer', 'std.sqlite.Database', 'std.sqlite.Statement',
+    'std.server.Listener', 'std.server.Request',
 })

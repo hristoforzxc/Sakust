@@ -2,6 +2,9 @@
 struct Token { id: Int; }
 pub struct Database { token: Token; }
 pub struct OpenResult { ok: Bool; value: Database; code: Int; error: String; }
+struct StatementToken { database: Database; id: Int; }
+pub struct Statement { token: StatementToken; }
+pub struct PrepareResult { ok: Bool; value: Statement; code: Int; error: String; }
 pub struct Status { ok: Bool; code: Int; error: String; }
 pub struct Value { kind: String; i: Int; f: Float; text: String; bytes: Bytes; }
 pub struct Result { ok: Bool; rows: Array<Array<Value>>; code: Int; error: String; }
@@ -30,6 +33,10 @@ pub extern func open_readonly(path: String, timeout_ms: Int) -> OpenResult;
 pub extern func close(db: Database) -> Status;
 pub extern func in_transaction(db: Database) -> Bool;
 pub extern func exec(db: Database, sql: String, params: Array<Value>) -> Status;
+// Only commands without result columns. Each execution takes a complete set of bindings.
+pub extern func prepare_exec(db: Database, sql: String) -> PrepareResult;
+pub extern func execute(stmt: Statement, params: Array<Value>) -> Status;
+pub extern func finalize(stmt: Statement) -> Status;
 pub extern func query(db: Database, sql: String, params: Array<Value>, max_rows: Int) -> Result;
 
 pub func open(path: String) -> OpenResult { return open_timeout(path, 5000); }

@@ -61,6 +61,104 @@ class SQLiteTests(unittest.TestCase):
         ''', stress=True)
         self.assertEqual(result, b'7\n1\n')
 
+    def test_prepared_writes_rebind_after_partial_binding_and_constraint_failures(self):
+        result = self.program('''
+            let db = std.sqlite.open(arg_at(0)).value;
+            assert(std.sqlite.exec(db, "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT, data BLOB)", []).ok, "schema");
+            let sql = "INSERT INTO t VALUES(?1,?2,?3);";
+            let prepared = std.sqlite.prepare_exec(db, slice("!" + sql + "extra", 1, len(sql) + 1));
+            assert(prepared.ok, prepared.error);
+            let stmt = prepared.value;
+            let alias = stmt;
+            let one = std.sqlite.integer(1);
+            let text = std.sqlite.text("чай' ?");
+            let data = std.sqlite.blob(bytes_from([0, 255]));
+            assert(std.sqlite.begin(db).ok, "transaction");
+            assert(std.sqlite.execute(stmt, [one, text, data]).ok, "first");
+            let duplicate = std.sqlite.execute(alias, [one, text, data]);
+            assert(!duplicate.ok && duplicate.code == 19 && duplicate.error != "", "duplicate");
+            let two = std.sqlite.integer(2);
+            assert(std.sqlite.execute(stmt, [two, text]).code == 25, "missing blob");
+            assert(std.sqlite.execute(stmt, [two, text, data, one]).code == 25, "extra parameter");
+            var invalid = data;
+            invalid.kind = "unknown";
+            assert(std.sqlite.execute(stmt, [two, text, invalid]).code == 20, "partial binding");
+            let ok = std.sqlite.execute(alias, [two, std.sqlite.null(), std.sqlite.blob(encode_utf8(""))]);
+            assert(ok.ok && ok.code == 0 && ok.error == "", ok.error);
+            assert(std.sqlite.commit(db).ok, "commit");
+            assert(std.sqlite.finalize(alias).ok && !std.sqlite.finalize(stmt).ok, "double finalize");
+            let reuse = std.sqlite.prepare_exec(db, "DELETE FROM t WHERE id=?1 AND ?1=3");
+            assert(reuse.ok && std.sqlite.execute(reuse.value, [one]).ok, "one numbered parameter");
+            assert(!std.sqlite.execute(stmt, [std.sqlite.integer(3), text, data]).ok, "stale statement");
+            assert(std.sqlite.close(db).ok, "close");
+            print(duplicate.code);
+        ''', stress=True)
+        self.assertEqual(result, b'19\n')
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT * FROM t ORDER BY id').fetchall(),
+                             [(1, "чай' ?", b'\x00\xff'), (2, None, b'')])
+
+    def test_prepare_checks_the_entire_command_and_close_invalidates_only_its_own_statements(self):
+        result = self.program('''
+            let a = std.sqlite.open_temporary().value;
+            let b = std.sqlite.open_temporary().value;
+            for db in [a, b] { assert(std.sqlite.exec(db, "CREATE TABLE t(x)", []).ok, "create"); }
+            for sql in ["", " ", "NOT SQL", "SELECT 1", "INSERT INTO t VALUES(1); DELETE FROM t"] {
+                let bad = std.sqlite.prepare_exec(a, sql);
+                assert(!bad.ok && bad.code != 0 && bad.error != "", "invalid SQL accepted");
+                assert(!std.sqlite.execute(bad.value, []).ok && !std.sqlite.finalize(bad.value).ok, "invalid token");
+            }
+            let sql = "INSERT INTO t VALUES(4)";
+            let first = std.sqlite.prepare_exec(a, sql).value;
+            let second = std.sqlite.prepare_exec(a, "DELETE FROM t").value;
+            let other = std.sqlite.prepare_exec(b, sql).value;
+            assert(std.sqlite.query(a, "SELECT * FROM t", [], 0).ok, "prepare changed rows");
+            assert(std.sqlite.execute(first, []).ok, "insert a");
+            assert(std.sqlite.close(a).ok, "unreleased statements blocked close");
+            assert(!std.sqlite.prepare_exec(a, sql).ok, "closed connection");
+            let c = std.sqlite.open_temporary().value;
+            let third = std.sqlite.prepare_exec(c, "CREATE TABLE t(x)").value;
+            assert(!std.sqlite.execute(first, []).ok && !std.sqlite.finalize(second).ok, "closed token reused");
+            assert(std.sqlite.execute(third, []).ok && std.sqlite.close(c).ok, "unrelated db");
+            assert(std.sqlite.execute(other, []).ok, "lost other statement");
+            assert(std.sqlite.exec(b, "DROP TABLE t", []).ok, "drop");
+            let failed = std.sqlite.execute(other, []);
+            assert(!failed.ok && failed.error != "", "schema error lost");
+            assert(std.sqlite.exec(b, "CREATE TABLE t(x)", []).ok, "recreate");
+            assert(std.sqlite.execute(other, []).ok, "retry after schema change");
+            print(std.sqlite.query(b, "SELECT x FROM t", [], 1).rows[0][0].i);
+            assert(std.sqlite.close(b).ok, "close");
+        ''', stress=True)
+        self.assertEqual(result, b'4\n')
+
+    def test_prepared_statement_survives_busy_and_rollback_without_replaying_a_row(self):
+        result = self.program('''
+            let a = std.sqlite.open_timeout(arg_at(0), 0).value;
+            let b = std.sqlite.open_existing(arg_at(0), 0).value;
+            defer std.sqlite.close(a);
+            defer std.sqlite.close(b);
+            assert(std.sqlite.exec(a, "CREATE TABLE t(x INTEGER UNIQUE ON CONFLICT ROLLBACK)", []).ok, "table");
+            let command = std.sqlite.prepare_exec(b, "INSERT INTO t VALUES(?)");
+            assert(command.ok, command.error);
+            defer std.sqlite.finalize(command.value);
+            assert(std.sqlite.begin(a).ok, "lock");
+            let busy = std.sqlite.execute(command.value, [std.sqlite.integer(42)]);
+            assert(!busy.ok && busy.code == 5, busy.error);
+            assert(std.sqlite.rollback(a).ok, "unlock");
+            assert(std.sqlite.begin(b).ok, "begin");
+            let arg = [std.sqlite.integer(7)];
+            assert(std.sqlite.execute(command.value, arg).ok, "first insert");
+            let failed = std.sqlite.execute(command.value, arg);
+            assert(failed.code == 19 && !std.sqlite.in_transaction(b), "implicit rollback");
+            assert(std.sqlite.begin(b).ok, "restart");
+            assert(std.sqlite.execute(command.value, [std.sqlite.integer(8)]).ok, "new value");
+            assert(std.sqlite.commit(b).ok, "commit");
+            print(failed.code);
+        ''', stress=True)
+        self.assertEqual(result, b'19\n')
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT x FROM t').fetchall(), [(8,)])
+
     def test_open_existing_does_not_create_a_database_on_a_missing_path(self):
         output = self.program('''
             let path = arg_at(0);
