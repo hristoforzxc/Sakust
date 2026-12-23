@@ -12,7 +12,7 @@ from .codegen import CEmitter
 from .lexer import Lexer
 from .native import NativeCompilerError, compile_c_file
 from .parser import Parser
-from .project import Project, ProjectError
+from .project import Project, ProjectError, module_identifier
 from .source import CompileError, SourceFile
 from .stdlib import NATIVE_MODULES, WASI_MODULES
 
@@ -89,6 +89,51 @@ def compile_source_file(path: Path, *, check_library: bool = False, testing: boo
     return Compilation(root_source, program, checked, project)
 
 
+def check_package_sources(path: Path) -> Compilation:
+    """Check every source being shipped, using the same snapshot as the lock."""
+    compilation = compile_source_file(path, check_library=True)
+    project = compilation.project
+    if not project:
+        raise ProjectError(f'{path}: expected a package')
+
+    # Windows Path equality ignores case. A portable package must also load
+    # from a case-sensitive filesystem, including its standard imports.
+    sources = {str(source): pkg for pkg in project.packages.values() for source in pkg.sources}
+    standard = {str(p) for p in (Path(__file__).parent / 'std').rglob('*.sak')}
+    checked = set()
+
+    def record(program):
+        for module in program.modules:
+            filename = module.source.path
+            if filename.endswith('.sak'):
+                if filename not in sources and filename not in standard:
+                    raise ProjectError(f'{filename}: module path must match the file name exactly')
+                checked.add(filename)
+
+    record(compilation.program)
+    for filename, pkg in sorted(sources.items()):
+        if filename in checked:
+            continue
+        # A dependency can have its own command as well as a library. Detached
+        # modules must be checked in their own namespace, not as extra imports
+        # visible to the application or its siblings.
+        source = Path(filename)
+        parts = source.relative_to(pkg.directory / 'src').with_suffix('').parts
+        if parts == ('main',):
+            root = source
+            entry = _decode_source(source, pkg.sources[source])
+        else:
+            if not all(map(module_identifier, parts)):
+                raise ProjectError(f'{filename}: invalid Sakust module name')
+            name = pkg.name if parts == ('lib',) else '.'.join((pkg.name, *parts))
+            root = pkg.directory / 'sakust.toml'
+            entry = SourceFile(str(root), f'import {name}; func main() {{}}')
+        program = _load_program(root, entry, project, {}, owner=(pkg.name,))
+        TypeChecker(entry).check(program)
+        record(program)
+    return compilation
+
+
 def check_document(path: Path, buffers: dict[Path, bytes], locals_index: LocalBindings) -> CheckedProgram:
     program, require_main = load_document(path, buffers)
     checker = TypeChecker(program.modules[0].source, locals_index=locals_index)
@@ -116,7 +161,7 @@ def load_document(path: Path, buffers: dict[Path, bytes]) -> tuple[Program, bool
                     parts = (project.root.name, *(() if tail == ('lib',) else tail))
                 break
     if parts:
-        if any(not part.isascii() or not part.isidentifier() or part in Lexer._KEYWORDS for part in parts):
+        if not all(map(module_identifier, parts)):
             raise ProjectError(f'{path}: invalid Sakust module name')
         root = path.parent / 'sakust.toml'
         source = SourceFile(str(root), f'import {".".join(parts)}; func main() {{}}')
@@ -127,7 +172,7 @@ def load_document(path: Path, buffers: dict[Path, bytes]) -> tuple[Program, bool
 
 
 def _load_program(root_path: Path, root_source: SourceFile, project: Project | None,
-                  buffers: dict[Path, bytes]) -> Program:
+                  buffers: dict[Path, bytes], *, owner: tuple[str, ...] = ()) -> Program:
     root_module = Parser(root_source, Lexer(root_source).tokenize()).parse_program().modules[0]
     modules = [root_module]
     modules_by_path = {root_module.module_path: root_module}
@@ -143,7 +188,7 @@ def _load_program(root_path: Path, root_source: SourceFile, project: Project | N
             elif project:
                 try:
                     # Check visibility even when this module was already loaded by a sibling.
-                    imported_path, contents = project.module(module.module_path, module_path, buffers)
+                    imported_path, contents = project.module(module.module_path or owner, module_path, buffers)
                 except ProjectError as error:
                     raise CompileError(module.source, module_import.span, str(error)) from error
             else:

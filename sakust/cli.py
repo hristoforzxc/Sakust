@@ -12,6 +12,8 @@ from .native import CROSS_TARGETS, NativeCompilerError, executable_path
 from .project import Project, ProjectError, init_package
 from .testing import run_tests
 
+NESTING_ERROR = 'input exceeds the compiler nesting limit'
+
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -29,6 +31,17 @@ def _parser() -> argparse.ArgumentParser:
 
     lock = commands.add_parser('lock', help='pin the complete local dependency graph')
     lock.add_argument('directory', type=Path, nargs='?', default=Path('.'))
+
+    pack = commands.add_parser('pack', help='bundle a checked package and its locked dependencies offline')
+    pack.add_argument('directory', type=Path, nargs='?', default=Path('.'))
+    pack.add_argument('-o', '--output', type=Path, help='output .sakpkg (default: build/NAME-VERSION.sakpkg)')
+    inspect = commands.add_parser('inspect', help='verify a source bundle and list its packages')
+    inspect.add_argument('--json', action='store_true', help='print the bundle index and SHA-256 as JSON')
+    unpack = commands.add_parser('unpack', help='restore a checked bundle into a new project directory')
+    unpack.add_argument('-o', '--output', type=Path, required=True, help='new directory to create')
+    for command in (inspect, unpack):
+        command.add_argument('archive', type=Path, help='source .sakpkg')
+        command.add_argument('--sha256', help='require this SHA-256 for the whole file')
 
     test = commands.add_parser('test', help='build and run test_* functions in isolated processes')
     test.add_argument('source', type=Path, nargs='?', default=Path('.'))
@@ -65,8 +78,9 @@ def _check_json(source: Path) -> int:
         diagnostics.append({'path': error.source.path, 'message': error.message,
                             'start': error.source.location(error.span.start),
                             'end': error.source.location(error.span.end)})
-    except (NativeCompilerError, ProjectError, OSError) as error:
-        diagnostics.append({'path': str(source), 'message': str(error), 'start': None, 'end': None})
+    except (NativeCompilerError, ProjectError, OSError, RecursionError) as error:
+        message = NESTING_ERROR if isinstance(error, RecursionError) else str(error)
+        diagnostics.append({'path': str(source), 'message': message, 'start': None, 'end': None})
     print(json.dumps({'ok': not diagnostics, 'diagnostics': diagnostics}))
     return int(bool(diagnostics))
 
@@ -84,6 +98,27 @@ def main(arguments: list[str] | None = None) -> int:
             return 0
         if options.command == 'lock':
             print(f'locked {Project(options.directory).write_lock()}')
+            return 0
+        if options.command == 'pack':
+            from .bundle import pack
+            path, digest = pack(options.directory, options.output)
+            print(f'packed {path}\nsha256 {digest}')
+            return 0
+        if options.command in ('inspect', 'unpack'):
+            from .bundle import Bundle
+            bundle = Bundle.read(options.archive, options.sha256)
+            if options.command == 'unpack':
+                bundle.restore(options.output)
+                print(f'unpacked {bundle.root} to {options.output}')
+            elif options.json:
+                print(json.dumps(bundle.report(), sort_keys=True))
+            else:
+                print(f'root {bundle.root}\nsha256 {bundle.digest}')
+                for name, info in sorted(bundle.packages.items()):
+                    deps = ', '.join(info['dependencies']) or '-'
+                    count = len(info['sources'])
+                    unit = 'source' if count == 1 else 'sources'
+                    print(f"{name} {info['version']} ({count} {unit}) -> {deps}")
             return 0
         if options.command == 'test':
             if options.timeout < 1:
@@ -129,10 +164,10 @@ def main(arguments: list[str] | None = None) -> int:
     except CompileError as error:
         print(error.format(), file=sys.stderr)
         return 1
-    except (NativeCompilerError, ProjectError) as error:
-        print(f"sakust: error: {error}", file=sys.stderr)
+    except RecursionError:
+        print(f"sakust: error: {NESTING_ERROR}", file=sys.stderr)
         return 1
-    except OSError as error:
+    except (NativeCompilerError, ProjectError, OSError) as error:
         print(f"sakust: error: {error}", file=sys.stderr)
         return 1
 

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -130,3 +131,132 @@ class ProjectTests(unittest.TestCase):
                 core.write_text(change, encoding='utf-8')
                 self.assertIn(diagnostic, self.cli('lock', self.app, code=1).stderr)
                 self.assertEqual(lock.read_bytes(), data)
+
+    def test_pack_relocates_transitive_sources_without_the_original_workspace(self):
+        self.graph()
+        # Neither the checkout layout nor untracked data belongs in the archive.
+        moved = self.base / 'other folder' / 'numeric'
+        moved.parent.mkdir()
+        (self.base / 'core').rename(moved)
+        manifest = self.base / 'records/sakust.toml'
+        manifest.write_bytes(manifest.read_bytes().replace(b'../core', b'../other folder/numeric'))
+        raw = b'\xef\xbb\xbf// sample\r\n' + self.detail.read_bytes()
+        self.detail.write_bytes(raw)
+        (self.app / 'src/other.txt').write_bytes(b'not a module')
+        (self.app / 'stock.db').write_bytes(b'not a source')
+        self.cli('lock', self.app)
+        bundle = self.base.parent / 'delivery 1.sakpkg'
+        result = self.cli('pack', self.app / 'sakust.toml', '-o', bundle)
+        original = bundle.read_bytes()
+        sha = hashlib.sha256(original).hexdigest()
+        self.assertIn(sha.encode(), result.stdout)
+        self.assertNotIn(b'other folder', original)
+        self.assertNotIn(b'not a module', original)
+        self.assertNotIn(b'not a source', original)
+        shutil.rmtree(self.base)
+        info = json.loads(self.cli('inspect', bundle, '--json').stdout)
+        self.assertEqual((info['root'], info['sha256']), ('demo', sha))
+        self.assertEqual(set(info['packages']), {'demo', 'records', 'core'})
+        self.assertEqual(info['packages']['records']['dependencies'], ['core'])
+        restored = self.base.parent / 'получено' / 'renamed'
+        self.cli('unpack', bundle, '-o', restored, '--sha256', sha.upper())
+        self.assertEqual(self.cli('run', restored, '--', 'ёж').stdout, 'id=ёж\n'.encode())
+        records = restored / 'vendor/records'
+        self.assertEqual((records / 'src/detail.sak').read_bytes(), raw)
+        self.cli('check', records)
+        copy = bundle.with_name('again.sakpkg')
+        self.cli('pack', restored, '-o', copy)
+        self.assertEqual(copy.read_bytes(), original)
+        (restored / 'vendor/core/src/lib.sak').write_bytes(b'// changed')
+        for project in (restored, records):
+            self.assertIn(b'stale', self.cli('check', project, code=1).stderr)
+
+    def test_pack_library_preserves_nested_modules_and_tests(self):
+        lib = self.package('rate', 'import rate.table; pub func percent() -> Int { return rate.table.zero(); }\n'
+                                  'func test_rate() { assert(percent() == 0, "unexpected"); }')
+        (lib / 'src/table.sak').write_bytes(b'pub func zero() -> Int { return 0; }')
+        self.cli('pack', lib)
+        archive = lib / 'build/rate-0.1.0.sakpkg'
+        self.cli('unpack', archive, '-o', self.app / 'vendor/rate')
+        self.assertIn(b'1 passed', self.cli('test', self.app / 'vendor/rate').stdout)
+        self.package('demo', 'import rate; func main() { print(rate.percent()); }', lib=False)
+        with (self.app / 'sakust.toml').open('ab') as manifest:
+            manifest.write(b'rate = { path = "vendor/rate", version = "0.1.0" }\n')
+        self.cli('lock', self.app)
+        self.assertEqual(self.cli('run', self.app).stdout, b'0\n')
+
+    def test_pack_never_publishes_stale_or_unchecked_sources(self):
+        self.graph()
+        out = self.base / 'delivery.sakpkg'
+        self.assertIn(b'sakust lock', self.cli('pack', self.app, '-o', out, code=1).stderr)
+        self.assertFalse(out.exists())
+        self.cli('lock', self.app)
+        self.cli('pack', self.app, '-o', out)
+        good = out.read_bytes()
+        self.detail.write_bytes(b'pub func label(x: String) -> String { return false; }')
+        self.assertIn(b'stale', self.cli('pack', self.app, '-o', out, code=1).stderr)
+        self.cli('lock', self.app)
+        self.assertIn(b'type mismatch', self.cli('pack', self.app, '-o', out, code=1).stderr)
+        self.assertEqual(out.read_bytes(), good)
+
+    def test_pack_checks_detached_modules_unused_dependencies_and_secondary_commands(self):
+        self.graph()
+        (self.app / 'src/main.sak').write_bytes(b'func main() {}')
+        self.cli('lock', self.app)
+        archive = self.base / 'app.sakpkg'
+        self.cli('pack', self.app, '-o', archive)
+        original = archive.read_bytes()
+        for folder, module in [('demo', 'unused'), ('records', 'lib'), ('core', 'main')]:
+            with self.subTest(package=folder, module=module):
+                path = self.base / folder / 'src' / (module + '.sak')
+                old = path.read_bytes() if path.exists() else None
+                path.write_bytes(b'func main() -> Int { return true; }')
+                self.cli('lock', self.app)
+                self.cli('check', self.app)
+                err = self.cli('pack', self.app, '-o', archive, code=1).stderr
+                self.assertIn(b'type mismatch', err)
+                self.assertEqual(archive.read_bytes(), original)
+                if old is not None:
+                    path.write_bytes(old)
+                else:
+                    path.unlink()
+
+    def test_pack_requires_exact_case_even_on_case_insensitive_filesystems(self):
+        self.cli('init', self.app)
+        (self.app / 'src/Title.sak').write_bytes(b'pub func label() -> Int { return 7; }')
+        (self.app / 'src/main.sak').write_bytes(b'import demo.title; func main() { print(demo.title.label()); }')
+        err = self.cli('pack', self.app, code=1).stderr
+        self.assertIn(b'title.sak', err)
+        self.assertFalse((self.app / 'build').exists())
+
+    def test_unpack_checks_integrity_and_refuses_existing_destinations(self):
+        self.cli('init', self.app)
+        archive = self.base / 'hello.sakpkg'
+        self.cli('pack', self.app, '-o', archive)
+        dest = self.base / 'restored'
+        error = self.cli('unpack', archive, '-o', dest, '--sha256', '0' * 64, code=1).stderr
+        self.assertIn(b'SHA-256', error)
+        self.assertFalse(dest.exists())
+        dest.mkdir()
+        self.assertIn(b'exists', self.cli('unpack', archive, '-o', dest, code=1).stderr)
+        self.assertEqual(list(dest.iterdir()), [])
+        marker = dest / 'keep'
+        marker.write_bytes(b'old')
+        self.cli('unpack', archive, '-o', dest, code=1)
+        self.assertEqual(marker.read_bytes(), b'old')
+        damaged = archive.read_bytes().replace(b'Hello', b'Hallo')
+        self.assertNotEqual(archive.read_bytes(), damaged)
+        archive.write_bytes(damaged)
+        self.assertIn(b'checksum', self.cli('inspect', archive, code=1).stderr)
+        self.cli('unpack', archive, '-o', self.base / 'bad', code=1)
+        self.assertFalse((self.base / 'bad').exists())
+
+    def test_inspect_rejects_truncated_or_extra_bytes(self):
+        self.cli('init', self.app)
+        archive = self.base / 'hello.sakpkg'
+        self.cli('pack', self.app, '-o', archive)
+        data = archive.read_bytes()
+        for changed in (data[:-1], data + b'unexpected', b'unexpected' + data):
+            with self.subTest(size=len(changed)):
+                archive.write_bytes(changed)
+                self.cli('inspect', archive, code=1)

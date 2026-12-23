@@ -17,14 +17,17 @@ class ProjectError(Exception):
     pass
 
 
-def _name(value, path: Path) -> str:
-    if (not isinstance(value, str) or not value.isascii() or not value.isidentifier()
-            or value in Lexer._KEYWORDS or value == 'std'):
+def module_identifier(value) -> bool:
+    return isinstance(value, str) and value.isascii() and value.isidentifier() and value not in Lexer._KEYWORDS
+
+
+def package_name(value, path: Path) -> str:
+    if not module_identifier(value) or value == 'std':
         raise ProjectError(f'{path}: invalid package name {value!r}; expected a non-reserved Sakust identifier')
     return value
 
 
-def _version(value, path: Path) -> str:
+def package_version(value, path: Path) -> str:
     if not isinstance(value, str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', value):
         raise ProjectError(f'{path}: invalid version {value!r}; expected MAJOR.MINOR.PATCH')
     return value
@@ -32,7 +35,7 @@ def _version(value, path: Path) -> str:
 
 def init_package(directory: Path, library: bool) -> Path:
     directory = directory.resolve()
-    name = _name(directory.name, directory)
+    name = package_name(directory.name, directory)
     manifest = directory / 'sakust.toml'
     source = directory / 'src' / ('lib.sak' if library else 'main.sak')
     for path in (manifest, directory / 'sakust.lock', directory / 'src/lib.sak', directory / 'src/main.sak'):
@@ -75,16 +78,16 @@ class Package:
         if (not isinstance(meta, dict) or set(meta) != {'name', 'version'} or not isinstance(deps, dict)
                 or set(doc) - {'package', 'dependencies'}):
             raise ProjectError(f'{path}: expected [package] with name and version, and optional [dependencies]')
-        name = _name(meta['name'], path)
-        version = _version(meta['version'], path)
+        name = package_name(meta['name'], path)
+        version = package_version(meta['version'], path)
         dependencies = {}
         for dep, spec in deps.items():
-            _name(dep, path)
+            package_name(dep, path)
             if (not isinstance(spec, dict) or set(spec) - {'path', 'version'}
                     or not isinstance(spec.get('path'), str) or not spec['path'] or '\0' in spec['path']
                     or Path(spec['path']).anchor or '://' in spec['path']):
                 raise ProjectError(f'{path}: dependency {dep!r} needs a relative local path')
-            required = _version(spec['version'], path) if 'version' in spec else None
+            required = package_version(spec['version'], path) if 'version' in spec else None
             dependencies[dep] = ((directory / spec['path']).resolve(), required)
 
         # Compile exactly the bytes used to compute the lock, including submodules.
