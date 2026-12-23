@@ -1,0 +1,129 @@
+// One fee per row, including repeated ids and reversals. Publish after close.
+import std.csv;
+import std.csv_stream;
+import std.fs;
+import std.money;
+import std.result;
+
+struct Totals {
+    rows: Int;
+    amount: std.money.Amount;
+    fee: std.money.Amount;
+    net: std.money.Amount;
+}
+
+func record(fields: Array<String>, rate: Int, out: std.fs.Writer, prior: Totals) -> Result<Totals, String> {
+    if len(fields) != 2 {
+        return ::Err("expected two fields");
+    }
+    if fields[0] == "" {
+        return ::Err("empty id");
+    }
+    let amount = std.money.parse(fields[1])?;
+    let fee = std.money.basis_points(amount, rate)?;
+    let net = std.money.subtract(amount, fee)?;
+    let total = std.money.add(prior.amount, amount)?;
+    let fees = std.money.add(prior.fee, fee)?;
+    let paid = std.money.add(prior.net, net)?;
+    let line = std.csv.row([fields[0], std.money.format(amount), std.money.format(fee), std.money.format(net)]);
+    if len(line) > 65536 {
+        return ::Err("output record exceeds byte limit");
+    }
+    let written = std.fs.text(out, line + "\n");
+    if !written.ok {
+        return ::Err(written.error);
+    }
+    return ::Ok(Totals { rows: prior.rows + 1, amount: total, fee: fees, net: paid });
+}
+
+func settle(input: std.csv_stream.Reader, out: std.fs.Writer, rate: Int) -> Result<Totals, String> {
+    var fields: Array<String> = [];
+    let header = std.csv_stream.next(input, fields, 65536);
+    if !header.ok {
+        return ::Err("record 1: " + header.error);
+    }
+    if len(fields) != 2 || fields[0] != "id" || fields[1] != "amount" {
+        return ::Err("expected CSV header: id,amount");
+    }
+    let written = std.fs.text(out, "id,amount,fee,net\n");
+    if !written.ok {
+        return ::Err(written.error);
+    }
+    let zero = std.money.Amount { cents: 0 };
+    var totals = Totals { rows: 0, amount: zero, fee: zero, net: zero };
+    while true {
+        let row = std.csv_stream.next(input, fields, 65536);
+        if !row.ok {
+            return ::Err("record " + str(row.record) + ": " + row.error);
+        }
+        if row.done {
+            break;
+        }
+        match record(fields, rate, out, totals) {
+            Err(e) {
+                return ::Err("record " + str(row.record) + ": " + e);
+            }
+            Ok(next) {
+                totals = next;
+            }
+        }
+    }
+    return ::Ok(totals);
+}
+
+func load(path: String, out: std.fs.Writer, rate: Int) -> Result<Totals, String> {
+    if path == "-" {
+        return settle(std.csv_stream.stdin(), out, rate);
+    }
+    let source = std.fs.open(path);
+    if !source.ok {
+        return ::Err(source.error);
+    }
+    let result = settle(std.csv_stream.from_file(source.value), out, rate);
+    let closed = std.fs.close(source.value);
+    let totals = result?;
+    if !closed.ok {
+        return ::Err(closed.error);
+    }
+    return ::Ok(totals);
+}
+
+func publish(source: String, target: String, rate: Int) -> Result<Totals, String> {
+    let stage = std.fs.stage(target);
+    if !stage.ok {
+        return ::Err(stage.error);
+    }
+    defer std.fs.discard(stage.value);
+    let totals = load(source, stage.value, rate)?;
+    let done = std.fs.commit(stage.value);
+    if !done.ok {
+        return ::Err(done.error);
+    }
+    return ::Ok(totals);
+}
+
+func usage() -> Int {
+    eprint("usage: settle_csv INPUT|- OUTPUT BPS");
+    return 2;
+}
+
+func main() -> Int {
+    if arg_count() != 3 {
+        return usage();
+    }
+    let rate = try_parse_int(arg_at(2));
+    if !rate.ok || rate.value < 0 || rate.value > 10000 {
+        return usage();
+    }
+    match publish(arg_at(0), arg_at(1), rate.value) {
+        Err(e) {
+            eprint(e);
+            return 1;
+        }
+        Ok(t) {
+            print("{\"rows\":" + str(t.rows) + ",\"amount\":\"" + std.money.format(t.amount) +
+                    "\",\"fee\":\"" + std.money.format(t.fee) + "\",\"net\":\"" + std.money.format(t.net) + "\"}");
+            return 0;
+        }
+    }
+}

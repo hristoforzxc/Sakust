@@ -1,0 +1,117 @@
+import std.result;
+
+// Signed hundredths of one unit. The caller chooses a single currency.
+pub struct Amount {
+    cents: Int;
+}
+
+// [+-]?[0-9]+(\.[0-9]{1,2})?  Reject excess precision even for trailing zeros.
+pub func parse(text: String) -> Result<Amount, String> {
+    let n = len(text);
+    let negative = n > 0 && byte_at(text, 0) == 45;
+    var start = 0;
+    if negative || (n > 0 && byte_at(text, 0) == 43) {
+        start = 1;
+    }
+    if start == n {
+        return ::Err("invalid amount");
+    }
+    var whole = 0;
+    var fraction = 0;
+    var point = n;
+    for i in start..n {
+        let b = byte_at(text, i);
+        if b == 46 && point == n && i > start && n - i >= 2 && n - i <= 3 {
+            point = i;
+            continue;
+        }
+        if b < 48 || b > 57 {
+            return ::Err("invalid amount");
+        }
+        let digit = b - 48;
+        if i < point {
+            // The previous prefix was at most MAX / 100, so this step fits.
+            whole = whole * 10 + digit;
+            if whole > 92233720368547758 {
+                return ::Err("amount overflow");
+            }
+        } else {
+            fraction = fraction * 10 + digit;
+        }
+    }
+    if n - point == 2 {
+        fraction = fraction * 10;
+    }
+    let base = Amount { cents: whole * 100 };
+    let tail = Amount { cents: fraction };
+    if negative {
+        // Construct MIN by subtraction, without forming its positive magnitude.
+        return subtract(Amount { cents: -base.cents }, tail);
+    }
+    return add(base, tail);
+}
+
+pub func format(amount: Amount) -> String {
+    var whole = amount.cents / 100;
+    var fraction = amount.cents % 100;
+    var sign = "";
+    if amount.cents < 0 {
+        sign = "-";
+        whole = -whole;
+        fraction = -fraction;
+    }
+    var dot = ".";
+    if fraction < 10 {
+        dot = ".0";
+    }
+    return sign + str(whole) + dot + str(fraction);
+}
+
+pub func add(a: Amount, b: Amount) -> Result<Amount, String> {
+    if (b.cents > 0 && a.cents > 9223372036854775807 - b.cents) ||
+        (b.cents < 0 && a.cents < -9223372036854775808 - b.cents) {
+        return ::Err("amount overflow");
+    }
+    return ::Ok(Amount { cents: a.cents + b.cents });
+}
+
+pub func subtract(a: Amount, b: Amount) -> Result<Amount, String> {
+    if (b.cents > 0 && a.cents < -9223372036854775808 + b.cents) ||
+        (b.cents < 0 && a.cents > 9223372036854775807 + b.cents) {
+        return ::Err("amount overflow");
+    }
+    return ::Ok(Amount { cents: a.cents - b.cents });
+}
+
+pub func multiply(a: Amount, units: Int) -> Result<Amount, String> {
+    let low = -9223372036854775808;
+    let high = 9223372036854775807;
+    if units == -1 {
+        return subtract(Amount { cents: 0 }, a);
+    }
+    if units > 0 && (a.cents < low / units || a.cents > high / units) {
+        return ::Err("amount overflow");
+    }
+    if units < -1 && (a.cents < high / units || a.cents > low / units) {
+        return ::Err("amount overflow");
+    }
+    return ::Ok(Amount { cents: a.cents * units });
+}
+
+// Round to the nearest cent, breaking ties toward the even cent. Splitting
+// before multiplication keeps the intermediate products in the Int range.
+pub func basis_points(a: Amount, rate: Int) -> Result<Amount, String> {
+    if rate < 0 || rate > 10000 {
+        return ::Err("expected 0..10000 basis points");
+    }
+    let tail = a.cents % 10000 * rate;
+    var cents = a.cents / 10000 * rate + tail / 10000;
+    let rest = tail % 10000;
+    if rest > 5000 || (rest == 5000 && cents % 2 != 0) {
+        cents = cents + 1;
+    }
+    if rest < -5000 || (rest == -5000 && cents % 2 != 0) {
+        cents = cents - 1;
+    }
+    return ::Ok(Amount { cents: cents });
+}

@@ -15,6 +15,7 @@ import csv_sqlite
 import stock_diff
 import rewrite_file
 import rewrite_ab
+import settle
 
 
 HERE = Path(__file__).resolve().parent
@@ -213,6 +214,26 @@ def rewrite_series(doc, names):
         print(f"Rewrite {label}: {n} replacements, {summary}, heap peak {row['peak_bytes']}")
 
 
+def settlements():
+    doc = load('settle-2026-12-24.json')
+    require((doc['runs'], doc['warmups'], doc['rate_bps']) == (10, 2, 125), 'settlement settings')
+    require(doc['sources'] == hashes(settle.SOURCES), 'settlement sources')
+    c = settle.benchmark_c(settle.compile_source_file(settle.APP))
+    require(sha256(c.encode()).hexdigest() == doc['emitted_c_sha256'], 'settlement C')
+    require(set(doc['workloads']) == {'512', '65536'}, 'settlement data sets')
+    for label, data, output, summary in settle.corpora():
+        row = doc['workloads'][label]
+        require(row['data'] == settle.describe(data, output, summary), (label, 'settlement data'))
+        require(output.count(b'\n') == data.count(b'\n') == int(label) + 1, label)
+        require(all(0 < row[k] <= 2**21 for k in ('peak_bytes', 'rejected_peak_bytes')), label)
+        times = row['runtime']
+        require(set(times) == {'sakust', 'python'}, (label, 'settlement implementations'))
+        for name, values in times.items():
+            stats(values, doc['runs'], (label, name))
+        print(f"Settlement {label}: Sakust {times['sakust']['median_ms']:.3f}, "
+              f"Python {times['python']['median_ms']:.3f} ms, heap peak {row['peak_bytes']}")
+
+
 def memory():
     meter = (PROJECT_ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
     for stage, expected in (
@@ -239,4 +260,5 @@ if __name__ == '__main__':
     csv_reports()
     stock_reports()
     rewrites()
+    settlements()
     memory()
