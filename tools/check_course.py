@@ -13,7 +13,7 @@ import tempfile
 import wave
 
 from course_api import serve
-from local_server import running
+from local_server import overlap, running
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,9 +60,9 @@ def examples(page):
         require(i + 1 < len(blocks) and blocks[i + 1][1] == 'text', f'{label}: missing expected stdout')
         case = CASE.search(doc[:block.start()])
         options = json.loads(case[1]) if case else {}
-        require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory'},
+        require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap'},
                 f'{label}: bad options')
-        require(sum(key in options for key in ('http', 'server', 'inventory')) <= 1, f'{label}: multiple peers')
+        require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap')) <= 1, f'{label}: multiple peers')
         yield label, block[2], blocks[i + 1][2].encode(), options
     require(count and count == doc.count('```sakust'), f'{page}: missing or malformed example')
 
@@ -79,6 +79,11 @@ def get(url, path, status, expected):
 
 
 def run_lesson(exe, label, want, options):
+    if 'overlap' in options:
+        with running(exe, cwd=exe.parent) as url:
+            overlap(url, **options['overlap'])
+        require(want == b'http://127.0.0.1:PORT\n', f'{label}: expected a dynamic port')
+        return
     if 'server' in options:
         with running(exe, cwd=exe.parent) as url:
             for path, code, text in options['server']:
@@ -94,7 +99,7 @@ def run_lesson(exe, label, want, options):
     with peer as api:
         args = ([api] if api else []) + options.get('args', [])
         check(exe, label, want, options.get('stdin', '').encode(), args,
-              options.get('code', 0), options.get('error', ''))
+               options.get('code', 0), options.get('error', ''))
 
 
 def run_chapter(page, base, export):
@@ -198,9 +203,11 @@ def labs(base):
     wav.write_bytes(signal.getvalue())
     with running(build('serve_file.sak'), wav) as api:
         get(api, '/file', 200, wav.read_bytes())
+    with running(build('json_api.sak'), '0', '2', '2') as api:
+        overlap(api, '/select?path=/a~1b/0', '{"a/b":[1.50]}', '1.50', '/health', '{"ok":true}')
     for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api']:
         cli('test', 'examples/' + package)
-    print('PASS 14 command-line programs, 5 package suites')
+    print('PASS 15 command-line programs, 5 package suites')
 
 
 def links(pages):

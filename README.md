@@ -9,7 +9,7 @@ without Python. The standard library includes CSV, JSON, binary readers,
 Unicode scalars, URL components, sorting and queues, written in Sakust. Native
 programs can store data with [SQLite](course/21-sqlite.md), make bounded
 [HTTP and HTTPS requests](course/22-http.md), process independent records
-on [multiple CPU cores](course/23-parallel.md) and serve a [local HTTP API](course/24-server.md).
+on [multiple CPU cores](course/23-parallel.md) and handle [concurrent HTTP requests](course/28-concurrent-server.md).
 Use [block-scoped `defer`](course/25-defer.md) and [streaming files](course/26-files.md)
 to publish a complete report even when the input is too large to fit in memory.
 
@@ -625,11 +625,50 @@ argument to keep serving, or set the port to `0` and use the printed address.
 Repeating that event returns the current stock without deducting another unit,
 even after restart. Reusing `s4` with different data returns `409`.
 
-`std.server.listen` binds to IPv4 loopback only. `receive` accepts one HTTP/1.0
-or HTTP/1.1 request per connection. The application must answer or discard it
-before accepting the next. This example caps request bodies at 64 KiB. There
-is no TLS listener, chunked decoding or keep-alive. [Chapter 24](course/24-server.md)
-walks through the server, client, SQLite writes and recovery after a lost reply.
+`inventory_api` runs up to four handlers. Each opens the existing database
+after reading the request, checks the application ID, schema version and
+columns inside the transaction and closes the connection before sending the
+reply. SQLite still admits one writer at a time. [Chapter 24](course/24-server.md)
+covers recovery after a lost reply.
+
+## Answering another client during an upload
+
+```sakust
+import std.server;
+
+func handle(r: std.server.Request) -> std.server.Reply {
+    if r.method == "POST" && std.server.path(r) == "/size" {
+        return std.server.reply_text(200, str(len(r.body)));
+    }
+    return std.server.reply_text(404, "not found");
+}
+
+func main() -> Int {
+    let s = std.server.listen(0);
+    if !s.ok { eprint(s.error); return 1; }
+    defer std.server.close(s);
+    print("http://127.0.0.1:" + str(s.port));
+    flush_stdout();
+    let report = parallel_serve(s, 2, 65536, 5000, 2, handle);
+    if !report.ok { eprint(report.error); return 1; }
+    if report.replied != 2 { return 1; }
+    return 0;
+}
+```
+
+The example accepts two connections, with up to two workers, a 64 KiB body
+limit and separate 5 s budgets for reading and writing. Use `0` for the
+connection count to keep serving. A handler returns a `Reply`; the runtime
+sends it and closes the socket. Pass an immutable context before the function
+name for a two-argument handler. The call waits for the workers to finish.
+`report.ok` tracks pool and listener errors. Check `replied`, `rejected` and
+`failed` separately. [Chapter 28](course/28-concurrent-server.md) tests a
+slow upload and concurrent sales against the last item in stock.
+
+Both `parallel_serve` and the sequential `std.server.receive` use IPv4 loopback
+and one HTTP/1.0 or HTTP/1.1 request per connection. There is no TLS listener,
+chunked decoding or keep-alive. With `receive`, answer or discard the pending
+request before accepting another. For manual threaded Linux builds use `-pthread`.
 
 ## Calling C11 adapters
 
@@ -759,6 +798,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [jsonl_file](examples/jsonl_file.sak) — `INPUT OUTPUT [POINTER]`. Stream a complete JSON Lines snapshot to a file or compact it in place.
 - [fetch_json](examples/fetch_json.sak) — select a JSON subtree from a bounded HTTP(S) response.
 - [serve_file](examples/serve_file.sak) — serve one selected file at `/file` until the first successful GET.
+- [json_api](examples/json_api.sak) — `json_api [PORT [CONNECTIONS [WORKERS]]]`. POST a UTF-8 document to `/select?path=/items/0` or check `GET /health`. An empty `path=` selects the entire document.
 - [inventory_api](examples/inventory_api/src/main.sak) — apply stock changes over HTTP using the [same transactions](examples/ledger_db/src/lib.sak) as the CLI.
 - [wav_info](examples/wav_info.sak) — inspect 8/16-bit mono/stereo PCM in a RIFF file.
 - [metrics](examples/metrics/src/main.sak) — group JSON Lines with a [local library](examples/series/src/lib.sak).

@@ -178,4 +178,4 @@ sakust test build/editor-lab/metrics
 
 Прогон примеров главы: `python tools/check_course.py --chapter 27`. [Тесты протокола](../tests/test_lsp.py) проверяют обмен с процессом `sakust lsp`. [Тест установленного расширения](../tools/check_vscode.py) открывает отдельный профиль VS Code, меняет текст без сохранения, применяет переименование и сверяет исходный файл на диске.
 
-[Справочник редактора](../docs/reference.ru.md#редактор) · [Оглавление](README.md)
+[Далее: две кассы и последняя пачка](28-concurrent-server.md) · [Справочник редактора](../docs/reference.ru.md#редактор) · [Оглавление](README.md)
