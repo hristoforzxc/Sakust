@@ -23,13 +23,15 @@ class ModuleImport:
 @dataclass(slots=True)
 class StructField:
     name: str
-    type_name: str
+    type_name: str | None  # Only a payload-free enum variant omits the type.
     span: Span
     resolved_type: str | None = field(default=None, init=False)
 
 
 @dataclass(slots=True)
 class StructDecl:
+    # Both named value types use the same visibility, generic specialization
+    # and layout dependency graph. Enum members are alternatives, not fields.
     name: str
     fields: list[StructField]
     span: Span
@@ -38,6 +40,11 @@ class StructDecl:
     name_span: Span | None = None
     is_builtin: bool = False
     type_parameters: tuple[str, ...] = ()
+    is_enum: bool = False
+
+    @property
+    def kind(self) -> str:
+        return 'enum' if self.is_enum else 'struct'
 
 
 @dataclass(slots=True)
@@ -116,6 +123,16 @@ class StructExpr(Expr):
     fields: list[tuple[str, Expr]]
     name_span: Span
     field_spans: list[Span]
+
+
+@dataclass(slots=True)
+class VariantExpr(Expr):
+    type_name: str
+    type_span: Span
+    name: str
+    name_span: Span
+    payload: Expr | None
+    tag: int = field(init=False)
 
 
 @dataclass(slots=True)
@@ -232,6 +249,23 @@ class IfStmt(Stmt):
 
 
 @dataclass(slots=True)
+class MatchArm:
+    name: str
+    name_span: Span
+    binding: str | None
+    binding_span: Span | None
+    body: BlockStmt
+    tag: int = field(init=False)
+    payload_type: str = field(init=False)
+
+
+@dataclass(slots=True)
+class MatchStmt(Stmt):
+    value: Expr
+    arms: list[MatchArm]
+
+
+@dataclass(slots=True)
 class WhileStmt(Stmt):
     condition: Expr
     body: BlockStmt
@@ -271,7 +305,9 @@ def walk(node):
     if isinstance(node, (tuple, list)):
         for item in node:
             yield from walk(item)
-    elif isinstance(node, (Expr, Stmt)):
+    elif isinstance(node, (Expr, Stmt, MatchArm)):
         yield node
         for member in fields(node):
-            yield from walk(getattr(node, member.name))
+            # Type-checker annotations are not children and may not exist yet.
+            if member.init:
+                yield from walk(getattr(node, member.name))

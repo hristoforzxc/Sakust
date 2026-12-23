@@ -158,3 +158,50 @@ class HeapTests(unittest.TestCase):
             }
             func main() { print(last()); }
         ''', b'#9999!\n', b''.join(b'x' * 1000 + b'%04d\n' % i for i in range(10000)), stress=True)
+
+    def test_match_retains_only_the_result_not_the_input_to_its_producer(self):
+        # Each record fits the meter's budget, but the two together do not.
+        self.run_metered('''
+            enum Outcome { Size(Int); Error(String); }
+            func measure(line: LineResult) -> Outcome {
+                if !line.ok { return Outcome::Error(line.error); }
+                return Outcome::Size(len(line.value));
+            }
+            func next_size() -> Int {
+                let line = try_read_line_limit(1200000);
+                assert(line.ok, line.error);
+                return len(line.value);
+            }
+            func main() {
+                match measure(try_read_line_limit(1200000)) {
+                    Size(n) { print(n + next_size()); }
+                    Error(message) { print(message); }
+                }
+            }
+        ''', b'2200000\n', (b'x' * 1100000 + b'\n') * 2, stress=True)
+
+    def test_variant_cycles_release_dead_graphs_and_trace_swapped_type_parameters(self):
+        self.run_metered('''
+            enum Node<A, B> { End; Label(A); Next(Array<Node<B, A>>); }
+            func cycle(i: Int) -> Node<Int, String> {
+                var edge: Array<Node<String, Int>> = [];
+                let root = Node<Int, String>::Next(edge);
+                push(edge, Node<String, Int>::Next([root]));
+                push(edge, Node<String, Int>::Label(trim(" " + str(i) + " ")));
+                return root;
+            }
+            func show(root: Node<Int, String>) {
+                match root {
+                    End {} Label(n) {}
+                    Next(edge) {
+                        match edge[1] { End {} Next(xs) {} Label(s) { print(s); } }
+                    }
+                }
+            }
+            func main() {
+                let first = cycle(0);
+                var last = Node<Int, String>::End;
+                for i in 1..10000 { last = cycle(i); }
+                show(first); show(last);
+            }
+        ''', b'0\n9999\n', stress=True)

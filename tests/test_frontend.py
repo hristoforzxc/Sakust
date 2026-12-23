@@ -7,6 +7,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from sakust.ast import (
     ArrayExpr,
+    CallExpr,
     AssignIndexStmt,
     AssignFieldStmt,
     BinaryExpr,
@@ -20,6 +21,7 @@ from sakust.ast import (
     NameExpr,
     StructExpr,
     WhileStmt,
+    walk,
 )
 from sakust.checker import CheckedProgram, TypeChecker
 from sakust.errors import CompileError
@@ -40,6 +42,11 @@ def check_source(text: str):
 
 
 class LexerAndParserTests(unittest.TestCase):
+    def test_walk_visits_unchecked_match_subjects_payloads_and_arms(self):
+        _, program = parse_source('func main(){ match Msg::Data(read()) { Data(x) { use(x); } End { finish(); } } }')
+        calls = [node.name for node in walk(program.functions[0].body) if isinstance(node, CallExpr)]
+        self.assertEqual(calls, ['read', 'use', 'finish'])
+
     def test_parses_public_functions_imports_and_qualified_calls(self):
         source, program = parse_source(
             "import math.stats;\n"

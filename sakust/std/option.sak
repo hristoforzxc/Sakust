@@ -1,0 +1,19 @@
+// No default value is required for an absent element, even for opaque T.
+pub enum Option<T> { None; Some(T); }
+
+pub func at<T>(items: Array<T>, index: Int) -> Option<T> {
+    if index < 0 || index >= len(items) { return Option<T>::None; }
+    return Option<T>::Some(items[index]);
+}
+
+pub func get<K, V>(items: Map<K, V>, key: K) -> Option<V> {
+    if !has(items, key) { return Option<V>::None; }
+    return Option<V>::Some(items[key]);
+}
+
+pub func unwrap_or<T>(item: Option<T>, fallback: T) -> T {
+    match item {
+        Some(value) { return value; }
+        None { return fallback; }
+    }
+}

@@ -54,15 +54,19 @@ class Parser:
             if self._match("STRUCT"):
                 structs.append(self._struct(is_public, declaration_start))
                 continue
+            if self._check('IDENTIFIER') and self._peek().text == 'enum':
+                self._advance()
+                structs.append(self._enum(is_public, declaration_start))
+                continue
             # Contextual keyword: existing bindings named 'extern' remain valid.
             external = self._check('IDENTIFIER') and self._peek().text == 'extern'
             if external:
                 self._advance()
                 self._consume('FUNC', "expected 'func' after 'extern'")
             elif is_public:
-                self._consume('FUNC', "expected 'func' or 'struct' after 'pub'")
+                self._consume('FUNC', "expected 'func', 'struct' or 'enum' after 'pub'")
             else:
-                self._consume('FUNC', 'expected an import, struct, or function declaration')
+                self._consume('FUNC', 'expected an import, struct, enum or function declaration')
             functions.append(self._function(is_public, declaration_start, external))
 
         module = ast.Module(self.module_path, self.source, imports, structs, functions, self.type_names)
@@ -168,6 +172,25 @@ class Parser:
             type_parameters=type_parameters,
         )
 
+    def _enum(self, public: bool, start: Token) -> ast.StructDecl:
+        name = self._consume('IDENTIFIER', 'expected an enum name')
+        parameters = self._type_parameters('enum')
+        self._consume('LEFT_BRACE', "expected '{' after the enum name")
+        variants = []
+        while not self._check('RIGHT_BRACE') and not self._check('EOF'):
+            variant = self._consume('IDENTIFIER', 'expected a variant name')
+            payload = None
+            if self._match('LEFT_PAREN'):
+                payload = self._parse_type()
+                self._consume('RIGHT_PAREN', "expected ')' after the variant payload type")
+            end = self._consume('SEMICOLON', "expected ';' after the variant")
+            variants.append(ast.StructField(variant.text, payload, Span(variant.span.start, end.span.end)))
+        closing = self._consume('RIGHT_BRACE', "expected '}' after the enum declaration")
+        if not variants:
+            self._fail(name, 'an enum requires at least one variant')
+        return ast.StructDecl(name.text, variants, Span(start.span.start, closing.span.end), public,
+                              self.module_path, name.span, type_parameters=parameters, is_enum=True)
+
     def _close_type(self, message: str) -> None:
         if self._check("GREATER_EQUAL"):
             # The '=' in 'let b: Box<Int>=...' starts the initializer.
@@ -209,7 +232,7 @@ class Parser:
             self.type_names.append(('.'.join(t.text for t in segments), segments[-1].span))
             return self._named_type(segments)
         if type_name is None:
-            self._fail(type_token, "expected a built-in type or a struct name")
+            self._fail(type_token, "expected a built-in type, struct or enum name")
         self._advance()
         return type_name
 
@@ -234,6 +257,8 @@ class Parser:
             return ast.ContinueStmt(Span(keyword.span.start, semicolon.span.end))
         if self._match("RETURN"):
             return self._return_statement(self._previous())
+        if self._check('IDENTIFIER') and self._peek().text == 'match' and self._starts_match():
+            return self._match_statement(self._advance())
         # Contextual: defer(x), defer = x and defer.method() retain their meaning.
         if self._check('IDENTIFIER') and self._peek().text == 'defer' and self._check_next('IDENTIFIER'):
             keyword = self._advance()
@@ -249,6 +274,43 @@ class Parser:
         if self._looks_like_field_assignment():
             return self._field_assignment()
         return self._expression_statement()
+
+    def _starts_match(self) -> bool:
+        # match(x), match[i] and match {field: x} can also use an ordinary
+        # identifier. Look past the entire postfix chain for an arm block.
+        start = self.current + 1
+        opening = ('LEFT_PAREN', 'LEFT_BRACKET', 'LEFT_BRACE')
+        if self.tokens[start].kind not in opening:
+            return self.tokens[start].kind in ('IDENTIFIER', 'INTEGER', 'FLOAT', 'STRING', 'TRUE', 'FALSE')
+        depth = 0
+        for i in range(start, len(self.tokens)):
+            kind = self.tokens[i].kind
+            if i != start and not depth:
+                if kind == 'LEFT_BRACE':
+                    return True
+                if kind not in ('DOT', 'IDENTIFIER', 'LEFT_BRACKET'):
+                    return False
+            if kind in opening:
+                depth += 1
+            elif kind in ('RIGHT_PAREN', 'RIGHT_BRACKET', 'RIGHT_BRACE'):
+                depth -= 1
+        return False
+
+    def _match_statement(self, keyword: Token) -> ast.MatchStmt:
+        value = self._expression(allow_struct_literals=False)
+        self._consume('LEFT_BRACE', "expected '{' before the match arms")
+        arms = []
+        while not self._check('RIGHT_BRACE') and not self._check('EOF'):
+            variant = self._consume('IDENTIFIER', 'expected a variant name in match')
+            binding = None
+            if self._match('LEFT_PAREN'):
+                binding = self._consume('IDENTIFIER', 'expected a payload binding')
+                self._consume('RIGHT_PAREN', "expected ')' after the payload binding")
+            body = self._block(self._consume('LEFT_BRACE', "expected '{' before the match arm body"))
+            arms.append(ast.MatchArm(variant.text, variant.span, binding.text if binding else None,
+                                     binding.span if binding else None, body))
+        end = self._consume('RIGHT_BRACE', "expected '}' after the match arms")
+        return ast.MatchStmt(Span(keyword.span.start, end.span.end), value, arms)
 
     def _block(self, opening: Token | None = None) -> ast.BlockStmt:
         if opening is None:
@@ -462,6 +524,17 @@ class Parser:
                 segments.append(self._consume("IDENTIFIER", "expected a name after '.'"))
 
             suffix = self._after_type_arguments(segments)
+            if suffix == 'DOUBLE_COLON':
+                type_name = self._named_type(segments)
+                self._advance()
+                variant = self._consume('IDENTIFIER', "expected a variant after '::'")
+                payload = None
+                end = variant.span.end
+                if self._match('LEFT_PAREN'):
+                    payload = self._expression()
+                    end = self._consume('RIGHT_PAREN', "expected ')' after the variant payload").span.end
+                return self._postfix_suffix(ast.VariantExpr(Span(name.span.start, end), type_name,
+                                                            segments[-1].span, variant.text, variant.span, payload))
             if allow_struct_literals and suffix == "LEFT_BRACE":
                 type_name = self._named_type(segments)
                 self._consume("LEFT_BRACE", "expected '{' after the struct type")

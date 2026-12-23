@@ -561,17 +561,20 @@ class CEmitter:
         self.indent -= 1
         self._line("}")
 
+    def _capture(self, expression: ast.Expr) -> str:
+        # Keep the producer's arguments alive during evaluation. Only the
+        # result is needed across later safe points, possibly in another block.
+        outer = self.root
+        value = self._emit_expression(expression)
+        self.root = outer
+        return self._temporary(expression.inferred_type, value)
+
     def _emit_statement(self, statement: ast.Stmt) -> None:
         if isinstance(statement, ast.DeferStmt):
             # Retain only the evaluated arguments, not their intermediate roots.
             # Captures are distinct C locals even if an inner block shadows a name.
             call = statement.call
-            saved = []
-            for arg in self._value_arguments(call):
-                outer = self.root
-                value = self._emit_expression(arg)
-                self.root = outer
-                saved.append(self._temporary(arg.inferred_type, value))
+            saved = [self._capture(arg) for arg in self._value_arguments(call)]
             self.deferred.append((call, saved))
             return
         outer = self.root
@@ -665,6 +668,10 @@ class CEmitter:
 
         if isinstance(statement, ast.ExprStmt):
             self._line(self._emit_expression(statement.expression) + ";")
+            return
+
+        if isinstance(statement, ast.MatchStmt):
+            self._emit_match(statement)
             return
 
         if isinstance(statement, ast.IfStmt):
@@ -767,6 +774,26 @@ class CEmitter:
             return
 
         raise AssertionError(f"unhandled statement: {type(statement).__name__}")
+
+    def _emit_match(self, statement: ast.MatchStmt) -> None:
+        # Snapshot the subject once, even if an arm overwrites its source.
+        # The snapshot roots its active payload until the arm's cleanup ends.
+        value = self._capture(statement.value)
+        for i, arm in enumerate(statement.arms):
+            self.constant_ints.clear()
+            # A C switch would capture a break meant for an enclosing loop.
+            # Exhaustiveness makes the final arm unconditional.
+            prefix = '} else ' if i else ''
+            if i + 1 < len(statement.arms):
+                prefix += f'if ({value}.sk_tag == {arm.tag}) '
+            self._line(prefix + '{')
+            self.indent += 1
+            if arm.binding is not None:
+                self._line(f'{self._c_type(arm.payload_type)} sk_v_{arm.binding} = {value}.sk_data.sk_f_{arm.name};')
+            self._scoped_statements(arm.body)
+            self.indent -= 1
+        self._line('}')
+        self.constant_ints.clear()
 
     @staticmethod
     def _length_helper(type_name: str) -> str:
@@ -1103,7 +1130,7 @@ class CEmitter:
     @staticmethod
     def _contains_loop_control(statements: list[ast.Stmt]) -> bool:
         for statement in statements:
-            if isinstance(statement, (ast.BreakStmt, ast.ContinueStmt)):
+            if isinstance(statement, (ast.BreakStmt, ast.ContinueStmt, ast.MatchStmt)):
                 return True
             if isinstance(statement, ast.BlockStmt):
                 if CEmitter._contains_loop_control(statement.statements):
@@ -1144,6 +1171,8 @@ class CEmitter:
                 count += statement.name == name
             elif isinstance(statement, ast.BlockStmt):
                 count += CEmitter._assignment_count(statement.statements, name)
+            elif isinstance(statement, ast.MatchStmt):
+                count += sum(CEmitter._assignment_count(arm.body.statements, name) for arm in statement.arms)
             elif isinstance(statement, ast.IfStmt):
                 count += CEmitter._assignment_count(statement.then_branch.statements, name)
                 if statement.else_branch is not None:
@@ -1251,6 +1280,17 @@ class CEmitter:
                 [f"sizeof({element_c_type})", self._tracer(element_type), str(len(values)), *value_addresses]
             )
             return f"sk_array_make({arguments})"
+        if isinstance(expression, ast.VariantExpr):
+            # Finish any allocating code before publishing a tag. There is no
+            # safe point between initializing the tag and its union member.
+            payload = expression.payload
+            if payload is not None:
+                data = self._temporary(payload.inferred_type, self._emit_expression(payload))
+            value = self._temporary(expression.inferred_type, '{0}')
+            self._line(f'{value}.sk_tag = {expression.tag};')
+            if payload is not None:
+                self._line(f'{value}.sk_data.sk_f_{expression.name} = {data};')
+            return value
         if isinstance(expression, ast.StructExpr):
             if expression.inferred_type is None:
                 raise AssertionError("unresolved struct literal reached C generation")
@@ -1431,7 +1471,15 @@ class CEmitter:
         for type_name, struct in self.structs.items():
             symbol = self.struct_symbols[type_name]
             lines.append(f"struct {symbol} {{")
-            if struct.fields:
+            if struct.is_enum:
+                lines.append('    uint32_t sk_tag;')
+                payloads = [v for v in struct.fields if v.type_name is not None]
+                if payloads:
+                    lines.append('    union {')
+                    for v in payloads:
+                        lines.append(f'        {self._c_type(v.resolved_type)} sk_f_{v.name};')
+                    lines.append('    } sk_data;')
+            elif struct.fields:
                 for field in struct.fields:
                     lines.append(f"    {self._c_type(field.resolved_type)} sk_f_{field.name};")
             else:
@@ -1461,9 +1509,12 @@ class CEmitter:
             self.struct_traces[name] = f"sk_trace_{symbol}"
             lines.append(f"static void sk_trace_{symbol}(const void *slot) {{")
             lines.append(f"    const {symbol} *s = slot;")
-            for trace, field in fields:
+            for tag, (trace, field) in enumerate(fields):
                 if trace != "NULL":
-                    lines.append(f"    {trace}(&s->sk_f_{field});")
+                    if struct.is_enum:
+                        lines.append(f'    if (s->sk_tag == {tag}) {trace}(&s->sk_data.sk_f_{field});')
+                    else:
+                        lines.append(f"    {trace}(&s->sk_f_{field});")
             lines.append("}")
         return lines
 

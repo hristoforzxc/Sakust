@@ -220,7 +220,7 @@ class TypeChecker:
             for struct in module.structs:
                 type_name = self._struct_type_name(struct.module_path, struct.name)
                 if type_name in self.structs:
-                    self._fail(struct.name_span or struct.span, f"struct '{struct.name}' is already declared")
+                    self._fail(struct.name_span or struct.span, f"{struct.kind} '{struct.name}' is already declared")
                 self.structs[type_name] = struct
 
         for struct in self.structs.values():
@@ -230,10 +230,17 @@ class TypeChecker:
             field_names: set[str] = set()
             for field in struct.fields:
                 if field.name in field_names:
+                    if struct.is_enum:
+                        self._fail(field.span, f"duplicate variant '{field.name}' in enum '{struct.name}'")
                     self._fail(field.span, f"field '{field.name}' is already declared in struct '{struct.name}'")
                 field_names.add(field.name)
+                if field.type_name is None:
+                    field.resolved_type = 'Unit'
+                    continue
                 field.resolved_type = self._resolve_type(field.type_name, field.span)
                 if field.resolved_type == "Unit":
+                    if struct.is_enum:
+                        self._fail(field.span, 'a variant payload cannot be Unit; omit the parentheses')
                     self._fail(field.span, "struct fields cannot have type Unit")
                 if struct.type_parameters:
                     self._record_field_flows(struct, field.resolved_type, field.span)
@@ -453,6 +460,9 @@ class TypeChecker:
             self._check_expression(statement.call)
             return False
 
+        if isinstance(statement, ast.MatchStmt):
+            return self._check_match(statement)
+
         if isinstance(statement, ast.IfStmt):
             condition_type = self._check_expression(statement.condition)
             self._require_same_type(statement.condition.span, "Bool", condition_type)
@@ -515,6 +525,50 @@ class TypeChecker:
 
         raise AssertionError(f"unhandled statement: {type(statement).__name__}")
 
+    def _variants(self, type_name: str, span: Span, operation: str) -> dict[str, tuple[int, ast.StructField]]:
+        layout = self.layouts.get(type_name)
+        if not layout or not layout.is_enum:
+            self._fail(span, f'{operation} requires an enum, found {self._display_type(type_name)}')
+        return {v.name: (index, v) for index, v in enumerate(layout.fields)}
+
+    def _variant(self, type_name: str, variants, name: str, span: Span) -> tuple[int, ast.StructField]:
+        if name not in variants:
+            self._fail(span, f"unknown variant '{name}' on enum '{self._display_type(type_name)}'")
+        tag, variant = variants[name]
+        # As for fields, only names written in the declaration have to be
+        # visible here. T may stand for an opaque type supplied by a caller.
+        original = self.structs[_type_parts(type_name)[0]].fields[tag]
+        self._check_visible_leaves(original.resolved_type, span)
+        return tag, variant
+
+    def _check_match(self, statement: ast.MatchStmt) -> bool:
+        subject = self._check_expression(statement.value)
+        variants = self._variants(subject, statement.value.span, 'match')
+        seen = set()
+        returns = True
+        for arm in statement.arms:
+            if arm.name in seen:
+                self._fail(arm.name_span, f"duplicate match arm '{arm.name}'")
+            seen.add(arm.name)
+            arm.tag, variant = self._variant(subject, variants, arm.name, arm.name_span)
+            arm.payload_type = variant.resolved_type
+            self.scopes.append({})
+            try:
+                if arm.binding is not None:
+                    if variant.type_name is None:
+                        self._fail(arm.name_span, f"variant '{arm.name}' has no payload")
+                    self._declare(arm.binding, Variable(arm.payload_type, False, arm.binding_span), arm.binding_span)
+                elif variant.type_name is not None:
+                    self._fail(arm.name_span, f"variant '{arm.name}' requires a payload binding")
+                if not self._check_block(arm.body, create_scope=False):
+                    returns = False
+            finally:
+                self.scopes.pop()
+        missing = [name for name in variants if name not in seen]
+        if missing:
+            self._fail(statement.value.span, 'non-exhaustive match; missing variants: ' + ', '.join(missing))
+        return returns
+
     def _check_index(self, target: str, index: ast.Expr, span: Span) -> str:
         key, value = map_types(target) or ("Int", self._array_element_type(target))
         if value is None:
@@ -573,11 +627,28 @@ class TypeChecker:
             expression.inferred_type = f"Map<{pair[0]}, {pair[1]}>"
             return expression.inferred_type
 
+        if isinstance(expression, ast.VariantExpr):
+            subject = self._require_known_type(expression.type_name, expression.type_span)
+            variants = self._variants(subject, expression.type_span, 'variant construction')
+            expression.tag, variant = self._variant(subject, variants, expression.name, expression.name_span)
+            if variant.type_name is None:
+                if expression.payload is not None:
+                    self._fail(expression.name_span, f"variant '{expression.name}' has no payload")
+            elif expression.payload is None:
+                self._fail(expression.name_span, f"variant '{expression.name}' requires a payload")
+            else:
+                actual = self._check_expression(expression.payload, variant.resolved_type)
+                self._require_same_type(expression.payload.span, variant.resolved_type, actual)
+            expression.inferred_type = subject
+            return subject
+
         if isinstance(expression, ast.StructExpr):
             resolved_type = self._require_known_type(expression.type_name, expression.name_span)
             struct = self.layouts.get(resolved_type)
             if struct is None:
                 self._fail(expression.name_span, "a struct literal requires a concrete struct type")
+            if struct.is_enum:
+                self._fail(expression.name_span, f"enum '{struct.name}' requires a variant constructor using '::'")
             supplied: dict[str, ast.Expr] = {}
             for field_name, value in expression.fields:
                 if field_name in supplied:
@@ -635,6 +706,8 @@ class TypeChecker:
             if struct is None:
                 type_name = self._display_type(target_type)
                 self._fail(expression.name_span, f"field access requires a struct value, found {type_name}")
+            if struct.is_enum:
+                self._fail(expression.name_span, f"use match to inspect enum '{struct.name}'")
             field = next((item for item in struct.fields if item.name == expression.name), None)
             if field is None:
                 self._fail(expression.name_span, f"unknown field '{expression.name}' on struct '{struct.name}'")
@@ -938,7 +1011,7 @@ class TypeChecker:
                 while stack:
                     node, grows = stack.pop()
                     if node == source and grows:
-                        kind = "structs" if isinstance(callee, ast.StructDecl) else "calls"
+                        kind = callee.kind + 's' if isinstance(callee, ast.StructDecl) else 'calls'
                         self._fail(span, f"recursive generic {kind} cannot grow type arguments indefinitely")
                     if (node, grows) in visited:
                         continue
@@ -1144,9 +1217,9 @@ class TypeChecker:
             count = len(self.structs[base].type_parameters)
             if len(args) != count:
                 noun = "argument" if count == 1 else "arguments"
-                self._fail(span, f"struct '{base}' expects {count} type {noun}, found {len(args)}")
+                self._fail(span, f"{self.structs[base].kind} '{base}' expects {count} type {noun}, found {len(args)}")
             if "Unit" in args:
-                self._fail(span, "struct type arguments cannot be Unit")
+                self._fail(span, f"{self.structs[base].kind} type arguments cannot be Unit")
         return _applied_type(base, args)
 
     def _resolve_struct_name(self, type_name: str, span: Span) -> str:
@@ -1181,7 +1254,7 @@ class TypeChecker:
         if public_structs:
             return self._struct_type_name(public_structs[0].module_path, type_name)
         if imported_structs:
-            self._fail(span, f"struct '{type_name}' is private")
+            self._fail(span, f"{imported_structs[0].kind} '{type_name}' is private")
 
         matching_structs = [
             struct for struct in self.structs.values() if struct.name == type_name
@@ -1190,7 +1263,7 @@ class TypeChecker:
             struct = matching_structs[0]
             if struct.module_path not in imported_paths:
                 self._fail(span, f"module containing type '{type_name}' is not imported")
-            self._fail(span, f"struct '{type_name}' is private")
+            self._fail(span, f"{struct.kind} '{type_name}' is private")
         if matching_structs:
             self._fail(
                 span,
@@ -1205,7 +1278,7 @@ class TypeChecker:
             module_name = ".".join(struct.module_path)
             self._fail(span, f"module '{module_name}' is not imported")
         if not struct.is_public:
-            self._fail(span, f"struct '{struct.name}' is private")
+            self._fail(span, f"{struct.kind} '{struct.name}' is private")
 
     @staticmethod
     def _struct_type_name(module_path: tuple[str, ...], name: str) -> str:
@@ -1232,7 +1305,8 @@ class TypeChecker:
                 if child_state == 1:
                     self.current_source = self.modules[struct.module_path].source
                     self.current_module_path = struct.module_path
-                    self._fail(field.span, "struct fields cannot form a recursive value type")
+                    member = 'enum payloads' if struct.is_enum else 'struct fields'
+                    self._fail(field.span, f"{member} cannot form a recursive value type")
                 if child_state == 0:
                     visit(child_type)
             states[type_name] = 2

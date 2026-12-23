@@ -49,6 +49,7 @@ class Lexer:
         "%": "PERCENT",
     }
     _DOUBLE_CHARACTER_TOKENS = {
+        "::": "DOUBLE_COLON",
         "->": "ARROW",
         "..": "RANGE",
         "==": "EQUAL_EQUAL",

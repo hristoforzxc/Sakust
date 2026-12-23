@@ -51,6 +51,24 @@ def check(wheel: Path) -> None:
         run('init', 'demo')
         if run('run', 'demo') != b'Hello, demo!\n':
             raise ValueError('init/run failed')
+        (cwd / 'numbers.sak').write_text('''
+            import std.option;
+            import std.result;
+            func main() {
+                let rows = parallel_map(["0", "7"], 2, std.result.integer);
+                match std.result.collect(rows) {
+                    Err(reason) { print(reason); }
+                    Ok(xs) {
+                        for i in [-1, 0, 1, 2] {
+                            match std.option.at(xs, i) { None { print("missing"); } Some(n) { print(n); } }
+                        }
+                    }
+                }
+            }
+        ''', encoding='utf-8')
+        if run('run', 'numbers.sak') != b'missing\n0\n7\nmissing\n':
+            raise ValueError('installed enum modules lost an index or a zero')
+        print('PASS std.result and std.option across parallel_map and nested match')
         rows = (cwd / 'metrics/records.jsonl').read_bytes()
         expected = (b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
                     b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')

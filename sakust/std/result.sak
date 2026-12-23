@@ -1,0 +1,26 @@
+pub enum Result<T, E> { Ok(T); Err(E); }
+
+// Preserve the diagnostics of the corresponding native conversion.
+pub func integer(text: String) -> Result<Int, String> {
+    let n = try_parse_int(text);
+    if !n.ok { return Result<Int, String>::Err(n.error); }
+    return Result<Int, String>::Ok(n.value);
+}
+
+pub func decimal(text: String) -> Result<Float, String> {
+    let n = try_parse_float(text);
+    if !n.ok { return Result<Float, String>::Err(n.error); }
+    return Result<Float, String>::Ok(n.value);
+}
+
+// Input order decides which error wins, including after parallel_map.
+pub func collect<T, E>(items: Array<Result<T, E>>) -> Result<Array<T>, E> {
+    var values: Array<T> = [];
+    for item in items {
+        match item {
+            Ok(value) { push(values, value); }
+            Err(problem) { return Result<Array<T>, E>::Err(problem); }
+        }
+    }
+    return Result<Array<T>, E>::Ok(values);
+}
