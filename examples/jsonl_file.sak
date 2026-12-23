@@ -24,16 +24,22 @@ func transform(input: std.fs.Reader, output: std.fs.Writer, path: String) -> Str
     return "";
 }
 
+// One reader per file. The caller owns the writer and the decision to publish.
+pub func append_file(source: String, output: std.fs.Writer, path: String) -> String {
+    let input = std.fs.open(source);
+    if !input.ok { return input.error; }
+    let problem = transform(input.value, output, path);
+    let closed = std.fs.close(input.value);
+    if problem != "" { return problem; }
+    return closed.error;
+}
+
 func publish(source: String, target: String, path: String) -> String {
     let pending = std.fs.stage(target);
     if !pending.ok { return pending.error; }
     defer std.fs.discard(pending.value);
-    let input = std.fs.open(source);
-    if !input.ok { return input.error; }
-    let problem = transform(input.value, pending.value, path);
-    let closed = std.fs.close(input.value);
+    let problem = append_file(source, pending.value, path);
     if problem != "" { return problem; }
-    if !closed.ok { return closed.error; }
     return std.fs.commit(pending.value).error;
 }
 

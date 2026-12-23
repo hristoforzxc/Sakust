@@ -44,7 +44,7 @@ class CEmitter:
     def _feature_macros(self) -> list[str]:
         # -include puts the FFI header ahead of generated.c. glibc selects
         # clock_gettime and fdopen declarations at the first system include.
-        if any(('std', name) in self.sources for name in ('server', 'fs', 'time')):
+        if any(('std', name) in self.sources for name in ('server', 'dir', 'fs', 'time')):
             return ['#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)', '#define _POSIX_C_SOURCE 200809L', '#endif']
         return []
 
@@ -500,6 +500,9 @@ class CEmitter:
             alias = f'sk_{path[-1]}_{decl.name}'
             self.lines.append(f'typedef {self._c_type(name)} {alias};')
             self.lines.append(f'#define {alias}_trace {self._tracer(name)}')
+            if decl.is_enum:
+                for tag, variant in enumerate(decl.fields):
+                    self.lines.append(f'enum {{ {alias}_{variant.name} = {tag} }};')
         self.lines.append((RUNTIME / (path[-1] + '.h')).read_text(encoding='ascii'))
 
     def _entry_call(self, function: ast.FunctionDecl) -> str:

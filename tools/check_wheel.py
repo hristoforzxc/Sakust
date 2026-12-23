@@ -92,6 +92,16 @@ def check(wheel: Path) -> None:
         if run('run', 'snapshot.sak', '--', snapshot, snapshot, '/value') or snapshot.read_bytes() != b'13.25\n-2\n8.75\n':
             raise ValueError('installed std.fs failed in-place JSON Lines selection')
         print('PASS streaming file replacement')
+        for name in ('jsonl_file.sak', 'jsonl_dir.sak'):
+            shutil.copyfile(ROOT / 'examples' / name, cwd / name)
+        folder = cwd / 'отдел 1'
+        folder.mkdir()
+        (folder / 'ёж.jsonl').write_bytes(rows)
+        (folder / '01.jsonl').write_bytes(b'{"value":0.00}')
+        merged = folder / 'summary.ndjson'
+        if run('run', 'jsonl_dir.sak', '--', folder, merged, '/value') or merged.read_bytes() != b'0.00\n13.25\n-2\n8.75\n':
+            raise ValueError('installed std.dir lost files or changed JSON number spelling')
+        print('PASS directory batch from the installed compiler')
         shutil.copytree(ROOT / 'examples/ledger', cwd / 'ledger', ignore=shutil.ignore_patterns('build'))
         if run('run', 'ledger', data=(cwd / 'ledger/events.jsonl').read_bytes()) != (cwd / 'ledger/expected.jsonl').read_bytes():
             raise ValueError('installed ledger replay failed')

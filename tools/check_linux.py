@@ -109,7 +109,7 @@ def guest_compiler(files, assets, work):
         if path.suffix in ('.py', '.h', '.sak') and path.is_file():
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file',
-                 'wav_info', 'serve_file', 'json_api'):
+                 'jsonl_dir', 'wav_info', 'serve_file', 'json_api'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
     # The guest receives neither the checkout nor a sibling series directory.
     for name in ('metrics', 'ledger'):
@@ -144,6 +144,7 @@ python3 -m sakust build tail_lines.sak -o /tail || fail build-tail
 python3 -m sakust build json_get.sak -o /json || fail build-json
 python3 -m sakust build jsonl_get.sak -o /jsonl || fail build-jsonl
 python3 -m sakust build jsonl_file.sak -o /snapshot || fail build-snapshot
+python3 -m sakust build jsonl_dir.sak -o /merge || fail build-merge
 python3 -m sakust build serve_file.sak -o /serve || fail build-server
 python3 -m sakust build json_api.sak -o /api || fail build-api
 python3 -m sakust test examples/metrics/vendor/series || fail test-series
@@ -196,6 +197,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['json'] = build('json_get', work / 'json', 'linux-' + cpu)
             files['jsonl'] = build('jsonl_get', work / 'jsonl', 'linux-' + cpu)
             files['snapshot'] = build('jsonl_file', work / 'snapshot', 'linux-' + cpu)
+            files['merge'] = build('jsonl_dir', work / 'merge', 'linux-' + cpu)
             files['serve'] = build('serve_file', work / 'serve', 'linux-' + cpu)
             files['api'] = build('json_api', work / 'api', 'linux-' + cpu)
             files['metrics'] = build(restored('metrics', work), work / 'metrics', 'linux-' + cpu)
@@ -232,6 +234,9 @@ echo 'PASS word_count status=0,1,2 exact-output'
         files['batch.jsonl'] = b''.join(b'{"v":%d.00}\n' % i for i in range(1031))
         files['values.jsonl'] = b''.join(b'%d.00\n' % i for i in range(1031))
         files['bad.jsonl'] = files['batch.jsonl'] + b'{}'
+        files['отдел/ёж.jsonl'] = b'{"v":null}'
+        files['отдел/01.jsonl'] = b'{"v":1.00}\r\n{"v":false}'
+        files['want.merge'] = b'1.00\nfalse\nnull\n'
         files['records.jsonl'] = (ROOT / 'examples/metrics/records.jsonl').read_bytes()
         files['sample.wav'] = struct.pack('<4sI8sIHHIIHH4sI', b'RIFF', 40, b'WAVEfmt ', 16, 1, 2,
                                           48000, 192000, 4, 16, b'data', 4) + b'\0\xff\x90\x80'
@@ -264,6 +269,15 @@ echo 'PASS jsonl_get 1031 records, parallel order and numeric spelling'
 [ $? -eq 1 ] && /bin/busybox grep -q 'line 1032: pointer' err || fail late-error
 /bin/busybox cmp batch.jsonl values.jsonl || fail snapshot-lost
 echo 'PASS jsonl_file in-place replacement and failed publication'
+/bin/busybox ln -s missing отдел/link.jsonl || fail link
+/bin/busybox mkfifo отдел/pipe.jsonl || fail pipe
+/merge отдел отдел/out.ndjson /v || fail merge
+/bin/busybox cmp отдел/out.ndjson want.merge || fail merge-bytes
+echo '{}' >>отдел/ёж.jsonl
+/merge отдел отдел/out.ndjson /v 2>err
+[ $? -eq 1 ] && /bin/busybox grep -q 'ёж.jsonl' err || fail merge-error
+/bin/busybox cmp отдел/out.ndjson want.merge || fail merge-lost
+echo 'PASS jsonl_dir UTF-8 order, dangling link, FIFO and late failure'
 /metrics <records.jsonl >actual || fail metrics
 /bin/busybox cmp actual want.jsonl || fail statistics
 echo 'PASS metrics local-package+sort+Float exact-output'

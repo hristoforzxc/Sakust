@@ -4,6 +4,7 @@
 # with an extern declaration always uses the restricted public adapter ABI.
 # None on Linux means libc alone, also available on our static musl targets.
 NATIVE_MODULES = {
+    ('std', 'dir'): (None, None),
     ('std', 'fs'): ('bcrypt', None),
     ('std', 'http'): ('winhttp', 'curl'),
     ('std', 'server'): ('ws2_32', None),
@@ -11,8 +12,8 @@ NATIVE_MODULES = {
     ('std', 'time'): (None, None),
 }
 
-WASI_MODULES = frozenset({('std', 'fs'), ('std', 'time')})
-WORKER_MODULES = frozenset({('std', 'http'), ('std', 'time')})
+WASI_MODULES = frozenset({('std', 'dir'), ('std', 'fs'), ('std', 'time')})
+WORKER_MODULES = frozenset({('std', 'dir'), ('std', 'http'), ('std', 'time')})
 SERIAL_HANDLES = frozenset({
     'std.fs.Reader', 'std.fs.Writer', 'std.sqlite.Database', 'std.server.Listener', 'std.server.Request',
 })

@@ -1,0 +1,19 @@
+// One directory level. The limit counts all children except . and .. .
+pub enum Kind { File; Directory; Link; Other; }
+pub struct Entry { name: String; kind: Kind; }
+pub struct Listing { ok: Bool; entries: Array<Entry>; error: String; }
+
+// Sorted by raw UTF-8 name. On failure entries is empty, never a prefix.
+pub extern func list(path: String, limit: Int) -> Listing;
+
+// Join an entry from list to its parent without resolving links.
+pub extern func child(path: String, entry: Entry) -> String;
+
+pub func is_file(entry: Entry) -> Bool {
+    match entry.kind {
+        File { return true; }
+        Directory { return false; }
+        Link { return false; }
+        Other { return false; }
+    }
+}

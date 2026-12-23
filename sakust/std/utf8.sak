@@ -33,6 +33,12 @@ pub func count(s: String) -> Int {
     return n;
 }
 
+// On a mismatch the candidate offset can fall inside a multibyte scalar.
+pub func ends_with(s: String, suffix: String) -> Bool {
+    let start = len(s) - len(suffix);
+    return start >= 0 && slice(encode_utf8(s), start, len(s)) == encode_utf8(suffix);
+}
+
 // Unlike slice, start and end here are scalar indices. Scan the prefix once.
 pub func substring(s: String, start: Int, end: Int) -> String {
     assert(start >= 0 && end >= start, "invalid UTF-8 scalar range");

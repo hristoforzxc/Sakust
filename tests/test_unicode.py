@@ -8,6 +8,26 @@ from sakust.compiler import build_executable, compile_source_file
 
 
 class UnicodeTests(unittest.TestCase):
+    def test_suffix_comparison_can_begin_inside_a_scalar(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / 'suffix.sak'
+            source.write_text('''
+                import std.utf8;
+                func main() {
+                    for text in ["", "x", "🐈xxx", "чай", "ещё чай", "чай.jsonl", "ЧАЙ"] {
+                        for suffix in ["", "чай", "й", ".jsonl", "🐈xxx"] {
+                            print(std.utf8.ends_with(text, suffix));
+                        }
+                    }
+                }
+            ''', encoding='utf-8')
+            exe = build_executable(compile_source_file(source), root / 'suffix.exe')
+            want = ''.join(str(text.endswith(s)).lower() + '\n'
+                           for text in ['', 'x', '🐈xxx', 'чай', 'ещё чай', 'чай.jsonl', 'ЧАЙ']
+                           for s in ['', 'чай', 'й', '.jsonl', '🐈xxx'])
+            self.assertEqual(subprocess.check_output([exe], timeout=10), want.encode())
+
     def test_scalar_offsets_and_substrings_preserve_utf8(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

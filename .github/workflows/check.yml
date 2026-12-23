@@ -28,7 +28,7 @@ jobs:
       - name: Locate Zig for WASI and Linux targets
         shell: bash
         run: |
-          python -m pip install ziglang==0.14.1
+          python -m pip install ziglang==0.14.1 wasmtime==51.0.0
           python -c "from pathlib import Path; import os, ziglang; p = Path(ziglang.__file__).parent / ('zig.exe' if os.name == 'nt' else 'zig'); assert p.is_file(); print('SAKUST_ZIG=' + str(p))" >> "$GITHUB_ENV"
       - run: python -m unittest discover -s tests -v
       - run: python tools/check_course.py
