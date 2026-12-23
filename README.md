@@ -6,7 +6,7 @@ Sakust is a statically typed language for CLI tools and local services. Its Pyth
 compiler checks `.sak` source, specializes generic functions and types, and
 emits a C11 translation unit with the Sakust runtime included. Native programs run
 without Python. The standard library includes CSV, JSON, binary readers,
-Unicode scalars, URL components, sorting and queues, written in Sakust. Native
+Unicode scalars, calendar conversions, URL components, sorting and queues, written in Sakust. Native
 programs can store data with [SQLite](course/21-sqlite.md), make bounded
 [HTTP and HTTPS requests](course/22-http.md), process independent records
 on [multiple CPU cores](course/23-parallel.md) and handle [concurrent HTTP requests](course/28-concurrent-server.md).
@@ -47,8 +47,8 @@ with `sudo apt-get install libsqlite3-dev libcurl4-openssl-dev` to run the
 full suite and course. The driver links each library only when imported.
 `std.url` also works on the cross targets. `std.server` uses Winsock on Windows
 and libc on Linux, including both static Linux targets. It is unavailable on WASI.
-`std.fs` works on all targets. For manual MSVC builds of its C output link
-`bcrypt.lib`. On WASI the host must grant access to the directory.
+`std.fs`, `std.time` and `std.datetime` work on all targets. For manual MSVC
+builds using `std.fs`, link `bcrypt.lib`. On WASI the host must grant access to the directory.
 
 ## Install the CLI
 
@@ -232,7 +232,7 @@ into place. Repacking preserves the archive bytes even at a different path.
 
 The bundle carries Sakust sources. Supply the compiler, input files, database
 and any C adapters separately. The [CI artifact](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml)
-includes five `.sakpkg` examples in `dist/`, the wheel, VSIX and `SHA256SUMS`.
+includes six `.sakpkg` examples in `dist/`, the wheel, VSIX and `SHA256SUMS`.
 See [chapter 30](course/30-bundles.md) for standalone libraries and a worked
 example of checking a delivery before using it.
 
@@ -607,6 +607,29 @@ See [the API reference](docs/reference.ru.md) for `slice`, `copy_text`,
 `words`, `lines`, `split`, `join`, `replace`, `str`, `float_text`, the `try_*`
 results, line limits, binary streams, conversions and the `std.*` modules.
 
+## Timestamps and deadlines
+
+Store Unix milliseconds with the event. Use a monotonic clock to decide
+whether there is time for another attempt. A deadline is local to a run.
+
+```sakust
+import std.datetime;
+import std.time;
+
+func main() {
+    let stamp = std.datetime.format_utc(std.time.unix_ms());
+    assert(stamp.ok, stamp.error);
+    print(stamp.value);
+    let deadline = std.time.after_ms(10);
+    std.time.sleep_ms(15);
+    print(std.time.remaining_ms(deadline));
+}
+```
+
+The last line is `0`. `std.datetime.parse_rfc3339` reads years 0001–9999
+with an explicit `Z` or signed `HH:MM` offset and up to three fractional digits.
+For example, `1970-01-01T00:59:59.999+01:00` represents `-1` millisecond.
+
 ## Publishing a complete file
 
 ```powershell
@@ -712,6 +735,37 @@ after reading the request, checks the application ID, schema version and
 columns inside the transaction and closes the connection before sending the
 reply. SQLite still admits one writer at a time. [Chapter 24](course/24-server.md)
 covers recovery after a lost reply.
+
+## Restarting a checkout after a lost reply
+
+Use fresh files for this example. The checkout can accept events while the
+server is offline. Run these commands in PowerShell:
+
+```powershell
+python -m sakust build examples/outbox -o build/till.exe
+Get-Content examples/ledger/events.jsonl | .\build\till.exe enqueue build/till.db
+.\build\till.exe status build/till.db
+python -m sakust run examples/inventory_api -- build/shop.db 8877 3
+```
+
+Four input lines give three pending events. In another terminal run:
+
+```powershell
+.\build\till.exe flush build/till.db http://127.0.0.1:8877 10000 3
+.\build\till.exe status build/till.db
+```
+
+`flush` prints one receipt per newly confirmed row. The final status is
+`{"pending":0,"confirmed":3,"next":null,"queued_at":null}`. The server
+exits after three connections. A second `flush` needs no connection.
+
+`POST /events/receipt` returns the committed `id`, `item` and `delta` with
+`committed: true`. A missing response leaves the original event available
+for replay. Retries use the same ID and data, up to three attempts per event
+within a shared 10,000 ms budget here. A conflict stops the queue at that row.
+Keep using the same inventory database: the URL is supplied at each run, and
+each store has its own history of accepted IDs. [Chapter 31](course/31-outbox.md)
+walks through killing the client after the server commits and reconciling both files.
 
 ## Answering another client during an upload
 
@@ -852,7 +906,7 @@ bytes but no arrays, maps, file handles, SQLite connections or server handles,
 even inside structs or inactive enum variants. Return
 new collections or an error value to the caller. The compiler rejects nested
 parallel work, access to standard streams, file writes, native `std.fs`, SQLite or server calls and user
-C adapters from workers. Whole-file reads and HTTP requests may overlap. Result
+C adapters from workers. Workers can use `std.time`. Whole-file reads and HTTP requests may overlap. Result
 order does not imply request order. [Chapter 23](course/23-parallel.md)
 demonstrates error reporting and the limits of this model.
 
@@ -882,6 +936,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [serve_file](examples/serve_file.sak) — serve one selected file at `/file` until the first successful GET.
 - [json_api](examples/json_api.sak) — `json_api [PORT [CONNECTIONS [WORKERS]]]`. POST a UTF-8 document to `/select?path=/items/0` or check `GET /health`. An empty `path=` selects the entire document.
 - [inventory_api](examples/inventory_api/src/main.sak) — apply stock changes over HTTP using the [same transactions](examples/ledger_db/src/lib.sak) as the CLI.
+- [outbox](examples/outbox/src/main.sak) — queue sales in [SQLite](examples/outbox/src/store.sak) and resume after losing a receipt.
 - [wav_info](examples/wav_info.sak) — inspect 8/16-bit mono/stereo PCM in a RIFF file.
 - [metrics](examples/metrics/src/main.sak) — group JSON Lines with a [local library](examples/series/src/lib.sak).
 - [ledger](examples/ledger/src/main.sak) — replay inventory events with deduplication, a size budget and sorted JSON Lines output. Pass `[--output REPORT] [MAX_EVENTS]` to publish to a file or limit distinct events.

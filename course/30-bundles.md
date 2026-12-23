@@ -20,8 +20,8 @@ python -m sakust inspect build/lesson30/shop.sakpkg
 
 ```text
 root inventory_api
-sha256 964d64ade92a750d872231bfa4d133a530dff21a7fc6a640f33236d0ef646ed4
-inventory_api 0.1.0 (1 source) -> ledger, ledger_db
+sha256 9f506ff4cd4b65da5a3057b5770e705a526a1807af5980c9ef12decc913bfb42
+inventory_api 0.2.0 (1 source) -> ledger, ledger_db
 ledger 0.2.0 (3 sources) -> -
 ledger_db 0.2.0 (2 sources) -> ledger
 ```
@@ -39,12 +39,12 @@ ledger_db 0.2.0 (2 sources) -> ledger
 Для опыта ниже используй отпечаток из раздела 1. Если исходники менялись, подставь значение, которое записал отправитель. Передай `--sha256` обеим командам: между просмотром и распаковкой файл могут заменить.
 
 ```powershell
-$expected = '964d64ade92a750d872231bfa4d133a530dff21a7fc6a640f33236d0ef646ed4'
+$expected = '9f506ff4cd4b65da5a3057b5770e705a526a1807af5980c9ef12decc913bfb42'
 python -m sakust inspect build/lesson30/shop.sakpkg --sha256 $expected
 python -m sakust unpack build/lesson30/shop.sakpkg -o build/lesson30/received --sha256 $expected
 ```
 
-В Bash присваивание выглядит так: `expected='964d64ade92a750d872231bfa4d133a530dff21a7fc6a640f33236d0ef646ed4'`. Аргумент команды тот же: `--sha256 "$expected"`.
+В Bash присваивание выглядит так: `expected='9f506ff4cd4b65da5a3057b5770e705a526a1807af5980c9ef12decc913bfb42'`. Аргумент команды тот же: `--sha256 "$expected"`.
 
 `inspect` сверяет формат, состав и байты файлов, не запускает компилятор Sakust над содержимым. Во время `unpack` компилятор проверяет код во временной папке рядом с местом назначения. При успехе ты увидишь новый каталог `received`. Имя каталога можно выбирать, имя пакета останется `inventory_api`.
 
@@ -88,7 +88,7 @@ python -m sakust build build/lesson30/received/vendor/ledger_db -o build/lesson3
 
 ## 3. Проверить версии программой на Sakust
 
-Коллега готов принять только согласованный набор: сервер `0.1.0` и обе библиотеки `0.2.0`. Если кто-то передаст отдельно комплект `ledger_db`, в нём будут обе нужные библиотеки, но не будет сервера. Поэтому начни с проверки `root`.
+Коллега готов принять сервер и обе библиотеки версии `0.2.0`. Если кто-то передаст отдельно комплект `ledger_db`, в нём будут обе нужные библиотеки, но не будет сервера. Поэтому начни с проверки `root`.
 
 Сохрани решение в `build/lesson30/verify.sak`. На вход приходит один документ от `inspect --json`. Содержимое `packages` удобно читать через `std.json.get`: имена пакетов здесь служат ключами объекта.
 
@@ -111,8 +111,7 @@ func problem(report: String) -> String {
     if !root.ok || std.json.text(root.value) != "inventory_api" { return "wrong application"; }
     let packages = std.json.get(doc.value, "packages");
     if !packages.ok { return "no packages"; }
-    if version(packages.value, "inventory_api") != "0.1.0" { return "check inventory_api"; }
-    for name in ["ledger", "ledger_db"] {
+    for name in ["inventory_api", "ledger", "ledger_db"] {
         if version(packages.value, name) != "0.2.0" { return "check " + name; }
     }
     return "";
@@ -121,20 +120,20 @@ func problem(report: String) -> String {
 func test_other_delivery() {
     assert(problem("{") == "bad JSON", "incomplete input");
     assert(problem("{\"root\":\"ledger_db\"}") == "wrong application", "library only");
-    let partial = "{\"root\":\"inventory_api\",\"packages\":{\"inventory_api\":{\"version\":\"0.1.0\"}}}";
+    let partial = "{\"root\":\"inventory_api\",\"packages\":{\"inventory_api\":{\"version\":\"0.2.0\"}}}";
     assert(problem(partial) == "check ledger", "missing dependency");
 }
 
 func main() -> Int {
     let error = problem(read_stdin());
     if error != "" { eprint(error); return 1; }
-    print("inventory_api 0.1.0: ledger 0.2.0, ledger_db 0.2.0");
+    print("inventory_api 0.2.0: ledger 0.2.0, ledger_db 0.2.0");
     return 0;
 }
 ```
 
 ```text
-inventory_api 0.1.0: ledger 0.2.0, ledger_db 0.2.0
+inventory_api 0.2.0: ledger 0.2.0, ledger_db 0.2.0
 ```
 
 ```powershell
@@ -225,4 +224,4 @@ Get-FileHash build/lesson30/shop.sakpkg, build/lesson30/again.sakpkg
 
 Самопроверка: `python tools/check_course.py --chapter 30`. Скрипт подаёт реальный результат `inspect` первому решению, сравнивает архивы побайтно, создаёт клиент второго решения и запускает тесты библиотеки и клиента. При `--export` второй файл помести в проект из раздела 4, поскольку ему нужен пакет `series`.
 
-[Формат и пределы](../docs/reference.ru.md#комплект-исходников-sakpkg) · [Тесты формата](../tests/test_bundle.py) · [Оглавление](README.md)
+[Далее: касса выключилась после продажи](31-outbox.md) · [Формат и пределы](../docs/reference.ru.md#комплект-исходников-sakpkg) · [Тесты формата](../tests/test_bundle.py) · [Оглавление](README.md)

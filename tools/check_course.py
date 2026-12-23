@@ -62,9 +62,14 @@ def examples(page):
         case = CASE.search(doc[:block.start()])
         options = json.loads(case[1]) if case else {}
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
-                                 'reject', 'inspection', 'library'},
+                                 'reject', 'inspection', 'library', 'reconcile'},
                 f'{label}: bad options')
-        require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap')) <= 1, f'{label}: multiple peers')
+        require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile')) <= 1,
+                f'{label}: multiple peers')
+        if 'inspection' in options:
+            published = re.search(r'^sha256 ([0-9a-f]{64})$', doc, re.M)
+            require(published, f'{label}: expected a published SHA-256 before inspecting the archive')
+            options['expected_digest'] = published[1]
         yield label, block[2], blocks[i + 1][2].encode(), options
     require(count and count == doc.count('```sakust'), f'{page}: missing or malformed example')
 
@@ -86,6 +91,7 @@ def run_lesson(exe, label, want, options):
         archive = exe.parent / 'delivery.sakpkg'
         cli('pack', ROOT / 'examples' / name, '-o', archive)
         digest = sha256(archive.read_bytes()).hexdigest()
+        require(digest == options['expected_digest'], f'{label}: update the published digest, got {digest}')
         report = cli('inspect', archive, '--sha256', digest, '--json')
         check(exe, label, want, report)
         dest = exe.parent / 'received'
@@ -94,6 +100,23 @@ def run_lesson(exe, label, want, options):
         cli('pack', dest, '-o', copy)
         require(copy.read_bytes() == archive.read_bytes(), f'{label}: repack changed the delivery')
         print(f'PASS {label}: {name} inspect, transfer and exact repack {digest}', flush=True)
+        return
+    if 'reconcile' in options:
+        # Prepare the same two files as the reader: a cash register that has
+        # not saved any receipts, and a warehouse that knows only s1.
+        till = exe.parent / 'outbox.exe'
+        importer = exe.parent / 'ledger_db.exe'
+        cli('build', 'examples/outbox', '-o', till)
+        cli('build', 'examples/ledger_db', '-o', importer)
+        rows = (ROOT / 'examples/ledger/events.jsonl').read_bytes()
+        check(till, label, b'{"added":3}\n', rows, ['enqueue', 'queue.db'])
+        check(importer, label, b'{"item":"tea","stock":7}\n', rows.splitlines()[0], ['shop.db'])
+        check(exe, label, want, args=['queue.db', 'shop.db'])
+        check(importer, label, b'{"item":"tea","stock":8}\n', b'{"id":"s1","item":"tea","delta":8}', ['other.db'])
+        check(exe, label, b'"s1" conflict\n"s2" missing\n"s3" missing\n', args=['queue.db', 'other.db'])
+        check(exe, label, b'', args=['queue.db', 'absent.db'], code=1, error='open')
+        require(not (exe.parent / 'absent.db').exists(), f'{label}: audit created a missing ledger')
+        print(f'PASS {label}: recorded, missing, conflict and failure to open a ledger', flush=True)
         return
     if 'overlap' in options:
         with running(exe, cwd=exe.parent) as url:
@@ -236,18 +259,32 @@ def labs(base):
         stock = api + '/stock?item=%D1%87%D0%B0%D0%B9%20%2B%20%D0%BA%D0%BE%D1%84%D0%B5'
         check(fetch, 'inventory API', b'5\n', args=[stock, '/stock'])
         check(fetch, 'unknown item', b'', args=[api + '/stock?item=missing'], code=1, error='HTTP 404')
-    with running(build('inventory_api'), db, '0', '2') as api:
+    server = build('inventory_api')
+    with running(server, db, '0', '2') as api:
         check(fetch, 'Sakust server after CLI rollback', b'5\n', args=[api + '/stock?item=tea', '/stock'])
         get(api, '/stock?item=coffee', 200, b'{"item":"coffee","stock":3}')
+    till = build('outbox')
+    queue = base / 'queue.db'
+    check(till, 'enqueue with replay', b'{"added":3}\n', rows, ['enqueue', queue])
+    receipts = (b'{"id":"s1","item":"tea","delta":7,"committed":true}\n'
+                b'{"id":"s2","item":"coffee","delta":3,"committed":true}\n'
+                b'{"id":"s3","item":"tea","delta":-2,"committed":true}\n')
+    with running(server, base / 'new.db', '0', '4') as api:
+        check(till, 'ordered receipts', receipts, args=['flush', queue, api, '10000', '3'])
+        get(api, '/stock?item=tea', 200, b'{"item":"tea","stock":5}')
+    check(till, 'confirmed replay', b'{"added":0}\n', rows, ['enqueue', queue])
+    check(till, 'offline empty flush', b'', args=['flush', queue, api])
+    check(till, 'restarted outbox', b'{"pending":0,"confirmed":3,"next":null,"queued_at":null}\n',
+          args=['status', queue])
     wav = base / 'transfer.wav'
     wav.write_bytes(signal.getvalue())
     with running(build('serve_file.sak'), wav) as api:
         get(api, '/file', 200, wav.read_bytes())
     with running(build('json_api.sak'), '0', '2', '2') as api:
         overlap(api, '/select?path=/a~1b/0', '{"a/b":[1.50]}', '1.50', '/health', '{"ok":true}')
-    for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api']:
+    for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox']:
         cli('test', 'examples/' + package)
-    print('PASS 15 command-line programs, 5 package suites')
+    print('PASS 16 command-line programs, 6 package suites')
 
 
 def links(pages):
