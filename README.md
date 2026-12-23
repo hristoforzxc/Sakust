@@ -12,6 +12,8 @@ programs can store data with [SQLite](course/21-sqlite.md), make bounded
 on [multiple CPU cores](course/23-parallel.md) and handle [concurrent HTTP requests](course/28-concurrent-server.md).
 Use [block-scoped `defer`](course/25-defer.md) and [streaming files](course/26-files.md)
 to publish a complete report even when the input is too large to fit in memory.
+Use [enums and exhaustive `match`](course/29-enums.md) to distinguish a missing
+entry, a valid zero and a malformed value without inventing a placeholder.
 
 ```sakust
 func main() {
@@ -87,7 +89,8 @@ Paste the printed path in the **Sakust: Server Path** user setting and reload
 the window. On Linux use `npm`, `code` and the absolute path to `.venv/bin/sakust`.
 Open `examples/metrics/src/main.sak` and press F12 on `first` in `series.first`
 to see the implementation in the local library. F2 renames local variables,
-parameters and loop bindings. The server checks for accidental name capture.
+parameters, loop bindings and `match` bindings. The server checks for accidental
+name capture. Use Ctrl+Space between `match` arms for the remaining variants.
 
 For another LSP client, run `sakust lsp` over stdin/stdout. The server uses
 UTF-16 positions, full document sync and local `file:` URIs. It reports the first
@@ -220,7 +223,7 @@ func greet(name: String) {
 Functions can be recursive and may call any declaration in the same file.
 Parameters always have explicit types. A missing return annotation means
 `Unit`. `Unit` functions may use `return;` or reach the end of their body. A
-function that returns another type must return on every `if`/`else` path;
+function that returns another type must return on every path, including `match` arms;
 `while` loops alone do not satisfy this rule. `return expression;` and
 `return;` both require a semicolon.
 
@@ -391,6 +394,54 @@ struct may contain `Array<Int>`, whose backing storage remains shared. Generic
 structs use explicit arguments: `struct Box<T> { value: T; }` and
 `Box<String> { value: "tea" }`. Recursion through a collection handle such
 as `Array<Node<T>>` is finite; infinitely expanding type arguments are rejected.
+
+### Enums and exhaustive match
+
+```sakust
+import std.option;
+import std.result;
+
+enum Reading { Missing; Value(Int); Invalid(String); }
+
+func read(rows: Map<String, String>, key: String) -> Reading {
+    match std.option.get(rows, key) {
+        None { return Reading::Missing; }
+        Some(text) {
+            match std.result.integer(text) {
+                Ok(n) { return Reading::Value(n); }
+                Err(reason) { return Reading::Invalid(reason); }
+            }
+        }
+    }
+}
+
+func main() {
+    let rows = {"tea": "0", "milk": "?"};
+    for key in ["tea", "coffee", "milk"] {
+        match read(rows, key) {
+            Value(n) { print(n); }
+            Missing { print("absent"); }
+            Invalid(reason) { print(reason); }
+        }
+    }
+}
+```
+
+This prints `0`, `absent` and `invalid decimal Int` on separate lines. A variant
+has either no payload or one typed value (use a struct for several fields).
+`match` is a statement. It evaluates the subject once, requires one arm per
+variant and binds the payload to an immutable name inside that arm only. Adding
+a variant makes every incomplete `match` fail at check time. Use `pub enum` to
+export a type, and supply all type arguments when constructing a generic value.
+
+[std.option](sakust/std/option.sak) provides `Option<T>::Some(value)` and
+`Option<T>::None`, safe array lookup `at`, map lookup `get` and eager `unwrap_or`.
+[std.result](sakust/std/result.sak) provides `Result<T, E>::Ok(value)` and
+`Result<T, E>::Err(error)`, checked `integer` and `decimal` conversions and
+`collect` for an array of results. It returns the first error in input order or
+all values, including an empty array for empty input. Qualify `std.result.Result`
+if `std.json.Result` is also in scope. See [the inventory parser](examples/ledger/src/lib.sak)
+and [its three callers](course/29-enums.md).
 
 ### Types, operators, and output
 
@@ -695,8 +746,7 @@ checks. See [the interop lab](course/15-ffi.md) for ownership and tests.
 
 - `sakust/lexer.py` tokenizes source, string escapes, ranges, and collection syntax.
 - `sakust/parser.py` parses imports, visibility, functions, expressions, loops,
-  arrays, and structs into
-  `sakust/ast.py`.
+  arrays, structs, enums and `match` into `sakust/ast.py`.
 - `sakust/checker.py` resolves module and local names, infers generic type
   arguments, specializes functions, and checks visibility, lexical scopes,
   arrays, struct layouts, built-ins, types, loop control, and returns.
@@ -767,7 +817,8 @@ caller participates; Windows and Linux use native threads, WASI runs serially.
 Use `-pthread` for manual Linux builds of threaded C output.
 
 Each worker has its own heap. Input elements may include immutable text and
-bytes but no arrays, maps, file handles, SQLite connections or server handles, even inside structs. Return
+bytes but no arrays, maps, file handles, SQLite connections or server handles,
+even inside structs or inactive enum variants. Return
 new collections or an error value to the caller. The compiler rejects nested
 parallel work, access to standard streams, file writes, native `std.fs`, SQLite or server calls and user
 C adapters from workers. Whole-file reads and HTTP requests may overlap. Result

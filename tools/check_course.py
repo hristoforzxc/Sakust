@@ -60,7 +60,8 @@ def examples(page):
         require(i + 1 < len(blocks) and blocks[i + 1][1] == 'text', f'{label}: missing expected stdout')
         case = CASE.search(doc[:block.start()])
         options = json.loads(case[1]) if case else {}
-        require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap'},
+        require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
+                                 'reject'},
                 f'{label}: bad options')
         require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap')) <= 1, f'{label}: multiple peers')
         yield label, block[2], blocks[i + 1][2].encode(), options
@@ -114,6 +115,17 @@ def run_chapter(page, base, export):
         run_lesson(exe, label, want, options)
         if 'func test_' in source:
             cli('test', path, *adapter)
+        for old, new, message in options.get('reject', []):
+            require(source.count(old) == 1, f'{label}: expected one occurrence of {old!r}')
+            broken = folder / 'broken.sak'
+            broken.write_text(source.replace(old, new), encoding='utf-8')
+            result = subprocess.run([sys.executable, '-X', 'utf8', '-m', 'sakust', 'check', broken, '--json'],
+                                    cwd=ROOT, capture_output=True, timeout=30)
+            require(result.returncode == 1 and not result.stderr, f'{label}: {result}')
+            report = json.loads(result.stdout)
+            require(not report['ok'] and [d['message'] for d in report['diagnostics']] == [message],
+                    f'{label}: expected {message!r}, got {report}')
+            print(f'PASS {label}: {message}', flush=True)
         if export:
             with (export / (label + '.sak')).open('x', encoding='utf-8', newline='\n') as f:
                 f.write(source)
