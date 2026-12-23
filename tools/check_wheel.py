@@ -72,6 +72,11 @@ def check(wheel: Path) -> None:
         if run('run', 'numbers.sak') != b'missing\n0\n7\nmissing\n':
             raise ValueError('installed enum modules lost an index or a zero')
         print('PASS std.result and std.option across parallel_map and nested match')
+        shutil.copyfile(ROOT / 'tests/propagation.sak', cwd / 'propagation.sak')
+        if run('run', 'propagation.sak') != (b'30\ninvalid decimal Int\n0\nInt parsing overflow\n'
+                                             b'expected two numbers\n0\n-1\n'):
+            raise ValueError('installed compiler changed propagation or variant inference')
+        print('PASS postfix ? and contextual variants in the installed compiler')
         rows = (cwd / 'metrics/records.jsonl').read_bytes()
         expected = (b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
                     b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')
@@ -126,6 +131,11 @@ def check(wheel: Path) -> None:
             raise ValueError('repacked inventory differs from original')
         print('PASS offline inventory transfer, three test suites and exact repack', digest)
         checkout_digest = sha256(checkout.read_bytes()).hexdigest()
+        report = json.loads(run('inspect', checkout, '--json', '--sha256', checkout_digest))
+        if (report['root'] != 'outbox' or report['packages']['outbox']['version'] != '0.2.0' or
+                {k: v['dependencies'] for k, v in report['packages'].items()} !=
+                {'outbox': ['ledger', 'ledger_db'], 'ledger_db': ['ledger'], 'ledger': []}):
+            raise ValueError(report)
         run('unpack', checkout, '--sha256', checkout_digest, '-o', 'checkout')
         run('test', 'checkout')
         run('pack', 'checkout', '-o', 'outbox-copy.sakpkg')
@@ -156,6 +166,9 @@ def check(wheel: Path) -> None:
         queued = datetime.fromisoformat(status['queued_at'])
         if status['next'] != sale['id'] or not before <= queued <= datetime.now(timezone.utc):
             raise ValueError(status)
+        empty = {'recorded': 0, 'missing': 0, 'conflict': 0}
+        if till('audit', 'inventory.db') != {'pending': dict(empty, missing=1), 'confirmed': empty, 'first_issue': None}:
+            raise ValueError('audit lost an unsent sale')
         with running(cwd / 'api.exe', 'inventory.db', '0', '2', cwd=cwd) as url:
             if till('flush', url) != dict(sale, committed=True):
                 raise ValueError('missing receipt from the restored server')
@@ -165,7 +178,9 @@ def check(wheel: Path) -> None:
                 raise ValueError('wrong balance after checkout')
         if till('status') != {'pending': 0, 'confirmed': 1, 'next': None, 'queued_at': None}:
             raise ValueError('receipt not durable')
-        print('PASS offline outbox transfer, exact repack, UTC timestamp, delivery and receipt', checkout_digest)
+        if till('audit', 'inventory.db') != {'pending': empty, 'confirmed': dict(empty, recorded=1), 'first_issue': None}:
+            raise ValueError('audit lost the confirmed sale')
+        print('PASS offline outbox transfer, exact repack, UTC timestamp, delivery and audit', checkout_digest)
         shutil.copyfile(ROOT / 'examples/json_api.sak', cwd / 'json_api.sak')
         run('build', 'json_api.sak', '-o', 'json_api.exe')
         with running(cwd / 'json_api.exe', '0', '2', '2', cwd=cwd) as url:

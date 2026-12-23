@@ -42,6 +42,8 @@ func schema(db: std.sqlite.Database, create: Bool) -> String {
     return "";
 }
 
+pub func verify_schema(db: std.sqlite.Database) -> String { return schema(db, false); }
+
 func same(row: Array<std.sqlite.Value>, e: ledger.Event) -> Bool {
     return row[0].kind == "text" && row[0].text == e.item && row[1].kind == "integer" && row[1].i == e.delta;
 }

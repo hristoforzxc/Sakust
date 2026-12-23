@@ -1,4 +1,5 @@
 import ledger;
+import outbox.audit;
 import outbox.store;
 import std.http;
 import std.json;
@@ -120,12 +121,13 @@ func status(db: std.sqlite.Database) -> String {
 }
 
 func usage() -> Int {
-    eprint("usage: outbox enqueue QUEUE < events.jsonl | status QUEUE | flush QUEUE BASE_URL [BUDGET_MS [ATTEMPTS]]");
+    eprint("usage: outbox enqueue QUEUE < events.jsonl | status QUEUE | audit QUEUE LEDGER | flush QUEUE BASE_URL [BUDGET_MS [ATTEMPTS]]");
     return 2;
 }
 
-func open_queue(path: String, create: Bool) -> std.sqlite.OpenResult {
-    if create { return std.sqlite.open(path); }
+func open_queue(path: String, verb: String) -> std.sqlite.OpenResult {
+    if verb == "enqueue" { return std.sqlite.open(path); }
+    if verb == "status" { return std.sqlite.open_readonly(path, 1000); }
     return std.sqlite.open_existing(path, 1000);
 }
 
@@ -135,6 +137,10 @@ func main() -> Int {
     let path = arg_at(1);
     if path == "" || path == ":memory:" || (len(path) >= 5 && slice(encode_utf8(path), 0, 5) == encode_utf8("file:")) {
         return usage();
+    }
+    if verb == "audit" {
+        if arg_count() != 3 { return usage(); }
+        return outbox.audit.run(path, arg_at(2));
     }
     var url = "";
     var budget = 10000;
@@ -157,7 +163,7 @@ func main() -> Int {
     } else {
         if arg_count() != 2 || (verb != "enqueue" && verb != "status") { return usage(); }
     }
-    let opened = open_queue(path, verb == "enqueue");
+    let opened = open_queue(path, verb);
     if !opened.ok { eprint("open: " + opened.error); return 1; }
     let db = opened.value;
     var error = "";

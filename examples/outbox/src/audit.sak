@@ -1,0 +1,153 @@
+import ledger;
+import ledger_db;
+import outbox.store;
+import std.json;
+import std.option;
+import std.result;
+import std.sqlite;
+
+struct Counts { recorded: Int; missing: Int; conflict: Int; }
+struct Issue { id: String; confirmed: Bool; state: String; }
+struct Report { pending: Counts; confirmed: Counts; first_issue: Option<Issue>; }
+enum State { Recorded; Missing; Conflict; }
+
+// Pin the queue snapshot before the ledger snapshot. These two reads cannot
+// establish a single instant across independent databases. Never repair here.
+func reader(path: String, name: String) -> std.result.Result<std.sqlite.Database, String> {
+    let opened = std.sqlite.open_readonly(path, 1000);
+    if !opened.ok {
+        return ::Err(name + " open: " + opened.error);
+    }
+    let started = std.sqlite.begin_read(opened.value);
+    if !started.ok {
+        std.sqlite.close(opened.value);
+        return ::Err(name + " begin: " + started.error);
+    }
+    return ::Ok(opened.value);
+}
+
+func page(queue: std.sqlite.Database, after: Int) -> std.result.Result<Array<Array<std.sqlite.Value>>, String> {
+    let columns = "SELECT seq,id,item,delta,confirmed_ms FROM outbox";
+    var condition = "";
+    var params: Array<std.sqlite.Value> = [];
+    // Include invalid non-positive sequence numbers on the first page so
+    // they cannot silently disappear. No addition to a possibly maximal Int.
+    if after > 0 {
+        condition = " WHERE seq>?";
+        push(params, std.sqlite.integer(after));
+    }
+    let batch = std.sqlite.query(queue, columns + condition + " ORDER BY seq LIMIT 256", params, 256);
+    if !batch.ok { return ::Err("queue: " + batch.error); }
+    var previous = after;
+    for row in batch.rows {
+        if row[0].kind != "integer" || row[0].i <= previous || row[1].kind != "text" || row[2].kind != "text" ||
+            row[3].kind != "integer" || (row[4].kind != "null" && row[4].kind != "integer") ||
+            ledger.validate(row[1].text, row[2].text, row[3].i) != "" {
+            return ::Err("invalid queue row after " + str(previous));
+        }
+        previous = row[0].i;
+    }
+    return ::Ok(batch.rows);
+}
+
+// One parameterized lookup per page. SQLite may return rows in any order.
+func lookup(shop: std.sqlite.Database, batch: Array<Array<std.sqlite.Value>>) -> std.result.Result<Map<String, ledger.Event>, String> {
+    var ids: Array<std.sqlite.Value> = [];
+    var slots: Array<String> = [];
+    for row in batch { push(ids, row[1]); push(slots, "?"); }
+    let sql = "SELECT id,item,delta FROM events WHERE id IN (" + join(slots, ",") + ")";
+    let events = std.sqlite.query(shop, sql, ids, len(ids));
+    if !events.ok { return ::Err("ledger: " + events.error); }
+    var found: Map<String, ledger.Event> = {};
+    for row in events.rows {
+        if row[0].kind != "text" || row[1].kind != "text" || row[2].kind != "integer" || has(found, row[0].text) ||
+            ledger.validate(row[0].text, row[1].text, row[2].i) != "" {
+            return ::Err("invalid ledger event");
+        }
+        found[row[0].text] = ledger.Event { id: row[0].text, item: row[1].text, delta: row[2].i };
+    }
+    return ::Ok(found);
+}
+
+func classify(found: Map<String, ledger.Event>, row: Array<std.sqlite.Value>) -> State {
+    let id = row[1].text;
+    if !has(found, id) { return ::Missing; }
+    let event = found[id];
+    if event.item != row[2].text || event.delta != row[3].i { return ::Conflict; }
+    return ::Recorded;
+}
+
+func first(previous: Option<Issue>, id: String, confirmed: Bool, state: String) -> Option<Issue> {
+    match previous {
+        Some(issue) { return previous; }
+        None { return ::Some(Issue { id: id, confirmed: confirmed, state: state }); }
+    }
+}
+
+func compare(queue: String, shop: String) -> std.result.Result<Report, String> {
+    let q = reader(queue, "queue")?;
+    defer std.sqlite.close(q);
+    let invalid_queue = outbox.store.verify_schema(q);
+    if invalid_queue != "" { return ::Err(invalid_queue); }
+    let db = reader(shop, "ledger")?;
+    defer std.sqlite.close(db);
+    let invalid_shop = ledger_db.verify_schema(db);
+    if invalid_shop != "" { return ::Err(invalid_shop); }
+
+    let zero = Counts { recorded: 0, missing: 0, conflict: 0 };
+    var report = Report { pending: zero, confirmed: zero, first_issue: ::None };
+    var after = 0;
+    while true {
+        let batch = page(q, after)?;
+        if len(batch) == 0 { break; }
+        let found = lookup(db, batch)?;
+        for row in batch {
+            after = row[0].i;
+            let confirmed = row[4].kind == "integer";
+            var counts = report.pending;
+            if confirmed { counts = report.confirmed; }
+            match classify(found, row) {
+                Recorded { counts.recorded = counts.recorded + 1; }
+                Missing {
+                    counts.missing = counts.missing + 1;
+                    if confirmed { report.first_issue = first(report.first_issue, row[1].text, true, "missing"); }
+                }
+                Conflict {
+                    counts.conflict = counts.conflict + 1;
+                    report.first_issue = first(report.first_issue, row[1].text, confirmed, "conflict");
+                }
+            }
+            if confirmed { report.confirmed = counts; } else { report.pending = counts; }
+        }
+    }
+    let end_shop = std.sqlite.commit(db);
+    if !end_shop.ok { return ::Err("ledger: " + end_shop.error); }
+    let end_queue = std.sqlite.commit(q);
+    if !end_queue.ok { return ::Err("queue: " + end_queue.error); }
+    return ::Ok(report);
+}
+
+func counts_json(c: Counts) -> String {
+    return "{\"recorded\":" + str(c.recorded) + ",\"missing\":" + str(c.missing) + ",\"conflict\":" + str(c.conflict) + "}";
+}
+
+pub func run(queue: String, shop: String) -> Int {
+    match compare(queue, shop) {
+        Err(reason) { eprint(reason); return 1; }
+        Ok(report) {
+            var detail = "null";
+            var code = 0;
+            match report.first_issue {
+                None {}
+                Some(issue) {
+                    detail = "{\"id\":" + std.json.quote(issue.id) + ",\"confirmed\":" + str(issue.confirmed) +
+                        ",\"state\":" + std.json.quote(issue.state) + "}";
+                    code = 3;
+                }
+            }
+            print("{\"pending\":" + counts_json(report.pending) + ",\"confirmed\":" + counts_json(report.confirmed) +
+                ",\"first_issue\":" + detail + "}");
+            return code;
+        }
+    }
+}

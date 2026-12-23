@@ -7,6 +7,7 @@ from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -105,6 +106,91 @@ class OutboxTests(unittest.TestCase):
         else:
             self.assertIsNone(doc['queued_at'])
 
+    def audit(self, pending, confirmed, first=None):
+        def counts(values):
+            return dict(zip(('recorded', 'missing', 'conflict'), values, strict=True))
+        before = [path.read_bytes() for path in (self.queue, self.ledger)]
+        r = subprocess.run([self.exe, 'audit', self.queue, self.ledger], capture_output=True, timeout=30)
+        self.assertEqual((r.returncode, r.stderr), (3 if first else 0, b''), r.stderr)
+        self.assertEqual(json.loads(r.stdout), {'pending': counts(pending), 'confirmed': counts(confirmed),
+                                              'first_issue': first})
+        self.assertEqual([path.read_bytes() for path in (self.queue, self.ledger)], before)
+
+    def test_audit_uses_all_six_outcomes_and_the_first_problem_in_queue_order(self):
+        odd = '"\nчай🍵'
+        ids = ['ready', 'waiting', odd, 'ok', 'lost', 'changed']
+        rows = [dict(SUPPLY, id=i) for i in ids]
+        self.invoke('enqueue', data=encode(*rows))
+        with running(self.server, self.ledger, '0', '4') as api:
+            for event in [rows[0], dict(rows[2], delta=8), rows[3], dict(rows[5], item='coffee')]:
+                self.assertEqual(send(api, encode(event))[0], 200)
+        with closing(sqlite3.connect(self.queue)) as db, db:
+            db.execute('UPDATE outbox SET confirmed_ms=0 WHERE seq>=4')
+        self.audit((1, 1, 1), (1, 1, 1), {'id': odd, 'confirmed': False, 'state': 'conflict'})
+        with closing(sqlite3.connect(self.queue)) as db, db:
+            db.execute('DELETE FROM outbox WHERE seq=3')
+        self.audit((1, 1, 0), (1, 1, 1), {'id': 'lost', 'confirmed': True, 'state': 'missing'})
+
+    def test_audit_crosses_batch_limit_handles_gaps_and_discards_incomplete_report(self):
+        self.invoke('enqueue', data=encode(SUPPLY))
+        with running(self.server, self.ledger, '0', '1') as api:
+            self.assertEqual(send(api, encode(SUPPLY))[0], 200)
+        with closing(sqlite3.connect(self.queue)) as db, db:
+            db.executemany('INSERT INTO outbox(seq,id,item,delta,queued_ms) VALUES(?,?,\'tea\',1,0)',
+                           ((2 * i, str(i)) for i in range(1, 10002)))
+            db.execute('UPDATE outbox SET seq=9223372036854775807 WHERE seq=20002')
+        self.audit((1, 10001, 0), (0, 0, 0))
+        with closing(sqlite3.connect(self.queue)) as db, db:
+            db.execute("UPDATE outbox SET confirmed_ms='oops' WHERE seq=9223372036854775807")
+        self.assertEqual(self.invoke('audit', self.ledger, error=b'invalid queue row'), b'')
+
+    def test_audit_refuses_missing_wrong_and_unsupported_files_without_creating_them(self):
+        self.invoke('audit', code=2, error=b'usage')
+        self.invoke('audit', self.ledger, error=b'queue open')
+        self.assertFalse(self.queue.exists())
+        self.invoke('enqueue', data=encode(SUPPLY))
+        self.invoke('audit', self.ledger, error=b'ledger open')
+        self.assertFalse(self.ledger.exists())
+        self.invoke('audit', self.queue, error=b'not a ledger database')
+        with running(self.server, self.ledger, '0', '1') as api:
+            self.assertEqual(send(api, encode(SUPPLY))[0], 200)
+        with closing(sqlite3.connect(self.ledger)) as db, db:
+            db.execute('PRAGMA user_version=23')
+        self.invoke('audit', self.ledger, error=b'unsupported database version')
+        with closing(sqlite3.connect(self.queue)) as db, db:
+            db.execute('PRAGMA application_id=0')
+        self.invoke('audit', self.ledger, error=b'not an outbox database')
+
+    def test_paged_audit_retains_first_issue_under_collection_with_a_fixed_heap_budget(self):
+        # Enough rows for sixteen full pages and a final singleton. Retaining
+        # the earlier pages exceeds the 2 MiB meter; retaining only the first
+        # problem must keep its ID alive past the first page's collection.
+        source = self.queue.parent / 'meter.c'
+        exe = source.with_suffix('.exe')
+        program = compile_source_file(ROOT / 'examples/outbox')
+        meter = (ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
+        source.write_text('#define SK_GC_STRESS 1\n' + meter + '\n' + program.emit_c(), encoding='ascii')
+        program.link(source, exe, 'native', ())
+        self.invoke('enqueue', data=encode(dict(SUPPLY, id='order0')))
+        with running(self.server, self.ledger, '0', '1') as api:
+            self.assertEqual(send(api, encode(dict(SUPPLY, id='order0', delta=8)))[0], 200)
+        ids = [('order' + str(i),) for i in range(1, 4097)]
+        with closing(sqlite3.connect(self.queue)) as q, q:
+            q.executemany("INSERT INTO outbox(id,item,delta,queued_ms) VALUES(?,'tea',7,0)", ids)
+            q.execute('UPDATE outbox SET confirmed_ms=0')
+        with closing(sqlite3.connect(self.ledger)) as db, db:
+            db.executemany("INSERT INTO events VALUES(?,'tea',7)", reversed(ids))
+            db.execute("UPDATE balances SET stock=8+7*4096 WHERE item='tea'")
+        run = subprocess.run([exe, 'audit', self.queue, self.ledger], capture_output=True, timeout=40)
+        self.assertEqual(run.returncode, 3, run.stderr)
+        self.assertEqual(json.loads(run.stdout), {
+            'pending': {'recorded': 0, 'missing': 0, 'conflict': 0},
+            'confirmed': {'recorded': 4096, 'missing': 0, 'conflict': 1},
+            'first_issue': {'id': 'order0', 'confirmed': True, 'state': 'conflict'}})
+        report = re.fullmatch(rb'heap peak=(\d+) live=0\s*', run.stderr)
+        self.assertIsNotNone(report, run.stderr)
+        self.assertLess(int(report[1]), 2 * 1024 * 1024)
+
     def test_commit_before_local_ack_survives_kill_and_two_restarts(self):
         self.invoke('enqueue', data=encode(SALE))
         accepted, release = threading.Event(), threading.Event()
@@ -130,10 +216,12 @@ class OutboxTests(unittest.TestCase):
                 self.assertEqual(out, b'')
                 self.assertEqual(calls[0][0], '/events/receipt')
         self.status(1, 0, 's1')
+        self.audit((1, 0, 0), (0, 0, 0))
         with running(self.server, self.ledger, '0', '1') as api:
             self.assertEqual(json.loads(self.invoke('flush', api)), dict(SALE, committed=True))
         self.invoke('enqueue', data=encode(SALE))
         self.status(0, 1)
+        self.audit((0, 0, 0), (1, 0, 0))
         self.assertEqual(self.invoke('flush', api), b'')  # server already stopped
         with closing(sqlite3.connect(self.ledger)) as db:
             self.assertEqual(db.execute('select * from balances').fetchall(), [('tea', 5)])
