@@ -1,0 +1,19 @@
+import std.env;
+
+func main() {
+    let wrapped = "!" + arg_at(0) + "=";
+    let result = std.env.get(slice(wrapped, 1, len(wrapped) - 1));
+    // Keep the copied value live while several allocations are made.
+    for i in 0..80 {
+        let spare = copy_text(str(i) + "spare");
+    }
+    if !result.ok {
+        print("error:" + result.error);
+        return;
+    }
+    if !result.found {
+        print("missing");
+        return;
+    }
+    print("present:" + result.value);
+}

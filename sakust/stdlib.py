@@ -5,6 +5,7 @@
 # None on Linux means libc alone, also available on our static musl targets.
 NATIVE_MODULES = {
     ('std', 'dir'): (None, None),
+    ('std', 'env'): (None, None),
     ('std', 'fs'): ('bcrypt', None),
     ('std', 'csv_stream'): (None, None),  # borrows the std.fs cursor
     ('std', 'http'): ('winhttp', 'curl'),
@@ -13,7 +14,7 @@ NATIVE_MODULES = {
     ('std', 'time'): (None, None),
 }
 
-WASI_MODULES = frozenset({('std', 'dir'), ('std', 'fs'), ('std', 'csv_stream'), ('std', 'time')})
+WASI_MODULES = frozenset({('std', 'dir'), ('std', 'env'), ('std', 'fs'), ('std', 'csv_stream'), ('std', 'time')})
 WORKER_MODULES = frozenset({('std', 'dir'), ('std', 'http'), ('std', 'time')})
 SERIAL_HANDLES = frozenset({
     'std.fs.Reader', 'std.fs.Writer', 'std.sqlite.Database', 'std.sqlite.Statement',

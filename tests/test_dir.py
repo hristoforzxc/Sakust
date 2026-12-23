@@ -74,8 +74,8 @@ class DirectoryTests(unittest.TestCase):
             c.write_text(flags + program.emit_c(), encoding='ascii')
             program.link(c, self.exe, 'native', ())
 
-    def invoke(self, *args, code=0, out='', error=''):
-        r = subprocess.run([*self.command, *args], cwd=self.root, input=b'', capture_output=True, timeout=25)
+    def invoke(self, *args, code=0, out='', error='', env=None, cwd=None):
+        r = subprocess.run([*self.command, *args], cwd=cwd or self.root, env=env, input=b'', capture_output=True, timeout=25)
         self.assertEqual((r.returncode, r.stdout), (code, out.encode()), r.stderr)
         if error:
             self.assertIn(error.encode(), r.stderr)
@@ -212,6 +212,14 @@ class DirectoryTests(unittest.TestCase):
         self.assertEqual(expected.count(b'\n'), 2048)
         target = self.folder / 'combined.ndjson'
         self.invoke(self.folder, target, '/payload/a~1b/1')
+        self.assertEqual(target.read_bytes(), bytes(expected))
+        config = dict(os.environ, SAKUST_JSONL_INPUT=str(self.folder),
+                      SAKUST_JSONL_OUTPUT=str(target), SAKUST_JSONL_POINTER='/payload/a~1b/1')
+        for cwd in (self.root, self.folder):
+            target.write_bytes(b'previous')
+            self.invoke('--env', env=config, cwd=cwd)
+            self.assertEqual(target.read_bytes(), bytes(expected))
+        self.invoke('--env', env={**config, 'SAKUST_JSONL_INPUT': ''}, code=2, error='SAKUST_JSONL_INPUT')
         self.assertEqual(target.read_bytes(), bytes(expected))
 
     def test_failed_replace_keeps_existing_directory_and_removes_temporary_file(self):

@@ -119,6 +119,7 @@ def guest_compiler(files, assets, work):
         files['examples/pcm/' + name] = (ROOT / 'examples/pcm' / name).read_bytes()
     files['clock.sak'] = (ROOT / 'tests/clock.sak').read_bytes()
     files['propagation.sak'] = (ROOT / 'tests/propagation.sak').read_bytes()
+    files['env_probe.sak'] = (ROOT / 'tests/env_probe.sak').read_bytes()
     return '''export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 mount -t devtmpfs devtmpfs /dev || fail dev
 mount -t proc proc /proc || fail proc
@@ -156,6 +157,7 @@ python3 -m sakust build examples/ledger -o /ledger || fail build-ledger
 python3 -m sakust build examples/pcm/main.sak --link-c examples/pcm/peak.c -o /pcm || fail build-pcm
 python3 -m sakust build clock.sak -o /clock || fail build-clock
 python3 -m sakust build propagation.sak -o /propagation || fail build-propagation
+python3 -m sakust build env_probe.sak -o /envprobe || fail build-envprobe
 echo 'PASS native CC=gcc build'
 '''
 
@@ -208,6 +210,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['pcm'] = build('pcm/main', work / 'pcm', 'linux-' + cpu, '--link-c', 'examples/pcm/peak.c')
             files['clock'] = build(ROOT / 'tests/clock.sak', work / 'clock', 'linux-' + cpu)
             files['propagation'] = build(ROOT / 'tests/propagation.sak', work / 'propagation', 'linux-' + cpu)
+            files['envprobe'] = build(ROOT / 'tests/env_probe.sak', work / 'envprobe', 'linux-' + cpu)
 
     words = 'ёж 12\v12\r\n🥝\u00a0A\tёж a A 008 8\n'.encode() * 257
     counts = {}
@@ -225,6 +228,22 @@ echo 'PASS word_count status=0,1,2 exact-output'
 '''
     if not options.words:
         files['want.propagation'] = b'30\ninvalid decimal Int\n0\nInt parsing overflow\nexpected two numbers\n0\n-1\n'
+        files['env-missing'] = b'missing\n'
+        files['env-empty'] = b'present:\n'
+        files['env-unicode'] = 'present:чай 🐈\n'.encode()
+        # Preserve the raw byte through initrd creation and UTF-8 script encoding.
+        files['env-raw'] = b'\xff'
+        files['env-invalid-utf8'] = b'error:environment value is not valid UTF-8\n'
+        script += '''/bin/busybox env -u SAKUST_ENV_ABSENT_TEST /envprobe SAKUST_ENV_ABSENT_TEST >actual || fail env-missing
+/bin/busybox cmp actual env-missing || fail env-missing-output
+/bin/busybox env SAKUST_ENV_EMPTY_TEST= /envprobe SAKUST_ENV_EMPTY_TEST >actual || fail env-empty
+/bin/busybox cmp actual env-empty || fail env-empty-output
+/bin/busybox env SAKUST_ENV_UNICODE_TEST='чай 🐈' /envprobe SAKUST_ENV_UNICODE_TEST >actual || fail env-unicode
+/bin/busybox cmp actual env-unicode || fail env-unicode-output
+/bin/busybox env BAD="$(/bin/busybox cat env-raw)" /envprobe BAD >actual || fail env-invalid-run
+/bin/busybox cmp actual env-invalid-utf8 || fail env-invalid-output
+echo 'PASS std.env missing, empty, Unicode, sliced name and invalid UTF-8'
+'''
         files['input.csv'] = '\ufeff"group",amount\r\n"x,y",42\nёж,-9\r"x,y",-11\n"a\r\nb",+7\n"a\nb",1'.encode()
         files['want.csv'] = 'group,amount\n"x,y",31\nёж,-9\n"a\r\nb",7\n"a\nb",1\n'.encode()
         files['bad.csv'] = files['input.csv'] + b'\r\n"missing\nquote'
@@ -289,6 +308,9 @@ echo 'PASS jsonl_file in-place replacement and failed publication'
 /bin/busybox mkfifo отдел/pipe.jsonl || fail pipe
 /merge отдел отдел/out.ndjson /v || fail merge
 /bin/busybox cmp отдел/out.ndjson want.merge || fail merge-bytes
+SAKUST_JSONL_INPUT=/отдел SAKUST_JSONL_OUTPUT=/scheduled.ndjson SAKUST_JSONL_POINTER=/v /merge --env || fail env-merge
+/bin/busybox cmp scheduled.ndjson want.merge || fail env-merge-bytes
+echo 'PASS jsonl_dir --env matches positional arguments'
 echo '{}' >>отдел/ёж.jsonl
 /merge отдел отдел/out.ndjson /v 2>err
 [ $? -eq 1 ] && /bin/busybox grep -q 'ёж.jsonl' err || fail merge-error
