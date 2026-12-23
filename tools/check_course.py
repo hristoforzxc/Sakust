@@ -66,10 +66,14 @@ def examples(page):
         case = CASE.search(doc[:block.start()])
         options = json.loads(case[1]) if case else {}
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
-                                 'reject', 'inspection', 'library', 'reconcile', 'audit'},
+                                 'reject', 'inspection', 'library', 'reconcile', 'audit', 'directory'},
                 f'{label}: bad options')
-        require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit')) <= 1,
+        require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit', 'directory')) <= 1,
                 f'{label}: multiple peers')
+        if 'directory' in options:
+            data = [b[2].encode() for b in blocks if b[1] == 'jsonl']
+            require(len(data) == 3, f'{label}: expected two input files and one report')
+            options['files'] = data
         if 'audit' in options:
             reports = [(tag[1], b[1], b[2].encode()) for b in blocks if (tag := AUDIT.search(doc[:b.start()]))]
             require([(name, kind) for name, kind, _ in reports] == [
@@ -147,7 +151,46 @@ def audit_lesson(exe, label, want, reports):
     print(f'PASS {label}: rollback, recovery, replay and three unchanged original databases', flush=True)
 
 
+def directory_lesson(exe, label, want, mode, files):
+    folder = exe.parent / 'inbox'
+    folder.mkdir()
+    first, second, expected = files
+    last = folder / '2.jsonl'
+    last.write_bytes(second)
+    (folder / '10.jsonl').write_bytes(first)
+    (folder / 'archive.jsonl').mkdir()
+    (folder / 'note.txt').write_bytes(b'ignore')
+    check(exe, label, want, args=['inbox'])
+    if mode == 'list':
+        check(exe, label, b'', args=['absent'], code=1, error='directory')
+        (folder / 'extra').touch()
+        check(exe, label, b'', args=['inbox'], code=1, error='entry limit')
+        return
+    require(mode == 'validate', f'{label}: unknown directory exercise {mode}')
+    app = exe.parent / 'jsonl_dir.exe'
+    cli('build', 'examples/jsonl_dir.sak', '-o', app)
+    report = folder / 'values.ndjson'
+    args = ['inbox', 'inbox/values.ndjson', '/value']
+    for _ in range(2):
+        check(app, label, b'', args=args)
+        require(report.read_bytes() == expected, f'{label}: changed output or report fed back into batch')
+    last.write_bytes(second + b'{}\n')
+    original = {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
+    check(exe, label, b'', args=['inbox'], code=1, error='"2.jsonl": line 2: missing value')
+    check(app, label, b'', args=args, code=1, error='"2.jsonl": line 2: pointer byte 1: pointer target not found')
+    check(app, label, b'', args=['inbox', 'inbox/10.jsonl'], code=2, error='usage:')
+    require(original == {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()},
+            f'{label}: inputs, report or temporary files changed after rejection')
+    last.write_bytes(second)
+    check(app, label, b'', args=args)
+    require(report.read_bytes() == expected, f'{label}: wrong report after repair')
+    print(f'PASS {label}: directory, replay, late failure, bad target and recovery', flush=True)
+
+
 def run_lesson(exe, label, want, options):
+    if 'directory' in options:
+        directory_lesson(exe, label, want, options['directory'], options['files'])
+        return
     if 'audit' in options:
         audit_lesson(exe, label, want, options['audit'])
         return
@@ -294,6 +337,10 @@ def labs(base):
     data.write_bytes(b'{"v":1.00}\n{}\n{')
     check(snapshot, 'reject partial file', b'', args=[data, report, '/v'], code=1, error='line 2: pointer')
     require(report.read_bytes() == b'13.25\n-2\n8.75\n', 'partial snapshot replaced old file')
+    directory = build('jsonl_dir.sak')
+    merged = base / 'merged.ndjson'
+    check(directory, 'directory selection', b'', args=[ROOT / 'examples/metrics', merged, '/value'])
+    require(merged.read_bytes() == b'13.25\n-2\n8.75\n', 'wrong directory snapshot')
     signal = BytesIO()
     with wave.open(signal, 'wb') as wav:
         wav.setparams((2, 2, 48000, 0, 'NONE', 'PCM'))
@@ -349,7 +396,7 @@ def labs(base):
         overlap(api, '/select?path=/a~1b/0', '{"a/b":[1.50]}', '1.50', '/health', '{"ok":true}')
     for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox']:
         cli('test', 'examples/' + package)
-    print('PASS 16 command-line programs, 6 package suites')
+    print('PASS 17 command-line programs, 6 package suites')
 
 
 def links(pages):

@@ -12,6 +12,7 @@ programs can store data with [SQLite](course/21-sqlite.md), make bounded
 on [multiple CPU cores](course/23-parallel.md) and handle [concurrent HTTP requests](course/28-concurrent-server.md).
 Use [block-scoped `defer`](course/25-defer.md) and [streaming files](course/26-files.md)
 to publish a complete report even when the input is too large to fit in memory.
+Use [std.dir](course/33-directories.md) to process an entire folder in UTF-8 name order.
 Use [enums and exhaustive `match`](course/29-enums.md) to distinguish a missing
 entry, a valid zero and a malformed value without inventing a placeholder.
 Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
@@ -49,8 +50,10 @@ with `sudo apt-get install libsqlite3-dev libcurl4-openssl-dev` to run the
 full suite and course. The driver links each library only when imported.
 `std.url` also works on the cross targets. `std.server` uses Winsock on Windows
 and libc on Linux, including both static Linux targets. It is unavailable on WASI.
-`std.fs`, `std.time` and `std.datetime` work on all targets. For manual MSVC
+`std.dir`, `std.fs`, `std.time` and `std.datetime` build for all targets. For manual MSVC
 builds using `std.fs`, link `bcrypt.lib`. On WASI the host must grant access to the directory.
+Directory enumeration needs `fd_readdir`; use Wasmtime on Windows, where Node 22.23.4
+returns `ENOSYS` for that operation. [WASI example](docs/reference.ru.md#stddir).
 
 ## Install the CLI
 
@@ -159,7 +162,8 @@ py -3.12 tools/check_course.py
 py -3.12 benchmarks/verify.py
 ```
 
-`build.ps1` runs the Python test suite. Set `SAKUST_ZIG` and install Node 22
+`build.ps1` runs the Python test suite. Set `SAKUST_ZIG` and install Node 22 and
+the Python package `wasmtime==51.0.0`
 for the optional cross-target tests. `tools/check_linux.py` runs separate
 QEMU guest checks with matching Alpine assets; see the [reference](docs/reference.ru.md).
 
@@ -700,6 +704,26 @@ stable directory and a filesystem supporting same-directory replacement.
 This does not preserve destination metadata, coordinate competing writers
 or guarantee durability after power loss. [File API](docs/reference.ru.md#stdfs).
 
+## Merge a folder of JSON Lines files
+
+```powershell
+python -m sakust build examples/jsonl_dir.sak -o build/jsonl_dir.exe
+.\build\jsonl_dir.exe examples/metrics build/values.ndjson /value
+Get-Content build/values.ndjson
+```
+
+This prints `13.25`, `-2`, `8.75` on separate lines. The command processes
+regular `.jsonl` files in one directory, preserving record order within each
+file. The suffix is case-sensitive. It skips links and subdirectories. Use
+an unchanged input directory: listing names and opening files are separate operations.
+`std.dir.list` accepts up to 65,536 children including ignored entries. The
+line limit is 65,536 bytes. No matching files is an error; matching empty
+files produce an empty report. A bad record leaves the old report intact.
+Output must end in `.ndjson` so a rerun excludes its own output. Exit codes:
+`0` published, `1` processing failed, `2` incorrect arguments. Keep
+`jsonl_file.sak` next to `jsonl_dir.sak` when building from copied sources.
+[Exercise with a late error](course/33-directories.md).
+
 ## Persisting inventory with SQLite
 
 ```powershell
@@ -951,7 +975,7 @@ bytes but no arrays, maps, file handles, SQLite connections or server handles,
 even inside structs or inactive enum variants. Return
 new collections or an error value to the caller. The compiler rejects nested
 parallel work, access to standard streams, file writes, native `std.fs`, SQLite or server calls and user
-C adapters from workers. Workers can use `std.time`. Whole-file reads and HTTP requests may overlap. Result
+C adapters from workers. Workers can use `std.time` and `std.dir`. Whole-file reads and HTTP requests may overlap. Result
 order does not imply request order. [Chapter 23](course/23-parallel.md)
 demonstrates error reporting and the limits of this model.
 
@@ -977,6 +1001,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.
 - [jsonl_get](examples/jsonl_get.sak) — select one value per JSON Lines record in parallel, preserving the valid prefix. Try `Get-Content examples/metrics/records.jsonl | python -m sakust run examples/jsonl_get.sak -- 3 /value`.
 - [jsonl_file](examples/jsonl_file.sak) — `INPUT OUTPUT [POINTER]`. Stream a complete JSON Lines snapshot to a file or compact it in place.
+- [jsonl_dir](examples/jsonl_dir.sak) — `DIRECTORY OUTPUT.ndjson [POINTER]`. Publish one report from all regular `.jsonl` files in a stable folder.
 - [fetch_json](examples/fetch_json.sak) — select a JSON subtree from a bounded HTTP(S) response.
 - [serve_file](examples/serve_file.sak) — serve one selected file at `/file` until the first successful GET.
 - [json_api](examples/json_api.sak) — `json_api [PORT [CONNECTIONS [WORKERS]]]`. POST a UTF-8 document to `/select?path=/items/0` or check `GET /health`. An empty `path=` selects the entire document.
