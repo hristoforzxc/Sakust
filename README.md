@@ -70,6 +70,8 @@ py -3.12 tools/check_wheel.py dist/sakust-0.2.0-py3-none-any.whl
 
 `tools/check_wheel.py` checks packaged runtime headers and library modules,
 installs into a fresh environment and builds programs outside the repository.
+It also packs the inventory service, removes the original project copies and
+builds the restored service to query a real SQLite database.
 
 ## Edit Sakust in VS Code
 
@@ -204,6 +206,35 @@ for `test`. The runner compiles once and runs each matching test in its own
 process, without invoking `main`. Tests have no parameters, type parameters
 or return value. A failure, a timeout (default 30 seconds per test), or no
 matches gives status 1. Dependency tests run in their own package.
+
+### Send a project without its checkout
+
+Copying `examples/inventory_api` alone loses two sibling libraries. Ship the
+checked sources and their dependency graph together:
+
+```powershell
+python -m sakust pack examples/inventory_api -o build/shop.sakpkg
+python -m sakust inspect build/shop.sakpkg
+python -m sakust unpack build/shop.sakpkg -o build/shop
+python -m sakust test build/shop/vendor/ledger
+python -m sakust test build/shop/vendor/ledger_db
+python -m sakust test build/shop
+python -m sakust build build/shop
+```
+
+`pack` defaults to `build/NAME-VERSION.sakpkg` in the project. It checks the
+root lock and all `.sak` files under each package's `src`, including unused
+modules. `inspect --json` reports the root, versions, dependencies, source
+digests and archive SHA-256. Both `inspect` and `unpack` accept `--sha256 HEX`
+to compare against a digest supplied by the sender. Use a **new** destination:
+`unpack` creates local manifests and locks, checks the result, then renames it
+into place. Repacking preserves the archive bytes even at a different path.
+
+The bundle carries Sakust sources. Supply the compiler, input files, database
+and any C adapters separately. The [CI artifact](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml)
+includes five `.sakpkg` examples in `dist/`, the wheel, VSIX and `SHA256SUMS`.
+See [chapter 30](course/30-bundles.md) for standalone libraries and a worked
+example of checking a delivery before using it.
 
 ## Language reference
 

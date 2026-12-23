@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import nullcontext
+from hashlib import sha256
 from http.client import HTTPConnection
 from io import BytesIO
 import json
@@ -61,7 +62,7 @@ def examples(page):
         case = CASE.search(doc[:block.start()])
         options = json.loads(case[1]) if case else {}
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
-                                 'reject'},
+                                 'reject', 'inspection', 'library'},
                 f'{label}: bad options')
         require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap')) <= 1, f'{label}: multiple peers')
         yield label, block[2], blocks[i + 1][2].encode(), options
@@ -80,6 +81,20 @@ def get(url, path, status, expected):
 
 
 def run_lesson(exe, label, want, options):
+    if 'inspection' in options:
+        name = options['inspection']
+        archive = exe.parent / 'delivery.sakpkg'
+        cli('pack', ROOT / 'examples' / name, '-o', archive)
+        digest = sha256(archive.read_bytes()).hexdigest()
+        report = cli('inspect', archive, '--sha256', digest, '--json')
+        check(exe, label, want, report)
+        dest = exe.parent / 'received'
+        cli('unpack', archive, '-o', dest, '--sha256', digest)
+        copy = exe.parent / 'again.sakpkg'
+        cli('pack', dest, '-o', copy)
+        require(copy.read_bytes() == archive.read_bytes(), f'{label}: repack changed the delivery')
+        print(f'PASS {label}: {name} inspect, transfer and exact repack {digest}', flush=True)
+        return
     if 'overlap' in options:
         with running(exe, cwd=exe.parent) as url:
             overlap(url, **options['overlap'])
@@ -108,7 +123,20 @@ def run_chapter(page, base, export):
         folder = base / label
         folder.mkdir()
         path = folder / 'main.sak'
-        path.write_text(source, encoding='utf-8')
+        if 'library' in options:
+            name, version = options['library']
+            path = folder / 'consumer'
+            cli('init', path)
+            archive = folder / 'library.sakpkg'
+            cli('pack', ROOT / 'examples' / name, '-o', archive)
+            cli('unpack', archive, '-o', path / 'vendor' / name)
+            with (path / 'sakust.toml').open('a', encoding='utf-8', newline='\n') as manifest:
+                manifest.write(f'{name} = {{ path = "vendor/{name}", version = "{version}" }}\n')
+            (path / 'src/main.sak').write_text(source, encoding='utf-8')
+            cli('lock', path)
+            cli('test', path / 'vendor' / name)
+        else:
+            path.write_text(source, encoding='utf-8')
         adapter = ['--link-c', ROOT / options['adapter']] if 'adapter' in options else []
         exe = folder / 'lesson.exe'
         cli('build', path, '-o', exe, *adapter)
