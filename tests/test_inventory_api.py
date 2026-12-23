@@ -124,11 +124,49 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual(request(url, '/events', event), (200, {'item': 'tea', 'stock': 7}))
 
     def test_two_servers_commit_one_copy_of_each_id(self):
+        events = [{'id': str(i), 'item': 'tea', 'delta': 1} for i in range(10)]
+        busy = (503, {'error': 'database busy'})
+        acknowledged = []
+        pending = []
         with self.api(10) as a, self.api(10) as b, ThreadPoolExecutor(max_workers=4) as pool:
-            jobs = [pool.submit(request, url, '/events', {'id': str(i), 'item': 'tea', 'delta': 1})
-                    for i in range(10) for url in (a, b)]
-            for job in jobs:
-                self.assertEqual(job.result()[0], 200)
+            # Force both clients through the retry path without depending on
+            # disk latency. Under load later writers may hit the same timeout.
+            with closing(sqlite3.connect(self.db)) as db:
+                db.execute('BEGIN IMMEDIATE')
+                blocked = [pool.submit(request, url, '/events', events[0]) for url in (a, b)]
+                for job in blocked:
+                    self.assertEqual(job.result(), busy)
+                    pending.append(events[0])
+                db.rollback()
+            jobs = [(event, pool.submit(request, url, '/events', event)) for event in events[1:] for url in (a, b)]
+            for event, job in jobs:
+                reply = job.result()
+                if reply == busy:
+                    pending.append(event)
+                    continue
+                self.assertEqual(reply[0], 200, (event, reply))
+                self.assertEqual(reply[1]['item'], 'tea')
+                self.assertIn(reply[1]['stock'], range(1, len(events)))
+                acknowledged.append(event['id'])
+
+        # A 503 is not an acknowledgement. Before retry, every committed ID
+        # must have at least one successful caller, and vice versa.
+        committed = set(acknowledged)
+        self.assertTrue(committed)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('select id from events order by id').fetchall(),
+                             [(i,) for i in sorted(committed)])
+            self.assertEqual(db.execute('select * from balances').fetchall(), [('tea', len(committed))])
+        # Retry each refused request once, unchanged, after both writers exit.
+        with self.api(len(pending)) as url:
+            for event in pending:
+                committed.add(event['id'])
+                self.assertEqual(request(url, '/events', event), (200, {'item': 'tea', 'stock': len(committed)}))
+                acknowledged.append(event['id'])
+        self.assertCountEqual(acknowledged, [str(i) for i in range(10)] * 2)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('select id, item, delta from events order by id').fetchall(),
+                             [(str(i), 'tea', 1) for i in range(10)])
         self.assertEqual(subprocess.check_output([self.cli, self.db], input=b'', timeout=8),
                          b'{"item":"tea","stock":10}\n')
 
