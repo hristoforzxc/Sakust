@@ -78,6 +78,14 @@ class LanguageServerTests(unittest.TestCase):
                 reports.append(packet['params'])
         return replies, reports
 
+    def test_terminal_loop_diagnostics_follow_an_unsaved_break(self):
+        src = 'func main() -> Int { while true { if arg_count() == 0 { continue; } return 4; } }'
+        unsafe = src.replace('continue;', 'break;')
+        _, reports = self.exchange(START + opened(self.path, src) + changed(self.path, unsafe) +
+                                   changed(self.path, src, 3) + STOP)
+        self.assertEqual([len(r['diagnostics']) for r in reports], [0, 1, 0])
+        self.assertIn('may finish without returning Int', reports[1]['diagnostics'][0]['message'])
+
     def test_format_unsaved_text_with_type_errors_and_skip_broken_syntax(self):
         self.path.write_bytes(b'func main() {}\n')
         source = 'func main(){missing("😀");}'

@@ -351,8 +351,11 @@ func greet(name: String) {
 Functions can be recursive and may call any declaration in the same file.
 Parameters always have explicit types. A missing return annotation means
 `Unit`. `Unit` functions may use `return;` or reach the end of their body. A
-function that returns another type must return on every path, including `match` arms;
-`while` loops alone do not satisfy this rule. `return expression;` and
+function that returns another type cannot reach the end of its body. A literal
+`while true` with no reachable `break` targeting that loop satisfies this rule:
+execution either returns or keeps iterating. A `break` in an inner loop exits
+only that loop. Both arms of `if` count even for constant conditions. `for`
+and other `while` conditions may run zero times. `return expression;` and
 `return;` both require a semicolon.
 
 ### Generic functions

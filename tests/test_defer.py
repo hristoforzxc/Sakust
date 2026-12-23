@@ -60,6 +60,34 @@ class DeferTests(unittest.TestCase):
         ''')
         self.assertEqual(got, b'1\n2\n9\n12\nouter\n9\nempty\nouter\n-1\nstart\nend\n')
 
+    def test_terminal_loop_keeps_defers_on_retry_inner_break_and_return(self):
+        got = self.output('''
+            import std.result;
+            func first<T>(items: Array<T>) -> T {
+                defer print("exit");
+                var i = 0;
+                while true {
+                    defer print(i);
+                    while true { defer print("inner"); break; }
+                    if i == 0 { i = i + 1; continue; }
+                    return items[i];
+                }
+            }
+            func number(s: String) -> Result<Int, String> {
+                while true {
+                    defer print("parsed");
+                    let n = std.result.integer(s)?;
+                    return ::Ok(n);
+                }
+            }
+            func main() {
+                for s in [first(["x", "42"]), "bad"] {
+                    match number(s) { Ok(n) { print(n); } Err(reason) { print(reason); } }
+                }
+            }
+        ''')
+        self.assertEqual(got, b'inner\n0\ninner\n1\nexit\nparsed\n42\nparsed\ninvalid decimal Int\n')
+
     def test_leave_only_exited_blocks_on_continue_break_and_fallthrough(self):
         got = self.output('''
             func main() {

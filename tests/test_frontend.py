@@ -235,6 +235,44 @@ class TypeCheckerTests(unittest.TestCase):
         with self.assertRaisesRegex(CompileError, "may finish without returning Int"):
             check_source("func main() -> Int { if true { return 1; } }")
 
+    def test_literal_loop_without_reachable_break_cannot_fall_through(self):
+        for body in [
+            'while true { return 42; }',
+            'while (true) { if flag { return 42; } }',
+            'while true { continue; break; }',
+            'while true { { return 1; } break; }',
+            'while true { if flag { continue; } else { return 3; } break; }',
+            'while true { while true { break; } for i in 0..1 { break; } return 4; }',
+            'while true { for x in [1] { break; } if flag { return 8; } }',
+            'if flag { while true {} } else { return 0; }',
+            'while true { match step { Skip { continue; } Done { return 6; } } break; }',
+            'match step { Skip { while true { continue; } } Done { return 4; } }',
+            'while true { if flag { break; } } return 4;',
+        ]:
+            with self.subTest(body=body):
+                check_source('enum Step { Skip; Done; } func next(flag: Bool, step: Step) -> Int { '
+                             + body + ' } func main() {}')
+
+    def test_possible_exit_from_loop_still_needs_a_return(self):
+        for body in [
+            'while true { break; return 1; }',
+            'while true { if flag { break; } return 2; }',
+            'while true { if flag { continue; } else { { break; } } return 3; }',
+            'while true { match step { Skip { break; } Done { return 4; } } continue; }',
+            'while true { while true { break; } break; }',
+            'while true { for x in [1] { return 1; } break; }',
+            'while flag { return 1; }', 'while false { return 1; }',
+            'while !false { return 1; }', 'for i in 0..1 { return 1; }',
+        ]:
+            with self.subTest(body=body), self.assertRaisesRegex(CompileError, 'may finish without returning Int'):
+                check_source('enum Step { Skip; Done; } func next(flag: Bool, step: Step) -> Int { '
+                             + body + ' } func main() {}')
+
+    def test_unreachable_statements_in_and_after_loops_are_type_checked(self):
+        for body in ['while true { continue; return false; }', 'while true {} return false;']:
+            with self.subTest(body=body), self.assertRaisesRegex(CompileError, 'expected Int, found Bool'):
+                check_source('func main() -> Int { ' + body + ' }')
+
     def test_rejects_incorrect_call_arity(self):
         with self.assertRaisesRegex(CompileError, "expects 1 argument, found 0"):
             check_source(

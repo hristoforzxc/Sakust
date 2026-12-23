@@ -4,6 +4,7 @@ import math
 from collections import deque
 from copy import copy, deepcopy
 from dataclasses import dataclass
+from enum import Flag, auto
 
 from . import ast
 from .source import CompileError, SourceFile, Span
@@ -143,6 +144,14 @@ class Variable:
 
 
 LocalBindings = dict[str, dict[Span, Variable]]
+
+
+class _Flow(Flag):
+    # Track only the two ways to reach code after a statement or its loop.
+    # A return and a continue both stop the block without exiting via break.
+    STOP = 0
+    NEXT = auto()
+    BREAK = auto()
 
 
 class TypeChecker:
@@ -362,27 +371,28 @@ class TypeChecker:
             )
         if function.body is None:
             return
-        returns = self._check_block(function.body, create_scope=False)
-        if function.resolved_return_type != "Unit" and not returns:
+        flow = self._check_block(function.body, create_scope=False)
+        if function.resolved_return_type != "Unit" and flow & _Flow.NEXT:
             return_name = self._display_type(function.resolved_return_type)
             self._fail(
                 function.span,
                 f"function '{function.name}' may finish without returning {return_name}",
             )
 
-    def _check_block(self, block: ast.BlockStmt, create_scope: bool = True) -> bool:
+    def _check_block(self, block: ast.BlockStmt, create_scope: bool = True) -> _Flow:
         if create_scope:
             self.scopes.append({})
-        guaranteed_return = False
+        flow = _Flow.NEXT
         for statement in block.statements:
-            statement_returns = self._check_statement(statement)
-            if not guaranteed_return:
-                guaranteed_return = statement_returns
+            # Type-check unreachable statements too, but ignore their exits.
+            exits = self._check_statement(statement)
+            if flow & _Flow.NEXT:
+                flow = (flow & _Flow.BREAK) | exits
         if create_scope:
             self.scopes.pop()
-        return guaranteed_return
+        return flow
 
-    def _check_statement(self, statement: ast.Stmt) -> bool:
+    def _check_statement(self, statement: ast.Stmt) -> _Flow:
         if isinstance(statement, ast.BlockStmt):
             return self._check_block(statement)
 
@@ -407,7 +417,7 @@ class TypeChecker:
                 ),
                 statement.span,
             )
-            return False
+            return _Flow.NEXT
 
         if isinstance(statement, ast.AssignStmt):
             variable = self._find_variable(statement.name, statement.name_span)
@@ -415,7 +425,7 @@ class TypeChecker:
                 self._fail(statement.name_span, f"cannot assign to immutable value '{statement.name}'")
             value_type = self._check_expression(statement.value, variable.type_name)
             self._require_same_type(statement.value.span, variable.type_name, value_type)
-            return False
+            return _Flow.NEXT
 
         if isinstance(statement, ast.AssignIndexStmt):
             variable = self._find_variable(statement.name, statement.name_span)
@@ -429,7 +439,7 @@ class TypeChecker:
             value_type = self._check_expression(statement.value, element_type)
             self._require_same_type(statement.value.span, element_type, value_type)
             statement.element_type = element_type
-            return False
+            return _Flow.NEXT
 
         if isinstance(statement, ast.AssignFieldStmt):
             root = statement.target
@@ -446,20 +456,20 @@ class TypeChecker:
             target_type = self._check_expression(statement.target)
             value_type = self._check_expression(statement.value, target_type)
             self._require_same_type(statement.value.span, target_type, value_type)
-            return False
+            return _Flow.NEXT
 
         if isinstance(statement, ast.ReturnStmt):
             actual_type = "Unit" if statement.value is None else self._check_expression(statement.value, self.return_type)
             self._require_same_type(statement.span, self.return_type, actual_type)
-            return True
+            return _Flow.STOP
 
         if isinstance(statement, ast.ExprStmt):
             self._check_expression(statement.expression)
-            return False
+            return _Flow.NEXT
 
         if isinstance(statement, ast.DeferStmt):
             self._check_expression(statement.call)
-            return False
+            return _Flow.NEXT
 
         if isinstance(statement, ast.MatchStmt):
             return self._check_match(statement)
@@ -467,21 +477,24 @@ class TypeChecker:
         if isinstance(statement, ast.IfStmt):
             condition_type = self._check_expression(statement.condition)
             self._require_same_type(statement.condition.span, "Bool", condition_type)
-            then_returns = self._check_block(statement.then_branch)
-            if statement.else_branch is None:
-                return False
-            else_returns = self._check_block(statement.else_branch)
-            return then_returns and else_returns
+            then_flow = self._check_block(statement.then_branch)
+            else_flow = _Flow.NEXT if statement.else_branch is None else self._check_block(statement.else_branch)
+            return then_flow | else_flow
 
         if isinstance(statement, ast.WhileStmt):
             condition_type = self._check_expression(statement.condition)
             self._require_same_type(statement.condition.span, "Bool", condition_type)
             self.loop_depth += 1
             try:
-                self._check_block(statement.body)
+                body = self._check_block(statement.body)
             finally:
                 self.loop_depth -= 1
-            return False
+            # Only a literal true rules out exiting via the condition. Each
+            # loop consumes its own breaks, including those inside match arms.
+            if (isinstance(statement.condition, ast.BoolExpr) and statement.condition.value
+                    and not (body & _Flow.BREAK)):
+                return _Flow.STOP
+            return _Flow.NEXT
 
         if isinstance(statement, (ast.ForStmt, ast.ForEachStmt)):
             item_type = "Int"
@@ -512,17 +525,17 @@ class TypeChecker:
                     self.loop_depth -= 1
             finally:
                 self.scopes.pop()
-            return False
+            return _Flow.NEXT  # A for loop may have zero iterations.
 
         if isinstance(statement, ast.BreakStmt):
             if self.loop_depth == 0:
                 self._fail(statement.span, "'break' is only valid inside a loop")
-            return False
+            return _Flow.BREAK
 
         if isinstance(statement, ast.ContinueStmt):
             if self.loop_depth == 0:
                 self._fail(statement.span, "'continue' is only valid inside a loop")
-            return False
+            return _Flow.STOP
 
         raise AssertionError(f"unhandled statement: {type(statement).__name__}")
 
@@ -542,11 +555,11 @@ class TypeChecker:
         self._check_visible_leaves(original.resolved_type, span)
         return tag, variant
 
-    def _check_match(self, statement: ast.MatchStmt) -> bool:
+    def _check_match(self, statement: ast.MatchStmt) -> _Flow:
         subject = self._check_expression(statement.value)
         variants = self._variants(subject, statement.value.span, 'match')
         seen = set()
-        returns = True
+        flow = _Flow.STOP
         for arm in statement.arms:
             if arm.name in seen:
                 self._fail(arm.name_span, f"duplicate match arm '{arm.name}'")
@@ -561,14 +574,13 @@ class TypeChecker:
                     self._declare(arm.binding, Variable(arm.payload_type, False, arm.binding_span), arm.binding_span)
                 elif variant.type_name is not None:
                     self._fail(arm.name_span, f"variant '{arm.name}' requires a payload binding")
-                if not self._check_block(arm.body, create_scope=False):
-                    returns = False
+                flow |= self._check_block(arm.body, create_scope=False)
             finally:
                 self.scopes.pop()
         missing = [name for name in variants if name not in seen]
         if missing:
             self._fail(statement.value.span, 'non-exhaustive match; missing variants: ' + ', '.join(missing))
-        return returns
+        return flow
 
     def _check_index(self, target: str, index: ast.Expr, span: Span) -> str:
         key, value = map_types(target) or ("Int", self._array_element_type(target))
