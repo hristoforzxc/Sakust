@@ -10,6 +10,8 @@ Unicode scalars, URL components, sorting and queues, written in Sakust. Native
 programs can store data with [SQLite](course/21-sqlite.md), make bounded
 [HTTP and HTTPS requests](course/22-http.md), process independent records
 on [multiple CPU cores](course/23-parallel.md) and serve a [local HTTP API](course/24-server.md).
+Use [block-scoped `defer`](course/25-defer.md) and [streaming files](course/26-files.md)
+to publish a complete report even when the input is too large to fit in memory.
 
 ```sakust
 func main() {
@@ -43,6 +45,8 @@ with `sudo apt-get install libsqlite3-dev libcurl4-openssl-dev` to run the
 full suite and course. The driver links each library only when imported.
 `std.url` also works on the cross targets. `std.server` uses Winsock on Windows
 and libc on Linux, including both static Linux targets. It is unavailable on WASI.
+`std.fs` works on all targets. For manual MSVC builds of its C output link
+`bcrypt.lib`. On WASI the host must grant access to the directory.
 
 ## Install the CLI
 
@@ -429,8 +433,15 @@ func main() -> Int {
 `if` and `while` conditions require `Bool`. Their bodies use braces; `else` is
 optional and accepts another `if` or a braced block. Use `//` for a line comment and
 `/* ... */` for a block comment. Semicolons are required after declarations,
-assignments, expression statements, and returns. Control-flow statements and
-closing braces do not need one.
+assignments, expression statements, `defer`, `return`, `break` and `continue`.
+
+`defer f(x);` evaluates the arguments now, left to right, and calls `f` on
+exit from the current block. Later registrations run first. A loop body has
+its own block per iteration. `return` evaluates its result before cleanup;
+`break` and `continue` leave only the scopes inside the nearest loop.
+Capturing an array or map keeps a reference to the same storage. Cleanup
+discards the call's result. Check a commit explicitly. Runtime errors
+terminate the process without unwinding pending calls.
 
 Use a half-open integer range with `for`. The loop variable is an immutable
 `Int` visible only inside the loop body. `break` exits the nearest loop and
@@ -488,6 +499,41 @@ language wrapper:
 See [the API reference](docs/reference.ru.md) for `slice`, `copy_text`,
 `words`, `lines`, `split`, `join`, `replace`, `str`, `float_text`, the `try_*`
 results, line limits, binary streams, conversions and the `std.*` modules.
+
+## Publishing a complete file
+
+```powershell
+python -m sakust build examples/jsonl_file.sak -o build/jsonl_file.exe
+.\build\jsonl_file.exe examples/metrics/records.jsonl build/values.jsonl /value
+Get-Content build/values.jsonl
+```
+
+The result contains `13.25`, `-2` and `8.75`, each followed by LF. Unlike
+`jsonl_get` on stdout, `jsonl_file` only replaces the destination after every
+record succeeds. It reads up to 65,536 bytes per line. The input and output
+may name the same file. An empty input publishes an empty file.
+
+```sakust
+import std.fs;
+
+func save(path: String, rows: Array<String>) -> String {
+    let w = std.fs.stage(path);
+    if !w.ok { return w.error; }
+    defer std.fs.discard(w.value);
+    for row in rows {
+        let s = std.fs.text(w.value, row + "\n");
+        if !s.ok { return s.error; }
+    }
+    return std.fs.commit(w.value).error;
+}
+```
+
+`commit` flushes and closes the sibling temporary file, then requests one
+replacement (`rename` or `MoveFileExW`). It consumes the writer on either
+outcome. The deferred discard can only remove an uncommitted file. Use a
+stable directory and a filesystem supporting same-directory replacement.
+This does not preserve destination metadata, coordinate competing writers
+or guarantee durability after power loss. [File API](docs/reference.ru.md#stdfs).
 
 ## Persisting inventory with SQLite
 
@@ -655,10 +701,10 @@ caller participates; Windows and Linux use native threads, WASI runs serially.
 Use `-pthread` for manual Linux builds of threaded C output.
 
 Each worker has its own heap. Input elements may include immutable text and
-bytes but no arrays, maps, SQLite connections or server handles, even inside structs. Return
+bytes but no arrays, maps, file handles, SQLite connections or server handles, even inside structs. Return
 new collections or an error value to the caller. The compiler rejects nested
-parallel work, access to standard streams, file writes, native SQLite/server calls and user
-C adapters from workers. File reads and HTTP requests may overlap. Result
+parallel work, access to standard streams, file writes, native `std.fs`, SQLite or server calls and user
+C adapters from workers. Whole-file reads and HTTP requests may overlap. Result
 order does not imply request order. [Chapter 23](course/23-parallel.md)
 demonstrates error reporting and the limits of this model.
 
@@ -683,10 +729,11 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [tail_lines](examples/tail_lines.sak) — maintain a sliding window from stdin.
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.
 - [jsonl_get](examples/jsonl_get.sak) — select one value per JSON Lines record in parallel, preserving the valid prefix. Try `Get-Content examples/metrics/records.jsonl | python -m sakust run examples/jsonl_get.sak -- 3 /value`.
+- [jsonl_file](examples/jsonl_file.sak) — `INPUT OUTPUT [POINTER]`. Stream a complete JSON Lines snapshot to a file or compact it in place.
 - [fetch_json](examples/fetch_json.sak) — select a JSON subtree from a bounded HTTP(S) response.
 - [serve_file](examples/serve_file.sak) — serve one selected file at `/file` until the first successful GET.
 - [inventory_api](examples/inventory_api/src/main.sak) — apply stock changes over HTTP using the [same transactions](examples/ledger_db/src/lib.sak) as the CLI.
 - [wav_info](examples/wav_info.sak) — inspect 8/16-bit mono/stereo PCM in a RIFF file.
 - [metrics](examples/metrics/src/main.sak) — group JSON Lines with a [local library](examples/series/src/lib.sak).
-- [ledger](examples/ledger/src/main.sak) — replay inventory events with deduplication, a size budget and sorted JSON Lines output.
+- [ledger](examples/ledger/src/main.sak) — replay inventory events with deduplication, a size budget and sorted JSON Lines output. Pass `[--output REPORT] [MAX_EVENTS]` to publish to a file or limit distinct events.
 - [ledger_db](examples/ledger_db/src/main.sak) — keep event IDs and balances across runs in a local SQLite file.
