@@ -1,0 +1,229 @@
+// Full outer merge on sorted, nonempty UTF-8 identifiers. Only the first
+// unconsumed row from each stream survives the end of a group.
+import std.csv;
+import std.csv_stream;
+import std.fs;
+import std.money;
+import std.result;
+
+struct Input {
+    reader: std.csv_stream.Reader;
+    fields: Array<String>;
+    settled: Bool;
+    label: String;
+}
+
+struct Row {
+    id: String;
+    net: std.money.Amount;
+    record: Int;
+}
+
+struct Group {
+    total: std.money.Amount;
+    next: Row;
+}
+
+struct Counts {
+    matched: Int;
+    missing: Int;
+    unexpected: Int;
+    different: Int;
+}
+
+func problem(input: Input, record: Int, reason: String) -> String {
+    return input.label + " record " + str(record) + ": " + reason;
+}
+
+func header(input: Input) -> Result<Bool, String> {
+    let f = input.fields;
+    let status = std.csv_stream.next(input.reader, f, 65536);
+    if !status.ok {
+        return ::Err(problem(input, 1, status.error));
+    }
+    if input.settled {
+        if len(f) != 4 || f[0] != "id" || f[1] != "amount" || f[2] != "fee" || f[3] != "net" {
+            return ::Err(problem(input, 1, "expected id,amount,fee,net"));
+        }
+    } else if len(f) != 2 || f[0] != "id" || f[1] != "net" {
+        return ::Err(problem(input, 1, "expected id,net"));
+    }
+    return ::Ok(true);
+}
+
+func payment(fields: Array<String>, settled: Bool) -> Result<std.money.Amount, String> {
+    if !settled {
+        if len(fields) != 2 {
+            return ::Err("expected two fields");
+        }
+        return std.money.parse(fields[1]);
+    }
+    if len(fields) != 4 {
+        return ::Err("expected four fields");
+    }
+    let amount = std.money.parse(fields[1])?;
+    let fee = std.money.parse(fields[2])?;
+    let net = std.money.parse(fields[3])?;
+    let sum = std.money.add(fee, net)?;
+    if sum.cents != amount.cents {
+        return ::Err("amount does not equal fee + net");
+    }
+    return ::Ok(net);
+}
+
+func read(input: Input, previous: String) -> Result<Row, String> {
+    let f = input.fields;
+    let status = std.csv_stream.next(input.reader, f, 65536);
+    let n = status.record;
+    if !status.ok {
+        return ::Err(problem(input, n, status.error));
+    }
+    // The empty identifier is reserved for EOF. A zero payment is real data.
+    if status.done {
+        return ::Ok(Row { id: "", net: std.money.Amount { cents: 0 }, record: n });
+    }
+    if len(f) == 0 || f[0] == "" {
+        return ::Err(problem(input, n, "empty id"));
+    }
+    if f[0] < previous {
+        return ::Err(problem(input, n, "id out of order"));
+    }
+    match payment(f, input.settled) {
+        Err(e) {
+            return ::Err(problem(input, n, e));
+        }
+        Ok(value) {
+            return ::Ok(Row { id: f[0], net: value, record: n });
+        }
+    }
+}
+
+func consume(input: Input, first: Row, key: String) -> Result<Group, String> {
+    var row = first;
+    var total = std.money.Amount { cents: 0 };
+    while true {
+        if row.id != key {
+            return ::Ok(Group { total: total, next: row });
+        }
+        match std.money.add(total, row.net) {
+            Err(e) {
+                return ::Err(problem(input, row.record, e));
+            }
+            Ok(sum) {
+                total = sum;
+            }
+        }
+        row = read(input, key)?;
+    }
+}
+
+func merge(left: Input, right: Input, out: std.fs.Writer) -> Result<Counts, String> {
+    header(left)?;
+    header(right)?;
+    let written = std.fs.text(out, "id,expected,actual,status\n");
+    if !written.ok {
+        return ::Err(written.error);
+    }
+    var a = read(left, "")?;
+    var b = read(right, "")?;
+    var counts = Counts { matched: 0, missing: 0, unexpected: 0, different: 0 };
+    while true {
+        if a.id == "" && b.id == "" {
+            return ::Ok(counts);
+        }
+        var key = a.id;
+        if a.id == "" || (b.id != "" && b.id < a.id) {
+            key = b.id;
+        }
+        let x = consume(left, a, key)?;
+        let y = consume(right, b, key)?;
+        var status = "";
+        var expected = "";
+        var actual = "";
+        if a.id != key {
+            status = "unexpected";
+            counts.unexpected = counts.unexpected + 1;
+            actual = std.money.format(y.total);
+        } else if b.id != key {
+            status = "missing";
+            counts.missing = counts.missing + 1;
+            expected = std.money.format(x.total);
+        } else if x.total.cents != y.total.cents {
+            status = "different";
+            counts.different = counts.different + 1;
+            expected = std.money.format(x.total);
+            actual = std.money.format(y.total);
+        } else {
+            counts.matched = counts.matched + 1;
+        }
+        if status != "" {
+            let line = std.csv.row([key, expected, actual, status]);
+            let saved = std.fs.text(out, line + "\n");
+            if !saved.ok {
+                return ::Err(saved.error);
+            }
+        }
+        a = x.next;
+        b = y.next;
+    }
+}
+
+func compare(settled: String, bank: String, out: std.fs.Writer) -> Result<Counts, String> {
+    let a = std.fs.open(settled);
+    if !a.ok {
+        return ::Err("settled: " + a.error);
+    }
+    let b = std.fs.open(bank);
+    if !b.ok {
+        std.fs.close(a.value);
+        return ::Err("bank: " + b.error);
+    }
+    let left = Input { reader: std.csv_stream.from_file(a.value), fields: [], settled: true, label: "settled" };
+    let right = Input { reader: std.csv_stream.from_file(b.value), fields: [], settled: false, label: "bank" };
+    let result = merge(left, right, out);
+    let closedA = std.fs.close(a.value);
+    let closedB = std.fs.close(b.value);
+    let counts = result?;
+    if !closedA.ok {
+        return ::Err("settled: " + closedA.error);
+    }
+    if !closedB.ok {
+        return ::Err("bank: " + closedB.error);
+    }
+    return ::Ok(counts);
+}
+
+func publish(settled: String, bank: String, dest: String) -> Result<Counts, String> {
+    let stage = std.fs.stage(dest);
+    if !stage.ok {
+        return ::Err(stage.error);
+    }
+    defer std.fs.discard(stage.value);
+    let counts = compare(settled, bank, stage.value)?;
+    let done = std.fs.commit(stage.value);
+    if !done.ok {
+        return ::Err(done.error);
+    }
+    return ::Ok(counts);
+}
+
+func main() -> Int {
+    if arg_count() != 3 {
+        eprint("usage: reconcile_csv SETTLED BANK REPORT");
+        return 2;
+    }
+    match publish(arg_at(0), arg_at(1), arg_at(2)) {
+        Err(e) {
+            eprint(e);
+            return 1;
+        }
+        Ok(c) {
+            print("{\"matched\":" + str(c.matched) + ",\"missing\":" + str(c.missing) +
+                    ",\"unexpected\":" + str(c.unexpected) + ",\"different\":" + str(c.different) + "}");
+            if c.missing != 0 || c.unexpected != 0 || c.different != 0 {
+                return 3;
+            }
+            return 0;
+        }
+    }
+}

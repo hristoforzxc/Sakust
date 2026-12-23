@@ -109,7 +109,8 @@ def guest_compiler(files, assets, work):
         if path.suffix in ('.py', '.h', '.sak') and path.is_file():
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     for name in ('word_count', 'csv_totals', 'csv_to_jsonl', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file',
-                 'jsonl_dir', 'wav_info', 'serve_file', 'json_api', 'stock_diff', 'replace_file', 'settle_csv'):
+                 'jsonl_dir', 'wav_info', 'serve_file', 'json_api', 'stock_diff', 'replace_file', 'settle_csv',
+                 'reconcile_csv'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
     # The guest receives neither the checkout nor a sibling series directory.
     for name in ('metrics', 'ledger'):
@@ -163,6 +164,7 @@ python3 -m sakust build tasks.sak -o /tasks || fail build-tasks
 python3 -m sakust build stock_diff.sak -o /stock_diff || fail build-stock-diff
 python3 -m sakust build replace_file.sak -o /replace_file || fail build-replace-file
 python3 -m sakust build settle_csv.sak -o /settle || fail build-settle
+python3 -m sakust build reconcile_csv.sak -o /reconcile || fail build-reconcile
 echo 'PASS native CC=gcc build'
 '''
 
@@ -220,6 +222,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['stock_diff'] = build('stock_diff', work / 'stock_diff', 'linux-' + cpu)
             files['replace_file'] = build('replace_file', work / 'replace_file', 'linux-' + cpu)
             files['settle'] = build('settle_csv', work / 'settle', 'linux-' + cpu)
+            files['reconcile'] = build('reconcile_csv', work / 'reconcile', 'linux-' + cpu)
 
     words = 'ёж 12\v12\r\n🥝\u00a0A\tёж a A 008 8\n'.encode() * 257
     counts = {}
@@ -236,10 +239,14 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
 echo 'PASS word_count status=0,1,2 exact-output'
 '''
     if not options.words:
-        files['money.csv'] = b'id,amount\r\n007,0.01\nx,0.03\nr,-0.05'
-        files['money.saved'] = b'id,amount,fee,net\n007,0.01,0.00,0.01\nx,0.03,0.02,0.01\nr,-0.05,-0.02,-0.03\n'
+        files['money.csv'] = b'id,amount\r\n007,0.01\nr,-0.05\nx,0.03'
+        files['money.saved'] = b'id,amount,fee,net\n007,0.01,0.00,0.01\nr,-0.05,-0.02,-0.03\nx,0.03,0.02,0.01\n'
         files['money.summary'] = b'{"rows":3,"amount":"-0.01","fee":"0.00","net":"-0.01"}\n'
         files['money.bad'] = b'id,amount\na,-92233720368547758.08\nb,-0.01'
+        files['bank.csv'] = b'id,net\r\n007,0.02\n007,-0.01\np,0\nx,0.02'
+        files['bank.bad'] = b'id,net\n007,0.01\nx,0.01\nr,-0.03'
+        files['diff.saved'] = b'id,expected,actual,status\np,,0.00,unexpected\nr,-0.03,,missing\nx,0.01,0.02,different\n'
+        files['diff.summary'] = b'{"matched":1,"missing":1,"unexpected":1,"different":1}\n'
         script += '''/settle money.csv money.csv 5000 >actual || fail settle
 /bin/busybox cmp actual money.summary || fail settlement-summary
 /bin/busybox cmp money.csv money.saved || fail settlement-lines
@@ -248,6 +255,15 @@ echo 'PASS word_count status=0,1,2 exact-output'
 [ "$(/bin/busybox cat error)" = 'record 3: amount overflow' ] || fail settlement-overflow
 /bin/busybox cmp money.csv money.saved || fail settlement-rollback
 echo 'PASS settle_csv half-even fees, negative refund, in-place publication and overflow rollback'
+/reconcile money.csv bank.csv diff.csv >actual
+[ $? -eq 3 ] || fail reconcile-status
+/bin/busybox cmp actual diff.summary || fail reconcile-summary
+/bin/busybox cmp diff.csv diff.saved || fail reconcile-output
+/reconcile money.csv bank.bad diff.csv >actual 2>error
+[ $? -eq 1 ] && [ ! -s actual ] || fail reconcile-reject
+[ "$(/bin/busybox cat error)" = 'bank record 4: id out of order' ] || fail reconcile-error
+/bin/busybox cmp diff.csv diff.saved || fail reconcile-rollback
+echo 'PASS reconcile_csv split payment, absent vs zero, sorted merge and late rollback'
 '''
         files['rewrite.in'] = b'\xff' * 16383 + '猫猫'.encode() + b'\x00\xe7\x8c'
         files['rewrite.old'] = files['rewrite.in']

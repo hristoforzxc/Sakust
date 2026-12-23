@@ -16,6 +16,7 @@ import stock_diff
 import rewrite_file
 import rewrite_ab
 import settle
+import reconcile
 
 
 HERE = Path(__file__).resolve().parent
@@ -234,6 +235,26 @@ def settlements():
               f"Python {times['python']['median_ms']:.3f} ms, heap peak {row['peak_bytes']}")
 
 
+def reconciliations():
+    doc = load('reconcile-2026-12-24.json')
+    require((doc['runs'], doc['warmups']) == (10, 2), 'reconciliation settings')
+    require(doc['sources'] == hashes(reconcile.SOURCES), 'reconciliation sources')
+    c = reconcile.benchmark_c(reconcile.compile_source_file(reconcile.APP))
+    require(sha256(c.encode()).hexdigest() == doc['emitted_c_sha256'], 'reconciliation C')
+    require(set(doc['workloads']) == {'512', '65536', 'one'}, 'reconciliation data sets')
+    for label, left, right, output, counts in reconcile.corpora():
+        row = doc['workloads'][label]
+        require(row['data'] == reconcile.describe(left, right, output, counts), (label, 'reconciliation data'))
+        require(row['data']['report']['rows'] == sum(counts.values()) - counts['matched'], label)
+        require(all(0 < row[k] <= 2**21 for k in ('peak_bytes', 'rejected_peak_bytes')), label)
+        times = row['runtime']
+        require(set(times) == {'sakust', 'python'}, (label, 'reconciliation implementations'))
+        for name, values in times.items():
+            stats(values, doc['runs'], (label, name))
+        print(f"Reconcile {label}: Sakust {times['sakust']['median_ms']:.3f}, "
+              f"Python {times['python']['median_ms']:.3f} ms, heap peak {row['peak_bytes']}")
+
+
 def memory():
     meter = (PROJECT_ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
     for stage, expected in (
@@ -261,4 +282,5 @@ if __name__ == '__main__':
     stock_reports()
     rewrites()
     settlements()
+    reconciliations()
     memory()
