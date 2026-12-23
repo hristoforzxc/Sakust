@@ -69,7 +69,8 @@ def examples(page):
         options = json.loads(case[1]) if case else {}
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
                                  'reject', 'inspection', 'library', 'reconcile', 'audit', 'directory', 'csv_file',
-                                 'csv_groups', 'batch_rollback', 'fmt', 'env', 'rewrite', 'catalog', 'pin', 'settlement'},
+                                 'csv_groups', 'batch_rollback', 'fmt', 'env', 'rewrite', 'catalog', 'pin', 'settlement',
+                                 'payouts'},
                 f'{label}: bad options')
         if 'pin' in options:
             pins = re.findall(r"^\$pin = '([a-f0-9]{64})'$", doc, re.M)
@@ -79,8 +80,11 @@ def examples(page):
                     set(options['env']) <= {'SHOP_LABEL', 'SHOP_WORKERS'}, f'{label}: expected one shop setting')
         require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit',
                                                'directory', 'csv_file', 'csv_groups', 'batch_rollback', 'fmt', 'env',
-                                               'rewrite', 'catalog', 'settlement')) <= 1,
+                                                'rewrite', 'catalog', 'settlement', 'payouts')) <= 1,
                 f'{label}: multiple peers')
+        if 'payouts' in options:
+            options['files'] = [b[2].encode() for b in blocks if b[1] == 'csv']
+            require(len(options['files']) == 4, f'{label}: expected payments, bank, differences and corrected bank')
         if 'settlement' in options:
             options['files'] = [b[2].encode() for b in blocks if b[1] == 'csv']
             require(len(options['files']) == 2, f'{label}: expected payments and matching report')
@@ -239,6 +243,14 @@ def csv_lesson(exe, label, want, options):
 
 
 def run_lesson(exe, label, want, options):
+    if 'payouts' in options:
+        settle = exe.parent / 'settle.exe'
+        compare = exe.parent / 'compare.exe'
+        cli('build', 'examples/settle_csv.sak', '-o', settle)
+        cli('build', 'examples/reconcile_csv.sak', '-o', compare)
+        check_payouts(settle, compare, options, reader=exe, want=want)
+        print(f'PASS {label}: split payments, three discrepancies, late rejection and corrected transfer', flush=True)
+        return
     if 'settlement' in options:
         tool = exe.parent / 'settle.exe'
         cli('build', 'examples/settle_csv.sak', '-o', tool)
@@ -497,6 +509,29 @@ def check_settlement(exe, data, report, rate):
     return actual
 
 
+def check_payouts(settle, compare, options, *, reader=None, want=None):
+    source, statement, expected, corrected = options['files']
+    folder = compare.parent
+    paid, bank, report = (folder / f for f in ('payouts.csv', 'bank.csv', 'issues.csv'))
+    check(settle, 'prepare payouts', b'{"rows":4,"amount":"2.80","fee":"0.04","net":"2.76"}\n',
+          source, ['-', paid, str(options['payouts'])])
+    bank.write_bytes(statement)
+    args = [paid, bank, report]
+    check(compare, 'discrepancies', b'{"matched":1,"missing":1,"unexpected":1,"different":1}\n', args=args, code=3)
+    require(report.read_bytes() == expected, 'wrong ordered payout differences')
+    if reader:
+        check(reader, 'read discrepancies', want, report.read_bytes())
+        check(reader, 'reject unknown status', b'', expected + b'z,,,other\n', code=1, error='unknown status')
+    bank.write_bytes(statement + b'007,1\n')
+    check(compare, 'unsorted tail', b'', args=args, code=1, error='bank record 6: id out of order')
+    require(report.read_bytes() == expected, 'unsorted bank replaced the last good report')
+    bank.write_bytes(corrected)
+    check(compare, 'corrected bank', b'{"matched":3,"missing":0,"unexpected":0,"different":0}\n', args=args)
+    require(report.read_bytes() == b'id,expected,actual,status\n', 'stale payout differences after correction')
+    if reader:
+        check(reader, 'empty discrepancies', b'0 issues\n', report.read_bytes())
+
+
 def labs(base):
     def build(name, *extra):
         exe = base / (Path(name).stem + '.exe')
@@ -517,6 +552,10 @@ def labs(base):
     check_rewrite(build('replace_file.sak'))
     check(build('settle_csv.sak'), 'full refund', b'{"rows":1,"amount":"-1.20","fee":"-0.02","net":"-1.18"}\n',
           b'id,amount\na,-1.2', ['-', base / 'refund.csv', '125'])
+    (base / 'bank.csv').write_bytes(b'id,net\na,-1.10\na,-0.08')
+    check(build('reconcile_csv.sak'), 'split refund', b'{"matched":1,"missing":0,"unexpected":0,"different":0}\n',
+          args=['refund.csv', 'bank.csv', 'refund-issues.csv'])
+    require((base / 'refund-issues.csv').read_bytes() == b'id,expected,actual,status\n', 'unexpected refund issue')
     check(build('tail_lines.sak'), 'tail', b'b\nc\n', b'a\rb\r\nc', ['2'])
     check(build('csv_totals.sak'), 'CSV', b'group,amount\n"a,b",3\n',
           b'group,amount\r\n"a,b",5\n"a,b",-2')
@@ -597,7 +636,7 @@ def labs(base):
         overlap(api, '/select?path=/a~1b/0', '{"a/b":[1.50]}', '1.50', '/health', '{"ok":true}')
     for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox']:
         cli('test', 'examples/' + package)
-    print('PASS 22 command-line programs, 6 package suites')
+    print('PASS 23 command-line programs, 6 package suites')
 
 
 def links(pages):

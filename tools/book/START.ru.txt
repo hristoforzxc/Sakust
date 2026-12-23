@@ -197,3 +197,25 @@ PowerShell и передаются запущенным из него прогр
 и выплату 1.99. Повтор номера 007 допустим. Во второй попытке последняя
 сумма содержит три знака после точки: record 6: invalid amount, код 1.
 True означает, что прежний файл сохранился.
+
+11. Найди три расхождения при одинаковой сумме за день (глава 43)
+
+  $paid = [IO.Path]::GetTempFileName()
+  $bank = [IO.Path]::GetTempFileName()
+  $issues = [IO.Path]::GetTempFileName()
+  @('id,amount','007,1.20','007,-0.40','10,0.00','2,2.00') | .\bin\settle_csv.exe - $paid 125
+  if ($LASTEXITCODE -ne 0) { throw 'settlement failed' }
+  @('id,net','007,0.70','007,0.08','2,1.97','7,0.01') | Set-Content -Encoding ascii $bank
+  .\bin\reconcile_csv.exe $paid $bank $issues
+  $LASTEXITCODE
+  Get-Content $issues
+  @('id,net','007,0.70','007,0.08','10,0.00','2,1.98') | Set-Content -Encoding ascii $bank
+  .\bin\reconcile_csv.exe $paid $bank $issues
+  $LASTEXITCODE
+  Get-Content $issues
+  Remove-Item -LiteralPath $paid,$bank,$issues
+
+Оба файла дают 2.76. В первый раз код 3: нет записи по кассе 10, кассе 2
+недоплатили копейку, а касса 7 есть только у банка. После исправления код 0,
+в отчёте один заголовок. В обоих файлах номера идут в текстовом порядке:
+007, 10, 2. При коде 1 проверь ошибку: на диске остался предыдущий отчёт.

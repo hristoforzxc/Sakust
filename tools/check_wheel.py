@@ -123,6 +123,14 @@ def check(wheel: Path) -> None:
                 paid.read_bytes() != b'id,amount,fee,net\n007,0.40,0.00,0.40\nr,-1.20,-0.02,-1.18\n'):
             raise ValueError('installed std.money changed a half-cent tie or refund')
         print('PASS installed std.money and CSV settlement')
+        shutil.copyfile(ROOT / 'examples/reconcile_csv.sak', cwd / 'reconcile.sak')
+        bank = cwd / 'bank.csv'
+        bank.write_bytes(b'id,net\n007,0.10\n007,0.30\nr,-1.18')
+        if (run('run', 'reconcile.sak', '--', paid, bank, 'diff.csv') !=
+                b'{"matched":2,"missing":0,"unexpected":0,"different":0}\n' or
+                (cwd / 'diff.csv').read_bytes() != b'id,expected,actual,status\n'):
+            raise ValueError('installed reconciliation failed to group transfers')
+        print('PASS installed terminal loops and reconciliation of the settlement output')
         rows = (cwd / 'metrics/records.jsonl').read_bytes()
         expected = (b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
                     b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')

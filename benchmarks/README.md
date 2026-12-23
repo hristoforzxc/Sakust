@@ -2,6 +2,34 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## Ordered payout reconciliation
+
+```bash
+python benchmarks/reconcile.py
+python benchmarks/reconcile.py --output reconcile-local.json
+python benchmarks/verify.py
+```
+
+Both [Sakust](../examples/reconcile_csv.sak) and [Python](reconcile_peer.py)
+read two ordered CSV files, check settlement arithmetic and group adjacent
+IDs. They publish the same discrepancy report and counts. The [generator](reconcile.py)
+writes known outcomes directly. Appending one out-of-order key must preserve
+the old report and produce no stdout. The Python peer uses `groupby` and
+`Decimal` on these fixtures; the Sakust command also limits input record bytes.
+
+| Distinct IDs | Settlement rows | Bank rows | Sakust | Python 3.12.7 | Sakust heap peak |
+|---:|---:|---:|---:|---:|---:|
+| 512 | 896 | 768 | 5.251 ms | 50.130 ms | 416,136 bytes |
+| 65,536 | 114,688 | 98,304 | 140.526 ms | 663.364 ms | 524,919 bytes |
+| 1 | 1 | 131,072 | 34.823 ms | 184.348 ms | 524,732 bytes |
+
+[Medians of ten runs](reconcile-2026-12-24.json) with two warmups and alternating
+order on Windows 10 x64, Ryzen 5 5600X, MSVC 14.44.35207. Includes process startup
+and file publication; excludes sorting. A separate build meters requests from
+the generated C, excluding stacks, library internals and OS caches. All three
+workloads ended with zero live bytes on both acceptance and late rejection.
+[Exercise](../course/43-reconcile.md) · [Dictionary oracle](../tests/test_reconcile.py).
+
 ## Payment fees
 
 ```bash

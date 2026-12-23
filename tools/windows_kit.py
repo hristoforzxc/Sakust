@@ -11,14 +11,14 @@ import tempfile
 import venv
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from check_course import ROOT, audit_lesson, check, check_rewrite, check_settlement, examples, require
+from check_course import ROOT, audit_lesson, check, check_payouts, check_rewrite, check_settlement, examples, require
 
 
 PROGRAMS = {
     'jsonl_dir': 'jsonl_dir.sak', 'word_count': 'word_count.sak',
     'csv_totals': 'csv_totals.sak', 'csv_to_jsonl': 'csv_to_jsonl.sak', 'json_get': 'json_get.sak',
     'csv_totals_db': 'csv_totals_db.sak', 'stock_diff': 'stock_diff.sak',
-    'replace_file': 'replace_file.sak', 'settle_csv': 'settle_csv.sak',
+    'replace_file': 'replace_file.sak', 'settle_csv': 'settle_csv.sak', 'reconcile_csv': 'reconcile_csv.sak',
     'till': 'outbox', 'ledger': 'ledger', 'import': 'ledger_db', 'api': 'inventory_api',
 }
 PACKAGES = ('series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox')
@@ -90,9 +90,11 @@ def smoke(kit):
     check_rewrite(bin_dir / 'replace_file.exe')
     [case] = [e[3] for e in examples(kit / 'src/course/42-money.md') if 'settlement' in e[3]]
     check_settlement(bin_dir / 'settle_csv.exe', *case['files'], str(case['settlement']))
+    [case] = [e[3] for e in examples(kit / 'src/course/43-reconcile.md') if 'payouts' in e[3]]
+    check_payouts(bin_dir / 'settle_csv.exe', bin_dir / 'reconcile_csv.exe', case)
     [(name, _, expected, options)] = [e for e in examples(kit / 'src/course/32-propagation.md') if 'audit' in e[3]]
     audit_lesson(bin_dir / 'lost.exe', name, expected, options['audit'], prebuilt=True)
-    print('PASS fourteen unpacked Windows programs, including settle_csv, stock_diff and checkout recovery')
+    print('PASS fifteen unpacked Windows programs, including payout reconciliation and checkout recovery')
 
 
 def compile_kit(kit, env_dir, wheel, vsix, solutions):

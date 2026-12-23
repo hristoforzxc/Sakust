@@ -21,6 +21,7 @@ Start a [background task](course/39-tasks.md) to read one file while the main th
 Use [streaming search and replacement](course/40-search.md) for binary files, including matches split across reads.
 Find a [published package](registry/index.json) and [build it offline](course/41-registry.md) after one download.
 Calculate [fees and refunds](course/42-money.md) with checked integer hundredths and half-even rounding.
+Compare [bank transfers and payouts](course/43-reconcile.md) even when the grand totals agree.
 Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
 and `return ::Ok(value);` when the signature already specifies the result type.
 
@@ -42,7 +43,7 @@ Open a successful [Actions run](https://github.com/hristoforzxc/Sakust/actions/w
 and download **sakust-0.2.0-windows-x64** under Artifacts. Sign in to GitHub
 to download it. Extract the whole ZIP. Open `index.html` for the searchable
 Russian course and [START.ru.txt](tools/book/START.ru.txt) for the commands.
-The fourteen Windows programs in `bin` run without a compiler. `install` contains
+The fifteen Windows programs in `bin` run without a compiler. `install` contains
 the CLI wheel and VS Code extension. Use `src` as the working directory for
 the lessons. `solutions` contains the tested examples. `COMMIT` identifies
 the source revision and `SHA256SUMS` covers every other file except itself.
@@ -62,7 +63,7 @@ py -3.12 tools/check_book.py dist/windows-x64
 ```
 
 The builder extracts `dist/windows-x64.zip` into a temporary directory,
-checks the files byte for byte and runs the fourteen extracted programs there.
+checks the files byte for byte and runs the fifteen extracted programs there.
 The Windows job also compares the downloaded Actions artifact with its input.
 
 ## Build requirements
@@ -870,6 +871,28 @@ It publishes `id,amount,fee,net` after the entire input succeeds. A failed
 conversion preserves the old destination. [Worked example](course/42-money.md)
 and [comparison with Python Decimal](benchmarks/README.md#payment-fees).
 
+## Reconcile two ordered CSV files
+
+Use the `paid.csv` above as the expected payouts. Both inputs must be sorted
+by the UTF-8 bytes of the decoded `id` field. Adjacent payments and split
+transfers for the same ID are added on their respective sides.
+
+```powershell
+python -m sakust build examples/reconcile_csv.sak -o build/reconcile.exe
+@('id,net','007,0.80','"north,1",2.36','r,-1.18') | Set-Content -Encoding ascii build/bank.csv
+.\build\reconcile.exe build/paid.csv build/bank.csv build/issues.csv
+$LASTEXITCODE
+Get-Content build/issues.csv
+```
+
+This exits `3` and reports `"north,1",2.37,2.36,different`. A missing transfer
+leaves the actual field empty; a real zero is `0.00`. Exit `0` publishes a
+header-only report. Exit `1` preserves the previous report after a data or I/O
+error. Exit `2` means incorrect usage. Check the exit code before reading a
+possibly stale report. The command validates `amount = fee + net` per row and
+compares totals by ID. It cannot identify individual transfers within a group.
+[Walkthrough](course/43-reconcile.md) · [Measured comparison](benchmarks/README.md#ordered-payout-reconciliation).
+
 ## Stream CSV into JSON Lines
 
 ```powershell
@@ -1285,6 +1308,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [csv_to_jsonl](examples/csv_to_jsonl.sak) — `INPUT.csv|- OUTPUT.jsonl`. Convert a header and records into one JSON object per line.
 - [csv_totals_db](examples/csv_totals_db.sak) — `INPUT.csv|- OUTPUT.csv`. Aggregate signed amounts with a private temporary SQLite database.
 - [settle_csv](examples/settle_csv.sak) — `INPUT|- OUTPUT BPS`. Calculate each fee, then publish the detailed CSV and print JSON totals.
+- [reconcile_csv](examples/reconcile_csv.sak) — `SETTLED BANK REPORT`. Compare net payouts by ID and publish just the discrepancies.
 - [tail_lines](examples/tail_lines.sak) — maintain a sliding window from stdin.
 - [replace_file](examples/replace_file.sak) — `INPUT OUTPUT OLD NEW MAX_BYTES`. Stream a literal replacement and print the count after publication.
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.
