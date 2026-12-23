@@ -169,7 +169,9 @@ class OutboxTests(unittest.TestCase):
         exe = source.with_suffix('.exe')
         program = compile_source_file(ROOT / 'examples/outbox')
         meter = (ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
-        source.write_text('#define SK_GC_STRESS 1\n' + meter + '\n' + program.emit_c(), encoding='ascii')
+        # glibc decides which clock APIs to expose at the meter's first include.
+        flags = '#define _POSIX_C_SOURCE 200809L\n#define SK_GC_STRESS 1\n'
+        source.write_text(flags + meter + '\n' + program.emit_c(), encoding='ascii')
         program.link(source, exe, 'native', ())
         self.invoke('enqueue', data=encode(dict(SUPPLY, id='order0')))
         with running(self.server, self.ledger, '0', '1') as api:
