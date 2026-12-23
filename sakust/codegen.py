@@ -42,8 +42,8 @@ class CEmitter:
 
     def _feature_macros(self) -> list[str]:
         # -include puts the FFI header ahead of generated.c. glibc selects
-        # clock_gettime declarations at the first system include (even stdint.h).
-        if ('std', 'server') in self.sources:
+        # clock_gettime and fdopen declarations at the first system include.
+        if ('std', 'server') in self.sources or ('std', 'fs') in self.sources:
             return ['#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)', '#define _POSIX_C_SOURCE 200809L', '#endif']
         return []
 

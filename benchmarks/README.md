@@ -174,12 +174,12 @@ formatting and output capture. It excludes building and comparing the bytes.
 
 | Implementation | small | wide |
 |---|---:|---:|
-| Sakust, 1 worker | 38.364 | 212.348 |
-| Sakust, 4 workers | 25.789 | 116.629 |
-| Rust, 1 thread | 18.103 | 162.895 |
-| Rust, 4 Rayon threads | 12.013 | 82.167 |
-| CPython 3.12.7 | 76.558 | 221.645 |
-| Node 22.23.4 | 65.499 | 181.422 |
+| Sakust, 1 worker | 38.946 | 212.551 |
+| Sakust, 4 workers | 25.476 | 117.326 |
+| Rust, 1 thread | 18.102 | 166.471 |
+| Rust, 4 Rayon threads | 11.803 | 82.597 |
+| CPython 3.12.7 | 76.176 | 223.314 |
+| Node 22.23.4 | 64.062 | 183.575 |
 
 [Sakust](../examples/jsonl_get.sak) splits batches into contiguous ranges and
 starts workers for each batch. [Rust](jsonl/src/main.rs) uses `serde_json`
@@ -194,6 +194,11 @@ once per record and scans up to eight direct JSON object members before
 building an index. For four workers, `wide` fell from 332.151 to 116.629 ms
 (−64.9%). That change includes both optimizations. Compare 212.348 with
 116.629 to measure parallel speedup in the second run (1.82×).
+
+The table uses the [third run](jsonl-fs-2026-12-23.json), after the shared
+line reader gained per-stream CR handling. Four workers ran 1.53× and 1.81×
+as fast as one. This still measures `jsonl_get` on redirected stdin. It does
+not time staging or replacing a destination file with `jsonl_file`.
 
 Reproduce with Python, Node, the native C toolchain, Rust and Cargo installed.
 Fetch the pinned crates once, then the runner builds offline. `verify.py`
@@ -213,8 +218,9 @@ python benchmarks/verify.py
 100,000 and 500,000 discarded records, all five runs per size peaked at 524,393
 requested bytes and ended with zero tracked bytes [in the release](stream-release-2026-12-23.json).
 The [rerun after introducing per-thread heaps](stream-parallel-2026-12-23.json)
-and the [new line reader](stream-lines-2026-12-23.json) gave the same peak
-and final counts in all 15 runs each. This tests the serial
+and the runs with [one lock per line](stream-lines-2026-12-23.json) and
+[per-stream cursors](stream-fs-2026-12-23.json) gave the same peak and final
+counts in all 15 runs each. This tests the serial
 `tail_lines` program; it does not measure memory use across multiple workers.
 At 500,000 records the [pre-GC run](stream-before-2026-12-23.json) peaked at
 64,500,581 bytes. This meter excludes stack space, CRT internals, allocator

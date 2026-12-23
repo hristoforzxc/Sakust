@@ -1,0 +1,38 @@
+// A copy aliases the same cursor or pending publication. A closed token is
+// never reassigned. Keep each live handle on the calling thread.
+struct Token { id: Int; }
+pub struct Reader { token: Token; }
+pub struct Writer { token: Token; }
+pub struct OpenResult { ok: Bool; value: Reader; error: String; }
+pub struct StageResult { ok: Bool; value: Writer; error: String; }
+pub struct Chunk { ok: Bool; value: Bytes; error: String; done: Bool; }
+pub struct Status { ok: Bool; error: String; }
+
+pub extern func open(path: String) -> OpenResult;
+pub extern func read(reader: Reader, size: Int) -> Chunk;
+pub extern func line(reader: Reader, limit: Int) -> LineResult;
+pub extern func close(reader: Reader) -> Status;
+
+// stage creates an exclusive sibling, never truncating the destination.
+// commit closes before replacement and consumes the writer even on error.
+pub extern func stage(path: String) -> StageResult;
+pub extern func write(writer: Writer, data: Bytes) -> Status;
+pub extern func commit(writer: Writer) -> Status;
+pub extern func discard(writer: Writer) -> Status;
+
+pub func text(writer: Writer, value: String) -> Status {
+    return write(writer, encode_utf8(value));
+}
+
+pub func replace_bytes(path: String, data: Bytes) -> Status {
+    let pending = stage(path);
+    if !pending.ok { return Status { ok: false, error: pending.error }; }
+    defer discard(pending.value);
+    let written = write(pending.value, data);
+    if !written.ok { return written; }
+    return commit(pending.value);
+}
+
+pub func replace_text(path: String, value: String) -> Status {
+    return replace_bytes(path, encode_utf8(value));
+}

@@ -181,6 +181,29 @@ class DeferTests(unittest.TestCase):
                 func main() {parallel_map([1], 2, job);}
             ''')
 
+    def test_deferred_parallel_transform_and_builtin_arguments_keep_the_first_binding(self):
+        got = self.output('''
+            func positive(n: Int) -> Int { assert(n > 0, "wrong batch"); return n; }
+            func show(m: Map<String,String>) { print(m["item"]); }
+            func main() {
+                var xs = [1];
+                var m: Map<String,String> = {"item": copy_text("first")};
+                defer flush_stdout();
+                defer show(m);
+                defer print(get_or(m, "item", "missing"));
+                defer get_or(m, "item", copy_text("default"));
+                defer has(m, "item");
+                defer parallel_map(xs, 2, positive);
+                defer slice(bytes_from([0,255]), 1, 2);
+                defer len(xs);
+                defer str(1.0);
+                m["item"] = copy_text("last");
+                m = {};
+                xs = [-1];
+            }
+        ''')
+        self.assertEqual(got, b'first\nlast\n')
+
     def test_rejects_non_calls_and_checks_even_unused_defers(self):
         for body, reason in [('let n = 2; defer n;', 'call'), ('defer len("x") + 1;', 'call'),
                              ('defer absent();', 'unknown function'), ('defer print();', 'expects'),

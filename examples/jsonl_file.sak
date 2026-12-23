@@ -1,0 +1,50 @@
+// Write a complete snapshot or leave the old path alone. The reader closes
+// before commit, so INPUT and OUTPUT can name the same file on Windows too.
+import std.fs;
+import std.json;
+
+func transform(input: std.fs.Reader, output: std.fs.Writer, path: String) -> String {
+    var n = 1;
+    while true {
+        let line = std.fs.line(input, 65536);
+        if !line.ok { return "line " + str(n) + ": " + line.error; }
+        if line.done { break; }
+        let doc = std.json.parse(line.value);
+        if !doc.ok {
+            return "line " + str(n) + ": JSON byte " + str(doc.offset) + ": " + doc.error;
+        }
+        let part = std.json.pointer(doc.value, path);
+        if !part.ok {
+            return "line " + str(n) + ": pointer byte " + str(part.offset) + ": " + part.error;
+        }
+        let sent = std.fs.text(output, std.json.stringify(part.value) + "\n");
+        if !sent.ok { return "line " + str(n) + ": " + sent.error; }
+        n = n + 1;
+    }
+    return "";
+}
+
+func publish(source: String, target: String, path: String) -> String {
+    let pending = std.fs.stage(target);
+    if !pending.ok { return pending.error; }
+    defer std.fs.discard(pending.value);
+    let input = std.fs.open(source);
+    if !input.ok { return input.error; }
+    let problem = transform(input.value, pending.value, path);
+    let closed = std.fs.close(input.value);
+    if problem != "" { return problem; }
+    if !closed.ok { return closed.error; }
+    return std.fs.commit(pending.value).error;
+}
+
+func main() -> Int {
+    if arg_count() < 2 || arg_count() > 3 {
+        eprint("usage: jsonl_file INPUT OUTPUT [POINTER]");
+        return 2;
+    }
+    var path = "";
+    if arg_count() == 3 { path = arg_at(2); }
+    let error = publish(arg_at(0), arg_at(1), path);
+    if error != "" { eprint(error); return 1; }
+    return 0;
+}

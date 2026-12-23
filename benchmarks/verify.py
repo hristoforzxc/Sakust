@@ -100,7 +100,8 @@ def json_lines():
               for name, data, output in jsonl_bench.corpora()}
     for stage, expected in (
         ('before', '23a21a5c6be19768eaf195a63504713c7b584dfca19055c7b2bd08f30cc57509'),  # 184804e
-        ('release', emitted_hash(jsonl_bench.PROGRAM)),
+        ('release', '621e04367be1d5a38731b1224401e3c6533d32b136f0ce0199a742ad93999992'),  # 239be73
+        ('fs', emitted_hash(jsonl_bench.PROGRAM)),
     ):
         doc = load(f'jsonl-{stage}-{DATE}.json')
         require(doc['sources'] == hashes(jsonl_bench.SOURCES), (stage, 'JSON Lines sources'))
@@ -123,7 +124,8 @@ def memory():
     for stage, expected in (
         ('release', 'f55b7732f657297afba21e8057a8834f762db558e7e21ff774f979d344043810'),  # 10664b0
         ('parallel', '87bc93369285d42c1f42838064c5fe9e51189e294b33e54eae28424299b7d4af'),  # 184804e
-        ('lines', emitted_hash(PROJECT_ROOT / 'examples/tail_lines.sak')),
+        ('lines', '6105a0908c1c22c9609ed6dff74635c37cb2024b73a81a9f1e250944629d02af'),  # 239be73
+        ('fs', emitted_hash(PROJECT_ROOT / 'examples/tail_lines.sak')),
     ):
         doc = load(f'stream-{stage}-{DATE}.json')
         require(doc['meter_sha256'] == sha256(meter.encode()).hexdigest(), 'meter changed')
@@ -133,7 +135,7 @@ def memory():
             require(row['discarded'] == n and row['input_bytes'] == n * 9 + 13, n)
             require(row['final_bytes'] == [0] * 5, n)
             require(len(row['peak_bytes']) == 5 and all(0 < x < 2**21 for x in row['peak_bytes']), n)
-    print('PASS compiler output and heap meter hashes, 45 memory samples')
+    print('PASS compiler output and heap meter hashes, 60 memory samples')
 
 
 if __name__ == '__main__':

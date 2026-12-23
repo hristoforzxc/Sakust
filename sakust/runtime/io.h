@@ -82,7 +82,7 @@ static sk_bytes_result sk_try_read_bytes(sk_string path) {
 }
 
 static sk_bytes_result sk_try_read_stdin_bytes(void) {
-    sk_finish_cr();
+    sk_finish_cr(stdin, &sk_stdin_after_cr);
     return sk_read_stream(stdin);
 }
 

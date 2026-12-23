@@ -14,7 +14,7 @@ from .native import NativeCompilerError, compile_c_file
 from .parser import Parser
 from .project import Project, ProjectError
 from .source import CompileError, SourceFile
-from .stdlib import NATIVE_MODULES
+from .stdlib import NATIVE_MODULES, WASI_MODULES
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +36,9 @@ class Compilation:
         for module in self.program.modules:
             if module.module_path in NATIVE_MODULES:
                 windows, unix = NATIVE_MODULES[module.module_path]
-                if target != 'native' and not (unix is None and target.startswith('linux-')):
+                linux = target.startswith('linux-') and unix is None
+                wasi = target == 'wasm32-wasi' and module.module_path in WASI_MODULES
+                if target != 'native' and not (linux or wasi):
                     name = '.'.join(module.module_path)
                     raise NativeCompilerError(f'{name} requires a native build (target: {target})')
                 library = windows if os.name == 'nt' and target == 'native' else unix
