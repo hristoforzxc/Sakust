@@ -879,7 +879,9 @@ class CEmitter:
         self.constant_ints.clear()
         collection = statement.collection
         kind = collection.inferred_type
-        name = f"sk_v_{statement.name}"
+        pair = map_types(kind)
+        indexed = pair is None and statement.value_name is not None
+        name = f"sk_v_{statement.value_name if indexed else statement.name}"
         self._line("{")
         self.indent += 1
         if (isinstance(collection, ast.CallExpr) and not collection.module_path
@@ -887,23 +889,30 @@ class CEmitter:
             # The fresh array cannot be aliased. Produce one view at a time.
             iterator = "sk_next_word" if collection.name == "words" else "sk_next_line"
             text = self._temporary("String", self._emit_expression(collection.arguments[0]))
-            if collection.name == "words" and self._emit_word_updates(statement, text):
+            if not indexed and collection.name == "words" and self._emit_word_updates(statement, text):
                 self.indent -= 1
                 self._line("}")
                 return
             self._line("size_t sk_cursor = 0;")
             self._line(f"sk_string {name};")
-            self._line(f"while ({iterator}({text}, &sk_cursor, &{name})) {{")
+            advance = f"{iterator}({text}, &sk_cursor, &{name})"
+            if indexed:
+                # Count yielded views, not bytes. The for step also runs on continue.
+                index = f"sk_v_{statement.name}"
+                self._line(f"for (int64_t {index} = 0; {advance}; ++{index}) {{")
+            else:
+                self._line(f"while ({advance}) {{")
             self.indent += 1
         else:
             source = self._temporary(kind, self._emit_expression(collection))
             end = self._temporary("Int", f"{self._length_helper(kind)}({source})")
             self._line(f"for (int64_t sk_i = 0; sk_i < {end}; ++sk_i) {{")
             self.indent += 1
+            if indexed:
+                self._line(f"int64_t sk_v_{statement.name} = sk_i;")
             if kind in ("String", "Bytes"):
                 self._line(f"int64_t {name} = sk_byte_at({source}, sk_i);")
             else:
-                pair = map_types(kind)
                 entries = [(name, pair[0], f"{source}->keys")] if pair else [(name, kind[6:-1], source)]
                 if pair and statement.value_name is not None:
                     entries.append((f"sk_v_{statement.value_name}", pair[1], f"{source}->values"))

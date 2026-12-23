@@ -505,14 +505,14 @@ class TypeChecker:
             else:
                 collection = self._check_expression(statement.collection)
                 pair = map_types(collection)
-                if pair is not None:
-                    item_type = pair[0]
-                elif statement.value_name is not None:
-                    self._fail(statement.value_span, "two-variable iteration requires a Map")
-                elif collection not in ("String", "Bytes"):
-                    item_type = self._array_element_type(collection)
-                    if item_type is None:
+                if pair is None:
+                    element = "Int" if collection in ("String", "Bytes") else self._array_element_type(collection)
+                    if element is None:
                         self._fail(statement.collection.span, f"{self._display_type(collection)} is not iterable")
+                    pair = ("Int", element)
+                    item_type = element if statement.value_name is None else "Int"
+                else:
+                    item_type = pair[0]
             self.scopes.append({})
             try:
                 self._declare(statement.name, Variable(item_type, False, statement.name_span), statement.name_span)

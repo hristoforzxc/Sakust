@@ -29,13 +29,12 @@ func convert(input: std.csv_stream.Reader, out: std.fs.Writer) -> String {
         if len(fields) != len(keys) {
             return "record " + str(row.record) + ": expected " + str(len(keys)) + " fields, got " + str(len(fields));
         }
-        for i in 0..len(keys) { push(pairs, keys[i] + std.json.quote(fields[i])); }
+        for i, key in keys { push(pairs, key + std.json.quote(fields[i])); }
         let line = "{" + join(pairs, ",") + "}";
         if len(line) > limit { return "record " + str(row.record) + ": JSON line exceeds byte limit"; }
         let written = std.fs.text(out, line + "\n");
         if !written.ok { return "record " + str(row.record) + ": " + written.error; }
     }
-    return "";
 }
 
 func load(source: String, out: std.fs.Writer) -> String {

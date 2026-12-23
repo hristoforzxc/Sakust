@@ -215,6 +215,21 @@ class LanguageServerTests(unittest.TestCase):
         _, reports = self.exchange(START + opened(p, source) + STOP)
         self.assertIn('sakust lock', reports[0]['diagnostics'][0]['message'])
 
+    def test_indexed_loop_hover_and_rename_keep_the_source_binding(self):
+        p = self.path
+        line = '    for pos, item in item { print(pos); print(item); }'
+        text = 'func main() {\n    let item = ["x"];\n' + line + '\n}'
+        replies, reports = self.exchange(START + opened(p, text) +
+            query('hover', 1, p, 2, line.rindex('pos')) + query('hover', 2, p, 2, line.rindex('item')) +
+            query('definition', 3, p, 2, line.index('item {')) +
+            query('rename', 4, p, 2, line.index('item'), newName='word') + STOP)
+        self.assertFalse(any(r['diagnostics'] for r in reports), reports)
+        self.assertIn('pos: Int', replies[1]['result']['contents']['value'])
+        self.assertIn('item: String', replies[2]['result']['contents']['value'])
+        self.assertEqual(replies[3]['result']['range'], region(1, 8, 12))
+        edits = replies[4]['result']['changes'][p.as_uri()]
+        self.assertEqual([e['range'] for e in edits], [region(2, i, i + 4) for i in (line.index('item'), line.rindex('item'))])
+
     def test_shadowed_names_assignment_for_loop_and_references(self):
         p = self.path
         text = ('func main() {\n    var n = 12;\n    { let n = str(n); print(n); }\n'

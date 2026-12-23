@@ -35,6 +35,34 @@ class HeapTests(unittest.TestCase):
         self.assertIsNotNone(report, result.stderr)
         self.assertLess(int(report[1]), 2 * 1024 * 1024)
 
+    def test_indexed_words_and_lines_stream_without_an_array_of_views(self):
+        self.run_metered('''
+            func main() {
+                let data = read_stdin();
+                var count = 0;
+                for i, token in words(data) { count = i + len(token); }
+                print(count);
+                for i, line in lines(data) { count = i + len(line); }
+                print(count);
+            }
+        ''', b'120000\n120000\n', b'x\n' * 120000)
+
+    def test_indexed_aggregate_survives_overwrite_and_collection(self):
+        self.run_metered('''
+            struct Item { name: String; }
+            func copy(s: String) -> String { return copy_text(s); }
+            func main() {
+                var values = [Item { name: copy("saved") }];
+                for i, current in values {
+                    values[i] = Item { name: copy("other") };
+                    defer print(current.name);
+                    print(copy(values[i].name));
+                    print(copy(current.name));
+                }
+                for i, s in words(copy("left right")) { print(copy(s) + str(i)); }
+            }
+        ''', b'other\nsaved\nsaved\nleft0\nright1\n', stress=True)
+
     def test_tail_uses_bounded_storage_for_discarded_lines(self):
         data = b'ignored\r\n' * 100000 + 'one\ntwo\r\nёж'.encode()
         self.run_metered(ROOT / 'examples/tail_lines.sak', 'one\ntwo\nёж\n'.encode(), data, '3')

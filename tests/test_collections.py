@@ -83,6 +83,75 @@ class CollectionTests(unittest.TestCase):
         ''')
         self.assertEqual(self.output(exe), '1\n9\n3\n8\n195\n169\n7\n8\n')
 
+    def test_indexed_iteration_evaluates_once_and_keeps_the_original_array(self):
+        exe = self.build('''
+            func once<T>(xs: Array<T>) -> Array<T> { print("once"); return xs; }
+            func find<T: Equatable>(xs: Array<T>, target: T) -> Int {
+                for i, item in xs { if item == target { return i; } }
+                return -1;
+            }
+            func main() {
+                var xs = ["first", "old", "last", "stop"];
+                var alias = xs;
+                for i, item in once(xs) {
+                    xs = ["other"];
+                    push(alias, "extra");
+                    if i == 0 { alias[1] = "updated"; continue; }
+                    defer print(item);
+                    if i == 3 { break; }
+                    print(i);
+                }
+                print(find(alias, "extra"));
+                print(find([7, 4], 7));
+                print(find(xs, "first"));
+                for i, item in [] { print(i); }
+                for i, item in {8: "key"} { print(i); print(item); }
+            }
+        ''')
+        self.assertEqual(self.output(exe), 'once\n1\nupdated\n2\nlast\nstop\n4\n0\n-1\n8\nkey\n')
+
+    def test_indexed_bytes_are_unsigned_and_offsets_are_zero_based(self):
+        exe = self.build('''
+            func main() {
+                let text = "é!";
+                for offset, text in text { print(str(offset) + ":" + str(text)); }
+                for i, b in bytes_from([0, 128, 255]) { print(i * 1000 + b); }
+                for i, b in "" { print(i); }
+                for i, b in encode_utf8("") { print(b); }
+            }
+        ''')
+        self.assertEqual(self.output(exe), '0:195\n1:169\n2:33\n0\n1128\n2255\n')
+
+    def test_indexed_streams_count_empty_lines_and_advance_before_continue(self):
+        exe = self.build(r'''
+            func source() -> String { print("read"); return "one  two\tthree\r\n\rZ\n"; }
+            func main() {
+                var totals: Map<String, Int> = {};
+                for i, token in words("a a b") { totals[token] = get_or(totals, token, 0) + i; }
+                print(totals["a"]); print(totals["b"]);
+                var by_index: Map<Int, Int> = {};
+                for i, token in words("a a b") { by_index[i] = get_or(by_index, i, 0) + 1; }
+                print(len(by_index));
+                for i, line in lines(source()) {
+                    for j, word in words(line) {
+                        if j == 1 { continue; }
+                        print(str(i) + ":" + str(j) + ":" + word);
+                    }
+                    if line == "" { print(i); continue; }
+                }
+            }
+        ''')
+        self.assertEqual(self.output(exe), '1\n2\n3\nread\n0:0:one\n0:2:three\n1\n2:0:Z\n')
+
+    def test_indexed_array_read_checks_the_current_length(self):
+        exe = self.build('''func main() {
+            var a = [1, 2];
+            for i, item in a { print(i); pop(a); }
+        }''')
+        p = subprocess.run([exe], capture_output=True, timeout=10)
+        self.assertEqual((p.returncode, p.stdout), (70, b'0\n'))
+        self.assertIn(b'Array index out of bounds', p.stderr)
+
     def test_map_lookup_by_content_order_updates_and_eager_default(self):
         exe = self.build('''
             func fallback() -> Int { print(10); return 100; }
@@ -194,7 +263,13 @@ class CollectionTests(unittest.TestCase):
 
     def test_rejects_invalid_loops_and_text_arguments(self):
         for body, message in [
-            ('for i in 5 {}', 'not iterable'), ('for k, v in [1] {}', 'requires a Map'),
+            ('for i in 5 {}', 'not iterable'), ('for k, v in 5 {}', 'not iterable'),
+            ('for i, v in 0..3 {}', 'a range has only one loop variable'),
+            ('for i, i in [1] {}', 'already declared'),
+            ('for i, v in [1] { i = 1; }', 'immutable'),
+            ('for i, v in words("x") { v = "y"; }', 'immutable'),
+            ('for i, v in ["x"] { let n: Int = v; }', 'expected Int, found String'),
+            ('for i, v in [1] {} print(v);', 'unknown variable'),
             ('for k in {1: true} { k = 2; }', 'immutable'),
             ('for x in [1] {} print(x);', 'unknown variable'),
             ('let x = "a" + 1;', 'expected String, found Int'), ('str([1]);', 'accepts only'),

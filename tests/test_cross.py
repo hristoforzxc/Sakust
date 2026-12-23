@@ -42,6 +42,19 @@ class CrossTargetTests(unittest.TestCase):
     def test_wasi_validates_text_and_checks_width_before_narrowing(self):
         self.check_runtime('wasm32-wasi')
 
+    @unittest.skipUnless(NODE and ZIG, 'requires Zig and Node.js WASI')
+    def test_wasi_indexed_loop_distinguishes_bytes_from_words(self):
+        path = self.root / 'index.sak'
+        path.write_text('''func main() {
+            for n, word in words(read_stdin()) {
+                for i, byte in word { print(str(n) + ":" + str(i) + "=" + str(byte)); }
+            }
+        }''', encoding='utf-8')
+        module = build_executable(compile_source_file(path), self.root / 'index.wasm', 'wasm32-wasi')
+        run = subprocess.run([NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', module], cwd=self.root,
+                             input='é Z'.encode(), capture_output=True, timeout=20)
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, b'0:0=195\n0:1=169\n1:0=90\n', b''))
+
     @unittest.skipUnless(NODE, 'Node.js with WASI Preview 1 required')
     @unittest.skipUnless(ZIG, 'set SAKUST_ZIG to test cross builds')
     def test_wasi_json_depth_pointer_and_recoverable_validation(self):

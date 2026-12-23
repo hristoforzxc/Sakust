@@ -704,8 +704,11 @@ func main() -> Int {
 ```
 
 `for item in items` visits array elements, map keys or unsigned bytes of a
-`String` or `Bytes`. `for key, value in m` visits map pairs. The loop evaluates
-the collection once and captures its initial length. Updates to unvisited
+`String` or `Bytes`. `for key, value in m` visits map pairs. For other collections,
+`for i, item in items` adds a zero-based `Int` index. Both names are immutable.
+For a string the index is a UTF-8 byte offset. For `words(s)` or `lines(s)` it
+counts words or lines. Ranges take one name. The loop evaluates the collection
+once and captures its initial length. Updates to unvisited
 slots are visible; appends do not extend the loop. A removed slot can cause a
 bounds error. Direct loops over `words(s)` and `lines(s)` stream views of `s`.
 
