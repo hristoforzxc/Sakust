@@ -1,0 +1,26 @@
+// Wall-clock timestamps are for storage. Elapsed time is always monotonic.
+pub extern func unix_ms() -> Int;
+pub extern func monotonic_ms() -> Int;
+extern func pause(ms: Int);
+
+struct Window { start: Int; duration: Int; }
+pub struct Deadline { window: Window; }
+
+func check_delay(ms: Int) {
+    assert(ms >= 0 && ms <= 2147483647, "expected 0..2147483647 milliseconds");
+}
+
+pub func sleep_ms(ms: Int) {
+    check_delay(ms);
+    if ms > 0 { pause(ms); }
+}
+
+pub func after_ms(ms: Int) -> Deadline {
+    check_delay(ms);
+    return Deadline { window: Window { start: monotonic_ms(), duration: ms } };
+}
+
+pub func remaining_ms(deadline: Deadline) -> Int {
+    let elapsed = monotonic_ms() - deadline.window.start;
+    return max(0, deadline.window.duration - elapsed);
+}

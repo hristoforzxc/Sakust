@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from . import ast
 from .source import CompileError, SourceFile, Span
-from .stdlib import NATIVE_MODULES, SERIAL_HANDLES
+from .stdlib import NATIVE_MODULES, SERIAL_HANDLES, WORKER_MODULES
 
 RESULT_TYPES = {"IoResult": "String", "IntResult": "Int", "FloatResult": "Float",
                 "LineResult": "String", "BytesResult": "Bytes"}
@@ -945,7 +945,7 @@ class TypeChecker:
                 module, name = key
                 function = self.signatures[key].declaration
                 local_db = operation == 'parallel_serve' and module == ('std', 'sqlite')
-                if function.body is None and module != ('std', 'http') and not local_db:
+                if function.body is None and module not in WORKER_MODULES and not local_db:
                     callee = '.'.join((*module, name))
                     self._fail(span, f"{operation} worker cannot call extern '{callee}'", source)
                 for node in ast.walk(function.body):

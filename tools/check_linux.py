@@ -117,6 +117,7 @@ def guest_compiler(files, assets, work):
         files[archive.name] = archive.read_bytes()
     for name in ('main.sak', 'peak.c'):
         files['examples/pcm/' + name] = (ROOT / 'examples/pcm' / name).read_bytes()
+    files['clock.sak'] = (ROOT / 'tests/clock.sak').read_bytes()
     return '''export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 mount -t devtmpfs devtmpfs /dev || fail dev
 mount -t proc proc /proc || fail proc
@@ -150,6 +151,7 @@ python3 -m sakust build wav_info.sak -o /wav || fail build-wav
 python3 -m sakust test examples/ledger || fail test-ledger
 python3 -m sakust build examples/ledger -o /ledger || fail build-ledger
 python3 -m sakust build examples/pcm/main.sak --link-c examples/pcm/peak.c -o /pcm || fail build-pcm
+python3 -m sakust build clock.sak -o /clock || fail build-clock
 echo 'PASS native CC=gcc build'
 '''
 
@@ -198,6 +200,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['wav'] = build('wav_info', work / 'wav', 'linux-' + cpu)
             files['ledger'] = build(restored('ledger', work), work / 'ledger', 'linux-' + cpu)
             files['pcm'] = build('pcm/main', work / 'pcm', 'linux-' + cpu, '--link-c', 'examples/pcm/peak.c')
+            files['clock'] = build(ROOT / 'tests/clock.sak', work / 'clock', 'linux-' + cpu)
 
     words = 'ёж 12\v12\r\n🥝\u00a0A\tёж a A 008 8\n'.encode() * 257
     counts = {}
@@ -274,6 +277,8 @@ echo 'PASS ledger replay exact-output'
 /pcm <pulse >actual || fail pcm
 /bin/busybox cmp actual want.pcm || fail pcm-out
 echo 'PASS C11 adapter int16 minimum exact-output'
+/clock >actual || fail clock
+echo 'PASS UTC before epoch, wall clock round trip, deadline and worker delays'
 /bin/busybox ip link set lo up || fail loopback
 /bin/busybox mkfifo ready || fail fifo
 /serve sample.wav 0 >ready &

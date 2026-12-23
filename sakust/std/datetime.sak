@@ -1,0 +1,117 @@
+// Proleptic Gregorian calendar, years 0001..9999. No host locale or time zone.
+func year_start(year: Int) -> Int {
+    let y = year - 1;
+    return y * 365 + y / 4 - y / 100 + y / 400 - 719162;
+}
+
+func month_days(year: Int, month: Int) -> Int {
+    if month == 2 {
+        if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { return 29; }
+        return 28;
+    }
+    if month == 4 || month == 6 || month == 9 || month == 11 { return 30; }
+    return 31;
+}
+
+func supported(ms: Int) -> Bool {
+    return ms >= -62135596800000 && ms < 253402300800000;
+}
+
+func field(s: String, at: Int, width: Int) -> Int {
+    var n = 0;
+    for i in at..at + width {
+        let b = byte_at(s, i);
+        if b < 48 || b > 57 { return -1; }
+        n = n * 10 + b - 48;
+    }
+    return n;
+}
+
+func invalid(reason: String) -> IntResult {
+    return IntResult { ok: false, value: 0, error: reason };
+}
+
+// Accept seconds or 1..3 fractional digits, with an explicit Z or +/-HH:MM.
+pub func parse_rfc3339(s: String) -> IntResult {
+    let n = len(s);
+    if n < 20 || n > 29 || byte_at(s, 4) != 45 || byte_at(s, 7) != 45 || byte_at(s, 10) != 84 ||
+       byte_at(s, 13) != 58 || byte_at(s, 16) != 58 { return invalid("expected YYYY-MM-DDTHH:MM:SS and zone"); }
+    let year = field(s, 0, 4);
+    let month = field(s, 5, 2);
+    let day = field(s, 8, 2);
+    if year < 1 || month < 1 || month > 12 || day < 1 || day > month_days(year, month) {
+        return invalid("invalid Gregorian date");
+    }
+    let hour = field(s, 11, 2);
+    let minute = field(s, 14, 2);
+    let second = field(s, 17, 2);
+    if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 {
+        return invalid("invalid time of day");
+    }
+    var pos = 19;
+    var fraction = 0;
+    if byte_at(s, pos) == 46 {
+        pos = pos + 1;
+        let start = pos;
+        var scale = 100;
+        while pos < n && scale > 0 {
+            let digit = field(s, pos, 1);
+            if digit < 0 { break; }
+            fraction = fraction + digit * scale;
+            scale = scale / 10;
+            pos = pos + 1;
+        }
+        if pos == start || (pos < n && field(s, pos, 1) >= 0) {
+            return invalid("expected 1..3 fractional digits");
+        }
+    }
+    var offset = 0;
+    if n - pos == 6 && byte_at(s, pos + 3) == 58 {
+        let sign = byte_at(s, pos);
+        let h = field(s, pos + 1, 2);
+        let m = field(s, pos + 4, 2);
+        if (sign != 43 && sign != 45) || h < 0 || h > 23 || m < 0 || m > 59 {
+            return invalid("invalid UTC offset");
+        }
+        offset = h * 60 + m;
+        if sign == 45 { offset = -offset; }
+    } else {
+        if n - pos != 1 || byte_at(s, pos) != 90 { return invalid("expected Z or signed HH:MM offset"); }
+    }
+    var days = year_start(year) + day - 1;
+    for i in 1..month { days = days + month_days(year, i); }
+    let minutes = (days * 24 + hour) * 60 + minute - offset;
+    let ms = (minutes * 60 + second) * 1000 + fraction;
+    if !supported(ms) { return invalid("UTC year outside 0001..9999"); }
+    return IntResult { ok: true, value: ms, error: "" };
+}
+
+func padded(n: Int, width: Int) -> String {
+    let digits = str(n);
+    return slice("000", 0, width - len(digits)) + digits;
+}
+
+pub func format_utc(ms: Int) -> IoResult {
+    if !supported(ms) { return IoResult { ok: false, value: "", error: "UTC year outside 0001..9999" }; }
+    // Integer division truncates toward zero. Keep time of day nonnegative.
+    var days = ms / 86400000;
+    var rest = ms % 86400000;
+    if rest < 0 { days = days - 1; rest = rest + 86400000; }
+    var year = 1;
+    var limit = 10000;
+    while limit - year > 1 {
+        let mid = (year + limit) / 2;
+        if year_start(mid) <= days { year = mid; }
+        else { limit = mid; }
+    }
+    var day = days - year_start(year) + 1;
+    var month = 1;
+    while day > month_days(year, month) {
+        day = day - month_days(year, month);
+        month = month + 1;
+    }
+    let date = padded(year, 4) + "-" + padded(month, 2) + "-" + padded(day, 2);
+    let time = padded(rest / 3600000, 2) + ":" + padded(rest / 60000 % 60, 2) + ":" +
+               padded(rest / 1000 % 60, 2) + "." + padded(rest % 1000, 3);
+    return IoResult { ok: true, value: date + "T" + time + "Z", error: "" };
+}

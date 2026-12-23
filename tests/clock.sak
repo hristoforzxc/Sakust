@@ -1,0 +1,43 @@
+import std.datetime;
+import std.time;
+
+func measure(delay: Int) -> Int {
+    let start = std.time.monotonic_ms();
+    std.time.sleep_ms(delay);
+    return std.time.monotonic_ms() - start;
+}
+
+func main() {
+    if arg_count() > 0 {
+        let n = parse_int(arg_at(1));
+        if arg_at(0) == "sleep" { std.time.sleep_ms(n); }
+        else { print(std.time.remaining_ms(std.time.after_ms(n))); }
+        return;
+    }
+    let ms = std.time.unix_ms();
+    let stamp = std.datetime.format_utc(ms);
+    assert(stamp.ok, stamp.error);
+    let round_trip = std.datetime.parse_rfc3339(stamp.value);
+    assert(round_trip.ok && round_trip.value == ms, "wall clock round trip");
+    let shifted = std.datetime.parse_rfc3339("1970-01-01T01:29:59.999+01:30");
+    assert(shifted.ok && shifted.value == -1, "UTC offset");
+    assert(std.datetime.format_utc(-1).value == "1969-12-31T23:59:59.999Z", "negative timestamp");
+
+    let deadline = std.time.after_ms(25);
+    print(ms);
+    print(std.time.remaining_ms(std.time.after_ms(0)));
+    let long = std.time.after_ms(2147483647);
+    let first = std.time.remaining_ms(long);
+    let elapsed = measure(40);
+    assert(elapsed >= 40 && std.time.remaining_ms(deadline) == 0, "early wakeup");
+    print(elapsed);
+    print(std.time.remaining_ms(deadline));
+    print(first - std.time.remaining_ms(long));
+    let delays = [0, 3, 11, 7];
+    let times = parallel_map(delays, 3, measure);
+    for i in 0..len(delays) {
+        assert(times[i] >= delays[i], "early worker wakeup");
+        print(times[i]);
+    }
+    print(std.time.unix_ms());
+}
