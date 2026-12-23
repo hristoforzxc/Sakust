@@ -34,6 +34,9 @@ jobs:
       - run: python tools/check_course.py --export build/solutions
       - run: python -m sakust fmt --check build/solutions/37-format-1.sak
       - run: python -m sakust fmt --check build/solutions/38-environment-1.sak
+      - run: python -m sakust fmt --check build/solutions/39-tasks-1.sak
+      - run: python -m sakust fmt --check examples/stock_diff.sak
+      - run: python benchmarks/stock_memory.py
       - run: python benchmarks/verify.py
       - run: python -m pip wheel . --no-deps --wheel-dir dist
       - run: python tools/check_wheel.py dist/sakust-0.2.0-py3-none-any.whl

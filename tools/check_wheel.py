@@ -87,6 +87,15 @@ def check(wheel: Path) -> None:
                                              b'expected two numbers\n0\n-1\n'):
             raise ValueError('installed compiler changed propagation or variant inference')
         print('PASS postfix ? and contextual variants in the installed compiler')
+        shutil.copyfile(ROOT / 'tests/tasks.sak', cwd / 'tasks.sak')
+        if run('run', 'tasks.sak') != b'42\n':
+            raise ValueError('installed std.task lost borrowed input or worker results')
+        shutil.copyfile(ROOT / 'examples/stock_diff.sak', cwd / 'diff.sak')
+        data = ROOT / 'examples'
+        if run('run', 'diff.sak', '--', data / 'ledger/expected.jsonl', data / 'stock/after.jsonl') != (
+                data / 'stock/changes.jsonl').read_bytes():
+            raise ValueError('installed stock_diff changed the inventory report')
+        print('PASS installed std.task input lifetime, cancellation and streamed comparison')
         rows = (cwd / 'metrics/records.jsonl').read_bytes()
         expected = (b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
                     b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')

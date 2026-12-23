@@ -2,6 +2,40 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## Stock snapshots
+
+```bash
+python benchmarks/stock_diff.py --output stock-local.json
+python benchmarks/stock_memory.py
+python benchmarks/verify.py
+```
+
+The [timing harness](stock_diff.py) builds two variants of [stock_diff](../examples/stock_diff.sak).
+They use the same parser, per-record cancellation checks and output path. The serial
+variant loads the current snapshot first, then the previous one. The task version
+starts loading the previous snapshot on its own thread before loading the current
+one. A [Python implementation](stock_peer.py) covers these valid LF inputs. Each
+launch includes process startup, both reads and captured stdout. The harness checks
+every output byte outside the timer, rotating the first implementation each round.
+Two warmups precede nine samples per program and input size.
+
+| Rows per file | Changes | Serial Sakust | Sakust with task | Python 3.12.7 |
+|---:|---:|---:|---:|---:|
+| 16 | 3 | 3.658 ms | 3.493 ms | 32.751 ms |
+| 32,768 | 6,144 | 112.168 ms | 64.492 ms | 175.369 ms |
+
+Medians on Windows x64, Ryzen 5 5600X, MSVC 14.44.35207. The two small Sakust
+series overlap. The larger run took 1.74 times as long in the serial version.
+The Python peer uses a different parser and starts a fresh interpreter each time.
+[Raw samples, corpus and C hashes](stock-diff-2026-12-23.json).
+
+The separate [allocation check](stock_memory.py) serializes the test meter's
+updates across threads. Each file holds 128 rows of 65,536 bytes plus LF. The
+two threads share a 2 MiB budget for allocations requested by the generated C.
+Success and errors in either file must leave zero live bytes, with normal GC and
+collection at every safe point. Stack reservations, library internals and RSS are
+outside the meter. More distinct keys require more storage in the two maps.
+
 ## CSV totals: repeated and distinct groups
 
 Run `python benchmarks/csv_memory.py` from the project root with the native
@@ -35,7 +69,7 @@ and verify the same output on each input. The timed C embeds logical module
 paths in assertion messages so its hash survives checkout relocation.
 The Python peer only covers this input format. The SQLite versions
 in the two runtimes can differ. The second command checks the [published
-samples](csv-sqlite-2026-12-23.json), source files, generated C and corpora.
+samples](csv-sqlite-2026-12-23.json), the [repeat after the file registry change](csv-sqlite-task-2026-12-23.json), source files, generated C and corpora.
 [Medians and limitations](../docs/comparison.ru.md#время-импорта-csv-в-sqlite).
 
 ## Word count: ten implementations

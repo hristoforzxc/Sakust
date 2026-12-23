@@ -432,6 +432,11 @@ def labs(base):
     words = base / 'words.txt'
     words.write_bytes('чай coffee чай'.encode())
     check(build('word_count.sak'), 'tokens', 'чай\t2\ncoffee\t1\n'.encode(), args=[words])
+    old = ROOT / 'examples/ledger/expected.jsonl'
+    new = ROOT / 'examples/stock/after.jsonl'
+    changes = build('stock_diff.sak')
+    check(changes, 'task report', fixture('stock/changes.jsonl'), args=[old, new])
+    check(changes, 'no changes', b'', args=[new, new])
     check(build('tail_lines.sak'), 'tail', b'b\nc\n', b'a\rb\r\nc', ['2'])
     check(build('csv_totals.sak'), 'CSV', b'group,amount\n"a,b",3\n',
           b'group,amount\r\n"a,b",5\n"a,b",-2')
@@ -512,7 +517,7 @@ def labs(base):
         overlap(api, '/select?path=/a~1b/0', '{"a/b":[1.50]}', '1.50', '/health', '{"ok":true}')
     for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox']:
         cli('test', 'examples/' + package)
-    print('PASS 19 command-line programs, 6 package suites')
+    print('PASS 20 command-line programs, 6 package suites')
 
 
 def links(pages):

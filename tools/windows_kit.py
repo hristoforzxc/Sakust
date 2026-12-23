@@ -17,7 +17,7 @@ from check_course import ROOT, audit_lesson, check, examples, require
 PROGRAMS = {
     'jsonl_dir': 'jsonl_dir.sak', 'word_count': 'word_count.sak',
     'csv_totals': 'csv_totals.sak', 'csv_to_jsonl': 'csv_to_jsonl.sak', 'json_get': 'json_get.sak',
-    'csv_totals_db': 'csv_totals_db.sak',
+    'csv_totals_db': 'csv_totals_db.sak', 'stock_diff': 'stock_diff.sak',
     'till': 'outbox', 'ledger': 'ledger', 'import': 'ledger_db', 'api': 'inventory_api',
 }
 PACKAGES = ('series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox')
@@ -82,9 +82,13 @@ def smoke(kit):
     require(report.read_bytes() == b'"007"\n"008"\n', 'conversion changed identifiers')
     check(bin_dir / 'ledger.exe', 'kit ledger', (data / 'ledger/expected.jsonl').read_bytes(),
           (data / 'ledger/events.jsonl').read_bytes(), ['3'])
+    old, new = data / 'ledger/expected.jsonl', data / 'stock/after.jsonl'
+    check(bin_dir / 'stock_diff.exe', 'kit stock changes', (data / 'stock/changes.jsonl').read_bytes(), args=[old, new])
+    check(bin_dir / 'stock_diff.exe', 'kit no changes', b'', args=[new, new])
+    check(bin_dir / 'stock_diff.exe', 'kit missing snapshot', b'', args=['missing', new], code=1, error='could not open')
     [(name, _, expected, options)] = [e for e in examples(kit / 'src/course/32-propagation.md') if 'audit' in e[3]]
     audit_lesson(bin_dir / 'lost.exe', name, expected, options['audit'], prebuilt=True)
-    print('PASS eleven unpacked Windows programs, including CSV conversion, aggregation and checkout recovery')
+    print('PASS twelve unpacked Windows programs, including stock_diff, CSV reports and checkout recovery')
 
 
 def compile_kit(kit, env_dir, wheel, vsix, solutions):

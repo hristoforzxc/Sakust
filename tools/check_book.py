@@ -85,10 +85,12 @@ def check_reader(page, root):
     expect(page.locator('article:visible')).to_have_id('ch37')
     page.locator('#ch37 [rel=next]').click()
     expect(page.locator('article:visible')).to_have_id('ch38')
+    page.locator('#ch38 [rel=next]').click()
+    expect(page.locator('article:visible')).to_have_id('ch39')
     with page.expect_download() as event:
-        page.locator('#ch38 a[download]').first.click()
+        page.locator('#ch39 a[download]').first.click()
     latest = event.value
-    assert latest.suggested_filename == '38-environment-1.sak'
+    assert latest.suggested_filename == '39-tasks-1.sak'
     assert latest.path().read_bytes() == (root / 'solutions' / latest.suggested_filename).read_bytes()
 
     search = page.locator('#query')

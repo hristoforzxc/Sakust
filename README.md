@@ -17,6 +17,7 @@ Use [enums and exhaustive `match`](course/29-enums.md) to distinguish a missing
 entry, a valid zero and a malformed value without inventing a placeholder.
 Use [process environment settings](course/38-environment.md) for scheduled runs,
 and read them before launching parallel workers.
+Start a [background task](course/39-tasks.md) to read one file while the main thread reads another.
 Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
 and `return ::Ok(value);` when the signature already specifies the result type.
 
@@ -38,7 +39,7 @@ Open a successful [Actions run](https://github.com/hristoforzxc/Sakust/actions/w
 and download **sakust-0.2.0-windows-x64** under Artifacts. Sign in to GitHub
 to download it. Extract the whole ZIP. Open `index.html` for the searchable
 Russian course and [START.ru.txt](tools/book/START.ru.txt) for the commands.
-The eleven Windows programs in `bin` run without a compiler. `install` contains
+The twelve Windows programs in `bin` run without a compiler. `install` contains
 the CLI wheel and VS Code extension. Use `src` as the working directory for
 the lessons. `solutions` contains the tested examples. `COMMIT` identifies
 the source revision and `SHA256SUMS` covers every other file except itself.
@@ -58,7 +59,7 @@ py -3.12 tools/check_book.py dist/windows-x64
 ```
 
 The builder extracts `dist/windows-x64.zip` into a temporary directory,
-checks the files byte for byte and runs the eleven extracted programs there.
+checks the files byte for byte and runs the twelve extracted programs there.
 The Windows job also compares the downloaded Actions artifact with its input.
 
 ## Build requirements
@@ -81,6 +82,7 @@ with `sudo apt-get install libsqlite3-dev libcurl4-openssl-dev` to run the
 full suite and course. The driver links each library only when imported.
 `std.url` also works on the cross targets. `std.server` uses Winsock on Windows
 and libc on Linux, including both static Linux targets. It is unavailable on WASI.
+`std.task` supports native and both static Linux targets. It requires OS threads.
 `std.dir`, `std.env`, `std.fs`, `std.csv_stream`, `std.time` and `std.datetime` build for all targets. For manual MSVC
 builds using `std.fs`, link `bcrypt.lib`. On WASI the host must grant access to the directory.
 Directory enumeration needs `fd_readdir`; use Wasmtime on Windows, where Node 22.23.4
@@ -1095,6 +1097,55 @@ parallel work, access to standard streams, file writes, native `std.fs`, `std.cs
 C adapters from workers. Workers can use `std.time` and `std.dir`. Whole-file reads and HTTP requests may overlap. Result
 order does not imply request order. [Chapter 23](course/23-parallel.md)
 demonstrates error reporting and the limits of this model.
+
+## Background tasks
+
+```sakust
+import std.result;
+import std.task;
+
+func twice(n: Int) -> Int { return n * 2; }
+
+func compute() -> Result<Int, String> {
+    let job = task_start(21, twice)?;
+    defer std.task.discard(job);
+    print("main");
+    return std.task.join(job);
+}
+
+func main() {
+    match compute() {
+        Ok(n) { print(n); }
+        Err(reason) { eprint(reason); }
+    }
+}
+```
+
+`task_start(value, f)` returns `Result<Task<T>, String>` for a unary function
+returning `T`. A successful launch lets the caller continue before joining.
+The example prints `main` then `42`. All copies share a single result. Call
+`std.task.join(job)` once to wait and claim it. A deferred `discard` also
+covers early returns. At most 64 tasks may remain open, including completed
+ones. `ready` checks for a result without consuming it. `cancel` sets a flag;
+the worker decides when to check `std.task.cancelled()` and what to return.
+`discard` requests cancellation and waits. Normal process exit also signals
+and waits for leftover tasks. Blocking I/O can delay exit indefinitely.
+
+Inputs follow the `parallel_map` rules. Task workers can also open their own
+`std.fs` readers, call `line`, `read` and `close`, and return new collections.
+Handles cannot cross threads. A runtime error terminates the entire process.
+See [the contract](docs/reference.ru.md#stdtask) and [the full example](examples/stock_diff.sak):
+
+```bash
+python -m sakust run examples/stock_diff.sak -- examples/ledger/expected.jsonl examples/stock/after.jsonl
+```
+
+This produces [three changes](examples/stock/changes.jsonl), distinguishing
+missing items (`null`) from zero stock. Each file is read one record at a time,
+up to 65,536 UTF-8 bytes per line. Memory grows with the distinct item names.
+Invalid input produces no report. [Measured results](benchmarks/README.md#stock-snapshots).
+
+## Current limits
 
 There is no public package registry, general socket API, GUI
 toolkit or direct machine-code backend.
