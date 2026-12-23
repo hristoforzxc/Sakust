@@ -41,10 +41,11 @@ func change(db: std.sqlite.Database, event: ledger.Event) -> Reply {
     }
     defer rollback_pending(db);
     if ledger_db.verify_schema(db) != "" { return db_error(); }
-    let applied = ledger_db.apply(db, event);
-    if applied.error != "" {
-        if applied.conflict { return problem(409, applied.error); }
-        return db_error();
+    match ledger_db.apply(db, event) {
+        Inserted {}
+        Replay {}
+        Conflict(reason) { return problem(409, reason); }
+        Failed(reason) { return db_error(); }
     }
     let reply = stock(db, event.item);
     if reply.status != 200 || !std.sqlite.commit(db).ok { return db_error(); }
@@ -79,9 +80,10 @@ func route(db: std.sqlite.Database, r: std.server.Request) -> Reply {
         if !doc.ok { return problem(400, "invalid JSON"); }
         return std.server.reply_json(200, std.json.stringify(doc.value));
     }
-    let event = ledger.parse(text.value);
-    if event.error != "" { return problem(400, event.error); }
-    return change(db, event.value);
+    match ledger.parse(text.value) {
+        Invalid(message) { return problem(400, message); }
+        Valid(event) { return change(db, event); }
+    }
 }
 
 func initialize(db: std.sqlite.Database) -> String {
@@ -163,7 +165,12 @@ func test_no_changes_in_autocommit_mode() {
     let db = std.sqlite.open(":memory:").value;
     assert(initialize(db) == "", "schema");
     let event = ledger.Event { id: "a", item: "tea", delta: 1 };
-    assert(ledger_db.apply(db, event).error != "", "missing transaction");
+    match ledger_db.apply(db, event) {
+        Failed(reason) { assert(reason == "apply requires a transaction", reason); }
+        Conflict(reason) { assert(false, reason); }
+        Inserted { assert(false, "inserted without a transaction"); }
+        Replay { assert(false, "invented a replay"); }
+    }
     assert(stock(db, "tea").status == 404, "partial write");
     assert(std.sqlite.close(db).ok, "close");
 }

@@ -6,8 +6,12 @@ func write_batch(db: std.sqlite.Database, batch: Array<ledger.Event>) -> String 
     let problem = ledger_db.schema(db);
     if problem != "" { return problem; }
     for i in 0..len(batch) {
-        let error = ledger_db.apply(db, batch[i]).error;
-        if error != "" { return "line " + str(i + 1) + ": " + error; }
+        match ledger_db.apply(db, batch[i]) {
+            Inserted {}
+            Replay {}
+            Conflict(reason) { return "line " + str(i + 1) + ": " + reason; }
+            Failed(reason) { return "line " + str(i + 1) + ": " + reason; }
+        }
     }
     // Snapshot our own balances before another writer can run. Publish only
     // after commit: a busy reader or an I/O error may still abort the commit.
@@ -46,10 +50,10 @@ func main() -> Int {
         let where = "line " + str(len(batch) + 1) + ": ";
         if !line.ok { eprint(where + line.error); return 1; }
         if len(batch) >= 10000 { eprint(where + "batch limit exceeded"); return 1; }
-        let parsed = ledger.parse(line.value);
-        if parsed.error != "" { eprint(where + parsed.error); return 1; }
-        let e = parsed.value;
-        push(batch, ledger.Event { id: copy_text(e.id), item: copy_text(e.item), delta: e.delta });
+        match ledger.parse(line.value) {
+            Invalid(message) { eprint(where + message); return 1; }
+            Valid(e) { push(batch, ledger.Event { id: copy_text(e.id), item: copy_text(e.item), delta: e.delta }); }
+        }
     }
     let opened = std.sqlite.open(arg_at(0));
     if !opened.ok { eprint(opened.error); return 1; }
@@ -69,4 +73,21 @@ func test_failed_batch_can_be_retried() {
     assert(process(db, [corrected, second]) == "", "failed to retry");
     assert(std.sqlite.query(db, "SELECT stock FROM balances", [], 1).rows[0][0].i == 0, "wrong total");
     assert(std.sqlite.close(db).ok, "close");
+}
+
+func test_new_event_and_retry_are_distinct_before_commit() {
+    let db = std.sqlite.open(":memory:").value;
+    defer std.sqlite.close(db);
+    assert(std.sqlite.begin(db).ok && ledger_db.schema(db) == "", "transaction");
+    let event = ledger.Event {id: "1", item: "tea", delta: 4};
+    for attempt in 0..2 {
+        match ledger_db.apply(db, event) {
+            Inserted { assert(attempt == 0, "duplicate insert"); }
+            Replay { assert(attempt == 1, "missing insert"); }
+            Conflict(reason) { assert(false, reason); }
+            Failed(reason) { assert(false, reason); }
+        }
+    }
+    assert(std.sqlite.in_transaction(db), "apply committed the batch");
+    assert(std.sqlite.rollback(db).ok, "rollback");
 }

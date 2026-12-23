@@ -41,57 +41,55 @@ pub func verify_schema(db: std.sqlite.Database) -> String { return check_schema(
 
 // The caller owns the write transaction. Keep business conflicts separate
 // from database failures, including messages supplied by SQLite triggers.
-pub struct Applied { conflict: Bool; error: String; }
-
-func failure(message: String) -> Applied { return Applied { conflict: false, error: message }; }
+pub enum Applied { Inserted; Replay; Conflict(String); Failed(String); }
 
 pub func apply(db: std.sqlite.Database, event: ledger.Event) -> Applied {
-    if !std.sqlite.in_transaction(db) { return failure("apply requires a transaction"); }
+    if !std.sqlite.in_transaction(db) { return Applied::Failed("apply requires a transaction"); }
     let invalid = ledger.validate(event.id, event.item, event.delta);
-    if invalid != "" { return Applied { conflict: true, error: invalid }; }
+    if invalid != "" { return Applied::Conflict(invalid); }
     let id = std.sqlite.text(event.id);
     let item = std.sqlite.text(event.item);
     let seen = std.sqlite.query(db, "SELECT item, delta FROM events WHERE id=?", [id], 1);
-    if !seen.ok { return failure(seen.error); }
+    if !seen.ok { return Applied::Failed(seen.error); }
     if len(seen.rows) == 1 {
         let old = seen.rows[0];
-        if old[0].kind != "text" || old[1].kind != "integer" { return failure("invalid stored event"); }
+        if old[0].kind != "text" || old[1].kind != "integer" { return Applied::Failed("invalid stored event"); }
         if old[0].text != event.item || old[1].i != event.delta {
-            return Applied { conflict: true, error: "event id conflict" };
+            return Applied::Conflict("event id conflict");
         }
-        return Applied { conflict: false, error: "" };
+        return Applied::Replay;
     }
 
     let balance = std.sqlite.query(db, "SELECT stock FROM balances WHERE item=?", [item], 1);
-    if !balance.ok { return failure(balance.error); }
+    if !balance.ok { return Applied::Failed(balance.error); }
     var previous = 0;
     var write = "INSERT INTO balances(stock, item) VALUES(?, ?)";
     if len(balance.rows) == 1 {
-        if balance.rows[0][0].kind != "integer" || balance.rows[0][0].i < 0 { return failure("invalid stored balance"); }
+        if balance.rows[0][0].kind != "integer" || balance.rows[0][0].i < 0 { return Applied::Failed("invalid stored balance"); }
         previous = balance.rows[0][0].i;
         write = "UPDATE balances SET stock=? WHERE item=?";
     }
     let error = ledger.check_balance(previous, event.delta);
-    if error != "" { return Applied { conflict: true, error: error }; }
+    if error != "" { return Applied::Conflict(error); }
     let expected = previous + event.delta;
     let updated = std.sqlite.exec(db, write, [std.sqlite.integer(expected), item]);
-    if !updated.ok { return failure(updated.error); }
+    if !updated.ok { return Applied::Failed(updated.error); }
     let saved = std.sqlite.exec(db, "INSERT INTO events(id, item, delta) VALUES(?, ?, ?)",
                                 [id, item, std.sqlite.integer(event.delta)]);
-    if !saved.ok { return failure(saved.error); }
+    if !saved.ok { return Applied::Failed(saved.error); }
     // A trigger may silently skip a statement or rewrite a row. Check the
     // actual pair before letting either frontend commit the transaction.
     let pair = std.sqlite.query(db,
         "SELECT e.item, e.delta, b.stock FROM events e JOIN balances b ON b.item=e.item WHERE e.id=?",
         [id], 1);
-    if !pair.ok { return failure(pair.error); }
-    if len(pair.rows) != 1 { return failure("missing event or balance after write"); }
+    if !pair.ok { return Applied::Failed(pair.error); }
+    if len(pair.rows) != 1 { return Applied::Failed("missing event or balance after write"); }
     let row = pair.rows[0];
     if row[0].kind != "text" || row[0].text != event.item || row[1].kind != "integer" ||
        row[1].i != event.delta || row[2].kind != "integer" || row[2].i != expected {
-        return failure("unexpected event or balance after write");
+        return Applied::Failed("unexpected event or balance after write");
     }
-    return Applied { conflict: false, error: "" };
+    return Applied::Inserted;
 }
 
 pub func disk_path(path: String) -> Bool {

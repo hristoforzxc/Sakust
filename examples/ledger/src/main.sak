@@ -4,10 +4,10 @@ import std.fs;
 import std.sort;
 
 func record(book: ledger.stock.Book, line: String) -> String {
-    let parsed = ledger.parse(line);
-    if parsed.error != "" { return parsed.error; }
-    let event = parsed.value;
-    return ledger.stock.apply(book, event.id, event.item, event.delta);
+    match ledger.parse(line) {
+        Invalid(message) { return message; }
+        Valid(event) { return ledger.stock.apply(book, event.id, event.item, event.delta); }
+    }
 }
 
 func report(totals: Map<String, Int>, output: String) -> String {
@@ -67,4 +67,15 @@ func test_replay_ignores_metadata_and_member_order() {
     assert(record(book, "{\"id\":\"1\",\"item\":\"tea\",\"delta\":3}") == "", "first");
     assert(record(book, "{\"item\":\"tea\",\"delta\":3,\"ts\":9,\"id\":\"1\"}") == "", "replay");
     assert(book.totals["tea"] == 3, "counted twice");
+}
+
+func test_parse_distinguishes_malformed_and_valid_events() {
+    match ledger.parse("{\"id\":\"a\",\"item\":\"tea\",\"delta\":0}") {
+        Valid(event) { assert(false, "zero is not a sale"); }
+        Invalid(message) { assert(message == "zero delta", "validation reason"); }
+    }
+    match ledger.parse("{\"id\":\"a\",\"item\":\"tea\",\"delta\":-1}") {
+        Valid(event) { assert(event.id == "a" && event.item == "tea" && event.delta == -1, "fields"); }
+        Invalid(message) { assert(false, message); }
+    }
 }
