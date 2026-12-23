@@ -24,6 +24,7 @@ pub func null() -> Value {
 
 pub extern func open_timeout(path: String, timeout_ms: Int) -> OpenResult;
 pub extern func open_existing(path: String, timeout_ms: Int) -> OpenResult;
+pub extern func open_readonly(path: String, timeout_ms: Int) -> OpenResult;
 pub extern func close(db: Database) -> Status;
 pub extern func in_transaction(db: Database) -> Bool;
 pub extern func exec(db: Database, sql: String, params: Array<Value>) -> Status;
@@ -31,5 +32,7 @@ pub extern func query(db: Database, sql: String, params: Array<Value>, max_rows:
 
 pub func open(path: String) -> OpenResult { return open_timeout(path, 5000); }
 pub func begin(db: Database) -> Status { return exec(db, "BEGIN IMMEDIATE", []); }
+// First read fixes the snapshot. Only open_readonly prevents later writes.
+pub func begin_read(db: Database) -> Status { return exec(db, "BEGIN DEFERRED", []); }
 pub func commit(db: Database) -> Status { return exec(db, "COMMIT", []); }
 pub func rollback(db: Database) -> Status { return exec(db, "ROLLBACK", []); }

@@ -59,6 +59,58 @@ class SQLiteTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as db:
             self.assertEqual(db.execute('select * from t').fetchall(), [(11,)])
 
+    def test_open_readonly_cannot_write_or_create_and_supports_read_transactions(self):
+        output = self.program('''
+            let path = arg_at(0);
+            for bad in ["", ":memory:", "file::memory:", path] {
+                let r = std.sqlite.open_readonly(bad, 0);
+                assert(!r.ok && r.code != 0 && r.error != "", "accepted invalid or missing database");
+            }
+            assert(!try_read_bytes(path).ok, "created file");
+            let writer = std.sqlite.open(path).value;
+            assert(std.sqlite.exec(writer, "CREATE TABLE t(id)", []).ok, "create");
+            assert(std.sqlite.exec(writer, "INSERT INTO t VALUES(42)", []).ok, "insert");
+            assert(std.sqlite.close(writer).ok, "close");
+            for n in [-1, 2147483648] { assert(!std.sqlite.open_readonly(path, n).ok, "timeout"); }
+            let opened = std.sqlite.open_readonly(slice(path + "!", 0, len(path)), 1000);
+            assert(opened.ok, opened.error);
+            let db = opened.value;
+            assert(std.sqlite.begin_read(db).ok && std.sqlite.in_transaction(db), "begin");
+            let rows = std.sqlite.query(db, "SELECT id FROM t", [], 1);
+            assert(rows.ok, rows.error);
+            print(rows.rows[0][0].i);
+            assert(std.sqlite.commit(db).ok && !std.sqlite.in_transaction(db), "commit");
+            for sql in ["DELETE FROM t", "INSERT INTO t VALUES(1)", "DROP TABLE t", "PRAGMA user_version=1"] {
+                let r = std.sqlite.exec(db, sql, []);
+                assert(!r.ok && r.code == 8 && r.error != "", sql);
+            }
+            assert(std.sqlite.close(db).ok, "close reader");
+            assert(!std.sqlite.begin_read(db).ok, "closed");
+        ''', stress=True)
+        self.assertEqual(output, b'42\n')
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT id FROM t').fetchall(), [(42,)])
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone(), (0,))
+
+    def test_first_read_pins_a_wal_snapshot_until_the_transaction_ends(self):
+        with closing(sqlite3.connect(self.db)) as db, db:
+            self.assertEqual(db.execute('PRAGMA journal_mode=WAL').fetchone(), ('wal',))
+            db.executescript('CREATE TABLE t(id INTEGER); INSERT INTO t VALUES (1);')
+        output = self.program('''
+            let writer = std.sqlite.open_existing(arg_at(0), 0).value;
+            defer std.sqlite.close(writer);
+            let reader = std.sqlite.open_readonly(arg_at(0), 0).value;
+            defer std.sqlite.close(reader);
+            assert(std.sqlite.begin_read(reader).ok, "begin");
+            assert(std.sqlite.exec(writer, "INSERT INTO t VALUES(2)", []).ok, "before read");
+            print(std.sqlite.query(reader, "SELECT count(*) FROM t", [], 1).rows[0][0].i);
+            assert(std.sqlite.exec(writer, "INSERT INTO t VALUES(3)", []).ok, "during read");
+            print(std.sqlite.query(reader, "SELECT count(*) FROM t", [], 1).rows[0][0].i);
+            assert(std.sqlite.commit(reader).ok, "commit");
+            print(std.sqlite.query(reader, "SELECT count(*) FROM t", [], 1).rows[0][0].i);
+        ''')
+        self.assertEqual(output, b'2\n2\n3\n')
+
     def test_empty_error_text_and_automatic_rollback_are_distinct_from_success(self):
         output = self.program('''
             let db = std.sqlite.open(":memory:").value;

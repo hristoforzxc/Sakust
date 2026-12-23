@@ -48,12 +48,12 @@ static sk_sqlite_Status sk_sqlite_ok(void) {
     return result;
 }
 
-static sk_sqlite_OpenResult sk_sqlite_connect(sk_string path, int64_t timeout, bool create) {
+static sk_sqlite_OpenResult sk_sqlite_connect(sk_string path, int64_t timeout, int flags) {
     sk_sqlite_OpenResult result = {0};
     result.sk_f_error = SK_LITERAL("");
     if (!path.length || path.length > INT_MAX || timeout < 0 || timeout > INT_MAX ||
-        (!create && (sk_equal(path, SK_LITERAL(":memory:")) ||
-                     (path.length >= 5 && !memcmp(path.data, "file:", 5))))) {
+        (!(flags & SQLITE_OPEN_CREATE) && (sk_equal(path, SK_LITERAL(":memory:")) ||
+                                          (path.length >= 5 && !memcmp(path.data, "file:", 5))))) {
         result.sk_f_code = SQLITE_RANGE;
         result.sk_f_error = SK_LITERAL("invalid SQLite path or busy timeout");
         return result;
@@ -72,7 +72,6 @@ static sk_sqlite_OpenResult sk_sqlite_connect(sk_string path, int64_t timeout, b
     sqlite3 *db = NULL;
     // A Sakust slice need not have a terminator at its logical end.
     sk_string name = sk_copy_text(path);
-    int flags = SQLITE_OPEN_READWRITE | (create ? SQLITE_OPEN_CREATE : 0);
     int rc = sqlite3_open_v2(name.data, &db, flags, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_busy_timeout(db, (int)timeout);
     if (rc == SQLITE_OK) rc = sqlite3_exec(db, "PRAGMA foreign_keys = ON", NULL, NULL, NULL);
@@ -101,11 +100,15 @@ static sk_sqlite_OpenResult sk_sqlite_connect(sk_string path, int64_t timeout, b
 }
 
 static sk_sqlite_OpenResult sk_sqlite_open_timeout(sk_string path, int64_t timeout) {
-    return sk_sqlite_connect(path, timeout, true);
+    return sk_sqlite_connect(path, timeout, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
 }
 
 static sk_sqlite_OpenResult sk_sqlite_open_existing(sk_string path, int64_t timeout) {
-    return sk_sqlite_connect(path, timeout, false);
+    return sk_sqlite_connect(path, timeout, SQLITE_OPEN_READWRITE);
+}
+
+static sk_sqlite_OpenResult sk_sqlite_open_readonly(sk_string path, int64_t timeout) {
+    return sk_sqlite_connect(path, timeout, SQLITE_OPEN_READONLY);
 }
 
 static bool sk_sqlite_in_transaction(sk_sqlite_Database handle) {
