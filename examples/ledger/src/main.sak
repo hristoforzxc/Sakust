@@ -1,5 +1,6 @@
 import ledger;
 import ledger.stock;
+import std.fs;
 import std.sort;
 
 func record(book: ledger.stock.Book, line: String) -> String {
@@ -9,23 +10,40 @@ func record(book: ledger.stock.Book, line: String) -> String {
     return ledger.stock.apply(book, event.id, event.item, event.delta);
 }
 
-func report(totals: Map<String, Int>) {
+func report(totals: Map<String, Int>, output: String) -> String {
     var names: Array<String> = [];
     reserve(names, len(totals));
     for key in totals { push(names, key); }
     std.sort.sort(names);
-    for name in names {
-        print(ledger.format_row(name, totals[name]));
+    if output == "" {
+        for name in names { print(ledger.format_row(name, totals[name])); }
+        return "";
     }
+    let staged = std.fs.stage(output);
+    if !staged.ok { return staged.error; }
+    defer std.fs.discard(staged.value);
+    for name in names {
+        let line = ledger.format_row(name, totals[name]) + "\n";
+        let written = std.fs.text(staged.value, line);
+        if !written.ok { return written.error; }
+    }
+    return std.fs.commit(staged.value).error;
 }
 
-func usage() -> Int { eprint("usage: ledger [MAX_EVENTS] < events.jsonl"); return 2; }
+func usage() -> Int { eprint("usage: ledger [--output REPORT] [MAX_EVENTS] < events.jsonl"); return 2; }
 
 func main() -> Int {
-    if arg_count() > 1 { return usage(); }
+    var output = "";
+    var index = 0;
+    if arg_count() > 0 && arg_at(0) == "--output" {
+        if arg_count() < 2 || arg_at(1) == "" { return usage(); }
+        output = arg_at(1);
+        index = 2;
+    }
+    if arg_count() > index + 1 { return usage(); }
     var limit = 100000;
-    if arg_count() == 1 {
-        let n = try_parse_int(arg_at(0));
+    if arg_count() > index {
+        let n = try_parse_int(arg_at(index));
         if !n.ok || n.value < 1 { return usage(); }
         limit = n.value;
     }
@@ -39,7 +57,8 @@ func main() -> Int {
         if line.ok { error = record(book, line.value); }
         if error != "" { eprint("line " + str(number) + ": " + error); return 1; }
     }
-    report(book.totals);
+    let problem = report(book.totals, output);
+    if problem != "" { eprint(problem); return 1; }
     return 0;
 }
 

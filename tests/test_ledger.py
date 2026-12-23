@@ -60,6 +60,24 @@ class LedgerTests(unittest.TestCase):
                 self.assertIn(b'line 2:', run.stderr)
                 self.assertIn(reason, run.stderr)
 
+    def test_output_mode_preserves_previous_report_on_late_error_and_budget_failure(self):
+        dest = self.exe.parent / 'итог 1.jsonl'
+        dest.write_bytes(b'yesterday')
+        valid = (PROJECT / 'events.jsonl').read_bytes().rstrip() + b'\n'
+        for data, extra in [(valid + b'{', []), (valid, ['2'])]:
+            r = self.invoke(data, '--output', dest, *extra)
+            self.assertEqual((r.returncode, r.stdout), (1, b''), r.stderr)
+            self.assertIn(b'line ', r.stderr)
+            self.assertEqual(dest.read_bytes(), b'yesterday')
+        r = self.invoke(valid, '--output', dest, '3')
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b'', b''))
+        self.assertEqual(dest.read_bytes(), (PROJECT / 'expected.jsonl').read_bytes())
+        self.assertEqual(self.invoke(valid, '--output', self.exe.parent).returncode, 1)
+        self.assertEqual(self.invoke(valid, '--output').returncode, 2)
+        self.assertEqual(self.invoke(valid, '--output', '').returncode, 2)
+        self.assertEqual(self.invoke(b'', '--output', dest).returncode, 0)
+        self.assertEqual(dest.read_bytes(), b'')
+
     def test_distinct_budget_includes_only_accepted_ids_and_zero_stock_is_preserved(self):
         a = b'{"id":"a","item":"x","delta":9223372036854775807}\n'
         b = b'{"id":"b","item":"x","delta":-9223372036854775807}\n'

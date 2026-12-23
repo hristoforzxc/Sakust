@@ -60,6 +60,12 @@ def check(wheel: Path) -> None:
         if run('run', 'jsonl.sak', '--', '3', '/value', data=rows) != b'13.25\n-2\n8.75\n':
             raise ValueError('installed parallel transform lost order')
         print('PASS ordered parallel JSON Lines selection')
+        shutil.copyfile(ROOT / 'examples/jsonl_file.sak', cwd / 'snapshot.sak')
+        snapshot = cwd / 'snapshot.jsonl'
+        snapshot.write_bytes(rows)
+        if run('run', 'snapshot.sak', '--', snapshot, snapshot, '/value') or snapshot.read_bytes() != b'13.25\n-2\n8.75\n':
+            raise ValueError('installed std.fs failed in-place JSON Lines selection')
+        print('PASS streaming file replacement')
         shutil.copytree(ROOT / 'examples/ledger', cwd / 'ledger', ignore=shutil.ignore_patterns('build'))
         if run('run', 'ledger', data=(cwd / 'ledger/events.jsonl').read_bytes()) != (cwd / 'ledger/expected.jsonl').read_bytes():
             raise ValueError('installed ledger replay failed')

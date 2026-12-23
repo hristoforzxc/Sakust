@@ -153,6 +153,14 @@ def labs(base):
     select = build('jsonl_get.sak')
     check(select, 'parallel values', b'13.25\n-2\n8.75\n', fixture('metrics/records.jsonl'), ['3', '/value'])
     check(select, 'first error in order', b'1.00\n', b'{"v":1.00}\n{}\n{', ['2', '/v'], 1, 'line 2: pointer')
+    snapshot = build('jsonl_file.sak')
+    data, report = base / 'input.jsonl', base / 'report.jsonl'
+    data.write_bytes(fixture('metrics/records.jsonl'))
+    check(snapshot, 'publish selection', b'', args=[data, report, '/value'])
+    require(report.read_bytes() == b'13.25\n-2\n8.75\n', 'wrong snapshot')
+    data.write_bytes(b'{"v":1.00}\n{}\n{')
+    check(snapshot, 'reject partial file', b'', args=[data, report, '/v'], code=1, error='line 2: pointer')
+    require(report.read_bytes() == b'13.25\n-2\n8.75\n', 'partial snapshot replaced old file')
     signal = BytesIO()
     with wave.open(signal, 'wb') as wav:
         wav.setparams((2, 2, 48000, 0, 'NONE', 'PCM'))
@@ -166,6 +174,9 @@ def labs(base):
     ledger = build('ledger')
     rows = fixture('ledger/events.jsonl').rstrip(b'\r\n') + b'\n'
     check(ledger, 'replay', fixture('ledger/expected.jsonl'), rows * 2, ['3'])
+    check(ledger, 'publish stock', b'', rows, ['--output', report, '3'])
+    check(ledger, 'reject new stock', b'', rows, ['--output', report, '2'], 1, 'line 3:')
+    require(report.read_bytes() == fixture('ledger/expected.jsonl'), 'wrong stock snapshot')
     check(ledger, 'conflict', b'', rows + b'{"id":"s1","item":"tea","delta":9}',
           code=1, error='line 5: event id conflict')
     durable = build('ledger_db')
@@ -189,7 +200,7 @@ def labs(base):
         get(api, '/file', 200, wav.read_bytes())
     for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api']:
         cli('test', 'examples/' + package)
-    print('PASS 13 command-line programs, 5 package suites')
+    print('PASS 14 command-line programs, 5 package suites')
 
 
 def links(pages):

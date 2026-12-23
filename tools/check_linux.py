@@ -94,7 +94,7 @@ def guest_compiler(files, assets):
     for path in (ROOT / 'sakust').rglob('*'):
         if path.suffix in ('.py', '.h', '.sak') and path.is_file():
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
-    for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'jsonl_get', 'wav_info', 'serve_file'):
+    for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file', 'wav_info', 'serve_file'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
     for name in ('series', 'metrics', 'ledger'):
         directory = ROOT / 'examples' / name
@@ -120,6 +120,7 @@ python3 -m sakust build csv_totals.sak -o /csv || fail build-csv
 python3 -m sakust build tail_lines.sak -o /tail || fail build-tail
 python3 -m sakust build json_get.sak -o /json || fail build-json
 python3 -m sakust build jsonl_get.sak -o /jsonl || fail build-jsonl
+python3 -m sakust build jsonl_file.sak -o /snapshot || fail build-snapshot
 python3 -m sakust build serve_file.sak -o /serve || fail build-server
 python3 -m sakust test examples/series || fail test-series
 python3 -m sakust build examples/metrics -o /metrics || fail build-metrics
@@ -168,6 +169,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['tail'] = build('tail_lines', work / 'tail', 'linux-' + cpu)
             files['json'] = build('json_get', work / 'json', 'linux-' + cpu)
             files['jsonl'] = build('jsonl_get', work / 'jsonl', 'linux-' + cpu)
+            files['snapshot'] = build('jsonl_file', work / 'snapshot', 'linux-' + cpu)
             files['serve'] = build('serve_file', work / 'serve', 'linux-' + cpu)
             files['metrics'] = build('metrics', work / 'metrics', 'linux-' + cpu)
             files['wav'] = build('wav_info', work / 'wav', 'linux-' + cpu)
@@ -197,6 +199,7 @@ echo 'PASS word_count status=0,1,2 exact-output'
         files['want.json'] = '{"~1":"🐱","n":1.200e400}\n'.encode()
         files['batch.jsonl'] = b''.join(b'{"v":%d.00}\n' % i for i in range(1031))
         files['values.jsonl'] = b''.join(b'%d.00\n' % i for i in range(1031))
+        files['bad.jsonl'] = files['batch.jsonl'] + b'{}'
         files['records.jsonl'] = (ROOT / 'examples/metrics/records.jsonl').read_bytes()
         files['sample.wav'] = struct.pack('<4sI8sIHHIIHH4sI', b'RIFF', 40, b'WAVEfmt ', 16, 1, 2,
                                           48000, 192000, 4, 16, b'data', 4) + b'\0\xff\x90\x80'
@@ -223,6 +226,12 @@ echo 'PASS json_get pointer+Unicode+invalid-index exact-output'
 /jsonl 3 /v <batch.jsonl >actual || fail jsonl
 /bin/busybox cmp actual values.jsonl || fail jsonl-order
 echo 'PASS jsonl_get 1031 records, parallel order and numeric spelling'
+/snapshot batch.jsonl batch.jsonl /v || fail replace-in-place
+/bin/busybox cmp batch.jsonl values.jsonl || fail snapshot-bytes
+/snapshot bad.jsonl batch.jsonl /v 2>err
+[ $? -eq 1 ] && /bin/busybox grep -q 'line 1032: pointer' err || fail late-error
+/bin/busybox cmp batch.jsonl values.jsonl || fail snapshot-lost
+echo 'PASS jsonl_file in-place replacement and failed publication'
 /metrics <records.jsonl >actual || fail metrics
 /bin/busybox cmp actual want.jsonl || fail statistics
 echo 'PASS metrics local-package+sort+Float exact-output'
@@ -233,6 +242,9 @@ echo 'PASS metrics local-package+sort+Float exact-output'
 echo 'PASS wav_info Bytes+PCM file+stdin exact-output'
 /ledger <events >actual || fail ledger
 /bin/busybox cmp actual want.ledger || fail ledger-out
+/ledger --output actual 3 <events || fail ledger-file
+/ledger --output actual 2 <events 2>err
+[ $? -eq 1 ] && /bin/busybox cmp actual want.ledger || fail ledger-file-lost
 echo 'PASS ledger replay exact-output'
 /pcm <pulse >actual || fail pcm
 /bin/busybox cmp actual want.pcm || fail pcm-out
