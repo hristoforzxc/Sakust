@@ -21,6 +21,10 @@ func stock(db: std.sqlite.Database, item: String) -> Reply {
     return Reply { status: 200, body: ledger.format_row(item, n.i) };
 }
 
+func rollback_pending(db: std.sqlite.Database) {
+    if std.sqlite.in_transaction(db) { std.sqlite.rollback(db); }
+}
+
 // The reply is a snapshot taken inside the transaction, even on replay.
 // No network I/O while a write lock is held. A failed commit is not success.
 func change(db: std.sqlite.Database, event: ledger.Event) -> Reply {
@@ -29,17 +33,14 @@ func change(db: std.sqlite.Database, event: ledger.Event) -> Reply {
         if started.code == 5 { return problem(503, "database busy"); }
         return db_error();
     }
+    defer rollback_pending(db);
     let applied = ledger_db.apply(db, event);
     if applied.error != "" {
-        if std.sqlite.in_transaction(db) { std.sqlite.rollback(db); }
         if applied.conflict { return problem(409, applied.error); }
         return db_error();
     }
     let reply = stock(db, event.item);
-    if reply.status != 200 || !std.sqlite.commit(db).ok {
-        if std.sqlite.in_transaction(db) { std.sqlite.rollback(db); }
-        return db_error();
-    }
+    if reply.status != 200 || !std.sqlite.commit(db).ok { return db_error(); }
     return reply;
 }
 
@@ -79,6 +80,7 @@ func route(db: std.sqlite.Database, r: std.server.Request) -> Reply {
 func initialize(db: std.sqlite.Database) -> String {
     let started = std.sqlite.begin(db);
     if !started.ok { return started.error; }
+    defer rollback_pending(db);
     let error = ledger_db.schema(db);
     if error != "" { return error; }
     return std.sqlite.commit(db).error;

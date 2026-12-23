@@ -232,6 +232,14 @@ class Parser:
             return ast.ContinueStmt(Span(keyword.span.start, semicolon.span.end))
         if self._match("RETURN"):
             return self._return_statement(self._previous())
+        # Contextual: defer(x), defer = x and defer.method() retain their meaning.
+        if self._check('IDENTIFIER') and self._peek().text == 'defer' and self._check_next('IDENTIFIER'):
+            keyword = self._advance()
+            call = self._expression()
+            if not isinstance(call, ast.CallExpr):
+                raise CompileError(self.source, call.span, "expected a function call after 'defer'")
+            end = self._consume('SEMICOLON', "expected ';' after the deferred call")
+            return ast.DeferStmt(Span(keyword.span.start, end.span.end), call)
         if self._check("IDENTIFIER") and self._check_next("EQUAL"):
             return self._assignment()
         if self._looks_like_index_assignment():

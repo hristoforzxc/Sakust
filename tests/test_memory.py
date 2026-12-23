@@ -136,3 +136,25 @@ class HeapTests(unittest.TestCase):
                 print(total);
             }
         ''', b'78131250\n')
+
+    def test_deferred_slices_expire_per_iteration_and_only_results_stay_rooted(self):
+        self.run_metered('''
+            func save(out: Array<String>, value: String) {
+                clear(out);
+                push(out, copy_text(value));
+            }
+            func make(n: Int) -> String { return "#" + str(n) + "!"; }
+            func last() -> String {
+                var out: Array<String> = [];
+                for i in 0..10000 {
+                    let line = try_read_line_limit(2048);
+                    assert(line.ok && !line.done, "line");
+                    defer save(out, slice(line.value, 1000, 1004));
+                    if i % 2 == 0 { continue; }
+                    let garbage = make(i);
+                }
+                defer save(out, "changed");
+                return make(parse_int(out[0]));
+            }
+            func main() { print(last()); }
+        ''', b'#9999!\n', b''.join(b'x' * 1000 + b'%04d\n' % i for i in range(10000)), stress=True)

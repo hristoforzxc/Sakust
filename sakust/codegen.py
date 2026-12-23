@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import ast
-from .checker import ARRAY_BUILTIN_NAMES, BUILTIN_SIGNATURES, MAP_BUILTIN_NAMES, CheckedProgram, map_types
+from .checker import ARRAY_BUILTIN_NAMES, MAP_BUILTIN_NAMES, CheckedProgram, map_types
 from .heap_effects import collecting_functions, effects
 from .stdlib import NATIVE_MODULES
 
@@ -24,6 +24,8 @@ class CEmitter:
         self.collectors = collecting_functions(checked.signatures)
         self.transforms = {key: f'sk_transform_{i}' for i, key in enumerate(checked.parallel_workers)}
         self.root: str | None = None
+        self.deferred: list[tuple[ast.CallExpr, list[str]]] = []
+        self.loop_start = 0
         self.unused_roots: dict[str, tuple[str, int]] = {}
         self.struct_traces: dict[str, str] = {}
         self.struct_symbols = {
@@ -533,26 +535,51 @@ class CEmitter:
             prefix = '' if function.resolved_return_type == 'Unit' else 'return '
             self._line(f"{prefix}sakust_ffi_{function.name}({', '.join(args)});")
         else:
-            for statement in function.body.statements:
-                self._emit_statement(statement)
+            self._scoped_statements(function.body)
         if function.resolved_return_type == "Unit":
             self._line("return;")
         self.indent -= 1
         self._line("}")
 
     def _emit_statement(self, statement: ast.Stmt) -> None:
-        # A root chain is a C local value, never a mutable global stack. On
-        # break/continue/return no runtime cleanup or unwinding is necessary.
+        if isinstance(statement, ast.DeferStmt):
+            # Retain only the evaluated arguments, not their intermediate roots.
+            # Captures are distinct C locals even if an inner block shadows a name.
+            call = statement.call
+            saved = []
+            for arg in self._value_arguments(call):
+                outer = self.root
+                value = self._emit_expression(arg)
+                self.root = outer
+                saved.append(self._temporary(arg.inferred_type, value))
+            self.deferred.append((call, saved))
+            return
         outer = self.root
         self._emit_statement_body(statement)
         self.root = outer
         if isinstance(statement, ast.VarDeclStmt):
             self._root_slot(statement.resolved_type, f"sk_v_{statement.name}")
 
-    def _scoped_statements(self, block: ast.BlockStmt) -> None:
+    def _cleanup(self, start: int) -> None:
+        # The set of active calls is known at each exit. Do not pop on a jump:
+        # a sibling branch may still need the same actions with a different root.
         outer = self.root
+        for call, values in reversed(self.deferred[start:]):
+            self._line(self._call_with_values(call, values) + ';')
+        self.root = outer
+
+    def _scoped_statements(self, block: ast.BlockStmt, *, loop: bool = False) -> None:
+        outer = self.root
+        start = len(self.deferred)
+        enclosing_loop = self.loop_start
+        if loop:
+            self.loop_start = start
         for child in block.statements:
             self._emit_statement(child)
+        if block.statements and not isinstance(block.statements[-1], (ast.BreakStmt, ast.ContinueStmt, ast.ReturnStmt)):
+            self._cleanup(start)
+        del self.deferred[start:]
+        self.loop_start = enclosing_loop
         self.root = outer
 
     def _poll_loop(self, *nodes) -> None:
@@ -602,14 +629,18 @@ class CEmitter:
             return
 
         if isinstance(statement, ast.ReturnStmt):
-            if statement.value is None:
-                self._line("return;")
-            elif statement.value.inferred_type == "Unit":
-                self._line(self._emit_expression(statement.value) + ";")
-                self._line("return;")
-            else:
+            result = ''
+            if statement.value is not None:
                 value = self._emit_expression(statement.value)
-                self._line(f"return {value};")
+                if statement.value.inferred_type == 'Unit':
+                    self._line(value + ';')
+                else:
+                    # Cleanup can mutate arguments or run a collection before return.
+                    if self.deferred:
+                        value = self._temporary(statement.value.inferred_type, value)
+                    result = ' ' + value
+            self._cleanup(0)
+            self._line(f'return{result};')
             return
 
         if isinstance(statement, ast.ExprStmt):
@@ -699,17 +730,19 @@ class CEmitter:
             )
             self.indent += 1
             self._poll_loop(statement.body)
-            self._emit_block(statement.body)
+            self._emit_block(statement.body, loop=True)
             self.indent -= 1
             self._line("}")
             self.constant_ints.clear()
             return
 
         if isinstance(statement, ast.BreakStmt):
+            self._cleanup(self.loop_start)
             self._line("break;")
             return
 
         if isinstance(statement, ast.ContinueStmt):
+            self._cleanup(self.loop_start)
             self._line("continue;")
             return
 
@@ -811,7 +844,7 @@ class CEmitter:
                     self._line(f"sk_array_get({array}, sk_i, &{variable}, sizeof({variable}));")
                     self._root_slot(item_type, variable)
         self._poll_loop(statement.body)
-        self._emit_block(statement.body)
+        self._emit_block(statement.body, loop=True)
         self.indent -= 1
         self._line("}")
         self.indent -= 1
@@ -1020,7 +1053,7 @@ class CEmitter:
                 self._line("{")
                 self.indent += 1
             self._poll_loop(body)
-            self._scoped_statements(body)
+            self._scoped_statements(body, loop=True)
             if repetitions > 1:
                 self.indent -= 1
                 self._line("}")
@@ -1124,10 +1157,10 @@ class CEmitter:
                 return f"({left} {expression.operator} {right})"
         return None
 
-    def _emit_block(self, block: ast.BlockStmt) -> None:
+    def _emit_block(self, block: ast.BlockStmt, *, loop: bool = False) -> None:
         self._line("{")
         self.indent += 1
-        self._scoped_statements(block)
+        self._scoped_statements(block, loop=loop)
         self.indent -= 1
         self._line("}")
 
@@ -1272,14 +1305,6 @@ class CEmitter:
             target = self._emit_expression(expression.target)
             return f"({target}).sk_f_{expression.name}"
         if isinstance(expression, ast.CallExpr):
-            if expression.parallel_worker is not None:
-                items, workers, _ = expression.arguments
-                source = self._temporary(items.inferred_type, self._emit_expression(items))
-                count = self._temporary('Int', self._emit_expression(workers))
-                key = expression.parallel_worker
-                output = self.checked.signatures[key].return_type
-                return (f'sk_parallel_map({source}, {count}, {self.transforms[key]}, '
-                        f'sizeof({self._c_type(output)}), {self._tracer(output)})')
             if expression.name in ("print", "str"):
                 arg = expression.arguments[0]
                 if expression.name == "print" and arg.inferred_type == "String":
@@ -1288,86 +1313,62 @@ class CEmitter:
                     if isinstance(arg, ast.CallExpr) and not arg.module_path and arg.name == "str":
                         arg = arg.arguments[0]
                 return f"sk_{expression.name}_{arg.inferred_type.lower()}({self._emit_expression(arg)})"
-            if expression.name == "len" and not expression.module_path:
-                argument = expression.arguments[0]
-                value = self._temporary(argument.inferred_type, self._emit_expression(argument))
-                helper = self._length_helper(argument.inferred_type)
-                return f"{helper}({value})"
-            if expression.name in MAP_BUILTIN_NAMES and not expression.module_path:
-                table, key, *fallback = [
-                    self._temporary(arg.inferred_type, self._emit_expression(arg))
-                    for arg in expression.arguments
-                ]
-                if not fallback:
-                    return f"sk_map_lookup({table}, &{key}, NULL, 0)"
-                value = fallback[0]
-                self._line(f"sk_map_lookup({table}, &{key}, &{value}, sizeof({value}));")
-                return value
-            builtin = None
-            if not expression.module_path:
-                if expression.name in BUILTIN_SIGNATURES:
-                    builtin = f"sk_{expression.name}"
-                    if expression.name == 'slice' and expression.inferred_type == 'Bytes':
-                        builtin = 'sk_slice_bytes'
-                elif expression.name in ARRAY_BUILTIN_NAMES:
-                    builtin = f"sk_array_{expression.name}"
-            if builtin is not None:
-                if expression.name == 'flush_stdout':
-                    return '(fflush(stdout) ? sk_runtime_error("could not flush standard output") : (void)0)'
-                if expression.name in ("push", "pop", "reserve"):
-                    array_argument = expression.arguments[0]
-                    if not isinstance(array_argument, ast.NameExpr):
-                        raise AssertionError("array mutation builtin requires a variable")
-                    array_type = array_argument.inferred_type
-                    if array_type is None or not array_type.startswith("Array<"):
-                        raise AssertionError("unresolved Array builtin argument")
-                    element_type = array_type[6:-1]
-                    element_c_type = self._c_type(element_type)
-                    if expression.name == "push":
-                        value = self._temporary(
-                            element_type,
-                            self._emit_expression(expression.arguments[1]),
-                        )
-                        return (
-                            f"{builtin}(sk_v_{array_argument.name}, &{value}, "
-                            f"sizeof({element_c_type}))"
-                        )
-                    if expression.name == "pop":
-                        value = self._temporary(element_type, "{0}")
-                        self._line(
-                            f"{builtin}(sk_v_{array_argument.name}, &{value}, "
-                            f"sizeof({element_c_type}));"
-                        )
-                        return value
-                    capacity = self._temporary(
-                        "Int", self._emit_expression(expression.arguments[1])
-                    )
-                    return f"{builtin}(sk_v_{array_argument.name}, {capacity})"
-                arguments = ", ".join(
-                    self._temporary(argument.inferred_type, self._emit_expression(argument))
-                    for argument in expression.arguments
-                )
-                if expression.name == 'assert':
-                    line, column = self.source.location(expression.name_span.start)
-                    location = f'{self.source.path}:{line}:{column}'
-                    arguments += ', ' + self._c_string(location)
-                return f"{builtin}({arguments})"
-            argument_values = []
-            for argument in expression.arguments:
-                argument_value = self._emit_expression(argument)
-                argument_values.append(
-                    self._temporary(argument.inferred_type, argument_value)
-                )
-            if expression.resolved_module_path is None or expression.resolved_name is None:
-                raise AssertionError("unresolved function call reached C generation")
-            if (expression.resolved_module_path, expression.resolved_name) in self.collectors:
-                argument_values.insert(0, self._root_argument())
-            arguments = ", ".join(argument_values)
-            function_symbol = self._function_symbol(
-                expression.resolved_module_path, expression.resolved_name
-            )
-            return f"{function_symbol}({arguments})"
+            values = []
+            for i, arg in enumerate(self._value_arguments(expression)):
+                value = self._emit_expression(arg)
+                # Immediate array updates already have a checked, rooted variable.
+                if i != 0 or expression.module_path or expression.name not in ('push', 'pop', 'reserve'):
+                    value = self._temporary(arg.inferred_type, value)
+                values.append(value)
+            return self._call_with_values(expression, values)
         raise AssertionError(f"unhandled expression: {type(expression).__name__}")
+
+    @staticmethod
+    def _value_arguments(call: ast.CallExpr) -> list[ast.Expr]:
+        # The last operand of parallel_map names a static function, not a value.
+        return call.arguments[:2] if call.parallel_worker is not None else call.arguments
+
+    def _call_with_values(self, call: ast.CallExpr, values: list[str]) -> str:
+        if call.parallel_worker is not None:
+            key = call.parallel_worker
+            output = self.checked.signatures[key].return_type
+            return (f'sk_parallel_map({values[0]}, {values[1]}, {self.transforms[key]}, '
+                    f'sizeof({self._c_type(output)}), {self._tracer(output)})')
+        if call.resolved_name is not None:
+            key = call.resolved_module_path, call.resolved_name
+            if key in self.collectors:
+                values = [self._root_argument(), *values]
+            return f"{self._function_symbol(*key)}({', '.join(values)})"
+        name = call.name
+        if name in ('print', 'str'):
+            return f'sk_{name}_{call.arguments[0].inferred_type.lower()}({values[0]})'
+        if name == 'len':
+            return f'{self._length_helper(call.arguments[0].inferred_type)}({values[0]})'
+        if name in MAP_BUILTIN_NAMES:
+            table, key, *fallback = values
+            if not fallback:
+                return f'sk_map_lookup({table}, &{key}, NULL, 0)'
+            value = fallback[0]
+            self._line(f'sk_map_lookup({table}, &{key}, &{value}, sizeof({value}));')
+            return value
+        if name in ('push', 'pop'):
+            element = call.arguments[0].inferred_type[6:-1]
+            value = values[1] if name == 'push' else self._temporary(element, '{0}')
+            operation = f'sk_array_{name}({values[0]}, &{value}, sizeof({self._c_type(element)}))'
+            if name == 'push':
+                return operation
+            self._line(operation + ';')
+            return value
+        if name == 'flush_stdout':
+            return '(fflush(stdout) ? sk_runtime_error("could not flush standard output") : (void)0)'
+        if name == 'assert':
+            line, column = self.source.location(call.name_span.start)
+            values = [*values, self._c_string(f'{self.source.path}:{line}:{column}')]
+        if name == 'slice' and call.inferred_type == 'Bytes':
+            name = 'slice_bytes'
+        elif name in ARRAY_BUILTIN_NAMES:
+            name = 'array_' + name
+        return f"sk_{name}({', '.join(values)})"
 
     @staticmethod
     def _c_string(value: str) -> str:

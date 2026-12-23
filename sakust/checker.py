@@ -433,6 +433,10 @@ class TypeChecker:
             self._check_expression(statement.expression)
             return False
 
+        if isinstance(statement, ast.DeferStmt):
+            self._check_expression(statement.call)
+            return False
+
         if isinstance(statement, ast.IfStmt):
             condition_type = self._check_expression(statement.condition)
             self._require_same_type(statement.condition.span, "Bool", condition_type)

@@ -212,6 +212,11 @@ class ExprStmt(Stmt):
 
 
 @dataclass(slots=True)
+class DeferStmt(Stmt):
+    call: CallExpr
+
+
+@dataclass(slots=True)
 class IfStmt(Stmt):
     condition: Expr
     then_branch: BlockStmt

@@ -16,13 +16,13 @@ func main() -> Int {
     if !file.ok { eprint(file.error); return 1; }
     let server = std.server.listen(port);
     if !server.ok { eprint(server.error); return 1; }
+    defer std.server.close(server);
     print("http://127.0.0.1:" + str(server.port));
     flush_stdout();
-    var code = 1;
     while true {
         let r = std.server.receive(server, 0, 5000);
         if r.idle || r.status != 0 { continue; }
-        if !r.ok { eprint(r.error); break; }
+        if !r.ok { eprint(r.error); return 1; }
         if std.server.path(r) != "/file" {
             std.server.text(r, 404, "not found", 5000);
             continue;
@@ -33,8 +33,7 @@ func main() -> Int {
         }
         let sent = std.server.respond(r, 200, "application/octet-stream", file.value, 5000);
         if !sent.ok { eprint(sent.error); continue; }
-        if r.method == "GET" { code = 0; break; }
+        if r.method == "GET" { break; }
     }
-    std.server.close(server);
-    return code;
+    return 0;
 }
