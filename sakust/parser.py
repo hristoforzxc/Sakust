@@ -33,6 +33,7 @@ class Parser:
         self.tokens = tokens
         self.current = 0
         self.module_path = module_path
+        self.type_names: list[tuple[str, Span]] = []
         # Only declarations and imported module paths can be called, including
         # forward references. A comma in a<b,b>(a) is otherwise an argument
         # separator between two comparisons, independent of whitespace.
@@ -64,7 +65,7 @@ class Parser:
                 self._consume('FUNC', 'expected an import, struct, or function declaration')
             functions.append(self._function(is_public, declaration_start, external))
 
-        module = ast.Module(self.module_path, self.source, imports, structs, functions)
+        module = ast.Module(self.module_path, self.source, imports, structs, functions, self.type_names)
         return ast.Program([module])
 
     def _module_import(self, start: Token) -> ast.ModuleImport:
@@ -205,6 +206,7 @@ class Parser:
             segments = [self._advance()]
             while self._match("DOT"):
                 segments.append(self._consume("IDENTIFIER", "expected a type name after '.'"))
+            self.type_names.append(('.'.join(t.text for t in segments), segments[-1].span))
             return self._named_type(segments)
         if type_name is None:
             self._fail(type_token, "expected a built-in type or a struct name")
@@ -271,6 +273,7 @@ class Parser:
             keyword.kind == "VAR",
             annotation,
             initializer,
+            name.span,
         )
 
     def _assignment(self) -> ast.AssignStmt:
@@ -463,9 +466,11 @@ class Parser:
                 type_name = self._named_type(segments)
                 self._consume("LEFT_BRACE", "expected '{' after the struct type")
                 fields: list[tuple[str, ast.Expr]] = []
+                field_spans = []
                 if not self._check("RIGHT_BRACE"):
                     while True:
                         field = self._consume("IDENTIFIER", "expected a struct field name")
+                        field_spans.append(field.span)
                         self._consume("COLON", "expected ':' after the struct field name")
                         fields.append((field.text, self._expression()))
                         if not self._match("COMMA"):
@@ -479,6 +484,7 @@ class Parser:
                         type_name,
                         fields,
                         segments[-1].span,
+                        field_spans,
                     )
                 )
             type_arguments = self._type_arguments() if suffix == "LEFT_PAREN" else ()

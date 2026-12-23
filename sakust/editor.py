@@ -1,0 +1,289 @@
+"""Source-level navigation over a checked program. No generated names or C offsets."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import ast
+from .checker import BUILTIN_NAMES, CheckedProgram, LocalBindings, TypeChecker
+from .compiler import check_document, load_document
+from .lexer import Lexer
+from .native import NativeCompilerError
+from .project import ProjectError
+from .source import CompileError, SourceFile, Span
+
+
+CHECK_ERRORS = (CompileError, ProjectError, NativeCompilerError, OSError, RecursionError)
+
+
+class RenameError(Exception):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Location:
+    path: Path
+    span: Span
+
+
+@dataclass(frozen=True, slots=True)
+class Symbol:
+    span: Span
+    detail: str
+    target: Location | None
+
+
+def declarations(module: ast.Module):
+    return sorted([*(s for s in module.structs if not s.is_builtin), *module.functions],
+                  key=lambda decl: decl.span.start)
+
+
+def signature(decl: ast.FunctionDecl | ast.StructDecl) -> str:
+    if isinstance(decl, ast.StructDecl):
+        params = '<' + ', '.join(decl.type_parameters) + '>' if decl.type_parameters else ''
+        return f'struct {decl.name}{params}'
+    args = ', '.join(f'{p.name}: {p.resolved_type or p.type_name}' for p in decl.parameters)
+    params = [f'{t}: {decl.constraints[t]}' if t in decl.constraints else t for t in decl.type_parameters]
+    types = '<' + ', '.join(params) + '>' if params else ''
+    result = decl.resolved_return_type or decl.return_type
+    return f'func {decl.name}{types}({args}) -> {result}'.replace('$', '')
+
+
+def field_name(field: ast.StructField) -> Span:
+    return Span(field.span.start, field.span.start + len(field.name))
+
+
+class Index:
+    def __init__(self, checked: CheckedProgram, bindings: LocalBindings):
+        self.modules = {m.module_path: m for m in checked.program.modules}
+        # Resolving a path may stat every component. Do it once per module,
+        # not once for each field access or call in that module.
+        self.paths = {key: Path(m.source.path).resolve() for key, m in self.modules.items()
+                      if Path(m.source.path).suffix == '.sak'}
+        self.files = {path: self.modules[key] for key, path in self.paths.items()}
+        self.bindings = {path: bindings.get(m.source.path, {}) for path, m in self.files.items()}
+        self.symbols: dict[Path, list[Symbol]] = {}
+        self.structs = {'.'.join((*m.module_path, s.name)): s for m in self.modules.values()
+                        for s in m.structs if not s.is_builtin}
+        self.checked = checked
+        for path, module in self.files.items():
+            self.symbols[path] = list(self._symbols(path, module))
+
+    def _location(self, decl, span=None):
+        return Location(self.paths[decl.module_path], span or decl.name_span)
+
+    def _function(self, span, key):
+        decl = self.checked.signatures[key].declaration
+        return Symbol(span, signature(decl), self._location(decl))
+
+    def _field(self, owner, name, span, inferred):
+        struct = self.structs.get(owner.partition('<')[0])
+        target = None
+        if struct:
+            original = next(f for f in struct.fields if f.name == name)
+            target = self._location(struct, field_name(original))
+        return Symbol(span, f'{name}: {inferred}'.replace('$', ''), target)
+
+    def _symbols(self, path, module):
+        for span, variable in self.bindings[path].items():
+            name = module.source.text[span.start:span.end]
+            yield Symbol(span, f'{name}: {variable.type_name}'.replace('$', ''),
+                         Location(path, variable.declaration))
+        visible = {}
+        for imp in module.imports:
+            imported = self.modules[imp.module_path]
+            yield Symbol(imp.span, 'import ' + '.'.join(imp.module_path),
+                         Location(self.paths[imp.module_path], Span(0, 0)))
+            visible.update((s.name, s) for s in imported.structs if s.is_public)
+        visible.update((s.name, s) for s in module.structs if not s.is_builtin)
+        for name, span in module.type_names:
+            struct = self.structs.get(name) if '.' in name else visible.get(name)
+            if struct and not any(name in d.type_parameters and d.span.start <= span.start < d.span.end
+                                  for d in (*module.structs, *module.functions)):
+                yield Symbol(span, signature(struct), self._location(struct))
+        for decl in declarations(module):
+            yield Symbol(decl.name_span, signature(decl), Location(path, decl.name_span))
+            if isinstance(decl, ast.StructDecl):
+                for f in decl.fields:
+                    name = field_name(f)
+                    yield Symbol(name, f'{f.name}: {f.type_name}', Location(path, name))
+                continue
+            for node in ast.walk(decl.body):
+                if isinstance(node, ast.CallExpr):
+                    if node.resolved_name is not None:
+                        yield self._function(node.name_span, (node.resolved_module_path, node.resolved_name))
+                    else:
+                        args = ', '.join(a.inferred_type or 'func' for a in node.arguments)
+                        detail = f'{node.name}({args}) -> {node.inferred_type}'.replace('$', '')
+                        yield Symbol(node.name_span, detail, None)
+                    if node.parallel_worker:
+                        yield self._function(node.arguments[2].name_span, node.parallel_worker)
+                elif isinstance(node, ast.StructExpr):
+                    struct = self.structs.get(node.inferred_type.partition('<')[0])
+                    if struct:
+                        yield Symbol(node.name_span, 'struct ' + node.inferred_type.replace('$', ''),
+                                     self._location(struct))
+                    for (name, value), span in zip(node.fields, node.field_spans):
+                        yield self._field(node.inferred_type, name, span, value.inferred_type)
+                elif isinstance(node, ast.FieldExpr) and node.inferred_type:
+                    yield self._field(node.target.inferred_type, node.name, node.name_span, node.inferred_type)
+                elif isinstance(node, ast.Expr) and node.inferred_type and not isinstance(node, ast.NameExpr):
+                    yield Symbol(node.span, node.inferred_type.replace('$', ''), None)
+
+    def lookup(self, path: Path, offset: int) -> Symbol | None:
+        matches = (s for s in self.symbols[path] if s.span.start <= offset < s.span.end)
+        return min(matches, key=lambda s: s.span.end - s.span.start, default=None)
+
+    def rename(self, path: Path, span: Span, name: str, buffers: dict[Path, bytes]) -> list[Span]:
+        if not (name.isascii() and name.isidentifier()) or name in Lexer._KEYWORDS:
+            raise RenameError('Expected a non-reserved Sakust identifier')
+        before = self.bindings[path]
+        declaration = before[span].declaration
+        source = self.files[path].source.text
+        edits, fragments = [], []
+        shifted = {}
+        cursor = delta = 0
+        for use in sorted(before, key=lambda s: s.start):
+            start = use.start + delta
+            if before[use].declaration == declaration:
+                fragments.extend((source[cursor:use.start], name))
+                edits.append(use)
+                cursor = use.end
+                delta += len(name) - (use.end - use.start)
+            shifted[use] = Span(start, use.end + delta)
+        fragments.append(source[cursor:])
+
+        # A shadowed name of the same type still compiles. Compare the binding
+        # of *every* use, including references to the old owner of the new name.
+        bindings = {}
+        try:
+            checked = check_document(path, {**buffers, path: ''.join(fragments).encode()}, bindings)
+        except CHECK_ERRORS as error:
+            raise RenameError(str(error)) from error
+        module = next(m for m in checked.program.modules if m.module_path == self.files[path].module_path)
+        after = bindings.get(module.source.path, {})
+        expected = {shifted[use]: shifted[var.declaration] for use, var in before.items()}
+        if {s: v.declaration for s, v in after.items()} != expected:
+            raise RenameError(f"Renaming to '{name}' would change which declaration a reference uses")
+        return edits
+
+
+def _items(module, public):
+    for decl in declarations(module):
+        if not public or decl.is_public:
+            yield {'label': decl.name, 'kind': 22 if isinstance(decl, ast.StructDecl) else 3,
+                   'detail': signature(decl)}
+
+
+class _AtCursor(Exception):
+    """Stop a speculative check before the incomplete expression can fail."""
+
+
+class _CompletionChecker(TypeChecker):
+    def __init__(self, program, path, cursor):
+        super().__init__(program.modules[0].source)
+        self.document = next(m for m in program.modules if Path(m.source.path).resolve() == path)
+        self.cursor = cursor
+        self.items = []
+
+    def _check_expression(self, expression, expected=None):
+        if (self.current_source is not self.document.source or
+                getattr(expression, 'name_span', None) != self.cursor):
+            return super()._check_expression(expression, expected)
+        if isinstance(expression, ast.FieldExpr):
+            owner = self._check_expression(expression.target)
+            layout = self.layouts.get(owner)
+            if layout:
+                original = self.structs[owner.partition('<')[0]]
+                for field, concrete in zip(original.fields, layout.fields):
+                    try:
+                        self._check_visible_leaves(field.resolved_type, self.cursor)
+                    except CompileError:
+                        continue
+                    self.items.append({'label': field.name, 'kind': 5,
+                                       'detail': self._display_type(concrete.resolved_type)})
+        else:
+            scope = {name: v for frame in self.scopes for name, v in frame.items()}
+            self.items = [{'label': name, 'kind': 6, 'detail': self._display_type(v.type_name)}
+                          for name, v in scope.items()]
+            self.items.extend(_items(self.document, False))
+        raise _AtCursor
+
+
+def _probe(path, text, start, tokens, buffers):
+    # Replace just the word under the caret. Prefer the whole document for
+    # forward declarations. At EOF, finish a simple expression and its blocks.
+    end = start
+    while end < len(text) and text[end].isascii() and (text[end].isalnum() or text[end] == '_'):
+        end += 1
+    marker = '__completion'
+    prefix = text[:start] + marker
+    stack = []
+    closers = {'(': ')', '[': ']', '{': '}'}
+    for t in tokens:
+        if t.text in closers:
+            stack.append(closers[t.text])
+        elif stack and stack[-1] == t.text:
+            stack.pop()
+    suffix = ''
+    while stack and stack[-1] != '}':
+        suffix += stack.pop()
+    suffix += ';' + ''.join(reversed(stack))
+    for tail in dict.fromkeys((text[end:], suffix)):
+        try:
+            program, _ = load_document(path, {**buffers, path: (prefix + tail).encode()})
+            checker = _CompletionChecker(program, path, Span(start, len(prefix)))
+            checker.check(program, require_main=False)
+        except _AtCursor:
+            return checker.items
+        except CHECK_ERRORS:
+            continue
+    return []
+
+
+def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path, bytes], index: Index | None):
+    """A trailing dot is a parse error. Recover imports from tokens up to the cursor,
+    then let the actual project loader check visibility on a temporary root.
+    """
+    try:
+        # A line comment swallows the sentinel; a string or block comment
+        # produces a lexer error. Do not offer code inside either one.
+        tokens = Lexer(SourceFile(str(path), source.text[:offset] + ';')).tokenize()[:-1]
+    except CompileError:
+        return []
+    if not tokens or tokens.pop().span.start != offset:
+        return []
+    start = offset
+    if tokens and tokens[-1].kind == 'IDENTIFIER' and tokens[-1].span.end == offset:
+        start = tokens.pop().span.start
+    if not tokens or tokens[-1].kind != 'DOT':
+        result = _probe(path, source.text, start, tokens, buffers)
+        if not result and index:
+            result.extend(_items(index.files[path], False))
+        result.extend({'label': name, 'kind': 3} for name in sorted(BUILTIN_NAMES))
+        result.extend({'label': name, 'kind': 14} for name in (*Lexer._KEYWORDS, 'extern', 'defer'))
+        return result
+    parts = []
+    cursor = len(tokens)
+    while cursor >= 2 and tokens[cursor-1].kind == 'DOT' and tokens[cursor-2].kind == 'IDENTIFIER':
+        cursor -= 2
+        parts.append(tokens[cursor].text)
+    owner = tuple(reversed(parts))
+    if owner and index and owner in {i.module_path for i in index.files[path].imports}:
+        return list(_items(index.modules[owner], True))
+    for i, token in enumerate(tokens[:cursor]):
+        if token.kind != 'IMPORT':
+            continue
+        end = i + 2 * len(owner)
+        if owner and end < cursor and tokens[end].kind == 'SEMICOLON' and (
+                ''.join(t.text for t in tokens[i+1:end]) == '.'.join(owner)):
+            text = f'import {".".join(owner)}; func main() {{}}'
+            try:
+                result = check_document(path, {**buffers, path: text.encode()}, {})
+            except CHECK_ERRORS:
+                return []
+            for module in result.program.modules:
+                if module.module_path == owner:
+                    return list(_items(module, True))
+    return _probe(path, source.text, start, tokens, buffers)

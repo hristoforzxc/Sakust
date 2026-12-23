@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .ast import Program
-from .checker import CheckedProgram, TypeChecker
+from .checker import CheckedProgram, LocalBindings, TypeChecker
 from .codegen import CEmitter
 from .lexer import Lexer
 from .native import NativeCompilerError, compile_c_file
@@ -84,6 +84,50 @@ def compile_source_file(path: Path, *, check_library: bool = False, testing: boo
     else:
         root_path = path.resolve()
         root_source = _read_source_file(path)
+    program = _load_program(root_path, root_source, project, {})
+    checked = TypeChecker(root_source).check(program, require_main=not testing)
+    return Compilation(root_source, program, checked, project)
+
+
+def check_document(path: Path, buffers: dict[Path, bytes], locals_index: LocalBindings) -> CheckedProgram:
+    program, require_main = load_document(path, buffers)
+    checker = TypeChecker(program.modules[0].source, locals_index=locals_index)
+    return checker.check(program, require_main=require_main)
+
+
+def load_document(path: Path, buffers: dict[Path, bytes]) -> tuple[Program, bool]:
+    """Check one editor root, preserving the namespace of a package or std module.
+
+    Verify the snapshot on disk *before* consulting editor buffers. No uncommitted
+    content enters a package digest or a build, and this path never emits C.
+    """
+    project = None
+    parts = ()
+    std = Path(__file__).resolve().parent / 'std'
+    if path.is_relative_to(std):
+        parts = ('std', *path.relative_to(std).with_suffix('').parts)
+    else:
+        for folder in path.parents:
+            if folder.name == 'src' and (folder.parent / 'sakust.toml').is_file():
+                project = Project(folder.parent)
+                project.verify_lock()
+                if path != project.entry:
+                    tail = path.relative_to(folder).with_suffix('').parts
+                    parts = (project.root.name, *(() if tail == ('lib',) else tail))
+                break
+    if parts:
+        if any(not part.isascii() or not part.isidentifier() or part in Lexer._KEYWORDS for part in parts):
+            raise ProjectError(f'{path}: invalid Sakust module name')
+        root = path.parent / 'sakust.toml'
+        source = SourceFile(str(root), f'import {".".join(parts)}; func main() {{}}')
+    else:
+        root = path
+        source = _decode_source(path, buffers[path])
+    return _load_program(root, source, project, buffers), project is not None
+
+
+def _load_program(root_path: Path, root_source: SourceFile, project: Project | None,
+                  buffers: dict[Path, bytes]) -> Program:
     root_module = Parser(root_source, Lexer(root_source).tokenize()).parse_program().modules[0]
     modules = [root_module]
     modules_by_path = {root_module.module_path: root_module}
@@ -99,7 +143,7 @@ def compile_source_file(path: Path, *, check_library: bool = False, testing: boo
             elif project:
                 try:
                     # Check visibility even when this module was already loaded by a sibling.
-                    imported_path, contents = project.module(module.module_path, module_path)
+                    imported_path, contents = project.module(module.module_path, module_path, buffers)
                 except ProjectError as error:
                     raise CompileError(module.source, module_import.span, str(error)) from error
             else:
@@ -111,6 +155,7 @@ def compile_source_file(path: Path, *, check_library: bool = False, testing: boo
                 continue
 
             try:
+                contents = buffers.get(resolved_path, contents)
                 imported_source = (_decode_source(imported_path, contents) if contents is not None else
                                    _read_source_file(imported_path, allow_missing=True))
             except FileNotFoundError as error:
@@ -134,9 +179,7 @@ def compile_source_file(path: Path, *, check_library: bool = False, testing: boo
                 active_paths.remove(resolved_path)
 
     load_imports(root_module)
-    program = Program(modules)
-    checked = TypeChecker(root_source).check(program, require_main=not testing)
-    return Compilation(root_source, program, checked, project)
+    return Program(modules)
 
 
 def _read_source_file(path: Path, *, allow_missing: bool = False) -> SourceFile:

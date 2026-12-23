@@ -47,6 +47,7 @@ class Module:
     imports: list[ModuleImport]
     structs: list[StructDecl]
     functions: list[FunctionDecl]
+    type_names: list[tuple[str, Span]] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -114,11 +115,17 @@ class StructExpr(Expr):
     type_name: str
     fields: list[tuple[str, Expr]]
     name_span: Span
+    field_spans: list[Span]
 
 
 @dataclass(slots=True)
 class NameExpr(Expr):
     name: str
+    name_span: Span = field(init=False)
+
+    def __post_init__(self):
+        # Parentheses later extend the expression, but not its identifier.
+        self.name_span = self.span
 
 
 @dataclass(slots=True)
@@ -175,6 +182,7 @@ class VarDeclStmt(Stmt):
     mutable: bool
     annotation: str | None
     initializer: Expr
+    name_span: Span
     resolved_type: str | None = field(default=None, init=False)
 
 

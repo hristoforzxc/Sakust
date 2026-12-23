@@ -21,6 +21,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"sakust {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser('lsp', help='serve editor requests using the Language Server Protocol over stdio')
 
     init = commands.add_parser('init', help='create an application or library package')
     init.add_argument('directory', type=Path, nargs='?', default=Path('.'))
@@ -75,6 +76,9 @@ def main(arguments: list[str] | None = None) -> int:
     options = parser.parse_args(arguments)
 
     try:
+        if options.command == 'lsp':
+            from .lsp import serve
+            return serve(sys.stdin.buffer, sys.stdout.buffer)
         if options.command == 'init':
             print(f'created {init_package(options.directory, options.lib)}')
             return 0

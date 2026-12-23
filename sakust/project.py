@@ -168,7 +168,8 @@ class Project:
         if not self.lockfile.is_file() or self.lockfile.read_bytes() != self._lock():
             raise ProjectError(f'{self.lockfile}: missing or stale; run sakust lock "{self.root.directory}"')
 
-    def module(self, owner: tuple[str, ...], parts: tuple[str, ...]) -> tuple[Path, bytes]:
+    def module(self, owner: tuple[str, ...], parts: tuple[str, ...],
+               buffers: dict[Path, bytes] | None = None) -> tuple[Path, bytes]:
         caller = self.packages[owner[0]] if owner else self.root
         name, *tail = parts
         if name != caller.name and name not in caller.dependencies:
@@ -177,6 +178,8 @@ class Project:
             raise ProjectError(f'use import {name}; to access the package library')
         package = self.packages[name]
         path = (package.directory / 'src').joinpath(*(tail or ['lib'])).with_suffix('.sak')
+        if buffers and path in buffers:
+            return path, buffers[path]
         if path not in package.sources:
             raise ProjectError(f"module file '{path}' was not found")
         return path, package.sources[path]

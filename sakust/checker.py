@@ -131,12 +131,17 @@ class CheckedProgram:
 class Variable:
     type_name: str
     mutable: bool
+    declaration: Span
     elements_mutable: bool = False
 
 
+LocalBindings = dict[str, dict[Span, Variable]]
+
+
 class TypeChecker:
-    def __init__(self, source: SourceFile):
+    def __init__(self, source: SourceFile, *, locals_index: LocalBindings | None = None):
         self.source = source
+        self.locals_index = locals_index
         self.current_source = source
         self.current_module_path: tuple[str, ...] = ()
         self.modules: dict[tuple[str, ...], ast.Module] = {}
@@ -333,6 +338,7 @@ class TypeChecker:
                 Variable(
                     parameter.resolved_type,
                     False,
+                    parameter.span,
                     self._is_collection(parameter.resolved_type),
                 ),
                 parameter.span,
@@ -379,6 +385,7 @@ class TypeChecker:
                 Variable(
                     variable_type,
                     statement.mutable,
+                    statement.name_span,
                     statement.mutable and self._is_collection(variable_type),
                 ),
                 statement.span,
@@ -475,9 +482,9 @@ class TypeChecker:
                         self._fail(statement.collection.span, f"{self._display_type(collection)} is not iterable")
             self.scopes.append({})
             try:
-                self._declare(statement.name, Variable(item_type, False), statement.name_span)
+                self._declare(statement.name, Variable(item_type, False, statement.name_span), statement.name_span)
                 if pair is not None and statement.value_name is not None:
-                    self._declare(statement.value_name, Variable(pair[1], False), statement.value_span)
+                    self._declare(statement.value_name, Variable(pair[1], False, statement.value_span), statement.value_span)
                 self.loop_depth += 1
                 try:
                     self._check_block(statement.body)
@@ -579,7 +586,7 @@ class TypeChecker:
             return resolved_type
 
         if isinstance(expression, ast.NameExpr):
-            variable = self._find_variable(expression.name, expression.span)
+            variable = self._find_variable(expression.name, expression.name_span)
             expression.inferred_type = variable.type_name
             return variable.type_name
 
@@ -960,11 +967,19 @@ class TypeChecker:
         if name in current_scope:
             self._fail(span, f"'{name}' is already declared in this scope")
         current_scope[name] = variable
+        self._record_local(variable.declaration, variable)
+
+    def _record_local(self, span: Span, variable: Variable) -> None:
+        if self.locals_index is not None:
+            # The template is checked before its specializations. Keep T at
+            # its declaration, even when a later call instantiates T = Int.
+            self.locals_index.setdefault(self.current_source.path, {}).setdefault(span, variable)
 
     def _find_variable(self, name: str, span: Span) -> Variable:
         for scope in reversed(self.scopes):
             variable = scope.get(name)
             if variable is not None:
+                self._record_local(span, variable)
                 return variable
         self._fail(span, f"unknown variable '{name}'")
 
@@ -994,7 +1009,7 @@ class TypeChecker:
             self._fail(first_argument.span, f"'{expression.name}' requires an Array value")
         if not isinstance(first_argument, ast.NameExpr):
             self._fail(first_argument.span, f"'{expression.name}' requires an array variable")
-        variable = self._find_variable(first_argument.name, first_argument.span)
+        variable = self._find_variable(first_argument.name, first_argument.name_span)
         if not variable.elements_mutable:
             self._fail(first_argument.span, f"'{expression.name}' requires a mutable array variable")
 

@@ -1,0 +1,281 @@
+"""Drive the public stdio protocol, including edits which never reach disk."""
+
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from sakust.project import Project, init_package
+
+
+def message(method, ident=None, **params):
+    packet = {'jsonrpc': '2.0', 'method': method, 'params': params}
+    if ident is not None:
+        packet['id'] = ident
+    data = json.dumps(packet, ensure_ascii=False).encode()
+    return f'Content-Length: {len(data)}\r\n\r\n'.encode() + data
+
+
+START = message('initialize', 0, capabilities={'textDocument': {
+    'documentSymbol': {'hierarchicalDocumentSymbolSupport': True}}}) + message('initialized')
+STOP = message('shutdown', 'end') + message('exit')
+
+
+def opened(path, text):
+    return message('textDocument/didOpen', textDocument={
+        'uri': path.as_uri(), 'languageId': 'sakust', 'version': 1, 'text': text})
+
+
+def changed(path, text, version=2):
+    return message('textDocument/didChange', textDocument={'uri': path.as_uri(), 'version': version},
+                   contentChanges=[{'text': text}])
+
+
+def closed(path):
+    return message('textDocument/didClose', textDocument={'uri': path.as_uri()})
+
+
+def position(line, character):
+    return {'line': line, 'character': character}
+
+
+def region(line, start, end):
+    return {'start': position(line, start), 'end': position(line, end)}
+
+
+def query(method, ident, path, line, column, **options):
+    return message('textDocument/' + method, ident, textDocument={'uri': path.as_uri()},
+                   position=position(line, column), **options)
+
+
+class LanguageServerTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix='sakust #ёж ')
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.path = self.root / 'main.sak'
+
+    def exchange(self, data, expected=0):
+        proc = subprocess.run([sys.executable, '-m', 'sakust', 'lsp'], input=data,
+                              capture_output=True, timeout=15, cwd=Path(__file__).resolve().parents[1])
+        self.assertEqual((proc.returncode, proc.stderr), (expected, b''))
+        stream = BytesIO(proc.stdout)
+        replies, reports = {}, []
+        while header := stream.readline():
+            self.assertRegex(header, rb'^Content-Length: [0-9]+\r\n$')
+            self.assertEqual(stream.readline(), b'\r\n')
+            packet = json.loads(stream.read(int(header.split(b':')[1])))
+            self.assertEqual(packet['jsonrpc'], '2.0')
+            if 'id' in packet:
+                self.assertNotIn(packet['id'], replies)
+                replies[packet['id']] = packet
+            else:
+                self.assertEqual(packet['method'], 'textDocument/publishDiagnostics')
+                reports.append(packet['params'])
+        return replies, reports
+
+    def test_lifecycle_and_unknown_requests(self):
+        replies, reports = self.exchange(message('unknown', 1) + START + message('unknown', 2) +
+            message('$/cancelRequest', id=2) + message('shutdown', 3) + message('unknown', 4) + message('exit'))
+        self.assertEqual(reports, [])
+        self.assertEqual(replies[1]['error']['code'], -32002)
+        caps = replies[0]['result']['capabilities']
+        self.assertEqual(caps['positionEncoding'], 'utf-16')
+        self.assertEqual(caps['textDocumentSync']['change'], 1)
+        self.assertEqual(replies[2]['error']['code'], -32601)
+        self.assertIsNone(replies[3]['result'])
+        self.assertEqual(replies[4]['error']['code'], -32600)
+        self.exchange(START + message('exit'), 1)
+
+    def test_protocol_recovers_at_the_next_frame_after_invalid_json(self):
+        replies, _ = self.exchange(b'Content-Length: 1\r\n\r\n{' + START + STOP)
+        self.assertEqual(replies[None]['error']['code'], -32700)
+        self.assertIsNone(replies['end']['result'])
+        self.exchange(b'Content-Length: 999\r\n\r\n{}', 1)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows drive letter in file URI')
+    def test_vscode_percent_encoded_drive_is_decoded_once_and_original_uri_is_preserved(self):
+        path = self.root / 'literal%20space.sak'
+        uri = path.as_uri().replace(path.drive, path.drive[0].lower() + '%3A')
+        text = 'func main() { let x = 2; print(x); }'
+        replies, reports = self.exchange(START + message('textDocument/didOpen', textDocument={
+            'uri': uri, 'languageId': 'sakust', 'version': 1, 'text': text}) +
+            query('definition', 1, path, 0, text.rindex('x')) + STOP)
+        self.assertEqual(replies[1]['result'], {'uri': uri, 'range': region(0, 18, 19)})
+        self.assertEqual(reports[0]['uri'], uri)
+
+    def test_parenthesized_array_mutation_is_a_single_reference(self):
+        source = 'func main() { var xs = [1]; push((xs), 2); }'
+        replies, _ = self.exchange(START + opened(self.path, source) +
+            query('references', 1, self.path, 0, source.index('xs'), context={'includeDeclaration': False}) + STOP)
+        self.assertEqual([loc['range'] for loc in replies[1]['result']], [region(0, 34, 36)])
+
+    def test_utf16_diagnostic_versions_ignore_stale_edit_and_clear_on_close(self):
+        p = self.path
+        bad = 'func main() {\r\n\tprint("ёж😀"); print(gone);\r\n}'
+        good = bad.replace('gone', '1')
+        replies, reports = self.exchange(START + opened(p, bad) + changed(p, good, 4) +
+            changed(p, bad, 3) + changed(p, bad, 5) + closed(p) + STOP)
+        self.assertEqual([len(r['diagnostics']) for r in reports], [1, 0, 1, 0])
+        self.assertEqual([r['version'] for r in reports[:3]], [1, 4, 5])
+        diag = reports[0]['diagnostics'][0]
+        self.assertEqual(diag['range'], region(1, 22, 26))
+        self.assertIn('gone', diag['message'])
+        self.assertTrue(all(r['uri'] == p.as_uri() for r in reports))
+        self.assertFalse(p.exists())
+
+    def test_missing_import_can_be_opened_in_memory_and_closed(self):
+        p, q = self.path, self.root / 'maths.sak'
+        main = 'import maths; func main() { print(maths.inc(4)); }'
+        lib = 'pub func inc(x: Int) -> Int { return x + 1; }'
+        replies, reports = self.exchange(START + opened(p, main) + opened(q, lib) +
+            query('definition', 1, p, 0, main.index('inc')) + closed(q) + STOP)
+        self.assertEqual(replies[1]['result'], {'uri': q.as_uri(), 'range': region(0, 9, 12)})
+        self.assertEqual([len(r['diagnostics']) for r in reports if r['uri'] == p.as_uri()], [1, 0, 1])
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_error_in_unopened_file_is_published_at_its_source_then_retracted(self):
+        p, q = self.path, self.root / 'helper.sak'
+        q.write_text('func f() { print(nope); }', encoding='utf-8')
+        _, reports = self.exchange(START + opened(p, 'import helper; func main() {}') +
+                                   changed(p, 'func main() {}') + STOP)
+        related = [r for r in reports if r['uri'] == q.as_uri()]
+        self.assertEqual(related[0]['diagnostics'][0]['range'], region(0, 17, 21))
+        self.assertEqual(related[-1]['diagnostics'], [])
+
+    def test_unsaved_dependency_rechecks_caller_but_never_rewrites_the_lock(self):
+        lib, app = self.root / 'maths', self.root / 'app'
+        init_package(lib, True)
+        init_package(app, False)
+        with (app / 'sakust.toml').open('a', encoding='utf-8') as manifest:
+            manifest.write('maths = { path = "../maths", version = "0.1.0" }\n')
+        lock = Project(app).write_lock()
+        original = lock.read_bytes()
+        p, q = app / 'src/main.sak', lib / 'src/lib.sak'
+        source = 'import maths; func main() { print(maths.identity(3)); }'
+        edit = 'pub func identity(x: Bool) -> Bool { return x; }'
+        replies, reports = self.exchange(START + opened(p, source) + opened(q, edit) +
+            closed(q) + query('hover', 1, p, 0, source.index('identity')) + STOP)
+        errors = [r['diagnostics'] for r in reports if r['uri'] == p.as_uri()]
+        self.assertIn('expected Bool, found Int', next(d[0]['message'] for d in errors if d))
+        self.assertEqual(errors[-1], [])
+        self.assertIn('-> Int', replies[1]['result']['contents']['value'])
+        self.assertEqual(lock.read_bytes(), original)
+        Project(app).verify_lock()
+        q.write_text(edit, encoding='utf-8')
+        _, reports = self.exchange(START + opened(p, source) + STOP)
+        self.assertIn('sakust lock', reports[0]['diagnostics'][0]['message'])
+
+    def test_shadowed_names_assignment_for_loop_and_references(self):
+        p = self.path
+        text = ('func main() {\n    var n = 12;\n    { let n = str(n); print(n); }\n'
+                '    for n in 0..2 { print(n); }\n    n = (n) + 1;\n}')
+        replies, _ = self.exchange(START + opened(p, text) + query('definition', 1, p, 2, 18) +
+            query('hover', 2, p, 2, 28) + query('definition', 3, p, 3, 26) +
+            query('references', 4, p, 4, 4, context={'includeDeclaration': False}) + STOP)
+        self.assertEqual(replies[1]['result']['range'], region(1, 8, 9))
+        self.assertIn('n: String', replies[2]['result']['contents']['value'])
+        self.assertEqual(replies[3]['result']['range'], region(3, 8, 9))
+        self.assertEqual([v['range'] for v in replies[4]['result']],
+                         [region(2, 18, 19), region(4, 4, 5), region(4, 9, 10)])
+
+    def test_generic_calls_fields_and_outline_resolve_to_source_not_generated_copies(self):
+        p = self.path
+        text = ('struct Box<T> { value: T; }\nfunc same<T>(x: T) -> T { return x; }\n'
+                'func main() {\n    let b = Box<Int> { value: same(12) };\n'
+                '    print("😀"); print(same(b.value));\n    print(same(true));\n}')
+        replies, _ = self.exchange(START + opened(p, text) + query('hover', 1, p, 4, 25) +
+            query('definition', 2, p, 4, 31) + query('definition', 3, p, 5, 12) +
+            message('textDocument/documentSymbol', 4, textDocument={'uri': p.as_uri()}) +
+            query('hover', 5, p, 1, 33) + STOP)
+        self.assertIn('-> Int', replies[1]['result']['contents']['value'])
+        self.assertEqual(replies[2]['result']['range'], region(0, 16, 21))
+        self.assertEqual(replies[3]['result']['range'], region(1, 5, 9))
+        outline = replies[4]['result']
+        self.assertEqual([s['name'] for s in outline], ['Box', 'same', 'main'])
+        self.assertEqual(outline[0]['children'][0]['selectionRange'], region(0, 16, 21))
+        self.assertIn('x: T', replies[5]['result']['contents']['value'])
+
+    def test_completion_after_dot_handles_incomplete_text_and_filters_private_functions(self):
+        p = self.path
+        source = 'import std.sort; func main() { std.sort.'
+        replies, _ = self.exchange(START + opened(p, source) +
+                                   query('completion', 1, p, 0, len(source)) + STOP)
+        labels = {item['label'] for item in replies[1]['result']}
+        self.assertIn('indices', labels)
+        self.assertNotIn('before', labels)
+
+    def test_field_completion_uses_concrete_type_inside_unfinished_expression(self):
+        p = self.path
+        prefix = ('struct Pair<T> { first: T; rest: Array<T>; }\n'
+                  'func main() { let pairs = [Pair<Int> { first: 7, rest: [] }]; print(pairs[0].')
+        fs = 'import std.fs; func main() { let input = std.fs.open("x"); input.value.'
+        builtin = 'func main() { let r = try_parse_int("5"); print(r.v'
+        replies, _ = self.exchange(START + opened(p, prefix) +
+            query('completion', 1, p, 1, len(prefix.splitlines()[1])) + changed(p, fs) +
+            query('completion', 2, p, 0, len(fs)) + changed(p, builtin, 3) +
+            query('completion', 3, p, 0, len(builtin)) + STOP)
+        items = {c['label']: c['detail'] for c in replies[1]['result']}
+        self.assertEqual(set(items), {'first', 'rest'})
+        self.assertIn('Array<Int>', items['rest'])
+        self.assertEqual(replies[2]['result'], [])  # Reader.token is a private type.
+        self.assertIn('value', [c['label'] for c in replies[3]['result']])
+
+    def test_completion_respects_scope_forward_declarations_and_comments(self):
+        p = self.path
+        prefix = 'func f(x: Int) { { let gone = 1; } let s = str(x); { let x = true; print('
+        text = prefix + 's); } } func later() {}'
+        comment = 'func main() { // no suggestions here'
+        replies, _ = self.exchange(START + opened(p, text) + query('completion', 1, p, 0, len(prefix)) +
+            changed(p, comment) + query('completion', 2, p, 0, len(comment)) + STOP)
+        items = {c['label']: c.get('detail', '') for c in replies[1]['result']}
+        self.assertTrue({'x', 's'} <= items.keys())
+        self.assertIn('Bool', items['x'])
+        self.assertIn('String', items['s'])
+        self.assertIn('later', items)
+        self.assertNotIn('gone', items)
+        self.assertEqual(replies[2]['result'], [])
+
+    def test_rename_edits_only_the_selected_binding_and_preserves_original_text(self):
+        p = self.path
+        text = ('func main() {\n    var n = 1; // n\n    { let n = str(n); print(n); }\n'
+                '    print("😀n"); n = n + 1;\n}')
+        replies, _ = self.exchange(START + opened(p, text) + query('prepareRename', 1, p, 2, 18) +
+            query('rename', 2, p, 1, 8, newName='count') + query('hover', 3, p, 1, 8) +
+            query('prepareRename', 4, p, 0, 5) + STOP)
+        self.assertEqual(replies[1].get('result'), region(2, 18, 19))
+        edits = replies[2]['result']['changes'][p.as_uri()]
+        self.assertEqual([e['range'] for e in edits], [region(1, 8, 9), region(2, 18, 19),
+                                                      region(3, 18, 19), region(3, 22, 23)])
+        self.assertTrue(all(e['newText'] == 'count' for e in edits))
+        self.assertIn('n: Int', replies[3]['result']['contents']['value'])
+        self.assertIsNone(replies[4]['result'])
+        self.assertFalse(p.exists())
+
+    def test_rename_refuses_both_directions_of_silent_capture_and_invalid_names(self):
+        p = self.path
+        text = 'func f(outer: Int) { let y = 2; { let inner = 3; print(outer + inner); } }'
+        requests = [('outer', 'inner'), ('inner', 'outer'), ('outer', 'y'), ('outer', 'if'),
+                    ('outer', '3bad'), ('outer', 'кот'), ('outer', 'x.y'), ('f(', 'newName')]
+        replies, _ = self.exchange(START + opened(p, text) + b''.join(
+            query('rename', i, p, 0, text.index(old), newName=new)
+            for i, (old, new) in enumerate(requests, 1)) + STOP)
+        for i in range(1, len(requests) + 1):
+            self.assertEqual(replies[i]['error']['code'], -32803, (i, replies[i]))
+
+    def test_rename_versioned_edits_for_loop_and_parameter(self):
+        p = self.path
+        start = message('initialize', 0, capabilities={'workspace': {'workspaceEdit': {'documentChanges': True}}})
+        text = 'func use(xs: Array<Int>) { for v in xs { print(v); } }'
+        replies, _ = self.exchange(start + message('initialized') + opened(p, '') + changed(p, text, 9) +
+            query('rename', 1, p, 0, text.index('xs'), newName='values') +
+            query('rename', 2, p, 0, text.rindex('v'), newName='element') + STOP)
+        for i in (1, 2):
+            self.assertIn('result', replies[i])
+            doc, = replies[i]['result']['documentChanges']
+            self.assertEqual(doc['textDocument'], {'uri': p.as_uri(), 'version': 9})
+            self.assertEqual(len(doc['edits']), 2)
