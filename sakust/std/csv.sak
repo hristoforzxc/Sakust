@@ -35,7 +35,19 @@ pub func read_row(text: String, offset: Int, fields: Array<String>) -> Cursor {
     var i = offset;
     if i == 0 && has_bom(text) { i = 3; }
     if i == size { return Cursor { ok: true, next: i, done: true, error: "" }; }
+    return parse_fields(text, i, fields, false);
+}
 
+// One record body, without a terminator. A BOM here is data; the stream
+// reader removes a single signature at the start of the entire input.
+pub func read_record(text: String, fields: Array<String>) -> Cursor {
+    clear(fields);
+    return parse_fields(text, 0, fields, true);
+}
+
+func parse_fields(text: String, start_at: Int, fields: Array<String>, single: Bool) -> Cursor {
+    let size = len(text);
+    var i = start_at;
     while true {
         if i < size && byte_at(text, i) == 34 {
             i = i + 1;
@@ -66,6 +78,9 @@ pub func read_row(text: String, offset: Int, fields: Array<String>) -> Cursor {
         let delim = byte_at(text, i);
         i = i + 1;
         if delim == 44 { continue; }
+        if single && (delim == 10 || delim == 13) {
+            return failed(fields, i - 1, "unexpected CSV record terminator");
+        }
         if delim == 10 { break; }
         if delim == 13 {
             if i < size && byte_at(text, i) == 10 { i = i + 1; }

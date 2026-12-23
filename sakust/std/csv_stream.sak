@@ -1,0 +1,38 @@
+import std.csv;
+import std.fs;
+
+// One position per stream, shared by copies. Closing the borrowed file
+// remains the responsibility of the caller who opened it.
+enum Source { Stdin; File(std.fs.Reader); }
+pub struct Status { ok: Bool; done: Bool; record: Int; error: String; }
+struct Stream { source: Source; last: Array<Status>; }
+pub struct Reader { stream: Stream; }
+
+extern func raw(source: Source, first: Bool, limit: Int) -> LineResult;
+
+func reader(source: Source) -> Reader {
+    let initial = Status { ok: true, done: false, record: 0, error: "" };
+    return Reader { stream: Stream { source: source, last: [initial] } };
+}
+
+pub func stdin() -> Reader { return reader(::Stdin); }
+pub func from_file(file: std.fs.Reader) -> Reader { return reader(::File(file)); }
+
+// Report a one-based logical record on success or error, and the count of
+// successfully delivered records at EOF. A malformed stream cannot resume.
+pub func next(input: Reader, fields: Array<String>, limit: Int) -> Status {
+    clear(fields);
+    var last = input.stream.last;
+    let prior = last[0];
+    if !prior.ok || prior.done { return prior; }
+    let item = raw(input.stream.source, prior.record == 0, limit);
+    var status = Status { ok: item.ok, done: item.done, record: prior.record, error: item.error };
+    if !item.done { status.record = prior.record + 1; }
+    if item.ok && !item.done {
+        let row = std.csv.read_record(item.value, fields);
+        status.ok = row.ok;
+        status.error = row.error;
+    }
+    last[0] = status;
+    return status;
+}

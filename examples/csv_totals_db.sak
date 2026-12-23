@@ -1,0 +1,103 @@
+// Group a stream with more distinct names than fit in a Sakust map.
+import std.csv;
+import std.csv_stream;
+import std.fs;
+import std.sqlite;
+import std.utf8;
+
+func record_limit() -> Int { return 65536; }
+
+func collect(db: std.sqlite.Database, input: std.csv_stream.Reader) -> String {
+    var fields: Array<String> = [];
+    let limit = record_limit();
+    let header = std.csv_stream.next(input, fields, limit);
+    if !header.ok { return "record 1: " + header.error; }
+    if len(fields) != 2 || fields[0] != "group" || fields[1] != "amount" {
+        return "expected CSV header: group,amount";
+    }
+    // A sum outside Int becomes REAL in SQLite. No column affinity may
+    // coerce that rounded result back to an integer before the CHECK.
+    let schema = "CREATE TABLE totals(seq INTEGER PRIMARY KEY, name TEXT UNIQUE, amount CHECK(typeof(amount)='integer'))";
+    let created = std.sqlite.exec(db, schema, []);
+    if !created.ok { return created.error; }
+    let started = std.sqlite.begin(db);
+    if !started.ok { return started.error; }
+    let sql = "INSERT INTO totals VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET amount=amount+excluded.amount";
+    while true {
+        let r = std.csv_stream.next(input, fields, limit);
+        if !r.ok { return "record " + str(r.record) + ": " + r.error; }
+        if r.done { break; }
+        if len(fields) != 2 { return "record " + str(r.record) + ": expected two fields"; }
+        let n = try_parse_int(trim(fields[1]));
+        if !n.ok { return "record " + str(r.record) + ": " + n.error; }
+        let params = [std.sqlite.integer(r.record), std.sqlite.text(fields[0]), std.sqlite.integer(n.value)];
+        let saved = std.sqlite.exec(db, sql, params);
+        if !saved.ok {
+            // seq is strictly increasing and the UPSERT handles duplicate names.
+            if saved.code == 19 { return "record " + str(r.record) + ": integer overflow"; }
+            return "record " + str(r.record) + ": " + saved.error;
+        }
+    }
+    return std.sqlite.commit(db).error;
+}
+
+func load(db: std.sqlite.Database, path: String) -> String {
+    if path == "-" { return collect(db, std.csv_stream.stdin()); }
+    let opened = std.fs.open(path);
+    if !opened.ok { return opened.error; }
+    let error = collect(db, std.csv_stream.from_file(opened.value));
+    let closed = std.fs.close(opened.value);
+    if error != "" { return error; }
+    return closed.error;
+}
+
+func report(db: std.sqlite.Database, out: std.fs.Writer) -> String {
+    let header = std.fs.text(out, "group,amount\n");
+    if !header.ok { return header.error; }
+    let sql = "SELECT seq,name,amount FROM totals WHERE seq>? ORDER BY seq LIMIT 32";
+    var after = 0;
+    while true {
+        let page = std.sqlite.query(db, sql, [std.sqlite.integer(after)], 32);
+        if !page.ok { return page.error; }
+        if len(page.rows) == 0 { break; }
+        for row in page.rows {
+            after = row[0].i;
+            let body = std.csv.row([row[1].text, str(row[2].i)]);
+            if len(body) > record_limit() { return "record " + str(after) + ": CSV total exceeds byte limit"; }
+            let written = std.fs.text(out, body + "\n");
+            if !written.ok { return written.error; }
+        }
+    }
+    return "";
+}
+
+func prepare(db: std.sqlite.Database, source: String, out: std.fs.Writer) -> String {
+    let error = load(db, source);
+    if error != "" { return error; }
+    return report(db, out);
+}
+
+func publish(source: String, target: String) -> String {
+    let staged = std.fs.stage(target);
+    if !staged.ok { return staged.error; }
+    defer std.fs.discard(staged.value);
+    let opened = std.sqlite.open_temporary();
+    if !opened.ok { return opened.error; }
+    let error = prepare(opened.value, source, staged.value);
+    // Closing also rolls back an unfinished import. Check it before publication.
+    let closed = std.sqlite.close(opened.value);
+    if error != "" { return error; }
+    if !closed.ok { return closed.error; }
+    return std.fs.commit(staged.value).error;
+}
+
+func main() -> Int {
+    if arg_count() != 2 || (arg_at(0) != "-" && !std.utf8.ends_with(arg_at(0), ".csv")) ||
+       !std.utf8.ends_with(arg_at(1), ".csv") {
+        eprint("usage: csv_totals_db INPUT.csv|- OUTPUT.csv");
+        return 2;
+    }
+    let error = publish(arg_at(0), arg_at(1));
+    if error != "" { eprint(error); return 1; }
+    return 0;
+}

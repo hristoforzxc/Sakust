@@ -108,7 +108,7 @@ def guest_compiler(files, assets, work):
     for path in (ROOT / 'sakust').rglob('*'):
         if path.suffix in ('.py', '.h', '.sak') and path.is_file():
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
-    for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file',
+    for name in ('word_count', 'csv_totals', 'csv_to_jsonl', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file',
                  'jsonl_dir', 'wav_info', 'serve_file', 'json_api'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
     # The guest receives neither the checkout nor a sibling series directory.
@@ -140,6 +140,7 @@ done
 echo 'PASS host and guest .sakpkg bytes match for metrics and ledger'
 python3 -m sakust build word_count.sak -o /words || fail build-words
 python3 -m sakust build csv_totals.sak -o /csv || fail build-csv
+python3 -m sakust build csv_to_jsonl.sak -o /convert || fail build-convert
 python3 -m sakust build tail_lines.sak -o /tail || fail build-tail
 python3 -m sakust build json_get.sak -o /json || fail build-json
 python3 -m sakust build jsonl_get.sak -o /jsonl || fail build-jsonl
@@ -193,6 +194,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
                           build('word_count', work / 'words', 'linux-' + cpu))
         if not options.words:
             files['csv'] = build('csv_totals', work / 'csv', 'linux-' + cpu)
+            files['convert'] = build('csv_to_jsonl', work / 'convert', 'linux-' + cpu)
             files['tail'] = build('tail_lines', work / 'tail', 'linux-' + cpu)
             files['json'] = build('json_get', work / 'json', 'linux-' + cpu)
             files['jsonl'] = build('jsonl_get', work / 'jsonl', 'linux-' + cpu)
@@ -223,8 +225,11 @@ echo 'PASS word_count status=0,1,2 exact-output'
 '''
     if not options.words:
         files['want.propagation'] = b'30\ninvalid decimal Int\n0\nInt parsing overflow\nexpected two numbers\n0\n-1\n'
-        files['input.csv'] = 'group,amount\r\n"x,y",42\nёж,-9\n"x,y",-11\n"a\nb",+7'.encode()
-        files['want.csv'] = 'group,amount\n"x,y",31\nёж,-9\n"a\nb",7\n'.encode()
+        files['input.csv'] = '\ufeff"group",amount\r\n"x,y",42\nёж,-9\r"x,y",-11\n"a\r\nb",+7\n"a\nb",1'.encode()
+        files['want.csv'] = 'group,amount\n"x,y",31\nёж,-9\n"a\r\nb",7\n"a\nb",1\n'.encode()
+        files['bad.csv'] = files['input.csv'] + b'\r\n"missing\nquote'
+        files['want.error'] = b'record 7: unterminated CSV quote\n'
+        files['want.groups'] = '"x,y"\n"ёж"\n"x,y"\n"a\\r\\nb"\n"a\\nb"\n'.encode()
         files['records'] = b'old\r\n' * 25000 + 'one\r\n\nёж'.encode()
         files['last'] = 'one\n\nёж\n'.encode()
         files['records.json'] = b'{"a/b":[null,{"~1":"\\ud83d\\udc31","n":1.200e400}]}'
@@ -251,7 +256,18 @@ echo 'PASS word_count status=0,1,2 exact-output'
 /bin/busybox cmp actual want.csv || fail totals
 /csv input.csv >actual || fail file
 /bin/busybox cmp actual want.csv || fail file-output
-echo 'PASS csv_totals stdin+file exact-output'
+/csv bad.csv >actual 2>err
+[ $? -eq 1 ] && [ ! -s actual ] || fail csv-error
+/bin/busybox cmp err want.error || fail csv-record-number
+echo 'PASS csv_totals stdin+file, distinct CRLF/LF keys and late failure'
+/bin/busybox mkdir converted || fail mkdir-converted
+/convert input.csv converted/data.jsonl || fail convert
+/convert - converted/data.jsonl <bad.csv 2>err
+[ $? -eq 1 ] || fail convert-error
+/bin/busybox cmp err want.error || fail convert-record-number
+/merge converted groups.ndjson /group || fail convert-merge
+/bin/busybox cmp groups.ndjson want.groups || fail convert-groups
+echo 'PASS csv_to_jsonl to jsonl_dir after a rejected replacement'
 /tail 3 <records >actual || fail tail
 /bin/busybox cmp actual last || fail last-lines
 echo 'PASS tail_lines 25003 records exact-output'

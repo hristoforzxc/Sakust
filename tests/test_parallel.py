@@ -140,6 +140,11 @@ class ParallelTests(unittest.TestCase):
              '[Box<Map<Int,Bool>> { v: {1:true} }], 2, g', 'Map'),
             ('import std.sqlite; func g(x: Int) -> Bool {return std.sqlite.open(":memory:").ok;}',
              '[1], 2, g', 'sqlite'),
+            ('import std.csv_stream; func g(x: std.csv_stream.Reader) -> Int {return 0;}',
+             '[std.csv_stream.stdin()], 2, g', 'cannot share'),
+            ('import std.csv_stream; func g(x: Int) -> Bool {var row: Array<String> = []; '
+             'return std.csv_stream.next(std.csv_stream.stdin(), row, x).ok;}',
+             '[1], 2, g', 'cannot call extern .*csv_stream'),
         ]:
             with self.subTest(call=call, declaration=declaration):
                 with self.assertRaisesRegex(CompileError, reason):

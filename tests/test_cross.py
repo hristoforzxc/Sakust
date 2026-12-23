@@ -123,6 +123,22 @@ class CrossTargetTests(unittest.TestCase):
                 self.assertEqual(result.stdout, b'')
                 self.assertIn(diagnostic, result.stderr)
 
+    @unittest.skipUnless(NODE and ZIG, 'Node.js and Zig required')
+    def test_wasi_csv_to_jsonl_preserves_strings_and_rolls_back_a_late_error(self):
+        module = build_executable(compile_source_file(ROOT / 'examples/csv_to_jsonl.sak'),
+                                  self.root / 'convert.wasm', 'wasm32-wasi')
+        cmd = [NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', module]
+        data = '\ufeff"id",note\r\n007,"чай\r\n100 г"\r\n008,null'.encode()
+        expected = '{"id":"007","note":"чай\\r\\n100 г"}\n{"id":"008","note":"null"}\n'.encode()
+        (self.root / 'x.csv').write_bytes(data)
+        target = self.root / 'rows.jsonl'
+        for src, stdin, code in [('/data/x.csv', b'', 0), ('-', data + b'\n009', 1), ('-', data, 0)]:
+            result = subprocess.run([*cmd, src, '/data/rows.jsonl'], input=stdin, cwd=self.root,
+                                    capture_output=True, timeout=20)
+            self.assertEqual((result.returncode, result.stdout), (code, b''), result.stderr)
+            self.assertEqual(result.stderr, b'record 4: expected 2 fields, got 1\n' if code else b'')
+            self.assertEqual(target.read_bytes(), expected)
+
     def test_native_validates_text_bounds_and_arithmetic(self):
         self.check_runtime('native')
 

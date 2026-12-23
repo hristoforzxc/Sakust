@@ -6,13 +6,14 @@
 NATIVE_MODULES = {
     ('std', 'dir'): (None, None),
     ('std', 'fs'): ('bcrypt', None),
+    ('std', 'csv_stream'): (None, None),  # borrows the std.fs cursor
     ('std', 'http'): ('winhttp', 'curl'),
     ('std', 'server'): ('ws2_32', None),
     ('std', 'sqlite'): ('winsqlite3', 'sqlite3'),
     ('std', 'time'): (None, None),
 }
 
-WASI_MODULES = frozenset({('std', 'dir'), ('std', 'fs'), ('std', 'time')})
+WASI_MODULES = frozenset({('std', 'dir'), ('std', 'fs'), ('std', 'csv_stream'), ('std', 'time')})
 WORKER_MODULES = frozenset({('std', 'dir'), ('std', 'http'), ('std', 'time')})
 SERIAL_HANDLES = frozenset({
     'std.fs.Reader', 'std.fs.Writer', 'std.sqlite.Database', 'std.server.Listener', 'std.server.Request',

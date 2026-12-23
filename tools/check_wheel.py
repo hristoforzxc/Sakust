@@ -102,6 +102,28 @@ def check(wheel: Path) -> None:
         if run('run', 'jsonl_dir.sak', '--', folder, merged, '/value') or merged.read_bytes() != b'0.00\n13.25\n-2\n8.75\n':
             raise ValueError('installed std.dir lost files or changed JSON number spelling')
         print('PASS directory batch from the installed compiler')
+        shutil.copyfile(ROOT / 'examples/csv_totals.sak', cwd / 'csv_totals.sak')
+        run('build', 'csv_totals.sak', '-o', 'csv.exe')
+        csv_file = cwd / 'суммы.csv'
+        csv_file.write_bytes(b'group,amount\r\n"a\r\nb",7\n"a\nb",2\r"a\r\nb",-3')
+        for argv, data in [([], csv_file.read_bytes()), ([csv_file], b'')]:
+            result = subprocess.run([cwd / 'csv.exe', *argv], input=data, cwd=cwd, env=env,
+                                    check=True, capture_output=True, timeout=15)
+            if result.stderr or result.stdout != b'group,amount\n"a\r\nb",4\n"a\nb",2\n':
+                raise ValueError('installed CSV reader changed embedded line endings')
+        print('PASS streaming CSV from stdin and a file in the installed compiler')
+        shutil.copyfile(ROOT / 'examples/csv_to_jsonl.sak', cwd / 'convert.sak')
+        converted = cwd / 'converted.jsonl'
+        if run('run', 'convert.sak', '--', csv_file, converted) or converted.read_bytes() != (
+                b'{"group":"a\\r\\nb","amount":"7"}\n{"group":"a\\nb","amount":"2"}\n'
+                b'{"group":"a\\r\\nb","amount":"-3"}\n'):
+            raise ValueError('CSV conversion lost text or changed record order')
+        print('PASS installed CSV to JSON Lines conversion')
+        shutil.copyfile(ROOT / 'examples/csv_totals_db.sak', cwd / 'group.sak')
+        totals = cwd / 'итоги.csv'
+        if run('run', 'group.sak', '--', csv_file, totals) or totals.read_bytes() != b'group,amount\n"a\r\nb",4\n"a\nb",2\n':
+            raise ValueError('installed temporary SQLite aggregation changed group keys or sums')
+        print('PASS installed CSV aggregation with temporary SQLite')
         shutil.copytree(ROOT / 'examples/ledger', cwd / 'ledger', ignore=shutil.ignore_patterns('build'))
         if run('run', 'ledger', data=(cwd / 'ledger/events.jsonl').read_bytes()) != (cwd / 'ledger/expected.jsonl').read_bytes():
             raise ValueError('installed ledger replay failed')

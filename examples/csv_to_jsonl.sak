@@ -1,0 +1,69 @@
+// Preserve every field as text. The output can feed jsonl_dir directly.
+import std.csv_stream;
+import std.fs;
+import std.json;
+import std.utf8;
+
+func convert(input: std.csv_stream.Reader, out: std.fs.Writer) -> String {
+    let limit = 65536;
+    var fields: Array<String> = [];
+    let header = std.csv_stream.next(input, fields, limit);
+    if !header.ok { return "record 1: " + header.error; }
+    if header.done { return "missing CSV header"; }
+    var names: Map<String, Bool> = {};
+    var keys: Array<String> = [];
+    for name in fields {
+        if name == "" { return "record 1: empty column name"; }
+        if has(names, name) { return "record 1: duplicate column " + std.json.quote(name); }
+        names[name] = true;
+        push(keys, std.json.quote(name) + ":");
+    }
+
+    var pairs: Array<String> = [];
+    reserve(pairs, len(keys));
+    while true {
+        clear(pairs);
+        let row = std.csv_stream.next(input, fields, limit);
+        if !row.ok { return "record " + str(row.record) + ": " + row.error; }
+        if row.done { return ""; }
+        if len(fields) != len(keys) {
+            return "record " + str(row.record) + ": expected " + str(len(keys)) + " fields, got " + str(len(fields));
+        }
+        for i in 0..len(keys) { push(pairs, keys[i] + std.json.quote(fields[i])); }
+        let line = "{" + join(pairs, ",") + "}";
+        if len(line) > limit { return "record " + str(row.record) + ": JSON line exceeds byte limit"; }
+        let written = std.fs.text(out, line + "\n");
+        if !written.ok { return "record " + str(row.record) + ": " + written.error; }
+    }
+    return "";
+}
+
+func load(source: String, out: std.fs.Writer) -> String {
+    if source == "-" { return convert(std.csv_stream.stdin(), out); }
+    let opened = std.fs.open(source);
+    if !opened.ok { return opened.error; }
+    let error = convert(std.csv_stream.from_file(opened.value), out);
+    let closed = std.fs.close(opened.value);
+    if error != "" { return error; }
+    return closed.error;
+}
+
+func publish(source: String, target: String) -> String {
+    let staged = std.fs.stage(target);
+    if !staged.ok { return staged.error; }
+    defer std.fs.discard(staged.value);
+    let error = load(source, staged.value);
+    if error != "" { return error; }
+    return std.fs.commit(staged.value).error;
+}
+
+func main() -> Int {
+    if arg_count() != 2 || (arg_at(0) != "-" && !std.utf8.ends_with(arg_at(0), ".csv")) ||
+       !std.utf8.ends_with(arg_at(1), ".jsonl") {
+        eprint("usage: csv_to_jsonl INPUT.csv|- OUTPUT.jsonl");
+        return 2;
+    }
+    let error = publish(arg_at(0), arg_at(1));
+    if error != "" { eprint(error); return 1; }
+    return 0;
+}
