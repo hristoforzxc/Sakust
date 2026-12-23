@@ -16,6 +16,7 @@ class CEmitter:
     def __init__(self, checked: CheckedProgram):
         self.checked = checked
         self.sources = {m.module_path: m.source for m in checked.program.modules}
+        self.tasks = ('std', 'task') in self.sources
         self.lines: list[str] = []
         self.indent = 0
         self.temporary_count = 0
@@ -103,11 +104,13 @@ class CEmitter:
             "static int64_t sk_program_argc = 0;",
             "",
             *(["#define SK_PARALLEL 1"] if self.checked.threaded else []),
+            *(['static unsigned sk_task_count;'] if self.tasks else []),
             (RUNTIME / "heap.h").read_text(encoding="ascii"),
             "static void sk_runtime_exit(void) {",
             "#ifdef SK_PARALLEL",
             "    // Global shutdown handlers must never race another worker.",
             "    if (sk_in_worker) { fflush(stderr); _Exit(70); }",
+            *(['    if (sk_task_count) { fflush(stderr); _Exit(70); }'] if self.tasks else []),
             "#endif",
             "    exit(70);",
             "}",
@@ -382,6 +385,8 @@ class CEmitter:
             self.lines.append((RUNTIME / 'parallel.h').read_text(encoding='ascii'))
         for path in NATIVE_MODULES:
             if path in self.sources:
+                if path == ('std', 'task') and ('std', 'fs') in self.sources:
+                    self.lines.append('#define SK_TASK_FS 1')
                 self._emit_native_module(path)
         if self.handlers:
             if ('std', 'sqlite') in self.sources:
@@ -486,6 +491,8 @@ class CEmitter:
             else:
                 self.lines.append(f"    {main_call};")
                 result = '0'
+        if self.tasks:
+            self.lines.append('    sk_task_shutdown();')
         self.lines.extend(['    sk_collect_heap(NULL);', '    sk_free_program_arguments();',
                            f'    return {result};', '}'])
         unused = {index for _, index in self.unused_roots.values()}
@@ -495,7 +502,7 @@ class CEmitter:
         # Let the compiler own layout and tracing. Headers use readable aliases
         # and never encode a module's name mangling or a field's byte offset.
         for name, decl in self.structs.items():
-            if decl.module_path != path:
+            if decl.module_path != path or '<' in name:
                 continue
             alias = f'sk_{path[-1]}_{decl.name}'
             self.lines.append(f'typedef {self._c_type(name)} {alias};')
@@ -507,7 +514,8 @@ class CEmitter:
 
     def _entry_call(self, function: ast.FunctionDecl) -> str:
         key = function.module_path, function.name
-        return f"{self._function_symbol(*key)}({'NULL' if key in self.collectors else ''})"
+        roots = '&sk_task_roots' if self.tasks else 'NULL'
+        return f"{self._function_symbol(*key)}({roots if key in self.collectors else ''})"
 
     def _prototype(self, function: ast.FunctionDecl) -> str:
         parts = [self._parameter(parameter) for parameter in function.parameters]
@@ -540,7 +548,17 @@ class CEmitter:
             # The caller's argument temporaries cover all immutable parameters.
             self.root = "sk_parent"
             self._line("sk_gc_poll(sk_parent);")
-        if function.body is None and function.module_path in NATIVE_MODULES:
+        if function.module_path == ('std', 'task') and function.specialization_of:
+            name = function.specialization_of
+            token = 'sk_v_job.sk_f_token.sk_f_id'
+            if name == 'join':
+                result = self._temporary(function.resolved_return_type, '{0}')
+                value = result + '.sk_data.sk_f_Ok'
+                self._task_result(result, function.resolved_return_type, f'sk_task_join({token}, &{value}, sizeof({value}))')
+                self._line(f'return {result};')
+            else:
+                self._line(f'return sk_task_{name}({token});')
+        elif function.body is None and function.module_path in NATIVE_MODULES:
             args = ', '.join('sk_v_' + p.name for p in function.parameters)
             prefix = '' if function.resolved_return_type == 'Unit' else 'return '
             self._line(f'{prefix}sk_{function.module_path[-1]}_{function.name}({args});')
@@ -1421,6 +1439,14 @@ class CEmitter:
         # The last operand of a parallel operation names a static function.
         return call.arguments[:-1] if call.parallel_worker is not None else call.arguments
 
+    def _task_result(self, result: str, result_type: str, operation: str) -> None:
+        # Both operations write Ok in place, or return a static error string.
+        tags = {f.name: i for i, f in enumerate(self.structs[result_type].fields)}
+        error = self._new_temp_name()
+        self._line(f'sk_string {error} = {operation};')
+        self._line(f"{result}.sk_tag = {error}.length ? {tags['Err']} : {tags['Ok']};")
+        self._line(f'if ({error}.length) {result}.sk_data.sk_f_Err = {error};')
+
     def _call_with_values(self, call: ast.CallExpr, values: list[str]) -> str:
         if call.parallel_worker is not None:
             key = call.parallel_worker
@@ -1428,6 +1454,14 @@ class CEmitter:
                 context = '&' + values[5] if len(values) == 6 else 'NULL'
                 return f"sk_parallel_serve({', '.join(values[:5])}, {context}, {self.handlers[key]})"
             output = self.checked.signatures[key].return_type
+            if call.name == 'task_start':
+                result = self._temporary(call.inferred_type, '{0}')
+                token = result + '.sk_data.sk_f_Ok.sk_f_token.sk_f_id'
+                trace = self._tracer(call.arguments[0].inferred_type)
+                self._task_result(result, call.inferred_type,
+                                  f'sk_task_start(&{values[0]}, sizeof({values[0]}), {trace}, {self.transforms[key]}, '
+                                  f'sizeof({self._c_type(output)}), {self._tracer(output)}, &{token})')
+                return result
             return (f'sk_parallel_map({values[0]}, {values[1]}, {self.transforms[key]}, '
                     f'sizeof({self._c_type(output)}), {self._tracer(output)})')
         if call.resolved_name is not None:

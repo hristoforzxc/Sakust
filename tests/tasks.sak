@@ -1,0 +1,73 @@
+import std.task;
+import std.result;
+import std.time;
+
+struct Input {
+    name: String;
+    raw: Bytes;
+}
+
+struct Row {
+    label: String;
+    raw: Bytes;
+    fields: Map<String, Array<String>>;
+    children: Array<Row>;
+}
+
+func compute(item: Input) -> Row {
+    var links: Array<Row> = [];
+    let row = Row {
+        label: trim(item.name), raw: slice(item.raw, 1, 3),
+        fields: { item.name: ["tag:" + item.name] }, children: links
+    };
+    push(links, row);
+    return row;
+}
+
+func submit() -> Result<Task<Row>, String> {
+    let value = copy_text("!  чай  !");
+    return task_start(Input { name: slice(value, 1, len(value) - 1), raw: bytes_from([7, 0, 255]) }, compute);
+}
+
+func wait_for_cancel(n: Int) -> Int {
+    while !std.task.cancelled() {
+        std.time.sleep_ms(1);
+    }
+    return n;
+}
+
+func check() -> Result<Int, String> {
+    let job = submit()?;
+    defer std.task.discard(job);
+    let other = task_start(42, wait_for_cancel)?;
+    assert(!std.task.ready(other), "blocked task reported ready");
+    assert(std.task.cancel(other), "cannot signal task");
+    let deadline = std.time.after_ms(5000);
+    while !std.task.ready(other) && std.time.remaining_ms(deadline) > 0 {
+        std.time.sleep_ms(1);
+    }
+    assert(std.task.ready(other), "completion not visible");
+    for i in 0..2000 {
+        let churn = copy_text(str(i) + "zzzzzzzzzzzzzzzzzz");
+    }
+    let row = std.task.join(job)?;
+    assert(!std.task.ready(job) && !std.task.cancel(job), "closed handle");
+    let n = std.task.join(other)?;
+    assert(row.children[0].children[0].label == "чай", "borrowed string");
+    assert(row.raw == bytes_from([0, 255]), "borrowed bytes");
+    assert(row.fields["  чай  "][0] == "tag:  чай  ", "worker map");
+    return ::Ok(n);
+}
+
+func main() {
+    match check() {
+        Ok(n) {
+            print(n);
+        }
+        Err(reason) {
+            assert(false, reason);
+        }
+    }
+    // Normal shutdown requests cancellation before waiting for unfinished work.
+    task_start(0, wait_for_cancel);
+}

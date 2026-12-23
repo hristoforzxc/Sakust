@@ -24,8 +24,10 @@ typedef struct sk_fs_entry {
     struct sk_fs_entry *next;
 } sk_fs_entry;
 
-static sk_fs_entry *sk_fs_all;
-static int64_t sk_fs_serial;
+// Readers never cross threads. The owning task closes any remaining files
+// before publishing its result. Only the main thread registers an exit hook.
+static SK_LOCAL sk_fs_entry *sk_fs_all;
+static SK_LOCAL int64_t sk_fs_serial;
 
 static sk_fs_Status sk_fs_status(sk_string error) {
     sk_fs_Status result = {error.length == 0, error};
@@ -74,7 +76,11 @@ static void sk_fs_shutdown(void) {
 }
 
 static sk_fs_entry *sk_fs_new(void) {
-    if (sk_fs_serial == INT64_MAX || (!sk_fs_serial && atexit(sk_fs_shutdown))) return NULL;
+    bool register_shutdown = !sk_fs_serial;
+#ifdef SK_PARALLEL
+    if (sk_in_worker) register_shutdown = false;
+#endif
+    if (sk_fs_serial == INT64_MAX || (register_shutdown && atexit(sk_fs_shutdown))) return NULL;
     ++sk_fs_serial;
     sk_fs_entry *e = calloc(1, sizeof(*e));
     if (e) e->id = sk_fs_serial;

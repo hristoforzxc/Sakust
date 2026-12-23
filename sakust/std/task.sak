@@ -1,0 +1,20 @@
+import std.result;
+
+// Copies refer to the same job. Only the first join or discard consumes it.
+struct Token {
+    id: Int;
+}
+
+pub struct Task<T> {
+    token: Token;
+}
+
+pub extern func ready<T>(job: Task<T>) -> Bool;
+
+pub extern func cancel<T>(job: Task<T>) -> Bool;
+
+pub extern func cancelled() -> Bool;
+
+pub extern func join<T>(job: Task<T>) -> Result<T, String>;
+
+pub extern func discard<T>(job: Task<T>) -> Bool;

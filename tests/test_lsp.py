@@ -302,6 +302,22 @@ class LanguageServerTests(unittest.TestCase):
                          {'std.option.Option<Int>::Some(Int)', 'std.option.Option<Int>::None'})
         self.assertEqual(replies[5]['result'], [])
 
+    def test_task_worker_and_specialized_join_navigation(self):
+        p = self.path
+        lines = ['import std.task; import std.result;', 'func twice(n: Int) -> Int { return n+n; }',
+                 'func run() -> Result<Int, String> {', '    let t = task_start(3, twice)?;',
+                 '    return std.task.join(t);', '}', 'func main() {}']
+        replies, reports = self.exchange(START + opened(p, '\n'.join(lines)) +
+            query('hover', 1, p, 3, lines[3].index('task_start')) +
+            query('definition', 2, p, 3, lines[3].index('twice')) +
+            query('definition', 3, p, 4, lines[4].index('join')) +
+            query('hover', 4, p, 4, lines[4].index('join')) + STOP)
+        self.assertFalse(any(r['diagnostics'] for r in reports), reports)
+        self.assertIn('std.task.Task<Int>', replies[1]['result']['contents']['value'])
+        self.assertEqual(replies[2]['result']['range'], region(1, 5, 10))
+        self.assertTrue(replies[3]['result']['uri'].endswith('/std/task.sak'))
+        self.assertIn('std.result.Result<Int, String>', replies[4]['result']['contents']['value'])
+
     def test_propagation_in_unused_generic_uses_the_actual_error_type(self):
         p = self.path
         lines = ['import std.result; import std.option;',

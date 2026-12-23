@@ -72,7 +72,7 @@ BUILTIN_SIGNATURES = {
 }
 ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear"))
 MAP_BUILTIN_NAMES = frozenset(("has", "get_or"))
-BUILTIN_NAMES = frozenset(("print", "str", "parallel_map", "parallel_serve", *BUILTIN_SIGNATURES,
+BUILTIN_NAMES = frozenset(("print", "str", "parallel_map", "parallel_serve", "task_start", *BUILTIN_SIGNATURES,
                            *ARRAY_BUILTIN_NAMES, *MAP_BUILTIN_NAMES))
 
 # Stdin has a shared cursor. Workers return values to the caller for ordered
@@ -130,7 +130,8 @@ class CheckedProgram:
 
     @property
     def threaded(self) -> bool:
-        return bool(self.parallel_workers or self.server_handlers)
+        return bool(self.parallel_workers or self.server_handlers or
+                    any(m.module_path == ('std', 'task') for m in self.program.modules))
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,7 +263,7 @@ class TypeChecker:
                 key = (module.module_path, function.name)
                 if key in self.signatures:
                     self._fail(function.span, f"function '{function.name}' is already declared")
-                if function.name in BUILTIN_NAMES:
+                if function.name in BUILTIN_NAMES and key != (('std', 'task'), 'join'):
                     self._fail(function.span, f"'{function.name}' is reserved for a built-in function")
                 if key == ((), "main") and function.type_parameters:
                     self._fail(function.name_span or function.span, "'main' cannot be generic")
@@ -768,6 +769,8 @@ class TypeChecker:
             return field.resolved_type
 
         if isinstance(expression, ast.CallExpr):
+            if not expression.module_path and expression.name == 'task_start':
+                return self._check_task_start(expression)
             if not expression.module_path and expression.name == 'parallel_map':
                 return self._check_parallel_map(expression)
             if not expression.module_path and expression.name == 'parallel_serve':
@@ -904,6 +907,23 @@ class TypeChecker:
         expression.inferred_type = return_type
         return return_type
 
+    def _check_task_start(self, call: ast.CallExpr) -> str:
+        for module in ('task', 'result'):
+            if ('std', module) not in self.imports[self.current_module_path]:
+                self._fail(call.name_span, f'task_start requires import std.{module};')
+        if call.type_arguments or len(call.arguments) != 2:
+            self._fail(call.name_span, 'task_start expects 2 arguments: value, function name')
+        value, reference = call.arguments
+        actual = self._check_expression(value)
+        self._check_transfer(call.name, value, actual)
+        result = self._resolve_worker(call, [value], [actual])
+        if result == 'Unit':
+            self._fail(reference.span, 'task_start worker cannot return Unit')
+        self._check_transfer(call.name, reference, result, returning=True)
+        call.inferred_type = f'std.result.Result<std.task.Task<{result}>, String>'
+        self._ensure_type(call.inferred_type, call.name_span)
+        return call.inferred_type
+
     def _check_parallel_map(self, call: ast.CallExpr) -> str:
         if call.type_arguments or len(call.arguments) != 3:
             self._fail(call.name_span, 'parallel_map expects 3 arguments: array, workers, function name')
@@ -912,7 +932,7 @@ class TypeChecker:
         if element is None:
             self._fail(items.span, 'parallel_map requires an Array')
         self._require_same_type(workers.span, 'Int', self._check_expression(workers))
-        self._check_shared(call.name, items, element)
+        self._check_transfer(call.name, items, element)
         result = self._resolve_worker(call, [items], [element])
         if result == 'Unit':
             self._fail(reference.span, 'parallel_map worker cannot return Unit')
@@ -934,7 +954,7 @@ class TypeChecker:
         if len(call.arguments) == 7:
             context = call.arguments[5]
             actual = self._check_expression(context)
-            self._check_shared(call.name, context, actual)
+            self._check_transfer(call.name, context, actual)
             args.append(context)
             types.append(actual)
         result = self._resolve_worker(call, args, types)
@@ -942,9 +962,9 @@ class TypeChecker:
         call.inferred_type = 'std.server.ServeResult'
         return call.inferred_type
 
-    def _check_shared(self, operation: str, value: ast.Expr, element: str) -> None:
-        # A copy of a struct can still alias a mutable collection. Check the
-        # actual fields of each specialization, not just its type arguments.
+    def _check_transfer(self, operation: str, value: ast.Expr, element: str, *, returning=False) -> None:
+        # A task may transfer ownership of collections on return. A handle is
+        # valid only in the originating thread, even in a nested collection.
         pending = [element]
         seen = set()
         while pending:
@@ -952,7 +972,11 @@ class TypeChecker:
             if name in seen:
                 continue
             seen.add(name)
-            if self._is_collection(name) or name in SERIAL_HANDLES:
+            if returning and self._is_collection(name):
+                pending.extend(_type_parts(name)[1])
+            elif returning and name.partition('<')[0] in SERIAL_HANDLES:
+                self._fail(value.span, f'{operation} worker cannot return {self._display_type(name)}')
+            elif self._is_collection(name) or name.partition('<')[0] in SERIAL_HANDLES:
                 self._fail(value.span, f'{operation} cannot share {self._display_type(name)} between workers')
             if name in self.layouts:
                 pending.extend(field.resolved_type for field in self.layouts[name].fields)
@@ -993,6 +1017,11 @@ class TypeChecker:
                 module, name = key
                 function = self.signatures[key].declaration
                 local_db = operation == 'parallel_serve' and module == ('std', 'sqlite')
+                if operation == 'task_start':
+                    if key == (('std', 'task'), 'cancelled'):
+                        continue
+                    if module == ('std', 'fs') and name in ('open', 'read', 'line', 'close'):
+                        continue
                 if function.body is None and module not in WORKER_MODULES and not local_db:
                     callee = '.'.join((*module, name))
                     self._fail(span, f"{operation} worker cannot call extern '{callee}'", source)

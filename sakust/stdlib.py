@@ -11,6 +11,7 @@ NATIVE_MODULES = {
     ('std', 'http'): ('winhttp', 'curl'),
     ('std', 'server'): ('ws2_32', None),
     ('std', 'sqlite'): ('winsqlite3', 'sqlite3'),
+    ('std', 'task'): (None, None),
     ('std', 'time'): (None, None),
 }
 
@@ -18,5 +19,5 @@ WASI_MODULES = frozenset({('std', 'dir'), ('std', 'env'), ('std', 'fs'), ('std',
 WORKER_MODULES = frozenset({('std', 'dir'), ('std', 'http'), ('std', 'time')})
 SERIAL_HANDLES = frozenset({
     'std.fs.Reader', 'std.fs.Writer', 'std.sqlite.Database', 'std.sqlite.Statement',
-    'std.server.Listener', 'std.server.Request',
+    'std.server.Listener', 'std.server.Request', 'std.task.Task',
 })

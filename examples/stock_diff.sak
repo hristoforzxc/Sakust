@@ -1,0 +1,112 @@
+// Keep one map per snapshot. Only the caller writes to stdout, after both
+// files have been validated and closed.
+import std.fs;
+import std.json;
+import std.result;
+import std.task;
+
+func add(stock: Map<String, Int>, line: String) -> String {
+    let doc = std.json.parse(line);
+    if !doc.ok {
+        return "JSON byte " + str(doc.offset) + ": " + doc.error;
+    }
+    let item = std.json.get(doc.value, "item");
+    if !item.ok || std.json.kind(item.value) != "string" || std.json.text(item.value) == "" {
+        return "expected nonempty item string";
+    }
+    let name = std.json.text(item.value);
+    if has(stock, name) {
+        return "duplicate item " + std.json.quote(name);
+    }
+    let field = std.json.get(doc.value, "stock");
+    if !field.ok || std.json.kind(field.value) != "number" {
+        return "expected stock number";
+    }
+    let n = try_parse_int(std.json.text(field.value));
+    if !n.ok || n.value < 0 {
+        return "expected nonnegative Int stock";
+    }
+    // A short key sliced from the JSON text would retain the entire line.
+    stock[copy_text(name)] = n.value;
+    return "";
+}
+
+func read_rows(file: std.fs.Reader, stock: Map<String, Int>) -> String {
+    var n = 1;
+    while true {
+        if std.task.cancelled() {
+            return "cancelled";
+        }
+        let line = std.fs.line(file, 65536);
+        if !line.ok {
+            return "line " + str(n) + ": " + line.error;
+        }
+        if line.done {
+            break;
+        }
+        let error = add(stock, line.value);
+        if error != "" {
+            return "line " + str(n) + ": " + error;
+        }
+        n = n + 1;
+    }
+    return "";
+}
+
+func load(path: String) -> std.result.Result<Map<String, Int>, String> {
+    let file = std.fs.open(path);
+    if !file.ok {
+        return ::Err(std.json.quote(path) + ": " + file.error);
+    }
+    var stock: Map<String, Int> = {};
+    let problem = read_rows(file.value, stock);
+    let closed = std.fs.close(file.value);
+    if problem != "" {
+        return ::Err(std.json.quote(path) + ": " + problem);
+    }
+    if !closed.ok {
+        return ::Err(std.json.quote(path) + ": " + closed.error);
+    }
+    return ::Ok(stock);
+}
+
+func change(name: String, before: String, after: String) {
+    print("{\"item\":" + std.json.quote(name) + ",\"before\":" + before + ",\"after\":" + after + "}");
+}
+
+func compare(previous: String, current: String) -> std.result.Result<Int, String> {
+    let job = task_start(previous, load)?;
+    defer std.task.discard(job);
+    let after = load(current)?;
+    let before = std.task.join(job)??;
+    for name, old in before {
+        if !has(after, name) {
+            change(name, str(old), "null");
+        } else if old != after[name] {
+            change(name, str(old), str(after[name]));
+        }
+    }
+    for name, value in after {
+        if !has(before, name) {
+            change(name, "null", str(value));
+        }
+    }
+    flush_stdout();
+    return ::Ok(0);
+}
+
+func main() -> Int {
+    if arg_count() != 2 {
+        eprint("usage: stock_diff BEFORE.jsonl AFTER.jsonl");
+        return 2;
+    }
+    match compare(arg_at(0), arg_at(1)) {
+        Ok(code) {
+            return code;
+        }
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+    }
+}

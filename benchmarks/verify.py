@@ -12,6 +12,7 @@ from run_benchmarks import PROJECT_ROOT, WORKLOADS
 from word_count import SAKUST, SOURCES, corpora, reference
 import jsonl_bench
 import csv_sqlite
+import stock_diff
 
 
 HERE = Path(__file__).resolve().parent
@@ -123,12 +124,21 @@ def json_lines():
 
 
 def csv_reports():
-    doc = load(f'csv-sqlite-{DATE}.json')
-    require((doc['runs'], doc['warmups'], doc['rows']) == (9, 2, 65536), 'CSV run settings')
-    require(doc['sources'] == hashes(csv_sqlite.SOURCES), 'CSV benchmark sources')
+    # The file registry became thread-local when std.task gained readers.
+    # Preserve the measured C digests from d26d4ee alongside the new series.
+    original = {'exec': '336bd55f6899a0fb34f77466ab56d5bfa8370b3a8e48a15a961b4fd1d2471d84',
+                'prepared': '5001d2272a09867bc89f84438e289f0ab31351487537537ffce0bfba2d8ff3c2'}
     with tempfile.TemporaryDirectory() as d:
         generated = {k: sha256(csv_sqlite.benchmark_c(p).encode()).hexdigest()
                      for k, p in csv_sqlite.variants(Path(d)).items()}
+    csv_series('sqlite', original)
+    csv_series('sqlite-task', generated)
+
+
+def csv_series(stage, generated):
+    doc = load(f'csv-{stage}-{DATE}.json')
+    require((doc['runs'], doc['warmups'], doc['rows']) == (9, 2, 65536), 'CSV run settings')
+    require(doc['sources'] == hashes(csv_sqlite.SOURCES), 'CSV benchmark sources')
     require(generated == doc['emitted_c_sha256'], 'CSV compiled variants')
     require(set(doc['workloads']) == {'repeated', 'distinct'}, 'CSV workloads')
     for label, groups, data, want in csv_sqlite.corpora():
@@ -142,7 +152,29 @@ def csv_reports():
         for name, values in times.items():
             stats(values, doc['runs'], (label, name))
         single, prepared, python = (times[k]['median_ms'] for k in csv_sqlite.NAMES)
-        print(f'CSV {label}: exec {single:.3f}, prepared {prepared:.3f}, Python {python:.3f} ms, {single/prepared:.2f}x')
+        print(f'CSV {stage} {label}: exec {single:.3f}, prepared {prepared:.3f}, Python {python:.3f} ms, {single/prepared:.2f}x')
+
+
+def stock_reports():
+    doc = load(f'stock-diff-{DATE}.json')
+    require((doc['runs'], doc['warmups']) == (9, 2), 'stock run settings')
+    require(doc['sources'] == hashes(stock_diff.SOURCES), 'stock sources')
+    with tempfile.TemporaryDirectory() as d:
+        generated = {k: sha256(stock_diff.benchmark_c(p).encode()).hexdigest()
+                     for k, p in stock_diff.variants(Path(d)).items()}
+    require(generated == doc['emitted_c_sha256'], 'stock compiled variants')
+    require(set(doc['workloads']) == {'tiny', 'daily'}, 'stock workloads')
+    for label, old, new, want in stock_diff.corpora():
+        row = doc['workloads'][label]
+        require(row['data'] == stock_diff.inputs(old, new, want), (label, 'stock data'))
+        n = {'tiny': 16, 'daily': 32768}[label]
+        require([data.count(b'\n') for data in (old, new, want)] == [n, n, n * 3 // 16], label)
+        times = row['runtime']
+        require(set(times) == set(stock_diff.NAMES), (label, 'stock implementations'))
+        for name, values in times.items():
+            stats(values, doc['runs'], (label, name))
+        serial, task, python = (times[k]['median_ms'] for k in stock_diff.NAMES)
+        print(f'Stock {label}: serial {serial:.3f}, task {task:.3f}, Python {python:.3f} ms, {serial/task:.2f}x')
 
 
 def memory():
@@ -169,4 +201,5 @@ if __name__ == '__main__':
     compute()
     json_lines()
     csv_reports()
+    stock_reports()
     memory()

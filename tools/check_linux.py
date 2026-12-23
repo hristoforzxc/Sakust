@@ -109,7 +109,7 @@ def guest_compiler(files, assets, work):
         if path.suffix in ('.py', '.h', '.sak') and path.is_file():
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     for name in ('word_count', 'csv_totals', 'csv_to_jsonl', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file',
-                 'jsonl_dir', 'wav_info', 'serve_file', 'json_api'):
+                 'jsonl_dir', 'wav_info', 'serve_file', 'json_api', 'stock_diff'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
     # The guest receives neither the checkout nor a sibling series directory.
     for name in ('metrics', 'ledger'):
@@ -120,6 +120,7 @@ def guest_compiler(files, assets, work):
     files['clock.sak'] = (ROOT / 'tests/clock.sak').read_bytes()
     files['propagation.sak'] = (ROOT / 'tests/propagation.sak').read_bytes()
     files['env_probe.sak'] = (ROOT / 'tests/env_probe.sak').read_bytes()
+    files['tasks.sak'] = (ROOT / 'tests/tasks.sak').read_bytes()
     return '''export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 mount -t devtmpfs devtmpfs /dev || fail dev
 mount -t proc proc /proc || fail proc
@@ -158,6 +159,8 @@ python3 -m sakust build examples/pcm/main.sak --link-c examples/pcm/peak.c -o /p
 python3 -m sakust build clock.sak -o /clock || fail build-clock
 python3 -m sakust build propagation.sak -o /propagation || fail build-propagation
 python3 -m sakust build env_probe.sak -o /envprobe || fail build-envprobe
+python3 -m sakust build tasks.sak -o /tasks || fail build-tasks
+python3 -m sakust build stock_diff.sak -o /stock_diff || fail build-stock-diff
 echo 'PASS native CC=gcc build'
 '''
 
@@ -211,6 +214,8 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['clock'] = build(ROOT / 'tests/clock.sak', work / 'clock', 'linux-' + cpu)
             files['propagation'] = build(ROOT / 'tests/propagation.sak', work / 'propagation', 'linux-' + cpu)
             files['envprobe'] = build(ROOT / 'tests/env_probe.sak', work / 'envprobe', 'linux-' + cpu)
+            files['tasks'] = build(ROOT / 'tests/tasks.sak', work / 'tasks', 'linux-' + cpu)
+            files['stock_diff'] = build('stock_diff', work / 'stock_diff', 'linux-' + cpu)
 
     words = 'ёж 12\v12\r\n🥝\u00a0A\tёж a A 008 8\n'.encode() * 257
     counts = {}
@@ -227,6 +232,16 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
 echo 'PASS word_count status=0,1,2 exact-output'
 '''
     if not options.words:
+        files['want.tasks'] = b'42\n'
+        files['before.jsonl'] = (ROOT / 'examples/ledger/expected.jsonl').read_bytes()
+        files['after.jsonl'] = (ROOT / 'examples/stock/after.jsonl').read_bytes()
+        files['want.diff'] = (ROOT / 'examples/stock/changes.jsonl').read_bytes()
+        script += '''/tasks >actual || fail tasks
+/bin/busybox cmp actual want.tasks || fail task-result
+/stock_diff before.jsonl after.jsonl >actual || fail stock-diff
+/bin/busybox cmp actual want.diff || fail stock-diff-result
+echo 'PASS std.task borrowed inputs, cycles, cancellation, shutdown and stock_diff'
+'''
         files['want.propagation'] = b'30\ninvalid decimal Int\n0\nInt parsing overflow\nexpected two numbers\n0\n-1\n'
         files['env-missing'] = b'missing\n'
         files['env-empty'] = b'present:\n'
