@@ -2,14 +2,14 @@
 
 **[Начать с нуля: курс на русском](course/README.md)** · [Справочник](docs/reference.ru.md) · [Сравнение с 50 языками](docs/comparison.ru.md) · [Измерения](benchmarks/README.md)
 
-Sakust is a statically typed language for command-line programs. Its Python
+Sakust is a statically typed language for CLI tools and local services. Its Python
 compiler checks `.sak` source, specializes generic functions and types, and
 emits a C11 translation unit with the Sakust runtime included. Native programs run
 without Python. The standard library includes CSV, JSON, binary readers,
 Unicode scalars, URL components, sorting and queues, written in Sakust. Native
 programs can store data with [SQLite](course/21-sqlite.md), make bounded
-[HTTP and HTTPS requests](course/22-http.md) and process independent records
-on [multiple CPU cores](course/23-parallel.md).
+[HTTP and HTTPS requests](course/22-http.md), process independent records
+on [multiple CPU cores](course/23-parallel.md) and serve a [local HTTP API](course/24-server.md).
 
 ```sakust
 func main() {
@@ -41,7 +41,8 @@ standard library. For `run`, `test` and native builds, install:
 provides `winsqlite3` and WinHTTP. On Ubuntu install the development packages
 with `sudo apt-get install libsqlite3-dev libcurl4-openssl-dev` to run the
 full suite and course. The driver links each library only when imported.
-`std.url` also works on the cross targets.
+`std.url` also works on the cross targets. `std.server` uses Winsock on Windows
+and libc on Linux, including both static Linux targets. It is unavailable on WASI.
 
 ## Install the CLI
 
@@ -466,6 +467,7 @@ language wrapper:
 | Function | Type | Behavior |
 | --- | --- | --- |
 | `print(value)` | `Int`, `Float`, `Bool`, or `String` → `Unit` | Writes the value and a newline. |
+| `flush_stdout()` | `() → Unit` | Flushes buffered output before waiting for a peer. A flush failure is a runtime error. |
 | `len(value)` | `String`, `Bytes`, `Array<T>` or `Map<K,V>` → `Int` | Bytes or element count. |
 | `byte_at(value, index)` | `String` or `Bytes`, `Int` → `Int` | Unsigned byte at a checked zero-based index. |
 | `arg_count()` | `() → Int` | Returns the count of command-line arguments passed to the program. |
@@ -532,6 +534,31 @@ func main() -> Int {
 Pass `http://127.0.0.1:8765` as the first program argument. `r.ok` means the
 transfer completed, including for 404 or 500. The client does not follow
 redirects. On transfer failure it exposes no partial body.
+
+## Serving the same inventory over HTTP
+
+Use the `build/stock.db` from the SQLite example above. Start the server in
+one terminal, then run the client in another:
+
+```powershell
+python -m sakust run examples/inventory_api -- build/stock.db 8877 1
+```
+
+```powershell
+python -m sakust run examples/fetch_json.sak -- "http://127.0.0.1:8877/stock?item=tea" /stock
+```
+
+The client prints `5` and the server exits after one connection. Omit the last
+argument to keep serving, or set the port to `0` and use the printed address.
+`POST /events` takes JSON such as `{"id":"s4","item":"tea","delta":-1}`.
+Repeating that event returns the current stock without deducting another unit,
+even after restart. Reusing `s4` with different data returns `409`.
+
+`std.server.listen` binds to IPv4 loopback only. `receive` accepts one HTTP/1.0
+or HTTP/1.1 request per connection. The application must answer or discard it
+before accepting the next. This example caps request bodies at 64 KiB. There
+is no TLS listener, chunked decoding or keep-alive. [Chapter 24](course/24-server.md)
+walks through the server, client, SQLite writes and recovery after a lost reply.
 
 ## Calling C11 adapters
 
@@ -628,14 +655,14 @@ caller participates; Windows and Linux use native threads, WASI runs serially.
 Use `-pthread` for manual Linux builds of threaded C output.
 
 Each worker has its own heap. Input elements may include immutable text and
-bytes but no arrays, maps or SQLite connections, even inside structs. Return
+bytes but no arrays, maps, SQLite connections or server handles, even inside structs. Return
 new collections or an error value to the caller. The compiler rejects nested
-parallel work, access to standard streams, file writes, SQLite calls and user
+parallel work, access to standard streams, file writes, native SQLite/server calls and user
 C adapters from workers. File reads and HTTP requests may overlap. Result
 order does not imply request order. [Chapter 23](course/23-parallel.md)
 demonstrates error reporting and the limits of this model.
 
-There is no public package registry, HTTP server, general socket API, GUI
+There is no public package registry, general socket API, GUI
 toolkit or direct machine-code backend.
 WASI targets Preview 1 command-line hosts; the runtime does not expose a browser DOM.
 
@@ -657,6 +684,8 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.
 - [jsonl_get](examples/jsonl_get.sak) — select one value per JSON Lines record in parallel, preserving the valid prefix. Try `Get-Content examples/metrics/records.jsonl | python -m sakust run examples/jsonl_get.sak -- 3 /value`.
 - [fetch_json](examples/fetch_json.sak) — select a JSON subtree from a bounded HTTP(S) response.
+- [serve_file](examples/serve_file.sak) — serve one selected file at `/file` until the first successful GET.
+- [inventory_api](examples/inventory_api/src/main.sak) — apply stock changes over HTTP using the [same transactions](examples/ledger_db/src/lib.sak) as the CLI.
 - [wav_info](examples/wav_info.sak) — inspect 8/16-bit mono/stereo PCM in a RIFF file.
 - [metrics](examples/metrics/src/main.sak) — group JSON Lines with a [local library](examples/series/src/lib.sak).
 - [ledger](examples/ledger/src/main.sak) — replay inventory events with deduplication, a size budget and sorted JSON Lines output.

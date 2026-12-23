@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import nullcontext
+from http.client import HTTPConnection
 from io import BytesIO
 import json
 from pathlib import Path
@@ -12,6 +13,7 @@ import tempfile
 import wave
 
 from course_api import serve
+from local_server import running
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,9 +60,41 @@ def examples(page):
         require(i + 1 < len(blocks) and blocks[i + 1][1] == 'text', f'{label}: missing expected stdout')
         case = CASE.search(doc[:block.start()])
         options = json.loads(case[1]) if case else {}
-        require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http'}, f'{label}: bad options')
+        require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory'},
+                f'{label}: bad options')
+        require(sum(key in options for key in ('http', 'server', 'inventory')) <= 1, f'{label}: multiple peers')
         yield label, block[2], blocks[i + 1][2].encode(), options
     require(count and count == doc.count('```sakust'), f'{page}: missing or malformed example')
+
+
+def get(url, path, status, expected):
+    client = HTTPConnection(url.removeprefix('http://'), timeout=5)
+    try:
+        client.request('GET', path)
+        with client.getresponse() as r:
+            data = r.read()
+            require(r.status == status and data == expected, f'{path}: got {r.status}, {data[:80]!r}')
+    finally:
+        client.close()
+
+
+def run_lesson(exe, label, want, options):
+    if 'server' in options:
+        with running(exe, cwd=exe.parent) as url:
+            for path, code, text in options['server']:
+                get(url, path, code, text.encode())
+        require(want == b'http://127.0.0.1:PORT\n', f'{label}: expected a dynamic port')
+        return
+    if 'inventory' in options:
+        server = exe.parent / 'inventory.exe'
+        cli('build', 'examples/inventory_api', '-o', server)
+        peer = running(server, 'shop.db', '0', str(options['inventory']), cwd=exe.parent)
+    else:
+        peer = serve() if options.get('http') else nullcontext()
+    with peer as api:
+        args = ([api] if api else []) + options.get('args', [])
+        check(exe, label, want, options.get('stdin', '').encode(), args,
+              options.get('code', 0), options.get('error', ''))
 
 
 def run_chapter(page, base, export):
@@ -72,10 +106,7 @@ def run_chapter(page, base, export):
         adapter = ['--link-c', ROOT / options['adapter']] if 'adapter' in options else []
         exe = folder / 'lesson.exe'
         cli('build', path, '-o', exe, *adapter)
-        with serve() if options.get('http') else nullcontext() as api:
-            args = ([api] if api else []) + options.get('args', [])
-            check(exe, label, want, options.get('stdin', '').encode(), args,
-                  options.get('code', 0), options.get('error', ''))
+        run_lesson(exe, label, want, options)
         if 'func test_' in source:
             cli('test', path, *adapter)
         if export:
@@ -149,9 +180,16 @@ def labs(base):
         stock = api + '/stock?item=%D1%87%D0%B0%D0%B9%20%2B%20%D0%BA%D0%BE%D1%84%D0%B5'
         check(fetch, 'inventory API', b'5\n', args=[stock, '/stock'])
         check(fetch, 'unknown item', b'', args=[api + '/stock?item=missing'], code=1, error='HTTP 404')
-    for package in ['series', 'metrics', 'ledger', 'ledger_db']:
+    with running(build('inventory_api'), db, '0', '2') as api:
+        check(fetch, 'Sakust server after CLI rollback', b'5\n', args=[api + '/stock?item=tea', '/stock'])
+        get(api, '/stock?item=coffee', 200, b'{"item":"coffee","stock":3}')
+    wav = base / 'transfer.wav'
+    wav.write_bytes(signal.getvalue())
+    with running(build('serve_file.sak'), wav) as api:
+        get(api, '/file', 200, wav.read_bytes())
+    for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api']:
         cli('test', 'examples/' + package)
-    print('PASS 11 command-line programs, 4 package suites')
+    print('PASS 13 command-line programs, 5 package suites')
 
 
 def links(pages):
@@ -188,4 +226,4 @@ if __name__ == '__main__':
         if args.chapter is None:
             readme(root)
             labs(root)
-        print(f'PASS {len(pages)} chapters, {total} programs with exact output')
+        print(f'PASS {len(pages)} chapters, {total} programs (stdout, dynamic ports and HTTP bodies checked)')
