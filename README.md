@@ -20,6 +20,7 @@ and read them before launching parallel workers.
 Start a [background task](course/39-tasks.md) to read one file while the main thread reads another.
 Use [streaming search and replacement](course/40-search.md) for binary files, including matches split across reads.
 Find a [published package](registry/index.json) and [build it offline](course/41-registry.md) after one download.
+Calculate [fees and refunds](course/42-money.md) with checked integer hundredths and half-even rounding.
 Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
 and `return ::Ok(value);` when the signature already specifies the result type.
 
@@ -41,7 +42,7 @@ Open a successful [Actions run](https://github.com/hristoforzxc/Sakust/actions/w
 and download **sakust-0.2.0-windows-x64** under Artifacts. Sign in to GitHub
 to download it. Extract the whole ZIP. Open `index.html` for the searchable
 Russian course and [START.ru.txt](tools/book/START.ru.txt) for the commands.
-The thirteen Windows programs in `bin` run without a compiler. `install` contains
+The fourteen Windows programs in `bin` run without a compiler. `install` contains
 the CLI wheel and VS Code extension. Use `src` as the working directory for
 the lessons. `solutions` contains the tested examples. `COMMIT` identifies
 the source revision and `SHA256SUMS` covers every other file except itself.
@@ -61,7 +62,7 @@ py -3.12 tools/check_book.py dist/windows-x64
 ```
 
 The builder extracts `dist/windows-x64.zip` into a temporary directory,
-checks the files byte for byte and runs the thirteen extracted programs there.
+checks the files byte for byte and runs the fourteen extracted programs there.
 The Windows job also compares the downloaded Actions artifact with its input.
 
 ## Build requirements
@@ -822,6 +823,50 @@ The [publication rules](#publishing-a-complete-file) apply even with zero matche
 Use `std.rewrite.file` with `Bytes` to handle arbitrary binary patterns and
 replacements. [API](docs/reference.ru.md#stdsearch) · [Benchmarks](benchmarks/README.md#binary-file-replacement).
 
+## Calculate a fee for each payment
+
+`std.money.Amount` stores signed hundredths in an `Int`. Pick one currency
+with two decimal places. `parse`, `add`, `subtract`, `multiply` by a whole
+quantity and `basis_points` return `Result<Amount, String>`. `format` always
+prints two decimal places. A basis point is 0.01%; `125` means 1.25%.
+
+```sakust
+import std.money;
+import std.result;
+
+func payout(text: String) -> Result<std.money.Amount, String> {
+    let amount = std.money.parse(text)?;
+    let fee = std.money.basis_points(amount, 125)?;
+    return std.money.subtract(amount, fee);
+}
+
+func main() {
+    match payout("1.20") {
+        Ok(value) { print(std.money.format(value)); }
+        Err(reason) { eprint(reason); }
+    }
+}
+```
+
+The fee is exactly 1.5 cents. The nearest even cent is 2, so this prints
+`1.18`. For a CSV file, keep each payment or refund on its own record:
+
+```powershell
+python -m sakust build examples/settle_csv.sak -o build/settle.exe
+@('id,amount','007,0.40','007,0.40','"north,1",2.40','r,-1.20') | .\build\settle.exe - build/paid.csv 125
+Get-Content build/paid.csv
+```
+
+The JSON summary gives `amount` of `2.00`, `fee` of `0.01` and `net` of `1.99`.
+Applying the fee once to the total would charge `0.02`. Each row counts,
+even if the ID repeats. Use whole basis points from 0 to 10000. Input amounts
+accept an optional sign, digits and an optional dot with one or two digits.
+Whitespace, exponents and extra decimal places are errors. The command checks
+each running total and limits input and output records to 65,536 bytes each.
+It publishes `id,amount,fee,net` after the entire input succeeds. A failed
+conversion preserves the old destination. [Worked example](course/42-money.md)
+and [comparison with Python Decimal](benchmarks/README.md#payment-fees).
+
 ## Stream CSV into JSON Lines
 
 ```powershell
@@ -1236,6 +1281,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [word_count](examples/word_count.sak) and [csv_totals](examples/csv_totals.sak) — exact token counts and quoted CSV fields.
 - [csv_to_jsonl](examples/csv_to_jsonl.sak) — `INPUT.csv|- OUTPUT.jsonl`. Convert a header and records into one JSON object per line.
 - [csv_totals_db](examples/csv_totals_db.sak) — `INPUT.csv|- OUTPUT.csv`. Aggregate signed amounts with a private temporary SQLite database.
+- [settle_csv](examples/settle_csv.sak) — `INPUT|- OUTPUT BPS`. Calculate each fee, then publish the detailed CSV and print JSON totals.
 - [tail_lines](examples/tail_lines.sak) — maintain a sliding window from stdin.
 - [replace_file](examples/replace_file.sak) — `INPUT OUTPUT OLD NEW MAX_BYTES`. Stream a literal replacement and print the count after publication.
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.

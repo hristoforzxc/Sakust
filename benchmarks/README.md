@@ -2,6 +2,35 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## Payment fees
+
+```bash
+python benchmarks/settle.py
+python benchmarks/settle.py --output settle-local.json
+python benchmarks/verify.py
+```
+
+The [harness](settle.py) checks every CSV byte and the JSON summary for
+[settle_csv](../examples/settle_csv.sak) and a [Python Decimal peer](settle_peer.py).
+At 125 basis points the fee in cents is the amount in cents divided by 80.
+An independent integer calculation uses the remainder to round ties to even.
+The workloads include duplicate IDs, a quoted comma, negative amounts and
+both tie directions. Appending a third fractional digit to a final payment
+must preserve the previous report. Python covers these fixtures; the Sakust
+CLI also enforces separate byte limits for input and output records.
+
+| Payments | Sakust | Python 3.12.7 | Sakust heap peak |
+|---:|---:|---:|---:|
+| 512 | 5.419 ms | 46.740 ms | 524,665 bytes |
+| 65,536 | 111.730 ms | 264.885 ms | 524,876 bytes |
+
+[Ten samples](settle-2026-12-24.json) per command after two warmups, alternating
+order on Windows 10 x64, Ryzen 5 5600X, MSVC 14.44.35207. Medians include
+process startup, file I/O and publication. A separate build meters allocations
+requested by the emitted C under a 2 MiB limit. Both successful and rejected
+batches ended with zero live bytes. This excludes stacks, library internals
+and the OS file cache. [Lesson and expected totals](../course/42-money.md).
+
 ## Binary file replacement
 
 ```bash

@@ -116,6 +116,13 @@ def check(wheel: Path) -> None:
                 binary.read_bytes() != original.replace('чай'.encode(), b'tea')):
             raise ValueError('installed std.rewrite lost a split match or changed surrounding bytes')
         print('PASS installed std.search and std.rewrite across a split UTF-8 character')
+        shutil.copyfile(ROOT / 'examples/settle_csv.sak', cwd / 'settle.sak')
+        paid = cwd / 'fees.csv'
+        if (run('run', 'settle.sak', '--', '-', paid, '125', data=b'id,amount\n007,0.4\nr,-1.20') !=
+                b'{"rows":2,"amount":"-0.80","fee":"-0.02","net":"-0.78"}\n' or
+                paid.read_bytes() != b'id,amount,fee,net\n007,0.40,0.00,0.40\nr,-1.20,-0.02,-1.18\n'):
+            raise ValueError('installed std.money changed a half-cent tie or refund')
+        print('PASS installed std.money and CSV settlement')
         rows = (cwd / 'metrics/records.jsonl').read_bytes()
         expected = (b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
                     b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')

@@ -101,6 +101,13 @@ def check_reader(page, root):
     client = event.value
     assert client.suggested_filename == '41-registry-2.sak'
     assert client.path().read_bytes() == (root / 'solutions' / client.suggested_filename).read_bytes()
+    page.locator('#ch41 [rel=next]').click()
+    expect(page.locator('article:visible')).to_have_id('ch42')
+    with page.expect_download() as event:
+        page.locator('#ch42 a[download]').last.click()
+    totals = event.value
+    assert totals.suggested_filename == '42-money-3.sak'
+    assert totals.path().read_bytes() == (root / 'solutions' / totals.suggested_filename).read_bytes()
 
     search = page.locator('#query')
     for width in [1366, 320]:

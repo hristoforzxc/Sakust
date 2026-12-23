@@ -180,3 +180,20 @@ PowerShell и передаются запущенным из него прогр
 В daily\vendor\series появится библиотека. У east один замер со значением -2,
 у west два замера со средним 11. Чтобы получить те же исходники через GitHub,
 убери --registry и его аргумент и укажи другую свободную папку после -o.
+
+10. Рассчитай комиссии за четыре операции (глава 42)
+
+  $out = [IO.Path]::GetTempFileName()
+  $rows = @('id,amount','007,0.40','007,0.40','"north,1",2.40','r,-1.20')
+  $rows | .\bin\settle_csv.exe - $out 125
+  Get-Content $out
+  $before = (Get-FileHash $out).Hash
+  ($rows + 'late,1.001') | .\bin\settle_csv.exe - $out 125
+  $LASTEXITCODE
+  $before -eq (Get-FileHash $out).Hash
+  Remove-Item -LiteralPath $out
+
+При ставке 1,25% и округлении по каждой записи получишь комиссию 0.01
+и выплату 1.99. Повтор номера 007 допустим. Во второй попытке последняя
+сумма содержит три знака после точки: record 6: invalid amount, код 1.
+True означает, что прежний файл сохранился.
