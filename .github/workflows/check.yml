@@ -41,7 +41,14 @@ jobs:
           npm --prefix editors/vscode ci --ignore-scripts --no-audit --no-fund
           node --check editors/vscode/extension.js
           npm --prefix editors/vscode run package
-      - name: Upload CLI and editor for this commit
+      - name: Bundle the five example projects and record file digests
+        if: runner.os == 'Linux'
+        run: |
+          for name in series metrics ledger ledger_db inventory_api; do
+            python -m sakust pack "examples/$name" -o "dist/$name.sakpkg"
+          done
+          sha256sum dist/*.whl dist/*.sakpkg editors/vscode/*.vsix | tee SHA256SUMS
+      - name: Upload CLI, editor and offline projects for this commit
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -49,19 +56,21 @@ jobs:
           if-no-files-found: error
           path: |
             dist/*.whl
+            dist/*.sakpkg
             editors/vscode/*.vsix
+            SHA256SUMS
       - name: Download the published package
         if: runner.os == 'Linux'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sakust-0.2.0
           path: build/download
-      - name: Compare the downloaded wheel and VSIX byte for byte
+      - name: Compare all downloaded files byte for byte
         if: runner.os == 'Linux'
         run: |
           cd build/download
-          test "$(find . -type f | wc -l)" -eq 2
-          for file in dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix; do
+          test "$(find . -type f | wc -l)" -eq 8
+          sha256sum --check SHA256SUMS
+          for file in SHA256SUMS dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix dist/*.sakpkg; do
             cmp "$file" "../../$file"
-            sha256sum "$file"
           done

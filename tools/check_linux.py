@@ -85,7 +85,21 @@ def build(source, dest, target, *extra):
     return dest.read_bytes()
 
 
-def guest_compiler(files, assets):
+def bundle(name, work):
+    source = ROOT / 'examples' / name
+    archive = work / (name + '.sakpkg')
+    subprocess.run([sys.executable, '-m', 'sakust', 'pack', source, '-o', archive], cwd=ROOT, check=True)
+    return archive
+
+
+def restored(name, work):
+    destination = work / 'restored' / name
+    subprocess.run([sys.executable, '-m', 'sakust', 'unpack', bundle(name, work), '-o', destination],
+                   cwd=ROOT, check=True)
+    return destination
+
+
+def guest_compiler(files, assets, work):
     # apk checks the local index and packages against the pinned rootfs's keys.
     repo = assets / 'native' / 'x86_64'
     files['repo/x86_64/APKINDEX.tar.gz'] = (repo / 'APKINDEX.tar.gz').read_bytes()
@@ -97,11 +111,10 @@ def guest_compiler(files, assets):
     for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file',
                  'wav_info', 'serve_file', 'json_api'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
-    for name in ('series', 'metrics', 'ledger'):
-        directory = ROOT / 'examples' / name
-        for path in (directory / 'sakust.toml', directory / 'sakust.lock', *(directory / 'src').rglob('*.sak')):
-            if path.is_file():
-                files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
+    # The guest receives neither the checkout nor a sibling series directory.
+    for name in ('metrics', 'ledger'):
+        archive = bundle(name, work)
+        files[archive.name] = archive.read_bytes()
     for name in ('main.sak', 'peak.c'):
         files['examples/pcm/' + name] = (ROOT / 'examples/pcm' / name).read_bytes()
     return '''export PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -116,6 +129,13 @@ apk --no-network --no-progress --no-cache add gcc musl-dev python3 || fail apk
 export CC=gcc PYTHONUTF8=1
 python3 --version || fail python
 gcc -dumpfullversion || fail gcc
+for p in metrics ledger; do
+    python3 -m sakust inspect "$p.sakpkg" || fail inspect-"$p"
+    python3 -m sakust unpack "$p.sakpkg" -o "examples/$p" || fail unpack-"$p"
+    python3 -m sakust pack "examples/$p" -o copy.sakpkg || fail pack-"$p"
+    /bin/busybox cmp "$p.sakpkg" copy.sakpkg || fail bundle-bytes-"$p"
+done
+echo 'PASS host and guest .sakpkg bytes match for metrics and ledger'
 python3 -m sakust build word_count.sak -o /words || fail build-words
 python3 -m sakust build csv_totals.sak -o /csv || fail build-csv
 python3 -m sakust build tail_lines.sak -o /tail || fail build-tail
@@ -124,7 +144,7 @@ python3 -m sakust build jsonl_get.sak -o /jsonl || fail build-jsonl
 python3 -m sakust build jsonl_file.sak -o /snapshot || fail build-snapshot
 python3 -m sakust build serve_file.sak -o /serve || fail build-server
 python3 -m sakust build json_api.sak -o /api || fail build-api
-python3 -m sakust test examples/series || fail test-series
+python3 -m sakust test examples/metrics/vendor/series || fail test-series
 python3 -m sakust build examples/metrics -o /metrics || fail build-metrics
 python3 -m sakust build wav_info.sak -o /wav || fail build-wav
 python3 -m sakust test examples/ledger || fail test-ledger
@@ -159,7 +179,7 @@ def check(options, arch, work):
 fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
 '''
     if options.native_gcc:
-        script += guest_compiler(files, options.assets)
+        script += guest_compiler(files, options.assets, work)
     else:
         with tarfile.open(tar) as root:
             for p in ('bin/busybox', f'lib/ld-musl-{arch}.so.1'):
@@ -174,9 +194,9 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['snapshot'] = build('jsonl_file', work / 'snapshot', 'linux-' + cpu)
             files['serve'] = build('serve_file', work / 'serve', 'linux-' + cpu)
             files['api'] = build('json_api', work / 'api', 'linux-' + cpu)
-            files['metrics'] = build('metrics', work / 'metrics', 'linux-' + cpu)
+            files['metrics'] = build(restored('metrics', work), work / 'metrics', 'linux-' + cpu)
             files['wav'] = build('wav_info', work / 'wav', 'linux-' + cpu)
-            files['ledger'] = build('ledger', work / 'ledger', 'linux-' + cpu)
+            files['ledger'] = build(restored('ledger', work), work / 'ledger', 'linux-' + cpu)
             files['pcm'] = build('pcm/main', work / 'pcm', 'linux-' + cpu, '--link-c', 'examples/pcm/peak.c')
 
     words = 'ёж 12\v12\r\n🥝\u00a0A\tёж a A 008 8\n'.encode() * 257

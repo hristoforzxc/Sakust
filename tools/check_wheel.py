@@ -1,6 +1,8 @@
 """Install a wheel offline and exercise the installed CLI outside the project."""
 
 import argparse
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import shutil
@@ -102,7 +104,24 @@ def check(wheel: Path) -> None:
                 raise ValueError('installed HTTP client produced incorrect JSON')
         print('PASS HTTP client on loopback')
         shutil.copytree(ROOT / 'examples/inventory_api', cwd / 'inventory_api', ignore=shutil.ignore_patterns('build'))
-        run('build', 'inventory_api', '-o', 'api.exe')
+        archive = cwd / 'delivery.sakpkg'
+        run('pack', 'inventory_api', '-o', archive)
+        for name in ('inventory_api', 'ledger_db', 'ledger'):
+            shutil.rmtree(cwd / name)
+        digest = sha256(archive.read_bytes()).hexdigest()
+        report = json.loads(run('inspect', archive, '--json', '--sha256', digest))
+        graph = {k: v['dependencies'] for k, v in report['packages'].items()}
+        if (report['sha256'] != digest or report['root'] != 'inventory_api' or
+                graph != {'inventory_api': ['ledger', 'ledger_db'], 'ledger_db': ['ledger'], 'ledger': []}):
+            raise ValueError(report)
+        run('unpack', archive, '--sha256', digest, '-o', 'shop')
+        for folder in ('shop', 'shop/vendor/ledger_db', 'shop/vendor/ledger'):
+            run('test', folder)
+        run('pack', 'shop', '-o', 'copy.sakpkg')
+        if (cwd / 'copy.sakpkg').read_bytes() != archive.read_bytes():
+            raise ValueError('repacked inventory differs from original')
+        print('PASS offline inventory transfer, three test suites and exact repack', digest)
+        run('build', 'shop', '-o', 'api.exe')
         run('build', 'fetch.sak', '-o', 'fetch.exe')
         with running(cwd / 'api.exe', 'inventory.db', '0', '1', cwd=cwd) as url:
             result = subprocess.run([cwd / 'fetch.exe', url + '/stock?item=tea', '/stock'], cwd=cwd, env=env,

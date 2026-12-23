@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
+from sakust.bundle import Bundle, pack
 from sakust.compiler import build_executable, compile_source_file
 
 
@@ -77,7 +78,9 @@ class CrossTargetTests(unittest.TestCase):
     @unittest.skipUnless(NODE, 'Node.js with WASI Preview 1 required')
     @unittest.skipUnless(ZIG, 'set SAKUST_ZIG to test cross builds')
     def test_wasi_metrics_project_stream_and_numbers(self):
-        module = build_executable(compile_source_file(ROOT / 'examples/metrics'),
+        archive, digest = pack(ROOT / 'examples/metrics', self.root / 'stats.sakpkg')
+        Bundle.read(archive, digest).restore(self.root / 'stats')
+        module = build_executable(compile_source_file(self.root / 'stats'),
                                   self.root / 'metrics.wasm', 'wasm32-wasi')
         command = [NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', module]
         rows = ('{"group":"ёж","value":-2.5e1}\n{"group":"a","value":1}\r\n'
