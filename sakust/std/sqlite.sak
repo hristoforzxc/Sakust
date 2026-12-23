@@ -23,6 +23,8 @@ pub func null() -> Value {
 }
 
 pub extern func open_timeout(path: String, timeout_ms: Int) -> OpenResult;
+// A private scratch database. SQLite may spill its pages to a temporary file.
+pub extern func open_temporary() -> OpenResult;
 pub extern func open_existing(path: String, timeout_ms: Int) -> OpenResult;
 pub extern func open_readonly(path: String, timeout_ms: Int) -> OpenResult;
 pub extern func close(db: Database) -> Status;

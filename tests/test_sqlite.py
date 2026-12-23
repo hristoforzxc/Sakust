@@ -39,6 +39,28 @@ class SQLiteTests(unittest.TestCase):
         compilation.link(c, exe, 'native', ())
         return subprocess.check_output([exe, self.db], timeout=15)
 
+    def test_temporary_databases_are_private_and_disappear_on_close(self):
+        result = self.program('''
+            assert(!std.sqlite.open("").ok, "empty filename must stay invalid");
+            let a = std.sqlite.open_temporary();
+            let b = std.sqlite.open_temporary();
+            assert(a.ok && b.ok, "temporary databases");
+            let db = a.value;
+            assert(std.sqlite.exec(db, "CREATE TABLE items(id INTEGER PRIMARY KEY)", []).ok, "schema");
+            assert(std.sqlite.begin(db).ok, "transaction");
+            assert(std.sqlite.exec(db, "INSERT INTO items VALUES(7)", []).ok, "insert");
+            assert(std.sqlite.commit(db).ok, "commit");
+            let sql = "SELECT id FROM items";
+            assert(!std.sqlite.query(b.value, sql, [], 1).ok, "shared storage");
+            print(std.sqlite.query(db, sql, [], 1).rows[0][0].i);
+            print(std.sqlite.query(db, "PRAGMA foreign_keys", [], 1).rows[0][0].i);
+            assert(std.sqlite.close(db).ok && !std.sqlite.close(a.value).ok, "alias");
+            let c = std.sqlite.open_temporary();
+            assert(c.ok && !std.sqlite.query(c.value, sql, [], 1).ok, "previous storage survived");
+            assert(std.sqlite.close(c.value).ok && std.sqlite.close(b.value).ok, "close");
+        ''', stress=True)
+        self.assertEqual(result, b'7\n1\n')
+
     def test_open_existing_does_not_create_a_database_on_a_missing_path(self):
         output = self.program('''
             let path = arg_at(0);
