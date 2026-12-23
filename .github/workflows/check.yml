@@ -31,16 +31,46 @@ jobs:
           python -m pip install ziglang==0.14.1 wasmtime==51.0.0
           python -c "from pathlib import Path; import os, ziglang; p = Path(ziglang.__file__).parent / ('zig.exe' if os.name == 'nt' else 'zig'); assert p.is_file(); print('SAKUST_ZIG=' + str(p))" >> "$GITHUB_ENV"
       - run: python -m unittest discover -s tests -v
-      - run: python tools/check_course.py
+      - run: python tools/check_course.py --export build/solutions
       - run: python benchmarks/verify.py
       - run: python -m pip wheel . --no-deps --wheel-dir dist
       - run: python tools/check_wheel.py dist/sakust-0.2.0-py3-none-any.whl
       - name: Package the VS Code client
-        if: runner.os == 'Linux'
+        shell: bash
         run: |
           npm --prefix editors/vscode ci --ignore-scripts --no-audit --no-fund
           node --check editors/vscode/extension.js
           npm --prefix editors/vscode run package
+      - name: Install the book renderer
+        if: runner.os == 'Windows'
+        working-directory: tools/book
+        run: npm.cmd ci --ignore-scripts --no-audit --no-fund
+      - name: Build and exercise the offline Windows kit
+        if: runner.os == 'Windows'
+        run: python tools/windows_kit.py build dist/windows-x64 dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix build/solutions
+      - name: Check the file reader offline with Chrome
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -m pip install playwright==1.65.0
+          python tools/check_book.py dist/windows-x64
+      - name: Upload the Windows kit including the source tree's dotfiles
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sakust-0.2.0-windows-x64
+          path: dist/windows-x64/
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Download the Windows kit
+        if: runner.os == 'Windows'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sakust-0.2.0-windows-x64
+          path: build/download
+      - name: Verify every downloaded kit file
+        if: runner.os == 'Windows'
+        run: python tools/windows_kit.py compare dist/windows-x64 build/download
       - name: Bundle the six example projects and record file digests
         if: runner.os == 'Linux'
         run: |

@@ -1,0 +1,146 @@
+"""Build the offline Windows x64 kit from a clean commit or compare its downloaded copy."""
+
+import argparse
+from hashlib import sha256
+from io import BytesIO
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import venv
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from check_course import ROOT, audit_lesson, check, examples, require
+
+
+PROGRAMS = {
+    'jsonl_dir': 'jsonl_dir.sak', 'word_count': 'word_count.sak',
+    'csv_totals': 'csv_totals.sak', 'json_get': 'json_get.sak',
+    'till': 'outbox', 'ledger': 'ledger', 'import': 'ledger_db', 'api': 'inventory_api',
+}
+PACKAGES = ('series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox')
+
+
+def git(*args):
+    return subprocess.check_output(['git', *args], cwd=ROOT, timeout=60)
+
+
+def files(root):
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file())
+
+
+def manifest(root):
+    return ''.join(f'{sha256((root / name).read_bytes()).hexdigest()}  {name}\n'
+                   for name in files(root) if name != 'SHA256SUMS').encode()
+
+
+def compare(original, restored):
+    names = files(original)
+    require((original / 'SHA256SUMS').read_bytes() == manifest(original), 'invalid original manifest')
+    require(files(restored) == names, 'missing or extra files after transfer')
+    for name in names:
+        require((original / name).read_bytes() == (restored / name).read_bytes(), f'changed file: {name}')
+    print('PASS SHA256SUMS and byte comparison:', len(names), 'files')
+
+
+def smoke(kit):
+    # The unpacked copy is disposable. Run only after comparing every byte.
+    bin_dir = kit / 'bin'
+    data = kit / 'src/examples'
+    (bin_dir / 'слова.txt').write_bytes('чай coffee чай'.encode())
+    check(bin_dir / 'word_count.exe', 'kit tokens', 'чай\t2\ncoffee\t1\n'.encode(), args=['слова.txt'])
+    check(bin_dir / 'csv_totals.exe', 'kit CSV', b'group,amount\n"a,b",3\n', b'group,amount\n"a,b",5\n"a,b",-2')
+    check(bin_dir / 'json_get.exe', 'kit JSON', b'1.50\n', b'{"a/b":[1.50]}', ['/a~1b/0'])
+    report = bin_dir / 'values.ndjson'
+    args = [data / 'metrics', report, '/value']
+    check(bin_dir / 'jsonl_dir.exe', 'kit batch', b'', args=args)
+    (data / 'metrics/ёж.jsonl').write_bytes(b'{"value":3}\n{}\n')
+    check(bin_dir / 'jsonl_dir.exe', 'kit failure', b'', args=args, code=1, error='"ёж.jsonl": line 2:')
+    require(report.read_bytes() == b'13.25\n-2\n8.75\n', 'old report lost')
+    check(bin_dir / 'ledger.exe', 'kit ledger', (data / 'ledger/expected.jsonl').read_bytes(),
+          (data / 'ledger/events.jsonl').read_bytes(), ['3'])
+    [(name, _, expected, options)] = [e for e in examples(kit / 'src/course/32-propagation.md') if 'audit' in e[3]]
+    audit_lesson(bin_dir / 'lost.exe', name, expected, options['audit'], prebuilt=True)
+    print('PASS nine unpacked Windows programs, including a late failure and checkout recovery')
+
+
+def compile_kit(kit, env_dir, wheel, vsix, solutions):
+    src = kit / 'src'
+    install = kit / 'install'
+    for folder in ('bin', 'install', 'packages', 'solutions'):
+        (kit / folder).mkdir()
+    for path in solutions.glob('*.sak'):
+        shutil.copyfile(path, kit / 'solutions' / path.name)
+    with ZipFile(wheel) as archive:
+        for name in files(src / 'sakust'):
+            if name.endswith(('.sak', '.h', '.py')):
+                require(archive.read('sakust/' + name) == (src / 'sakust' / name).read_bytes(), name)
+    with ZipFile(vsix) as archive:
+        for name in ('extension.js', 'package.json', 'language-configuration.json', 'sakust.tmLanguage.json'):
+            require(archive.read('extension/' + name) == (src / 'editors/vscode' / name).read_bytes(), name)
+    for path in (wheel, vsix):
+        shutil.copyfile(path, install / path.name)
+    subprocess.run(['node', ROOT / 'tools/book/build.mjs', kit], cwd=kit, check=True, timeout=60)
+    venv.create(env_dir, with_pip=True)
+    python = env_dir / 'Scripts/python.exe'
+
+    def run(*args):
+        subprocess.run([python, '-I', '-X', 'utf8', '-m', *args], cwd=kit, check=True, timeout=120)
+
+    run('pip', '--isolated', 'install', '--no-index', '--no-deps', install / wheel.name)
+    for name, project in PROGRAMS.items():
+        run('sakust', 'build', src / 'examples' / project, '-o', kit / 'bin' / (name + '.exe'))
+    run('sakust', 'build', kit / 'solutions/32-propagation-5.sak', '-o', kit / 'bin/lost.exe')
+    for project in PACKAGES:
+        package = kit / 'packages' / (project + '.sakpkg')
+        run('sakust', 'pack', src / 'examples' / project, '-o', package)
+        run('sakust', 'inspect', package, '--sha256', sha256(package.read_bytes()).hexdigest())
+
+
+def build(dest, wheel, vsix, solutions):
+    require(os.name == 'nt', 'build on Windows x64 with the MSVC x64 tools')
+    archive = dest.with_name(dest.name + '.zip')
+    require(not dest.exists() and not archive.exists(), 'use a new destination')
+    ref = git('rev-parse', 'HEAD').decode().strip()
+    require(not git('status', '--porcelain', '--untracked-files=no'), 'commit tracked changes first')
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix='kit-') as stage:
+        work = Path(stage)
+        kit = work / 'kit'
+        with ZipFile(BytesIO(git('archive', '--format=zip', ref))) as tree:
+            tree.extractall(kit / 'src')
+        (kit / 'COMMIT').write_bytes((ref + '\n').encode())
+        shutil.copyfile(kit / 'src/tools/book/START.ru.txt', kit / 'START.ru.txt')
+        compile_kit(kit, work / 'env', wheel, vsix, solutions)
+        (kit / 'SHA256SUMS').write_bytes(manifest(kit))
+        zipped = work / 'kit.zip'
+        with ZipFile(zipped, 'x', compression=ZIP_DEFLATED) as output:
+            for name in files(kit):
+                output.write(kit / name, name)
+        with tempfile.TemporaryDirectory(prefix='sakust kit ') as tmp:
+            with ZipFile(zipped) as saved:
+                saved.extractall(tmp)
+            compare(kit, Path(tmp))
+            smoke(Path(tmp))
+        kit.rename(dest)
+        zipped.rename(archive)
+    print('PASS', ref, archive, archive.stat().st_size, 'bytes, sha256', sha256(archive.read_bytes()).hexdigest())
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest='command', required=True)
+    make = actions.add_parser('build')
+    make.add_argument('destination', type=Path)
+    make.add_argument('wheel', type=Path)
+    make.add_argument('vsix', type=Path)
+    make.add_argument('solutions', type=Path, help='output of check_course.py --export')
+    verify = actions.add_parser('compare')
+    verify.add_argument('original', type=Path)
+    verify.add_argument('download', type=Path)
+    args = parser.parse_args()
+    if args.command == 'build':
+        build(args.destination.resolve(), args.wheel.resolve(), args.vsix.resolve(), args.solutions.resolve())
+    else:
+        compare(args.original.resolve(), args.download.resolve())

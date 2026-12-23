@@ -99,13 +99,14 @@ def get(url, path, status, expected):
         client.close()
 
 
-def audit_lesson(exe, label, want, reports):
+def audit_lesson(exe, label, want, reports, *, prebuilt=False):
     # Compare the same queue to the same partial ledger before and after
     # acquiring real receipts from a separate, complete ledger.
     root = exe.parent
     till, importer, server = root / 'till.exe', root / 'import.exe', root / 'api.exe'
-    for project, out in [('outbox', till), ('ledger_db', importer), ('inventory_api', server)]:
-        cli('build', 'examples/' + project, '-o', out)
+    if not prebuilt:
+        for project, out in [('outbox', till), ('ledger_db', importer), ('inventory_api', server)]:
+            cli('build', 'examples/' + project, '-o', out)
     rows = (ROOT / 'examples/ledger/events.jsonl').read_bytes()
     first = rows.splitlines()[0]
     stock = b'{"item":"tea","stock":7}\n'

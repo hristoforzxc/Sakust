@@ -1,0 +1,101 @@
+Sakust 0.2.0 · Windows x64
+
+Распакуй весь архив в новую папку. Открой index.html в браузере. Слева выбери
+«Первый запуск», если изучаешь программирование с нуля. Поиск работает без сети:
+введи std.dir и нажми Enter. Escape вернёт оглавление. На узком экране список
+открывается кнопкой «Главы». Значок ↗ у ссылки означает внешний сайт.
+
+В книге нажми на имя файла над программой, чтобы сохранить решение. Все решения
+также лежат в solutions. Например, 33-directories-2.sak — вторая программа из
+главы 33. Данные, аргументы, зависимости и ожидаемый вывод описаны рядом с кодом.
+Команды из книги выполняй в папке src: в ней уже есть исходники репозитория.
+Команды ниже выполняй в PowerShell в папке с этим файлом.
+
+1. Проверь копию до первого запуска
+
+  $ErrorActionPreference = 'Stop'
+  Get-Content -Encoding UTF8 .\SHA256SUMS | ForEach-Object {
+      $sum, $path = $_ -split '  ', 2
+      if ((Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -ne $sum) { throw $path }
+  }
+
+При успехе вывода нет. Список проверяет целостность распакованных файлов.
+Источник сборки указан в COMMIT. Чтобы проверить происхождение архива, сравни
+его SHA-256 со значением издателя для этого же ZIP. Локальная сборка и архив
+из GitHub Actions могут иметь разное время упаковки и разные контрольные суммы.
+
+2. Получи первый отчёт без установки Python, Node.js или компилятора
+
+  .\bin\jsonl_dir.exe .\src\examples\metrics .\values.ndjson /value
+  $LASTEXITCODE
+  Get-Content .\values.ndjson
+
+Ожидай код 0 и три строки: 13.25, -2, 8.75. Программа заменит values.ndjson
+при успехе. Как она ведёт себя при ошибке в последней записи, проверь в главе 33.
+
+  'tea coffee tea' | Set-Content .\words.txt -Encoding ascii
+  .\bin\word_count.exe .\words.txt
+  @('group,amount','east,5','east,-2') | .\bin\csv_totals.exe
+  '{"tea":{"stock":5}}' | .\bin\json_get.exe /tea/stock
+
+Первая команда подсчёта выдаст tea и 2, coffee и 1 через табуляцию. Вторая
+выдаст заголовок group,amount и строку east,3. Последняя напечатает 5.
+
+3. Проведи три операции, потеряй часть копии склада и найди пропажу
+
+Для опыта нужны новые имена баз. Базы хранятся на диске после выхода программы.
+Используй учебные данные. Для SQLite нужен системный winsqlite3.dll. Все строки
+примера состоят из ASCII, поэтому подходят и для Windows PowerShell 5.1.
+
+  $events = '.\src\examples\ledger\events.jsonl'
+  Get-Content $events | .\bin\ledger.exe 3
+  Get-Content $events -TotalCount 1 | .\bin\import.exe .\partial.db
+  Get-Content $events | .\bin\till.exe enqueue .\queue.db
+  .\bin\api.exe .\full.db 0 3
+
+ledger покажет остатки coffee: 3 и tea: 5. Четвёртая строка повторяет событие s3,
+поэтому касса ответит {"added":3}. Сервер напечатает адрес на 127.0.0.1. Оставь
+его работать. Открой вторую консоль PowerShell в той же папке, вставь адрес
+по приглашению первой команды. Сервер завершится после трёх соединений.
+
+  $url = Read-Host 'Адрес из первой консоли'
+  .\bin\till.exe flush .\queue.db $url
+  .\bin\till.exe audit .\queue.db .\full.db
+  $LASTEXITCODE
+  .\bin\till.exe audit .\queue.db .\partial.db
+  $LASTEXITCODE
+  .\bin\lost.exe .\queue.db .\partial.db
+
+Для полной базы код 0, для частичной — 3. lost напечатает "s2" и "s3" на разных
+строках. В главе 32 есть разбор каждой команды, отката и повторного импорта.
+lost — решение для учебной базы до 10 000 квитанций. Для больших журналов
+используй till audit: он сверяет обе базы порциями.
+
+4. Установи компилятор и редактор, если будешь менять программы
+
+Установи Python 3.12. Для сборки EXE нужны Visual Studio Build Tools, нагрузка
+«Разработка классических приложений на C++», MSVC x64 и Windows SDK. Проверка
+типов и подсказки редактора работают с одним Python и установленным wheel.
+
+  py -3.12 -m venv .venv
+  .\.venv\Scripts\python.exe -m pip install --no-index --no-deps .\install\sakust-0.2.0-py3-none-any.whl
+  $sakust = (Resolve-Path .\.venv\Scripts\sakust.exe).Path
+  & $sakust --version
+  & $sakust check .\solutions\01-start-1.sak
+  & $sakust run .\solutions\01-start-1.sak
+
+Версия: sakust 0.2.0. check при успехе молчит. run напечатает «Склад открыт»
+и 7. В VS Code выбери Extensions: Install from VSIX, открой файл из install.
+В настройку sakust.serverPath вставь полный путь, который покажет команда
+  $sakust
+Перезагрузи окно редактора и открой .sak. Работа с подсказками — в главе 27.
+
+5. Перенеси проект в другую папку
+
+  & $sakust inspect .\packages\inventory_api.sakpkg
+  & $sakust unpack .\packages\inventory_api.sakpkg -o .\shop
+  & $sakust test .\shop
+
+Папка shop не должна существовать до unpack. Вместе с сервером распакуются
+его библиотеки ledger и ledger_db. Состав остальных пакетов и повторная
+упаковка разобраны в главе 30.

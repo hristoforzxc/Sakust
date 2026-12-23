@@ -30,6 +30,35 @@ func main() {
 
 Output: `tea: 2`, then `coffee: 1`. A map iterates in first insertion order.
 
+## Windows x64 kit with the offline course
+
+Open a successful [Actions run](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml)
+and download **sakust-0.2.0-windows-x64** under Artifacts. Sign in to GitHub
+to download it. Extract the whole ZIP. Open `index.html` for the searchable
+Russian course and [START.ru.txt](tools/book/START.ru.txt) for the commands.
+The nine Windows programs in `bin` run without a compiler. `install` contains
+the CLI wheel and VS Code extension. Use `src` as the working directory for
+the lessons. `solutions` contains the tested examples. `COMMIT` identifies
+the source revision and `SHA256SUMS` covers every other file except itself.
+
+To rebuild from a clean Windows clone with Git, Node 22, Python 3.12 and the
+tools below, use new output directories. The final browser check also needs
+Google Chrome and `python -m pip install playwright==1.65.0`.
+
+```powershell
+py -3.12 tools/check_course.py --export build/solutions
+py -3.12 -m pip wheel . --no-deps -w dist
+npm.cmd --prefix editors/vscode ci --ignore-scripts
+npm.cmd --prefix editors/vscode run package
+npm.cmd --prefix tools/book ci --ignore-scripts
+py -3.12 tools/windows_kit.py build dist/windows-x64 dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix build/solutions
+py -3.12 tools/check_book.py dist/windows-x64
+```
+
+The builder extracts `dist/windows-x64.zip` into a temporary directory,
+checks the files byte for byte and runs the nine extracted programs there.
+The Windows job also compares the downloaded Actions artifact with its input.
+
 ## Build requirements
 
 Use Python 3.11+ (examples use 3.12). `check`, `lsp` and `emit-c` need only the
