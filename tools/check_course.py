@@ -68,14 +68,17 @@ def examples(page):
         options = json.loads(case[1]) if case else {}
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
                                  'reject', 'inspection', 'library', 'reconcile', 'audit', 'directory', 'csv_file',
-                                 'csv_groups', 'batch_rollback', 'fmt', 'env', 'rewrite'},
+                                 'csv_groups', 'batch_rollback', 'fmt', 'env', 'rewrite', 'catalog', 'pin'},
                 f'{label}: bad options')
+        if 'pin' in options:
+            pins = re.findall(r"^\$pin = '([a-f0-9]{64})'$", doc, re.M)
+            require('library' in options and pins == [options['pin']], f'{label}: inconsistent SHA-256')
         if 'env' in options:
             require(set(options) == {'env'} and len(options['env']) == 1 and
                     set(options['env']) <= {'SHOP_LABEL', 'SHOP_WORKERS'}, f'{label}: expected one shop setting')
         require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit',
                                                'directory', 'csv_file', 'csv_groups', 'batch_rollback', 'fmt', 'env',
-                                               'rewrite')) <= 1,
+                                               'rewrite', 'catalog')) <= 1,
                 f'{label}: multiple peers')
         if 'csv_groups' in options:
             data = [b[2].encode() for b in blocks if b[1] == 'csv']
@@ -232,6 +235,15 @@ def csv_lesson(exe, label, want, options):
 
 
 def run_lesson(exe, label, want, options):
+    if 'catalog' in options:
+        rows = cli('search', options['catalog'], '--registry', ROOT / 'registry', '--json')
+        check(exe, label, want, rows)
+        check(exe, label, want, json.dumps(json.loads(rows)[::-1]).encode())
+        check(exe, label, b'', b'[]', code=1, error='release missing')
+        check(exe, label, b'', b'{}', code=1, error='expected array')
+        check(exe, label, b'', rows.rstrip()[:-1] + b',{}]', code=1, error='bad row')
+        print(f'PASS {label}: exact match, reversed order, absent version and late error', flush=True)
+        return
     if 'rewrite' in options:
         path = exe.parent / 'sample.bin'
         original = bytes.fromhex(options['rewrite'])
@@ -382,9 +394,13 @@ def run_chapter(page, base, export):
             name, version = options['library']
             path = folder / 'consumer'
             cli('init', path)
-            archive = folder / 'library.sakpkg'
-            cli('pack', ROOT / 'examples' / name, '-o', archive)
-            cli('unpack', archive, '-o', path / 'vendor' / name)
+            if 'pin' in options:
+                cli('fetch', f'{name}@{version}', '--sha256', options['pin'], '--registry', ROOT / 'registry',
+                    '-o', path / 'vendor' / name)
+            else:
+                archive = folder / 'library.sakpkg'
+                cli('pack', ROOT / 'examples' / name, '-o', archive)
+                cli('unpack', archive, '-o', path / 'vendor' / name)
             with (path / 'sakust.toml').open('a', encoding='utf-8', newline='\n') as manifest:
                 manifest.write(f'{name} = {{ path = "vendor/{name}", version = "{version}" }}\n')
             (path / 'src/main.sak').write_text(source, encoding='utf-8')
@@ -398,6 +414,16 @@ def run_chapter(page, base, export):
         run_lesson(exe, label, want, options)
         if 'func test_' in source:
             cli('test', path, *adapter)
+        if 'pin' in options:
+            registry = folder / 'team'
+            cli('publish', path, '--registry', registry, '--description', 'Приёмка чая')
+            [entry] = json.loads(cli('search', 'ЧАЯ', '--json', '--registry', registry))
+            copy = folder / 'recovered'
+            cli('fetch', 'consumer@0.1.0', '--registry', registry, '--sha256', entry['sha256'], '-o', copy)
+            registry.rename(folder / 'disconnected')
+            cli('test', copy)
+            require(cli('run', copy) == want, f'{label}: published client output changed')
+            print(f'PASS {label}: pinned library, publish consumer, fetch and run offline', flush=True)
         for old, new, message in options.get('reject', []):
             require(source.count(old) == 1, f'{label}: expected one occurrence of {old!r}')
             broken = folder / 'broken.sak'

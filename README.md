@@ -19,6 +19,7 @@ Use [process environment settings](course/38-environment.md) for scheduled runs,
 and read them before launching parallel workers.
 Start a [background task](course/39-tasks.md) to read one file while the main thread reads another.
 Use [streaming search and replacement](course/40-search.md) for binary files, including matches split across reads.
+Find a [published package](registry/index.json) and [build it offline](course/41-registry.md) after one download.
 Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
 and `return ::Ok(value);` when the signature already specifies the result type.
 
@@ -266,6 +267,42 @@ process, without invoking `main`. Tests have no parameters, type parameters
 or return value. A failure, a timeout (default 30 seconds per test), or no
 matches gives status 1. Dependency tests run in their own package.
 
+### Fetch an exact package release
+
+With Sakust installed, these commands work outside the checkout. Pick a new
+output directory. The default [public catalog](registry/index.json) on GitHub
+includes `series`, `metrics`, `ledger`, `ledger_db`, `inventory_api` and `outbox`.
+
+```powershell
+python -m sakust search metrics
+python -m sakust fetch metrics@0.1.0 -o daily --sha256 5810c8267d16dc15336a2071a2d2b6cd62aa8f29fe373c9801978aa94af9a3ab
+python -m sakust test daily/vendor/series
+python -m sakust test daily
+'{"group":"east","value":7}' | python -m sakust run daily
+```
+
+Expect `{"group":"east","count":1,"min":7,"max":7,"mean":7}`. The archive
+contains the exact `series` sources used by `metrics`. Only `search` and
+`fetch` contact the catalog. For offline use, add `--registry registry` to
+those commands from the checkout. `search --json` includes archive sizes and
+digests. Supply a SHA-256 from a trusted record to pin the download independently
+of the catalog. Review code before running programs or tests.
+
+To share a project, publish into your own directory, then copy the directory
+or serve it over HTTPS. A release includes its description and is immutable.
+Publishing requires hard links; `publish` never uploads anything.
+
+```powershell
+python -m sakust publish daily --registry team --description "Daily readings"
+python -m sakust search readings --registry team --json
+python -m sakust fetch metrics@0.1.0 --registry team -o received
+```
+
+See [chapter 41](course/41-registry.md) for a library consumer, version
+changes and recovery. From a checkout, run `python tools/check_registry.py`
+to compare the catalog with the examples and verify a 4,096-row report against
+Python. Add `--public` to fetch the same releases from GitHub.
+
 ### Send a project without its checkout
 
 Copying `examples/inventory_api` alone loses two sibling libraries. Ship the
@@ -291,7 +328,7 @@ into place. Repacking preserves the archive bytes even at a different path.
 
 The bundle carries Sakust sources. Supply the compiler, input files, database
 and any C adapters separately. The [CI artifact](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml)
-includes six `.sakpkg` examples in `dist/`, the wheel, VSIX and `SHA256SUMS`.
+includes six `.sakpkg` examples in `dist/`, the offline `registry/`, the wheel, VSIX and `SHA256SUMS`.
 See [chapter 30](course/30-bundles.md) for standalone libraries and a worked
 example of checking a delivery before using it.
 
@@ -1178,8 +1215,9 @@ Invalid input produces no report. [Measured results](benchmarks/README.md#stock-
 
 ## Current limits
 
-There is no public package registry, general socket API, GUI
-toolkit or direct machine-code backend.
+The catalog supports exact versions and local publication. It has no account
+service, automatic upgrades or version-range solver. There is no general socket
+API, GUI toolkit or direct machine-code backend.
 WASI targets Preview 1 command-line hosts; the runtime does not expose a browser DOM.
 
 ## Examples

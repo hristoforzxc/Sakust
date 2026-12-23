@@ -31,11 +31,14 @@ jobs:
           python -m pip install ziglang==0.14.1 wasmtime==51.0.0
           python -c "from pathlib import Path; import os, ziglang; p = Path(ziglang.__file__).parent / ('zig.exe' if os.name == 'nt' else 'zig'); assert p.is_file(); print('SAKUST_ZIG=' + str(p))" >> "$GITHUB_ENV"
       - run: python -m unittest discover -s tests -v
+      - run: python tools/check_registry.py
       - run: python tools/check_course.py --export build/solutions
       - run: python -m sakust fmt --check build/solutions/37-format-1.sak
       - run: python -m sakust fmt --check build/solutions/38-environment-1.sak
       - run: python -m sakust fmt --check build/solutions/39-tasks-1.sak
       - run: python -m sakust fmt --check build/solutions/40-search-1.sak
+      - run: python -m sakust fmt --check build/solutions/41-registry-1.sak
+      - run: python -m sakust fmt --check build/solutions/41-registry-2.sak
       - run: python -m sakust fmt --check examples/replace_file.sak
       - run: python -m sakust fmt --check sakust/std/search.sak
       - run: python -m sakust fmt --check sakust/std/rewrite.sak
@@ -79,7 +82,7 @@ jobs:
           for name in series metrics ledger ledger_db inventory_api outbox; do
             python -m sakust pack "examples/$name" -o "dist/$name.sakpkg"
           done
-          sha256sum dist/*.whl dist/*.sakpkg editors/vscode/*.vsix | tee SHA256SUMS
+          sha256sum dist/*.whl dist/*.sakpkg editors/vscode/*.vsix registry/index.json registry/*.sakpkg | tee SHA256SUMS
       - name: Upload CLI, editor and offline projects for this commit
         id: linux
         if: runner.os == 'Linux'
@@ -91,6 +94,8 @@ jobs:
             dist/*.whl
             dist/*.sakpkg
             editors/vscode/*.vsix
+            registry/index.json
+            registry/*.sakpkg
             SHA256SUMS
       - name: Download this job's upload by artifact ID
         id: download
@@ -114,8 +119,8 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: ${{ steps.download.outcome == 'failure' && 'build/retry' || 'build/download' }}
         run: |
-          test "$(find . -type f | wc -l)" -eq 9
           sha256sum --check SHA256SUMS
-          for file in SHA256SUMS dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix dist/*.sakpkg; do
+          test "$(find . -type f | wc -l)" -eq "$((1 + $(wc -l < ../../SHA256SUMS)))"
+          for file in SHA256SUMS dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix dist/*.sakpkg registry/index.json registry/*.sakpkg; do
             cmp "$file" "../../$file"
           done

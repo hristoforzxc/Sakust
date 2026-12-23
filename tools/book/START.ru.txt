@@ -166,3 +166,17 @@ PowerShell и передаются запущенным из него прогр
 С лимитом 2 программа выдаст в stderr «output limit exceeded». Код 1, в файле
 осталось ababa. С лимитом 3 получишь число замен 1, код 0 и текст Xba.
 Второе вхождение aba начинается внутри первого, поэтому в замену не попадает.
+
+9. Получи пакет без сети (глава 41)
+
+После установки из пункта 4 выполни в том же окне PowerShell. Нужна свободная
+папка daily: её создаст fetch. Для первых трёх команд компилятор C не нужен.
+
+  & $sakust search metrics --registry .\src\registry
+  & $sakust fetch metrics@0.1.0 --registry .\src\registry -o .\daily --sha256 5810c8267d16dc15336a2071a2d2b6cd62aa8f29fe373c9801978aa94af9a3ab
+  & $sakust check .\daily
+  Get-Content .\src\examples\metrics\records.jsonl | & $sakust run .\daily
+
+В daily\vendor\series появится библиотека. У east один замер со значением -2,
+у west два замера со средним 11. Чтобы получить те же исходники через GitHub,
+убери --registry и его аргумент и укажи другую свободную папку после -o.

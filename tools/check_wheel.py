@@ -51,6 +51,18 @@ def check(wheel: Path) -> None:
             output = run('test', name)
             if b'2 passed, 0 failed' not in output:
                 raise ValueError(output)
+        run('publish', 'metrics', '--description', 'Сводка', '--registry', 'local')
+        [item] = json.loads(run('search', 'сводка', '--registry', 'local', '--json'))
+        published = (ROOT / 'registry/metrics-0.1.0.sakpkg').read_bytes()
+        if item['sha256'] != sha256(published).hexdigest() or item['bytes'] != len(published):
+            raise ValueError('installed publisher changed the metrics archive')
+        run('fetch', 'metrics@0.1.0', '--registry', 'local', '--sha256', item['sha256'], '-o', 'report')
+        shutil.rmtree(cwd / 'local')
+        run('check', 'report/vendor/series')
+        run('pack', 'report', '-o', 'verified.sakpkg')
+        if (cwd / 'verified.sakpkg').read_bytes() != published:
+            raise ValueError('installed fetch did not restore the published graph')
+        print('PASS installed publish, search, pinned fetch and offline repack')
         run('init', 'demo')
         if run('run', 'demo') != b'Hello, demo!\n':
             raise ValueError('init/run failed')
