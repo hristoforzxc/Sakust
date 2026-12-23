@@ -42,7 +42,7 @@ def declarations(module: ast.Module):
 def signature(decl: ast.FunctionDecl | ast.StructDecl) -> str:
     if isinstance(decl, ast.StructDecl):
         params = '<' + ', '.join(decl.type_parameters) + '>' if decl.type_parameters else ''
-        return f'struct {decl.name}{params}'
+        return f'{decl.kind} {decl.name}{params}'
     args = ', '.join(f'{p.name}: {p.resolved_type or p.type_name}' for p in decl.parameters)
     params = [f'{t}: {decl.constraints[t]}' if t in decl.constraints else t for t in decl.type_parameters]
     types = '<' + ', '.join(params) + '>' if params else ''
@@ -52,6 +52,11 @@ def signature(decl: ast.FunctionDecl | ast.StructDecl) -> str:
 
 def field_name(field: ast.StructField) -> Span:
     return Span(field.span.start, field.span.start + len(field.name))
+
+
+def variant_detail(owner, name, payload):
+    args = f'({payload})' if payload and payload != 'Unit' else ''
+    return f'{owner}::{name}{args}'.replace('$', '')
 
 
 class Index:
@@ -85,6 +90,11 @@ class Index:
             target = self._location(struct, field_name(original))
         return Symbol(span, f'{name}: {inferred}'.replace('$', ''), target)
 
+    def _variant(self, owner, node, payload):
+        enum = self.structs[owner.partition('<')[0]]
+        target = self._location(enum, field_name(enum.fields[node.tag]))
+        return Symbol(node.name_span, variant_detail(owner, node.name, payload), target)
+
     def _symbols(self, path, module):
         for span, variable in self.bindings[path].items():
             name = module.source.text[span.start:span.end]
@@ -107,7 +117,9 @@ class Index:
             if isinstance(decl, ast.StructDecl):
                 for f in decl.fields:
                     name = field_name(f)
-                    yield Symbol(name, f'{f.name}: {f.type_name}', Location(path, name))
+                    detail = (variant_detail(decl.name, f.name, f.type_name) if decl.is_enum
+                              else f'{f.name}: {f.type_name}')
+                    yield Symbol(name, detail, Location(path, name))
                 continue
             for node in ast.walk(decl.body):
                 if isinstance(node, ast.CallExpr):
@@ -119,6 +131,13 @@ class Index:
                         yield Symbol(node.name_span, detail, None)
                     if node.parallel_worker:
                         yield self._function(node.arguments[-1].name_span, node.parallel_worker)
+                elif isinstance(node, ast.VariantExpr):
+                    enum = self.structs[node.inferred_type.partition('<')[0]]
+                    yield Symbol(node.type_span, 'enum ' + node.inferred_type.replace('$', ''), self._location(enum))
+                    yield self._variant(node.inferred_type, node, node.payload.inferred_type if node.payload else None)
+                elif isinstance(node, ast.MatchStmt):
+                    for arm in node.arms:
+                        yield self._variant(node.value.inferred_type, arm, arm.payload_type)
                 elif isinstance(node, ast.StructExpr):
                     struct = self.structs.get(node.inferred_type.partition('<')[0])
                     if struct:
@@ -172,8 +191,8 @@ class Index:
 def _items(module, public):
     for decl in declarations(module):
         if not public or decl.is_public:
-            yield {'label': decl.name, 'kind': 22 if isinstance(decl, ast.StructDecl) else 3,
-                   'detail': signature(decl)}
+            kind = (13 if decl.is_enum else 22) if isinstance(decl, ast.StructDecl) else 3
+            yield {'label': decl.name, 'kind': kind, 'detail': signature(decl)}
 
 
 class _AtCursor(Exception):
@@ -186,23 +205,41 @@ class _CompletionChecker(TypeChecker):
         self.document = next(m for m in program.modules if Path(m.source.path).resolve() == path)
         self.cursor = cursor
         self.items = []
+        self.in_arm = False
+
+    def _members(self, owner, *, variants, exclude=()):
+        layout = self.layouts.get(owner)
+        if not layout or layout.is_enum != variants:
+            return
+        original = self.structs[owner.partition('<')[0]]
+        for field, concrete in zip(original.fields, layout.fields):
+            if field.name in exclude:
+                continue
+            try:
+                self._check_visible_leaves(field.resolved_type, self.cursor)
+            except CompileError:
+                continue
+            detail = self._display_type(concrete.resolved_type)
+            if variants:
+                detail = variant_detail(owner, field.name, detail)
+            self.items.append({'label': field.name, 'kind': 20 if variants else 5, 'detail': detail})
+
+    def _check_match(self, statement):
+        if self.current_source is self.document.source and any(a.name_span == self.cursor for a in statement.arms):
+            self.in_arm = True
+            handled = {a.name for a in statement.arms if a.name_span != self.cursor}
+            self._members(self._check_expression(statement.value), variants=True, exclude=handled)
+            raise _AtCursor
+        return super()._check_match(statement)
 
     def _check_expression(self, expression, expected=None):
         if (self.current_source is not self.document.source or
                 getattr(expression, 'name_span', None) != self.cursor):
             return super()._check_expression(expression, expected)
-        if isinstance(expression, ast.FieldExpr):
-            owner = self._check_expression(expression.target)
-            layout = self.layouts.get(owner)
-            if layout:
-                original = self.structs[owner.partition('<')[0]]
-                for field, concrete in zip(original.fields, layout.fields):
-                    try:
-                        self._check_visible_leaves(field.resolved_type, self.cursor)
-                    except CompileError:
-                        continue
-                    self.items.append({'label': field.name, 'kind': 5,
-                                       'detail': self._display_type(concrete.resolved_type)})
+        if isinstance(expression, ast.VariantExpr):
+            self._members(self._require_known_type(expression.type_name, expression.type_span), variants=True)
+        elif isinstance(expression, ast.FieldExpr):
+            self._members(self._check_expression(expression.target), variants=False)
         else:
             scope = {name: v for frame in self.scopes for name, v in frame.items()}
             self.items = [{'label': name, 'kind': 6, 'detail': self._display_type(v.type_name)}
@@ -229,17 +266,22 @@ def _probe(path, text, start, tokens, buffers):
     suffix = ''
     while stack and stack[-1] != '}':
         suffix += stack.pop()
-    suffix += ';' + ''.join(reversed(stack))
-    for tail in dict.fromkeys((text[end:], suffix)):
+    closing = ''.join(reversed(stack))
+    tails = [text[end:], suffix + ';' + closing]
+    if tokens and tokens[-1].kind in ('LEFT_BRACE', 'RIGHT_BRACE'):
+        # An unfinished arm needs a block, not a statement terminator. Keep
+        # following arms when possible, including forward declarations.
+        tails.extend((' {}' + text[end:], ' {}' + closing))
+    for tail in dict.fromkeys(tails):
         try:
             program, _ = load_document(path, {**buffers, path: (prefix + tail).encode()})
             checker = _CompletionChecker(program, path, Span(start, len(prefix)))
             checker.check(program, require_main=False)
         except _AtCursor:
-            return checker.items
+            return checker.items, checker.in_arm
         except CHECK_ERRORS:
             continue
-    return []
+    return [], False
 
 
 def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path, bytes], index: Index | None):
@@ -257,12 +299,16 @@ def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path,
     start = offset
     if tokens and tokens[-1].kind == 'IDENTIFIER' and tokens[-1].span.end == offset:
         start = tokens.pop().span.start
+    if tokens and tokens[-1].kind == 'DOUBLE_COLON':
+        return _probe(path, source.text, start, tokens, buffers)[0]
     if not tokens or tokens[-1].kind != 'DOT':
-        result = _probe(path, source.text, start, tokens, buffers)
+        result, in_arm = _probe(path, source.text, start, tokens, buffers)
+        if in_arm:
+            return result
         if not result and index:
             result.extend(_items(index.files[path], False))
         result.extend({'label': name, 'kind': 3} for name in sorted(BUILTIN_NAMES))
-        result.extend({'label': name, 'kind': 14} for name in (*Lexer._KEYWORDS, 'extern', 'defer'))
+        result.extend({'label': name, 'kind': 14} for name in (*Lexer._KEYWORDS, 'extern', 'defer', 'enum', 'match'))
         return result
     parts = []
     cursor = len(tokens)
@@ -286,4 +332,4 @@ def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path,
             for module in result.program.modules:
                 if module.module_path == owner:
                     return list(_items(module, True))
-    return _probe(path, source.text, start, tokens, buffers)
+    return _probe(path, source.text, start, tokens, buffers)[0]

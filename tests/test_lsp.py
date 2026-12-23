@@ -213,6 +213,67 @@ class LanguageServerTests(unittest.TestCase):
         self.assertEqual(outline[0]['children'][0]['selectionRange'], region(0, 16, 21))
         self.assertIn('x: T', replies[5]['result']['contents']['value'])
 
+    def test_enum_arms_and_constructors_resolve_to_the_same_variant(self):
+        p = self.path
+        lines = ['enum Read<T> { Missing; Found(T); }', 'func main() {',
+                 '    let r = Read<Int>::Found(7);', '    match r {',
+                 '        Found(item) { print(item); }', '        Missing {}', '    }', '}']
+        text = '\n'.join(lines)
+        replies, reports = self.exchange(START + opened(p, text) +
+            query('definition', 1, p, 4, lines[4].index('Found')) +
+            query('references', 2, p, 2, lines[2].index('Found'), context={'includeDeclaration': False}) +
+            query('hover', 3, p, 4, lines[4].rindex('item')) +
+            query('rename', 4, p, 4, lines[4].index('item'), newName='stock') +
+            message('textDocument/documentSymbol', 5, textDocument={'uri': p.as_uri()}) +
+            query('definition', 6, p, 2, lines[2].index('Read')) +
+            query('hover', 7, p, 2, lines[2].index('Found')) + STOP)
+        self.assertFalse(any(r['diagnostics'] for r in reports), reports)
+        self.assertEqual(replies[1]['result']['range'], region(0, 24, 29))
+        self.assertEqual([x['range'] for x in replies[2]['result']], [region(2, 23, 28), region(4, 8, 13)])
+        self.assertIn('item: Int', replies[3]['result']['contents']['value'])
+        edits = replies[4]['result']['changes'][p.as_uri()]
+        self.assertEqual([x['range'] for x in edits], [region(4, 14, 18), region(4, 28, 32)])
+        outline = replies[5]['result'][0]
+        self.assertEqual((outline['kind'], outline['detail']), (10, 'enum Read<T>'))
+        self.assertEqual([(x['name'], x['kind']) for x in outline['children']], [('Missing', 22), ('Found', 22)])
+        self.assertEqual(replies[6]['result']['range'], region(0, 5, 9))
+        self.assertIn('Found(Int)', replies[7]['result']['contents']['value'])
+
+    def test_enum_completion_after_double_colon_resolves_imported_payload_types(self):
+        p = self.path
+        (self.root / 'shop.sak').write_text('struct Hidden {} pub enum Order<T> { Ready(T); Wait; Bad(Hidden); }',
+                                            encoding='utf-8')
+        a = 'import shop; func main() { let r = shop.Order<Array<Int>>::'
+        b = 'enum Light { Red; Green; } func main() { let enabled = Light::G'
+        c = 'enum Light { Red; Green; } func main() { let r = Light::Red; r.'
+        d = 'import shop; func main() { let r = Order<String>::'
+        replies, _ = self.exchange(START + opened(p, a) + query('completion', 1, p, 0, len(a)) +
+            changed(p, b) + query('completion', 2, p, 0, len(b)) +
+            changed(p, c, 3) + query('completion', 3, p, 0, len(c)) +
+            changed(p, d, 4) + query('completion', 4, p, 0, len(d)) + STOP)
+        items = {c['label']: c for c in replies[1]['result']}
+        self.assertEqual(set(items), {'Ready', 'Wait'})
+        self.assertEqual(items['Ready']['kind'], 20)
+        self.assertIn('Array<Int>', items['Ready']['detail'])
+        self.assertIn('Green', [c['label'] for c in replies[2]['result']])
+        self.assertEqual(replies[3]['result'], [])
+        self.assertIn('String', next(c['detail'] for c in replies[4]['result'] if c['label'] == 'Ready'))
+
+    def test_match_completions_omit_handled_cases_and_follow_nested_scope(self):
+        p = self.path
+        a = ('import std.option; import std.result; func main() { '
+             'let v = Option<Result<Int, String>>::Some(std.result.integer("5")); match v { ')
+        b = a + 'None {} So'
+        c = a + 'Some(n) { match n { Ok(i) { print(i); } '
+        d = c + 'Err(e) {} } } N'
+        replies, _ = self.exchange(START + opened(p, a) + query('completion', 1, p, 0, len(a)) +
+            changed(p, b) + query('completion', 2, p, 0, len(b)) +
+            changed(p, c, 3) + query('completion', 3, p, 0, len(c)) +
+            changed(p, d, 4) + query('completion', 4, p, 0, len(d)) + STOP)
+        self.assertEqual([{item['label'] for item in replies[i]['result']} for i in (1, 2, 3, 4)],
+                         [{'None', 'Some'}, {'Some'}, {'Err'}, {'None'}])
+        self.assertIn('Err(String)', replies[3]['result'][0]['detail'])
+
     def test_completion_after_dot_handles_incomplete_text_and_filters_private_functions(self):
         p = self.path
         source = 'import std.sort; func main() { std.sort.'

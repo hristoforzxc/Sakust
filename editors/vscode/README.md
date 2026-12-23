@@ -2,7 +2,7 @@
 
 Open a local `.sak` file to check unsaved code, look up types, jump to definitions (F12), find references (Shift+F12) and list declarations (Ctrl+Shift+O). After `import std.sort;` type `std.sort.` inside a function to see public members.
 
-Use Ctrl+Space in an expression for locals or after `.` for accessible fields. F2 renames a parameter, loop variable or local binding. Sakust checks the edited source in memory and refuses an edit that would make a reference point to another declaration, even if the types match.
+Use Ctrl+Space in an expression for locals or after `.` for accessible fields. After `import std.option;` try `Option<Int>::` for variants. Inside `match`, press Ctrl+Space between arms to see the remaining cases. F12 on a constructor or arm leads to the variant declaration. F2 renames a parameter, loop variable, `match` binding or local variable. Sakust checks the edited source in memory and refuses an edit that would make a reference point to another declaration, even if the types match.
 
 Install the CLI from the [Sakust repository](https://github.com/hristoforzxc/Sakust). Run `sakust lsp --help` to confirm that the installed version includes the language server. If the executable is outside `PATH`, set **Sakust: Server Path** in user settings to its absolute path (e.g. `C:\dev\Sakust\.venv\Scripts\sakust.exe` or `/home/me/Sakust/.venv/bin/sakust`), then reload the window. Use the executable alone, without quotes or arguments. The client runs `sakust lsp` over stdio in trusted workspaces. Checking needs Python 3.11+, no C compiler.
 

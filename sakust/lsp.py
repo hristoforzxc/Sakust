@@ -181,12 +181,12 @@ class Workspace:
         items = []
         for decl in declarations(module):
             struct = isinstance(decl, ast.StructDecl)
-            item = {'name': decl.name, 'kind': 23 if struct else 12}
+            item = {'name': decl.name, 'kind': (10 if decl.is_enum else 23) if struct else 12}
             if self.hierarchy:
                 item.update(range=doc.text.range(decl.span), selectionRange=doc.text.range(decl.name_span),
                             detail=signature(decl))
                 if struct:
-                    item['children'] = [{'name': f.name, 'kind': 8, 'detail': f.type_name,
+                    item['children'] = [{'name': f.name, 'kind': 22 if decl.is_enum else 8, 'detail': f.type_name or '',
                                          'range': doc.text.range(f.span), 'selectionRange': doc.text.range(field_name(f))}
                                         for f in decl.fields]
             else:
@@ -211,7 +211,7 @@ class Workspace:
             if event == 'textDocument/prepareRename':
                 return text.range(symbol.span) if local else None
             if not local:
-                raise RenameError('Select a local variable, parameter or loop binding in a checked document')
+                raise RenameError('Select a local variable, parameter, loop or match binding in a checked document')
             name = params['newName']
             spans = index.rename(path, symbol.span, name, self.buffers())
             edits = [{'range': text.range(s), 'newText': name} for s in spans]
@@ -248,7 +248,7 @@ CAPABILITIES = {
     'positionEncoding': 'utf-16', 'textDocumentSync': {'openClose': True, 'change': 1, 'save': True},
     'definitionProvider': True, 'hoverProvider': True, 'referencesProvider': True,
     'renameProvider': {'prepareProvider': True},
-    'documentSymbolProvider': True, 'completionProvider': {'triggerCharacters': ['.']},
+    'documentSymbolProvider': True, 'completionProvider': {'triggerCharacters': ['.', ':']},
 }
 EVENTS = {'textDocument/didOpen', 'textDocument/didChange', 'textDocument/didSave',
           'textDocument/didClose', 'workspace/didChangeWatchedFiles'}

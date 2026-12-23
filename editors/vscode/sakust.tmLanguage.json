@@ -12,10 +12,11 @@
       ]
     },
     {
-      "match": "\\b(func|struct)\\s+([A-Za-z_][A-Za-z_0-9]*)",
+      "match": "\\b(func|struct|enum)\\s+([A-Za-z_][A-Za-z_0-9]*)",
       "captures": { "1": { "name": "storage.type.sakust" }, "2": { "name": "entity.name.sakust" } }
     },
-    { "name": "keyword.control.sakust", "match": "\\b(?:import|return|if|else|while|for|in|break|continue)\\b|\\bdefer(?=\\s+[A-Za-z_])" },
+    { "name": "keyword.control.sakust", "match": "\\b(?:import|return|if|else|while|for|in|break|continue)\\b|\\bdefer(?=\\s+[A-Za-z_])|\\bmatch(?=\\s+[A-Za-z_]|\\s*\\([^;]*\\)\\s*\\{)" },
+    { "match": "(::)\\s*([A-Za-z_][A-Za-z_0-9]*)", "captures": { "1": { "name": "keyword.operator.sakust" }, "2": { "name": "constant.other.enum.sakust" } } },
     { "name": "storage.modifier.sakust", "match": "\\b(?:pub|let|var)\\b|\\bextern(?=\\s+func\\b)" },
     { "name": "constant.language.sakust", "match": "\\b(?:true|false)\\b" },
     { "name": "support.type.sakust", "match": "\\b(?:Int|Float|String|Bool|Bytes|Unit|Array|Map|Number|Ordered|Equatable|IoResult|BytesResult|LineResult|FloatResult|IntResult)\\b" },

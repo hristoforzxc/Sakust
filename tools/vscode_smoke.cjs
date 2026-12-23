@@ -59,10 +59,42 @@ async function exercise() {
     assert.equal(edit.get(uri).length, 2);
     assert.ok(await vscode.workspace.applyEdit(edit));
     assert.equal(doc.lineAt(2).text, '    let reading = try_parse_int("5"); print(reading.value);');
+    const variants = [
+        'enum Read<T> { Missing; Found(T); }',
+        'func main() {',
+        '    let r = Read<Int>::Found(7);',
+        '    match r { Found(item) { print(item); } }',
+        '}',
+    ];
+    const missingArm = waitForDiagnostics(uri, errors => errors.some(d => d.message.includes('missing variants: Missing')));
+    const range = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+    assert.ok(await editor.edit(change => change.replace(range, variants.join('\n'))));
+    const [incomplete] = await missingArm;
+    assert.equal(doc.getText(incomplete.range), 'r');
+    const insertion = doc.lineAt(3).range.end.translate(0, -1);
+    const arms = await execute('vscode.executeCompletionItemProvider', uri, insertion);
+    assert.ok(arms.items.some(c => c.label === 'Missing' && c.detail.includes('::Missing')));
+    assert.ok(!arms.items.some(c => c.label === 'Found' && c.detail?.includes('::Found')));
+    const complete = waitForDiagnostics(uri, errors => errors.length === 0);
+    assert.ok(await editor.edit(change => change.insert(insertion, 'Missing {} ')));
+    await complete;
+    const arm = new vscode.Position(3, variants[3].indexOf('Found'));
+    const [variant] = await execute('vscode.executeDefinitionProvider', uri, arm);
+    assert.equal(doc.getText(variant.range || variant.targetSelectionRange), 'Found');
+    assert.equal((variant.range || variant.targetSelectionRange).start.line, 0);
+    const constructor = new vscode.Position(2, variants[2].indexOf('Found'));
+    const choices = await execute('vscode.executeCompletionItemProvider', uri, constructor, ':');
+    assert.ok(choices.items.some(c => c.label === 'Found' && c.detail.includes('Found(Int)')));
+    const payload = new vscode.Position(3, variants[3].indexOf('item'));
+    const rename = await execute('vscode.executeDocumentRenameProvider', uri, payload, 'quantity');
+    assert.equal(rename.get(uri).length, 2);
+    assert.ok(await vscode.workspace.applyEdit(rename));
+    assert.ok(doc.lineAt(3).text.includes('Found(quantity) { print(quantity); }'));
     assert.ok(doc.isDirty);
     await execute('workbench.action.files.revert');
     return {ok: true, editor: vscode.version, client: extension.packageJSON.version, references: refs.length,
-            definition: 'helper.sak', diagnostic: diagnostic.message, completion: 'echo, value: Int', rename: 'reading'};
+            definition: 'helper.sak, Found', diagnostic: [diagnostic.message, incomplete.message],
+            completion: 'echo, value: Int, missing arm, Found(Int)', rename: 'reading, quantity'};
 }
 
 exports.run = async () => {
