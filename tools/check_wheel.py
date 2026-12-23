@@ -11,6 +11,7 @@ import venv
 from zipfile import ZipFile
 
 from course_api import serve
+from local_server import running
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,6 +77,15 @@ def check(wheel: Path) -> None:
             if run('run', 'fetch.sak', '--', url, '/item') != '"чай + кофе"\n'.encode():
                 raise ValueError('installed HTTP client produced incorrect JSON')
         print('PASS HTTP client on loopback')
+        shutil.copytree(ROOT / 'examples/inventory_api', cwd / 'inventory_api', ignore=shutil.ignore_patterns('build'))
+        run('build', 'inventory_api', '-o', 'api.exe')
+        run('build', 'fetch.sak', '-o', 'fetch.exe')
+        with running(cwd / 'api.exe', 'inventory.db', '0', '1', cwd=cwd) as url:
+            result = subprocess.run([cwd / 'fetch.exe', url + '/stock?item=tea', '/stock'], cwd=cwd, env=env,
+                                    capture_output=True, check=True, timeout=15)
+            if result.stderr or result.stdout != b'5\n':
+                raise ValueError('installed HTTP server did not read the CLI snapshot')
+        print('PASS Sakust client and server sharing the SQLite ledger with the CLI')
         shutil.copytree(ROOT / 'examples/pcm', cwd / 'pcm', ignore=shutil.ignore_patterns('build'))
         if run('run', '--link-c', 'pcm/peak.c', 'pcm/main.sak', data=b'\x00\x80') != b'32768\n':
             raise ValueError('installed C adapter failed')

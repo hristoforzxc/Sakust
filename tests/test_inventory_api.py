@@ -1,0 +1,159 @@
+"""One ledger shared by a Sakust HTTP service, its CLI and independent readers."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from urllib.parse import quote_plus
+
+from sakust.compiler import build_executable, compile_source_file
+from tools.local_server import running
+
+
+EXAMPLES = Path(__file__).resolve().parents[1] / 'examples'
+
+
+def request(url, path, body=None, media='application/json'):
+    client = HTTPConnection(url.removeprefix('http://'), timeout=8)
+    try:
+        if body is None:
+            client.request('GET', path)
+        else:
+            if isinstance(body, dict):
+                body = json.dumps(body, ensure_ascii=False).encode('utf-8')
+            client.request('POST', path, body=body, headers={'Content-Type': media})
+        with client.getresponse() as r:
+            if r.getheader('Content-Type') != 'application/json; charset=utf-8':
+                raise ValueError((r.status, r.getheaders()))
+            return r.status, json.loads(r.read())
+    finally:
+        client.close()
+
+
+class InventoryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(prefix='sakust inventory ')
+        cls.addClassCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        cls.exe = build_executable(compile_source_file(EXAMPLES / 'inventory_api'), root / 'api.exe')
+        cls.cli = build_executable(compile_source_file(EXAMPLES / 'ledger_db'), root / 'ledger.exe')
+        cls.get = build_executable(compile_source_file(EXAMPLES / 'fetch_json.sak'), root / 'get.exe')
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Path(tmp.name) / 'склад 1.db'
+
+    def api(self, count):
+        return running(self.exe, self.db, '0', str(count))
+
+    def test_restart_retry_and_shared_cli_snapshot(self):
+        item = 'чай + кофе & "сок" = 5%'
+        path = '/stock?item=' + quote_plus(item)
+        sale = {'id': 's', 'item': item, 'delta': -2}
+        with self.api(5) as url:
+            self.assertEqual(request(url, path), (404, {'error': 'not found'}))
+            self.assertEqual(request(url, '/events', sale)[0], 409)
+            self.assertEqual(request(url, '/events', dict(sale, id='in', delta=7)), (200, {'item': item, 'stock': 7}))
+            self.assertEqual(request(url, '/events', sale), (200, {'item': item, 'stock': 5}))
+            got = subprocess.run([self.get, url + path, '/stock'], capture_output=True, timeout=10)
+            self.assertEqual((got.returncode, got.stdout, got.stderr), (0, b'5\n', b''))
+        line = json.dumps(dict(sale, id='next', delta=1)).encode()
+        self.assertEqual(json.loads(subprocess.check_output([self.cli, self.db], input=line, timeout=8)),
+                         {'item': item, 'stock': 6})
+        with self.api(5) as url:
+            # A repeated operation reports today's stock, not a cached old reply.
+            self.assertEqual(request(url, '/events', dict(sale, retry=True)), (200, {'item': item, 'stock': 6}))
+            self.assertEqual(request(url, '/events', dict(sale, delta=-3))[0], 409)
+            self.assertEqual(request(url, '/events', dict(sale, item='new'))[0], 409)
+            self.assertEqual(request(url, '/events', dict(sale, id='end', delta=-6))[0], 200)
+            self.assertEqual(request(url, path), (200, {'item': item, 'stock': 0}))
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('select count(*) from events').fetchone(), (4,))
+            self.assertEqual(db.execute('pragma integrity_check').fetchone(), ('ok',))
+
+    def test_two_servers_commit_one_copy_of_each_id(self):
+        with self.api(10) as a, self.api(10) as b, ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [pool.submit(request, url, '/events', {'id': str(i), 'item': 'tea', 'delta': 1})
+                    for i in range(10) for url in (a, b)]
+            for job in jobs:
+                self.assertEqual(job.result()[0], 200)
+        self.assertEqual(subprocess.check_output([self.cli, self.db], input=b'', timeout=8),
+                         b'{"item":"tea","stock":10}\n')
+
+    def test_retry_after_an_unread_reply_and_server_restart(self):
+        event = {'id': '1', 'item': 'tea', 'delta': 7}
+        with self.api(1) as url:
+            client = HTTPConnection(url.removeprefix('http://'), timeout=5)
+            self.addCleanup(client.close)
+            client.request('POST', '/events', body=json.dumps(event), headers={'Content-Type': 'application/json'})
+        # The server has exited. Discard the buffered reply without reading a status.
+        client.close()
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT item, stock FROM balances').fetchall(), [('tea', 7)])
+        with self.api(2) as url:
+            self.assertEqual(request(url, '/events', event), (200, {'item': 'tea', 'stock': 7}))
+            self.assertEqual(request(url, '/stock?item=tea'), (200, {'item': 'tea', 'stock': 7}))
+
+    def test_failed_commit_returns_no_success_and_id_remains_available(self):
+        event = {'id': '1', 'item': 'tea', 'delta': 3}
+        with self.api(3) as url, closing(sqlite3.connect(self.db)) as db:
+            db.executescript('''
+                CREATE TABLE pending(id TEXT REFERENCES events(id) DEFERRABLE INITIALLY DEFERRED);
+                CREATE TRIGGER reject AFTER INSERT ON events BEGIN
+                    INSERT INTO pending VALUES('not an event');
+                END;
+            ''')
+            self.assertEqual(request(url, '/events', event), (500, {'error': 'database error'}))
+            self.assertEqual(db.execute('select count(*) from events').fetchone(), (0,))
+            self.assertEqual(request(url, '/stock?item=tea')[0], 404)
+            db.execute('drop trigger reject')
+            self.assertEqual(request(url, '/events', event), (200, {'item': 'tea', 'stock': 3}))
+
+    def test_bad_requests_do_not_change_stock_or_stop_service(self):
+        cases = [('/stock', None, 400), ('/stock?item=', None, 400), ('/stock?item=a&item=b', None, 400),
+                 ('/stock?item=%ff', None, 400), ('/stock?item=%', None, 400), ('/missing', None, 404),
+                 ('/events', b'{', 400), ('/events', b'\xff', 400), ('/events', b'{"id":"x"}', 400),
+                 ('/events', b'{"id":"x","item":"tea","delta":1.0}', 400),
+                 ('/events', b'{"id":"x","item":"tea","delta":0}', 400),
+                 ('/events', b'{"id":"x","item":"tea","delta":1,"delta":2}', 400)]
+        with self.api(len(cases) + 4) as url:
+            for path, body, code in cases:
+                self.assertEqual(request(url, path, body)[0], code, path)
+            self.assertEqual(request(url, '/events', b'{}', 'text/plain')[0], 415)
+            self.assertEqual(request(url, '/echo', b'{'), (400, {'error': 'invalid JSON'}))
+            self.assertEqual(request(url, '/echo', b'{"x":null}', 'Application/JSON; charset=utf-8'), (200, {'x': None}))
+            self.assertEqual(request(url, '/stock?item=tea')[0], 404)
+
+    def test_rejected_write_and_busy_writer_release_the_id_for_retry(self):
+        event = {'id': 's', 'item': 'tea', 'delta': 7}
+        with self.api(6) as url, closing(sqlite3.connect(self.db)) as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.assertEqual(request(url, '/events', event), (503, {'error': 'database busy'}))
+            db.rollback()
+            for action in ["raise(abort, '')", 'raise(ignore)']:
+                db.execute('CREATE TRIGGER refuse BEFORE INSERT ON events BEGIN SELECT ' + action + '; END')
+                self.assertEqual(request(url, '/events', event), (500, {'error': 'database error'}))
+                self.assertEqual(request(url, '/stock?item=tea')[0], 404)
+                db.execute('DROP TRIGGER refuse')
+            self.assertEqual(request(url, '/events', event), (200, {'item': 'tea', 'stock': 7}))
+
+    def test_invalid_settings_or_unrelated_database_do_not_announce_readiness(self):
+        for args in [[], [':memory:'], [self.db, '-1'], [self.db, '0', '0'], [self.db, 'bad'], [self.db, '0', 'foo']]:
+            run = subprocess.run([self.exe, *args], timeout=5, capture_output=True)
+            self.assertEqual((run.returncode, run.stdout), (2, b''))
+        self.assertFalse(self.db.exists())
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute('create table personal(x)')
+            run = subprocess.run([self.exe, self.db], timeout=5, capture_output=True)
+            self.assertEqual((run.returncode, run.stdout), (1, b''))
+            self.assertEqual(db.execute('select name from sqlite_master').fetchall(), [('personal',)])
+            db.executescript('PRAGMA application_id=1396788044; PRAGMA user_version=1;')
+            run = subprocess.run([self.exe, self.db], timeout=5, capture_output=True)
+            self.assertEqual((run.returncode, run.stdout), (1, b''))

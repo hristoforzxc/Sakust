@@ -1,0 +1,170 @@
+import ledger;
+import ledger_db;
+import std.json;
+import std.server;
+import std.sqlite;
+
+struct Reply { status: Int; body: String; }
+
+func problem(status: Int, reason: String) -> Reply {
+    return Reply { status: status, body: "{\"error\":" + std.json.quote(reason) + "}" };
+}
+
+func db_error() -> Reply { return problem(500, "database error"); }
+
+func stock(db: std.sqlite.Database, item: String) -> Reply {
+    let result = std.sqlite.query(db, "SELECT stock FROM balances WHERE item=?", [std.sqlite.text(item)], 1);
+    if !result.ok { return db_error(); }
+    if len(result.rows) == 0 { return problem(404, "not found"); }
+    let n = result.rows[0][0];
+    if n.kind != "integer" || n.i < 0 { return db_error(); }
+    return Reply { status: 200, body: ledger.format_row(item, n.i) };
+}
+
+// The reply is a snapshot taken inside the transaction, even on replay.
+// No network I/O while a write lock is held. A failed commit is not success.
+func change(db: std.sqlite.Database, event: ledger.Event) -> Reply {
+    let started = std.sqlite.begin(db);
+    if !started.ok {
+        if started.code == 5 { return problem(503, "database busy"); }
+        return db_error();
+    }
+    let applied = ledger_db.apply(db, event);
+    if applied.error != "" {
+        if std.sqlite.in_transaction(db) { std.sqlite.rollback(db); }
+        if applied.conflict { return problem(409, applied.error); }
+        return db_error();
+    }
+    let reply = stock(db, event.item);
+    if reply.status != 200 || !std.sqlite.commit(db).ok {
+        if std.sqlite.in_transaction(db) { std.sqlite.rollback(db); }
+        return db_error();
+    }
+    return reply;
+}
+
+func is_json(media: String) -> Bool {
+    let kind = trim(split(media, ";")[0]);
+    let expected = "application/json";
+    if len(kind) != len(expected) { return false; }
+    for i in 0..len(kind) {
+        var c = byte_at(kind, i);
+        if c >= 65 && c <= 90 { c = c + 32; }
+        if c != byte_at(expected, i) { return false; }
+    }
+    return true;
+}
+
+func route(db: std.sqlite.Database, r: std.server.Request) -> Reply {
+    let path = std.server.path(r);
+    if path == "/stock" && (r.method == "GET" || r.method == "HEAD") {
+        let item = std.server.param(r, "item");
+        if !item.ok || len(item.value) == 0 || len(item.value) > 256 { return problem(400, "invalid item"); }
+        return stock(db, item.value);
+    }
+    if r.method != "POST" || (path != "/events" && path != "/echo") { return problem(404, "not found"); }
+    if !is_json(get_or(r.headers, "content-type", "")) { return problem(415, "expected JSON"); }
+    let text = try_decode_utf8(r.body);
+    if !text.ok { return problem(400, "invalid UTF-8"); }
+    if path == "/echo" {
+        let doc = std.json.parse(text.value);
+        if !doc.ok { return problem(400, "invalid JSON"); }
+        return Reply { status: 200, body: std.json.stringify(doc.value) };
+    }
+    let event = ledger.parse(text.value);
+    if event.error != "" { return problem(400, event.error); }
+    return change(db, event.value);
+}
+
+func initialize(db: std.sqlite.Database) -> String {
+    let started = std.sqlite.begin(db);
+    if !started.ok { return started.error; }
+    let error = ledger_db.schema(db);
+    if error != "" { return error; }
+    return std.sqlite.commit(db).error;
+}
+
+func serve(db: std.sqlite.Database, port: Int, limit: Int) -> Int {
+    let s = std.server.listen(port);
+    if !s.ok { eprint(s.error); return 1; }
+    print("http://127.0.0.1:" + str(s.port));
+    flush_stdout();
+    var remaining = limit;
+    while true {
+        let r = std.server.receive(s, 65536, 5000);
+        if r.idle { continue; }
+        if r.ok {
+            let reply = route(db, r);
+            // A rollback failure must not let another request see uncommitted data.
+            if std.sqlite.in_transaction(db) {
+                std.server.close(s);
+                eprint("transaction still active after request");
+                return 1;
+            }
+            let sent = std.server.json(r, reply.status, reply.body, 5000);
+            if !sent.ok { eprint(sent.error); }
+        } else if r.status == 0 {
+            eprint(r.error);
+            std.server.close(s);
+            return 1;
+        }
+        if remaining > 0 {
+            remaining = remaining - 1;
+            if remaining == 0 { break; }
+        }
+    }
+    if !std.server.close(s).ok { return 1; }
+    return 0;
+}
+
+func usage() -> Int { eprint("usage: inventory_api DATABASE [PORT [CONNECTIONS]]"); return 2; }
+
+func main() -> Int {
+    if arg_count() < 1 || arg_count() > 3 || !ledger_db.disk_path(arg_at(0)) { return usage(); }
+    var port = 0;
+    var limit = 0;
+    if arg_count() > 1 {
+        let n = try_parse_int(arg_at(1));
+        if !n.ok || n.value < 0 || n.value > 65535 { return usage(); }
+        port = n.value;
+    }
+    if arg_count() > 2 {
+        let n = try_parse_int(arg_at(2));
+        if !n.ok || n.value < 1 { return usage(); }
+        limit = n.value;
+    }
+    let opened = std.sqlite.open_timeout(arg_at(0), 1000);
+    if !opened.ok { eprint(opened.error); return 1; }
+    let db = opened.value;
+    let problem = initialize(db);
+    var code = 1;
+    if problem == "" { code = serve(db, port, limit); } else { eprint(problem); }
+    let closed = std.sqlite.close(db);
+    if !closed.ok { eprint(closed.error); return 1; }
+    return code;
+}
+
+func test_replay_returns_current_stock() {
+    let db = std.sqlite.open(":memory:").value;
+    assert(initialize(db) == "", "schema");
+    let first = ledger.Event { id: "arrive", item: "tea", delta: 4 };
+    assert(change(db, first).status == 200, "delivery");
+    let sale = ledger.Event { id: "sell", item: "tea", delta: -4 };
+    assert(change(db, sale).status == 200, "sale");
+    assert(change(db, first).body == "{\"item\":\"tea\",\"stock\":0}", "stale reply");
+    assert(std.sqlite.close(db).ok, "close");
+}
+
+func test_json_media_type() {
+    assert(is_json("Application/JSON; charset=UTF-8"), "parameters");
+    assert(!is_json("application/jsonp") && !is_json("text/plain"), "wrong media type");
+}
+
+func test_no_changes_in_autocommit_mode() {
+    let db = std.sqlite.open(":memory:").value;
+    assert(initialize(db) == "", "schema");
+    let event = ledger.Event { id: "a", item: "tea", delta: 1 };
+    assert(ledger_db.apply(db, event).error != "", "missing transaction");
+    assert(stock(db, "tea").status == 404, "partial write");
+    assert(std.sqlite.close(db).ok, "close");
+}
