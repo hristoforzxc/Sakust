@@ -1,0 +1,65 @@
+import std.url;
+
+// An opaque token identifies one live listener or one pending reply. Copies
+// are aliases. Closing a listener also closes its pending connection.
+struct Token { id: Int; }
+pub struct Listener { ok: Bool; port: Int; error: String; token: Token; }
+pub struct Request {
+    ok: Bool;
+    idle: Bool;
+    status: Int;
+    error: String;
+    method: String;
+    target: String;
+    headers: Map<String, String>;
+    body: Bytes;
+    token: Token;
+}
+pub struct Status { ok: Bool; error: String; }
+
+pub extern func listen(port: Int) -> Listener;
+pub extern func receive(server: Listener, max_bytes: Int, timeout_ms: Int) -> Request;
+pub extern func respond(request: Request, status: Int, content_type: String, body: Bytes, timeout_ms: Int) -> Status;
+pub extern func discard(request: Request) -> Status;
+pub extern func close(server: Listener) -> Status;
+
+pub func text(r: Request, status: Int, body: String, timeout_ms: Int) -> Status {
+    return respond(r, status, "text/plain; charset=utf-8", encode_utf8(body), timeout_ms);
+}
+
+pub func json(r: Request, status: Int, body: String, timeout_ms: Int) -> Status {
+    return respond(r, status, "application/json; charset=utf-8", encode_utf8(body), timeout_ms);
+}
+
+pub func path(r: Request) -> String {
+    for i in 0..len(r.target) {
+        if byte_at(r.target, i) == 63 { return slice(r.target, 0, i); }
+    }
+    return r.target;
+}
+
+// Form query semantics: split on raw delimiters before decoding. A literal
+// plus encodes a space; %2B encodes a plus. Treat duplicate keys as ambiguous.
+func decode(s: String) -> IoResult {
+    return std.url.decode_component(replace(s, "+", " "));
+}
+
+pub func param(r: Request, name: String) -> IoResult {
+    let start = len(path(r));
+    var found = IoResult { ok: false, value: "", error: "missing query parameter" };
+    if start == len(r.target) { return found; }
+    for field in split(slice(r.target, start + 1, len(r.target)), "&") {
+        if field == "" { continue; }
+        var i = 0;
+        while i < len(field) && byte_at(field, i) != 61 { i = i + 1; }
+        let key = decode(slice(field, 0, i));
+        if !key.ok { return key; }
+        let value = decode(slice(field, min(i + 1, len(field)), len(field)));
+        if !value.ok { return value; }
+        if key.value == name {
+            if found.ok { return IoResult { ok: false, value: "", error: "duplicate query parameter" }; }
+            found = value;
+        }
+    }
+    return found;
+}

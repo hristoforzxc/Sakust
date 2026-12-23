@@ -1,0 +1,40 @@
+// Offer one fixed file on loopback until the first successful GET /file.
+// Neither the request path nor its query is used as a filesystem path.
+import std.server;
+
+func usage() -> Int { eprint("usage: serve_file FILE [PORT]"); return 2; }
+
+func main() -> Int {
+    if arg_count() < 1 || arg_count() > 2 { return usage(); }
+    var port = 0;
+    if arg_count() == 2 {
+        let n = try_parse_int(arg_at(1));
+        if !n.ok || n.value < 0 || n.value > 65535 { return usage(); }
+        port = n.value;
+    }
+    let file = try_read_bytes(arg_at(0));
+    if !file.ok { eprint(file.error); return 1; }
+    let server = std.server.listen(port);
+    if !server.ok { eprint(server.error); return 1; }
+    print("http://127.0.0.1:" + str(server.port));
+    flush_stdout();
+    var code = 1;
+    while true {
+        let r = std.server.receive(server, 0, 5000);
+        if r.idle || r.status != 0 { continue; }
+        if !r.ok { eprint(r.error); break; }
+        if std.server.path(r) != "/file" {
+            std.server.text(r, 404, "not found", 5000);
+            continue;
+        }
+        if r.method != "GET" && r.method != "HEAD" {
+            std.server.text(r, 501, "expected GET or HEAD", 5000);
+            continue;
+        }
+        let sent = std.server.respond(r, 200, "application/octet-stream", file.value, 5000);
+        if !sent.ok { eprint(sent.error); continue; }
+        if r.method == "GET" { code = 0; break; }
+    }
+    std.server.close(server);
+    return code;
+}

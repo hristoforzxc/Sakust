@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from . import ast
 from .source import CompileError, SourceFile, Span
-from .stdlib import NATIVE_MODULES
+from .stdlib import NATIVE_MODULES, SERIAL_HANDLES
 
 RESULT_TYPES = {"IoResult": "String", "IntResult": "Int", "FloatResult": "Float",
                 "LineResult": "String", "BytesResult": "Bytes"}
@@ -53,6 +53,7 @@ BUILTIN_SIGNATURES = {
     "try_read_line": ("LineResult", ()),
     "try_read_line_limit": ("LineResult", ("Int",)),
     "write_stdout": ("Unit", ("String",)),
+    "flush_stdout": ("Unit", ()),
     "assert": ("Unit", ("Bool", "String")),
     "eprint": ("Unit", ("String",)),
     "parse_int": ("Int", ("String",)),
@@ -76,7 +77,7 @@ BUILTIN_NAMES = frozenset(("print", "str", "parallel_map", *BUILTIN_SIGNATURES, 
 # Stdin has a shared cursor. Workers return values to the caller for ordered
 # output; only the caller can write files, print or start another batch.
 SERIAL_BUILTINS = frozenset({
-    'print', 'eprint', 'write_stdout', 'write_stdout_bytes', 'write_text', 'try_write_text',
+    'print', 'eprint', 'write_stdout', 'write_stdout_bytes', 'flush_stdout', 'write_text', 'try_write_text',
     'write_bytes', 'try_write_bytes', 'read_stdin', 'try_read_stdin', 'read_stdin_bytes',
     'try_read_stdin_bytes', 'try_read_line', 'try_read_line_limit',
 })
@@ -777,7 +778,7 @@ class TypeChecker:
             if name in seen:
                 continue
             seen.add(name)
-            if self._is_collection(name) or name == 'std.sqlite.Database':
+            if self._is_collection(name) or name in SERIAL_HANDLES:
                 self._fail(items.span, f'parallel_map cannot share {self._display_type(name)} between workers')
             if name in self.layouts:
                 pending.extend(field.resolved_type for field in self.layouts[name].fields)

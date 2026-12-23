@@ -38,6 +38,13 @@ class CEmitter:
             if signature.declaration.specialization_of is not None
         }
 
+    def _feature_macros(self) -> list[str]:
+        # -include puts the FFI header ahead of generated.c. glibc selects
+        # clock_gettime declarations at the first system include (even stdint.h).
+        if ('std', 'server') in self.sources:
+            return ['#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)', '#define _POSIX_C_SOURCE 200809L', '#endif']
+        return []
+
     def ffi_header(self) -> str:
         declarations = {}
         for func in self.checked.program.functions:
@@ -55,13 +62,15 @@ class CEmitter:
             declarations[func.name] = f'extern {result} sakust_ffi_{func.name}({params});'
         if not declarations:
             return ''
-        return '\n'.join(['#ifndef SAKUST_FFI_H', '#define SAKUST_FFI_H', '#include <stdbool.h>',
+        return '\n'.join(['#ifndef SAKUST_FFI_H', '#define SAKUST_FFI_H', *self._feature_macros(), '#include <stdbool.h>',
                           '#include <stddef.h>', '#include <stdint.h>', *declarations.values(), '#endif', ''])
 
     def emit(self, *, tests: tuple[ast.FunctionDecl, ...] = ()) -> str:
         self.unused_roots.clear()
         self.temporary_count = 0
+        server = ('std', 'server') in self.sources
         self.lines = [
+            *self._feature_macros(),
             "#define _CRT_SECURE_NO_WARNINGS",
             "#include <stdbool.h>",
             "#include <limits.h>",
@@ -74,6 +83,7 @@ class CEmitter:
             "#ifdef _WIN32",
             "#include <fcntl.h>",
             "#include <io.h>",
+            *(['#include <winsock2.h>'] if server else []),
             "#include <windows.h>",
             "#endif",
             "#if defined(_MSC_VER) && !defined(__clang__)",
@@ -1302,6 +1312,8 @@ class CEmitter:
                 elif expression.name in ARRAY_BUILTIN_NAMES:
                     builtin = f"sk_array_{expression.name}"
             if builtin is not None:
+                if expression.name == 'flush_stdout':
+                    return '(fflush(stdout) ? sk_runtime_error("could not flush standard output") : (void)0)'
                 if expression.name in ("push", "pop", "reserve"):
                     array_argument = expression.arguments[0]
                     if not isinstance(array_argument, ast.NameExpr):

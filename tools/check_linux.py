@@ -69,6 +69,8 @@ def initrd(files, rootfs=None):
                     raise ValueError(f'unhandled rootfs entry: {entry.name}')
     directory('dev')
     add('dev/console', stat.S_IFCHR | 0o600, major=5, minor=1)
+    # BusyBox redirects a background command's stdin before opening its FIFO.
+    add('dev/null', stat.S_IFCHR | 0o666, major=1, minor=3)
     for name, data in files.items():
         directory(name.rpartition('/')[0])
         add(name, stat.S_IFREG | 0o755, data)
@@ -92,7 +94,7 @@ def guest_compiler(files, assets):
     for path in (ROOT / 'sakust').rglob('*'):
         if path.suffix in ('.py', '.h', '.sak') and path.is_file():
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
-    for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'jsonl_get', 'wav_info'):
+    for name in ('word_count', 'csv_totals', 'tail_lines', 'json_get', 'jsonl_get', 'wav_info', 'serve_file'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
     for name in ('series', 'metrics', 'ledger'):
         directory = ROOT / 'examples' / name
@@ -118,6 +120,7 @@ python3 -m sakust build csv_totals.sak -o /csv || fail build-csv
 python3 -m sakust build tail_lines.sak -o /tail || fail build-tail
 python3 -m sakust build json_get.sak -o /json || fail build-json
 python3 -m sakust build jsonl_get.sak -o /jsonl || fail build-jsonl
+python3 -m sakust build serve_file.sak -o /serve || fail build-server
 python3 -m sakust test examples/series || fail test-series
 python3 -m sakust build examples/metrics -o /metrics || fail build-metrics
 python3 -m sakust build wav_info.sak -o /wav || fail build-wav
@@ -165,6 +168,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['tail'] = build('tail_lines', work / 'tail', 'linux-' + cpu)
             files['json'] = build('json_get', work / 'json', 'linux-' + cpu)
             files['jsonl'] = build('jsonl_get', work / 'jsonl', 'linux-' + cpu)
+            files['serve'] = build('serve_file', work / 'serve', 'linux-' + cpu)
             files['metrics'] = build('metrics', work / 'metrics', 'linux-' + cpu)
             files['wav'] = build('wav_info', work / 'wav', 'linux-' + cpu)
             files['ledger'] = build('ledger', work / 'ledger', 'linux-' + cpu)
@@ -233,6 +237,15 @@ echo 'PASS ledger replay exact-output'
 /pcm <pulse >actual || fail pcm
 /bin/busybox cmp actual want.pcm || fail pcm-out
 echo 'PASS C11 adapter int16 minimum exact-output'
+/bin/busybox ip link set lo up || fail loopback
+/bin/busybox mkfifo ready || fail fifo
+/serve sample.wav 0 >ready &
+server=$!
+read -r url <ready || fail server-start
+/bin/busybox wget -T 10 -q -O actual "$url/file" || fail server-get
+wait "$server" || fail server-exit
+/bin/busybox cmp actual sample.wav || fail server-body
+echo 'PASS serve_file HTTP via guest loopback exact-output'
 '''
     files['init'] = (script + 'echo SAKUST_DONE\n/bin/busybox reboot -f\n').encode()
     ramdisk = work / 'initramfs.gz'
@@ -244,7 +257,11 @@ echo 'PASS C11 adapter int16 minimum exact-output'
            f'console={console} quiet panic=1 rdinit=/init']
     if options.qemu and (options.qemu / 'share').is_dir():
         cmd.extend(['-L', options.qemu / 'share'])
-    result = subprocess.run(cmd, capture_output=True, timeout=420 if options.native_gcc else 120)
+    try:
+        result = subprocess.run(cmd, capture_output=True, timeout=420 if options.native_gcc else 120)
+    except subprocess.TimeoutExpired as error:
+        print((error.stdout or b'').decode(errors='replace').replace('\r', ''), flush=True)
+        raise
     log = result.stdout.decode(errors='replace').replace('\r', '')
     print(log, result.stderr.decode(errors='replace'), flush=True)
     if result.returncode or 'SAKUST_DONE\n' not in log or arch not in log or 'FAILED' in log:

@@ -35,11 +35,13 @@ class Compilation:
         libraries = []
         for module in self.program.modules:
             if module.module_path in NATIVE_MODULES:
-                if target != 'native':
+                windows, unix = NATIVE_MODULES[module.module_path]
+                if target != 'native' and not (unix is None and target.startswith('linux-')):
                     name = '.'.join(module.module_path)
                     raise NativeCompilerError(f'{name} requires a native build (target: {target})')
-                windows, unix = NATIVE_MODULES[module.module_path]
-                libraries.append(windows if os.name == 'nt' else unix)
+                library = windows if os.name == 'nt' and target == 'native' else unix
+                if library:
+                    libraries.append(library)
         if any(fn.body is None and fn.module_path not in NATIVE_MODULES for fn in self.program.functions):
             if not link_c:
                 raise NativeCompilerError('extern declarations require --link-c ADAPTER.c')
