@@ -70,7 +70,7 @@ def examples(page):
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
                                  'reject', 'inspection', 'library', 'reconcile', 'audit', 'directory', 'csv_file',
                                  'csv_groups', 'batch_rollback', 'fmt', 'env', 'rewrite', 'catalog', 'pin', 'settlement',
-                                 'payouts'},
+                                 'payouts', 'sort_csv'},
                 f'{label}: bad options')
         if 'pin' in options:
             pins = re.findall(r"^\$pin = '([a-f0-9]{64})'$", doc, re.M)
@@ -80,8 +80,11 @@ def examples(page):
                     set(options['env']) <= {'SHOP_LABEL', 'SHOP_WORKERS'}, f'{label}: expected one shop setting')
         require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit',
                                                'directory', 'csv_file', 'csv_groups', 'batch_rollback', 'fmt', 'env',
-                                                'rewrite', 'catalog', 'settlement', 'payouts')) <= 1,
+                                                'rewrite', 'catalog', 'settlement', 'payouts', 'sort_csv')) <= 1,
                 f'{label}: multiple peers')
+        if 'sort_csv' in options:
+            options['files'] = [b[2].encode() for b in blocks if b[1] == 'csv']
+            require(len(options['files']) == 4, f'{label}: expected paid, bank, sorted bank and issues')
         if 'payouts' in options:
             options['files'] = [b[2].encode() for b in blocks if b[1] == 'csv']
             require(len(options['files']) == 4, f'{label}: expected payments, bank, differences and corrected bank')
@@ -243,6 +246,14 @@ def csv_lesson(exe, label, want, options):
 
 
 def run_lesson(exe, label, want, options):
+    if 'sort_csv' in options:
+        sorter = exe.parent / 'sort.exe'
+        compare = exe.parent / 'compare.exe'
+        cli('build', 'examples/sort_csv.sak', '-o', sorter)
+        cli('build', 'examples/reconcile_csv.sak', '-o', compare)
+        check_sort_csv(sorter, compare, options, reader=exe, want=want)
+        print(f'PASS {label}: stable sort, reconciliation, rollback and overflow preservation', flush=True)
+        return
     if 'payouts' in options:
         settle = exe.parent / 'settle.exe'
         compare = exe.parent / 'compare.exe'
@@ -509,6 +520,40 @@ def check_settlement(exe, data, report, rate):
     return actual
 
 
+def check_sort_csv(sorter, compare, options, *, reader=None, want=None):
+    paid_raw, bank_raw, bank_sorted, expected_issues = options['files']
+    folder = sorter.parent
+    paid, bank, report = (folder / f for f in ('paid.csv', 'bank.csv', 'issues.csv'))
+    paid.write_bytes(paid_raw)
+    bank.write_bytes(bank_raw)
+    check(sorter, 'sort paid', b'{"rows":5}\n', args=[paid, paid, 'id'])
+    summary = check(sorter, 'sort bank', b'{"rows":7}\n', args=[bank, bank, 'id'])
+    require(bank.read_bytes() == bank_sorted, 'wrong stable bank order')
+    check(compare, 'reconcile sorted', b'{"matched":2,"missing":1,"unexpected":1,"different":1}\n',
+          args=[paid, bank, report], code=3)
+    require(report.read_bytes() == expected_issues, 'wrong discrepancies after sorting')
+    if reader:
+        check(reader, 'read sort summary', want, summary)
+        for bad, err in [(b'{}', 'expected numeric rows'), (b'{"rows":-1}', 'expected nonnegative integer rows'),
+                         (b'{"rows":"7"}', 'expected numeric rows'), (b'{"rows":7.0}', 'expected nonnegative integer rows')]:
+            check(reader, 'reject sort summary', b'', bad, code=1, error=err)
+    bank.write_bytes(bank_sorted + b'bad\n')
+    check(sorter, 'reject malformed tail', b'', args=[bank, bank, 'id'], code=1, error='record 9: expected 2 fields, got 1')
+    require(bank.read_bytes() == bank_sorted + b'bad\n', 'failed sort changed its input')
+    dest = folder / 'sorted-copy.csv'
+    dest.write_bytes(b'previous')
+    check(sorter, 'reject into separate file', b'', bank_sorted + b'bad\n', ['-', dest, 'id'],
+          code=1, error='record 9: expected 2 fields, got 1')
+    require(dest.read_bytes() == b'previous', 'failed sort replaced previous report')
+    swapped = bank_raw.replace(b'a,-0.01\n"007",0.70\na,0.01\n', b'a,0.01\n"007",0.70\na,-0.01\n')
+    require(swapped != bank_raw, 'missing overflow-order fixture')
+    bank.write_bytes(swapped)
+    check(sorter, 'sort preserves swapped order', b'{"rows":7}\n', args=[bank, bank, 'id'])
+    check(compare, 'overflow exposes preserved order', b'', args=[paid, bank, report],
+          code=1, error='bank record 7: amount overflow')
+    require(report.read_bytes() == expected_issues, 'overflow replaced previous discrepancy report')
+
+
 def check_payouts(settle, compare, options, *, reader=None, want=None):
     source, statement, expected, corrected = options['files']
     folder = compare.parent
@@ -556,6 +601,10 @@ def labs(base):
     check(build('reconcile_csv.sak'), 'split refund', b'{"matched":1,"missing":0,"unexpected":0,"different":0}\n',
           args=['refund.csv', 'bank.csv', 'refund-issues.csv'])
     require((base / 'refund-issues.csv').read_bytes() == b'id,expected,actual,status\n', 'unexpected refund issue')
+    sorted_csv = base / 'sorted.csv'
+    check(build('sort_csv.sak'), 'stable CSV sort', b'{"rows":3}\n',
+          b'id,note\r\n"2",x\n"007","a\nb"\n007,c', ['-', sorted_csv, 'id'])
+    require(sorted_csv.read_bytes() == b'id,note\n007,"a\nb"\n007,c\n2,x\n', 'wrong sorted CSV')
     check(build('tail_lines.sak'), 'tail', b'b\nc\n', b'a\rb\r\nc', ['2'])
     check(build('csv_totals.sak'), 'CSV', b'group,amount\n"a,b",3\n',
           b'group,amount\r\n"a,b",5\n"a,b",-2')
@@ -636,7 +685,7 @@ def labs(base):
         overlap(api, '/select?path=/a~1b/0', '{"a/b":[1.50]}', '1.50', '/health', '{"ok":true}')
     for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox']:
         cli('test', 'examples/' + package)
-    print('PASS 23 command-line programs, 6 package suites')
+    print('PASS 24 command-line programs, 6 package suites')
 
 
 def links(pages):

@@ -2,6 +2,37 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## Stable CSV sorting
+
+```bash
+python benchmarks/sort_csv.py
+python benchmarks/sort_csv.py --output sort-csv-local.json
+python benchmarks/verify.py
+```
+
+Compares three stable UTF-8 sorts over 65,536 records (1,870,182 bytes) with
+quoted Cyrillic keys and a multiline note every 17th row:
+[Sakust](../examples/sort_csv.sak) using a temporary SQLite `WITHOUT ROWID`
+table, a [Python sqlite3 peer](sort_csv_peer.py) using the same schema and page
+query, and Python in-memory `sorted()`. Every run checks byte-for-byte parity
+with an independent bucket oracle and verifies rollback on a malformed record at
+line 65,538.
+
+| Workload | Distinct keys | Sakust (SQLite) | Python (SQLite) | Python (in memory) | Sakust heap peak |
+|---|---:|---:|---:|---:|---:|
+| repeated | 128 | 210.254 ms | 367.249 ms | 160.788 ms | 530,604 bytes |
+| distinct | 65,536 | 379.622 ms | 551.161 ms | 153.722 ms | 530,573 bytes |
+
+[Medians of nine runs](sort-csv-2026-12-24.json) after two warmups in rotating
+order on Windows 10 x64, Ryzen 5 5600X, MSVC 14.44.35207, CPython 3.12.7
+(linked SQLite `3.43.2` for Sakust vs `3.45.3` for Python). On the same external
+SQLite design Sakust is faster on both workloads, while Python in-memory sorting
+is faster on this 1.87 MB file because it skips B-tree writes and row encoding.
+The emitted-C heap meter peaked at 530,604 / 530,573 bytes on success and
+525,034 bytes on late rejection, all ending with `live=0`. SQLite's own cache,
+stacks and OS file cache are outside that meter.
+[Walkthrough](../course/44-sort-csv.md) · [Tests](../tests/test_csv_sort.py).
+
 ## Ordered payout reconciliation
 
 ```bash

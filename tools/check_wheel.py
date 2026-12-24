@@ -131,6 +131,19 @@ def check(wheel: Path) -> None:
                 (cwd / 'diff.csv').read_bytes() != b'id,expected,actual,status\n'):
             raise ValueError('installed reconciliation failed to group transfers')
         print('PASS installed terminal loops and reconciliation of the settlement output')
+        shutil.copyfile(ROOT / 'examples/sort_csv.sak', cwd / 'sort_csv.sak')
+        ordered = cwd / 'ordered.csv'
+        if (run('run', 'sort_csv.sak', '--', '-', ordered, 'id',
+                data=b'\xef\xbb\xbfid,note\r\n2,last\n"007","a\nb"\n007,second') != b'{"rows":3}\n' or
+                ordered.read_bytes() != b'id,note\n007,"a\nb"\n007,second\n2,last\n'):
+            raise ValueError('installed std.csv_sort changed order or multiline CSV fields')
+        bad_sort = subprocess.run([python, '-I', '-X', 'utf8', '-m', 'sakust', 'run', 'sort_csv.sak',
+                                   '--', '-', ordered, 'id'],
+                                  input=b'id,note\n007,ok\nbad', cwd=cwd, env=env, capture_output=True, timeout=60)
+        if (bad_sort.returncode != 1 or bad_sort.stdout or
+                ordered.read_bytes() != b'id,note\n007,"a\nb"\n007,second\n2,last\n'):
+            raise ValueError('installed std.csv_sort failed to preserve previous output on error')
+        print('PASS installed std.csv_sort stability, BOM handling and rollback')
         rows = (cwd / 'metrics/records.jsonl').read_bytes()
         expected = (b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
                     b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')

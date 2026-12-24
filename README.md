@@ -43,7 +43,7 @@ Open a successful [Actions run](https://github.com/hristoforzxc/Sakust/actions/w
 and download **sakust-0.2.0-windows-x64** under Artifacts. Sign in to GitHub
 to download it. Extract the whole ZIP. Open `index.html` for the searchable
 Russian course and [START.ru.txt](tools/book/START.ru.txt) for the commands.
-The fifteen Windows programs in `bin` run without a compiler. `install` contains
+The sixteen Windows programs in `bin` run without a compiler. `install` contains
 the CLI wheel and VS Code extension. Use `src` as the working directory for
 the lessons. `solutions` contains the tested examples. `COMMIT` identifies
 the source revision and `SHA256SUMS` covers every other file except itself.
@@ -63,7 +63,7 @@ py -3.12 tools/check_book.py dist/windows-x64
 ```
 
 The builder extracts `dist/windows-x64.zip` into a temporary directory,
-checks the files byte for byte and runs the fifteen extracted programs there.
+checks the files byte for byte and runs the sixteen extracted programs there.
 The Windows job also compares the downloaded Actions artifact with its input.
 
 ## Build requirements
@@ -896,6 +896,26 @@ possibly stale report. The command validates `amount = fee + net` per row and
 compares totals by ID. It cannot identify individual transfers within a group.
 [Walkthrough](course/43-reconcile.md) · [Measured comparison](benchmarks/README.md#ordered-payout-reconciliation).
 
+## Sort a CSV file stably before reconciliation
+
+If payouts or bank statements arrive out of order, sort them by the decoded
+UTF-8 bytes of a column while keeping equal keys in their original sequence:
+
+```powershell
+python -m sakust build examples/sort_csv.sak -o build/sort_csv.exe
+@('id,net','7,0.01','2,1.97','"007",0.70','007,0.08') | .\build\sort_csv.exe - build/bank.csv id
+Get-Content build/bank.csv
+```
+
+`sort_csv INPUT|- OUTPUT COLUMN` prints `{"rows":4}` after validating and
+publishing the output, supports in-place replacement, preserves multiline quoted
+fields and strips a leading UTF-8 BOM. It uses a temporary SQLite `WITHOUT ROWID`
+table on native Windows and Linux (`winsqlite3` / `libsqlite3`, SQLite 3.24.0+)
+and is rejected on WASI and Zig static cross-builds. Input and re-encoded output
+records are limited to 65,536 bytes each. Exit codes: `0` published, `1` data or
+I/O error (previous output preserved), `2` usage.
+[Walkthrough](course/44-sort-csv.md) · [Measured comparison](benchmarks/README.md#stable-csv-sorting).
+
 ## Stream CSV into JSON Lines
 
 ```powershell
@@ -1312,6 +1332,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [csv_totals_db](examples/csv_totals_db.sak) — `INPUT.csv|- OUTPUT.csv`. Aggregate signed amounts with a private temporary SQLite database.
 - [settle_csv](examples/settle_csv.sak) — `INPUT|- OUTPUT BPS`. Calculate each fee, then publish the detailed CSV and print JSON totals.
 - [reconcile_csv](examples/reconcile_csv.sak) — `SETTLED BANK REPORT`. Compare net payouts by ID and publish just the discrepancies.
+- [sort_csv](examples/sort_csv.sak) — `INPUT|- OUTPUT COLUMN`. Stably sort logical CSV records by one column using temporary SQLite.
 - [tail_lines](examples/tail_lines.sak) — maintain a sliding window from stdin.
 - [replace_file](examples/replace_file.sak) — `INPUT OUTPUT OLD NEW MAX_BYTES`. Stream a literal replacement and print the count after publication.
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.
