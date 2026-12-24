@@ -1,3 +1,5 @@
+![Sakust](assets/sakust-social-preview.png)
+
 # Sakust 0.2.0
 
 **[Начать с нуля: курс на русском](course/README.md)** · [VS Code](course/27-editor.md) · [Справочник](docs/reference.ru.md) · [Сравнение с 50 языками](docs/comparison.ru.md) · [Измерения](benchmarks/README.md)

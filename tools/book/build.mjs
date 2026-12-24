@@ -60,6 +60,14 @@ function render([id, file, title], position) {
         references.add(key);
         return `<a href="#${escape(key)}">${text}</a>`;
     };
+    renderer.image = function ({href, title, text}) {
+        const target = posix.join(posix.dirname(file), href);
+        if (/^https?:\/\//.test(href) || target.startsWith('../') || !existsSync(resolve(root, 'src', target))) {
+            throw Error(`${file}: invalid image ${href}`);
+        }
+        const caption = title ? ` title="${escape(title)}"` : '';
+        return `<img class="doc-img" src="src/${escape(target)}" alt="${escape(text || '')}"${caption}>`;
+    };
     renderer.code = function ({text, lang}) {
         const sakust = lang === 'sakust';
         let label = escape(lang === 'text' ? 'Вывод' : lang || 'Текст');
@@ -101,9 +109,9 @@ const nav = pages.map(([id, , title], i) => {
 const version = read('src/sakust/_version.py').match(/__version__ = "([\d.]+)"/)[1];
 writeFileSync(resolve(root, 'index.html'), `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sakust · Курс</title><style>${asset('reader.css')}</style></head><body>
+<title>Sakust · Курс</title><link rel="icon" type="image/svg+xml" href="src/assets/sakust-avatar.svg"><style>${asset('reader.css')}</style></head><body>
 <a class="skip" href="#content">К тексту</a>
-<header><a href="#intro" class="brand"><b>Sa</b> Sakust <small>${version}</small></a>
+<header><a href="#intro" class="brand"><img src="src/assets/sakust-avatar.svg" alt="" width="34" height="34"> Sakust <small>${version}</small></a>
 <button id="menu" aria-controls="side" aria-expanded="false">Главы</button>
 <input id="query" type="search" aria-label="Поиск по книге" placeholder="Поиск по книге" autocomplete="off">
 <span class="stats">Глав: ${chapters.length} · Решений: ${solutions.size}</span></header>

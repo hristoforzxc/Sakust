@@ -40,6 +40,8 @@ def check_files(page, root):
                 assert (root / href).read_bytes() == code.encode(), href
                 solutions.add(href)
     assert solutions == {p.relative_to(root).as_posix() for p in (root / 'solutions').glob('*.sak')}
+    broken_imgs = page.locator('img').evaluate_all('(imgs) => imgs.filter(i => !i.complete || i.naturalWidth === 0).map(i => i.getAttribute("src"))')
+    assert not broken_imgs, f'broken images: {broken_imgs}'
     print('PASS reader:', len(files), 'pages,', len(links), 'links,', sum(len(a['blocks']) for a in articles),
           'verbatim blocks,', len(solutions), 'solutions')
 

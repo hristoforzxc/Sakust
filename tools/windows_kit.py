@@ -113,7 +113,7 @@ def compile_kit(kit, env_dir, wheel, vsix, solutions):
             if name.endswith(('.sak', '.h', '.py')):
                 require(archive.read('sakust/' + name) == (src / 'sakust' / name).read_bytes(), name)
     with ZipFile(vsix) as archive:
-        for name in ('extension.js', 'package.json', 'language-configuration.json', 'sakust.tmLanguage.json'):
+        for name in ('extension.js', 'package.json', 'language-configuration.json', 'sakust.tmLanguage.json', 'icon.png'):
             require(archive.read('extension/' + name) == (src / 'editors/vscode' / name).read_bytes(), name)
     for path in (wheel, vsix):
         shutil.copyfile(path, install / path.name)
