@@ -1,0 +1,193 @@
+// Stable UTF-8 order for logical CSV records. SQLite owns the scratch data.
+import std.csv;
+import std.csv_stream;
+import std.fs;
+import std.result;
+import std.sqlite;
+
+struct Batch {
+    rows: Int;
+    page_size: Int;
+}
+
+func error_at(n: Int, message: String) -> String {
+    return "record " + str(n) + ": " + message;
+}
+
+func position(header: Array<String>, column: String) -> std.result.Result<Int, String> {
+    var seen: Map<String, Bool> = {};
+    var found = -1;
+    for i, name in header {
+        if name == "" {
+            return ::Err("record 1: empty column name");
+        }
+        if has(seen, name) {
+            return ::Err("record 1: duplicate column name");
+        }
+        seen[name] = true;
+        if name == column {
+            found = i;
+        }
+    }
+    if found < 0 {
+        return ::Err("column not found");
+    }
+    return ::Ok(found);
+}
+
+func encode(fields: Array<String>, n: Int) -> std.result.Result<String, String> {
+    let body = std.csv.row(fields);
+    if len(body) > 65536 {
+        return ::Err(error_at(n, "output record exceeds byte limit"));
+    }
+    return ::Ok(body);
+}
+
+func insert_rows(input: std.csv_stream.Reader, out: std.fs.Writer, column: String,
+    insert: std.sqlite.Statement) -> std.result.Result<Batch, String> {
+    var fields: Array<String> = [];
+    let header = std.csv_stream.next(input, fields, 65536);
+    if !header.ok {
+        return ::Err(error_at(1, header.error));
+    }
+    if header.done {
+        return ::Err("missing CSV header");
+    }
+    let index = position(fields, column)?;
+    let width = len(fields);
+    let title = encode(fields, 1)?;
+    let written = std.fs.text(out, title + "\n");
+    if !written.ok {
+        return ::Err(written.error);
+    }
+    var largest = 1;
+    while true {
+        let row = std.csv_stream.next(input, fields, 65536);
+        if !row.ok {
+            return ::Err(error_at(row.record, row.error));
+        }
+        if row.done {
+            // Cap both the number of rows and the combined key/body bytes per query.
+            return ::Ok(Batch { rows: row.record - 1, page_size: min(64, 262144 / largest) });
+        }
+        if len(fields) != width {
+            var unit = " fields";
+            if width == 1 {
+                unit = " field";
+            }
+            return ::Err(error_at(row.record, "expected " + str(width) + unit + ", got " + str(len(fields))));
+        }
+        let key = fields[index];
+        let body = encode(fields, row.record)?;
+        largest = max(largest, len(key) + len(body));
+        let params = [std.sqlite.text(key), std.sqlite.integer(row.record), std.sqlite.text(body)];
+        let saved = std.sqlite.execute(insert, params);
+        if !saved.ok {
+            return ::Err(error_at(row.record, saved.error));
+        }
+    }
+}
+
+func sort(input: std.csv_stream.Reader, out: std.fs.Writer, column: String,
+    db: std.sqlite.Database) -> std.result.Result<Int, String> {
+    let schema = "CREATE TABLE records(k TEXT COLLATE BINARY, seq INTEGER, body TEXT, PRIMARY KEY(k,seq)) WITHOUT ROWID";
+    let created = std.sqlite.exec(db, schema, []);
+    if !created.ok {
+        return ::Err(created.error);
+    }
+    let started = std.sqlite.begin(db);
+    if !started.ok {
+        return ::Err(started.error);
+    }
+    let insert = std.sqlite.prepare_exec(db, "INSERT INTO records VALUES(?,?,?)");
+    if !insert.ok {
+        return ::Err(insert.error);
+    }
+    let result = insert_rows(input, out, column, insert.value);
+    let finished = std.sqlite.finalize(insert.value);
+    let batch = result?;
+    if !finished.ok {
+        return ::Err(finished.error);
+    }
+    let committed = std.sqlite.commit(db);
+    if !committed.ok {
+        return ::Err(committed.error);
+    }
+    // Empty keys are valid. Every data record has seq >= 2, even the first.
+    let query = "SELECT k,seq,body FROM records WHERE (k,seq)>(?,?) ORDER BY k,seq LIMIT ?";
+    var key = "";
+    var seq = 0;
+    var count = 0;
+    while count < batch.rows {
+        let params = [std.sqlite.text(key), std.sqlite.integer(seq), std.sqlite.integer(batch.page_size)];
+        let page = std.sqlite.query(db, query, params, batch.page_size);
+        if !page.ok {
+            return ::Err(page.error);
+        }
+        if len(page.rows) == 0 || len(page.rows) > batch.rows - count {
+            return ::Err("unexpected sorted record count");
+        }
+        for row in page.rows {
+            key = row[0].text;
+            seq = row[1].i;
+            let saved = std.fs.text(out, row[2].text + "\n");
+            if !saved.ok {
+                return ::Err(saved.error);
+            }
+        }
+        count = count + len(page.rows);
+    }
+    return ::Ok(count);
+}
+
+func prepare(source: String, out: std.fs.Writer, column: String, db: std.sqlite.Database,
+    use_stdin: Bool) -> std.result.Result<Int, String> {
+    if use_stdin {
+        return sort(std.csv_stream.stdin(), out, column, db);
+    }
+    let input = std.fs.open(source);
+    if !input.ok {
+        return ::Err(input.error);
+    }
+    let result = sort(std.csv_stream.from_file(input.value), out, column, db);
+    let closed = std.fs.close(input.value);
+    let rows = result?;
+    if !closed.ok {
+        return ::Err(closed.error);
+    }
+    return ::Ok(rows);
+}
+
+func publish(source: String, target: String, column: String, use_stdin: Bool) -> std.result.Result<Int, String> {
+    if column == "" {
+        return ::Err("empty sort column");
+    }
+    let stage = std.fs.stage(target);
+    if !stage.ok {
+        return ::Err(stage.error);
+    }
+    defer std.fs.discard(stage.value);
+    let db = std.sqlite.open_temporary();
+    if !db.ok {
+        return ::Err(db.error);
+    }
+    let result = prepare(source, stage.value, column, db.value, use_stdin);
+    let closed = std.sqlite.close(db.value);
+    let rows = result?;
+    if !closed.ok {
+        return ::Err(closed.error);
+    }
+    let published = std.fs.commit(stage.value);
+    if !published.ok {
+        return ::Err(published.error);
+    }
+    return ::Ok(rows);
+}
+
+pub func file(source: String, target: String, column: String) -> std.result.Result<Int, String> {
+    return publish(source, target, column, false);
+}
+
+pub func stdin(target: String, column: String) -> std.result.Result<Int, String> {
+    return publish("", target, column, true);
+}

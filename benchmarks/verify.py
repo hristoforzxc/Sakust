@@ -17,6 +17,7 @@ import rewrite_file
 import rewrite_ab
 import settle
 import reconcile
+import sort_csv
 
 
 HERE = Path(__file__).resolve().parent
@@ -255,6 +256,24 @@ def reconciliations():
               f"Python {times['python']['median_ms']:.3f} ms, heap peak {row['peak_bytes']}")
 
 
+def csv_order():
+    doc = load('sort-csv-2026-12-24.json')
+    require((doc['runs'], doc['warmups']) == (9, 2), 'sort settings')
+    require(doc['sources'] == hashes(sort_csv.SOURCES), 'sort sources')
+    c = sort_csv.benchmark_c(sort_csv.compile_source_file(sort_csv.APP))
+    require(sha256(c.encode()).hexdigest() == doc['emitted_c_sha256'], 'sort C')
+    require(set(doc['workloads']) == {'repeated', 'distinct'}, 'sort workloads')
+    for label, groups, n, data, output in sort_csv.corpora():
+        row = doc['workloads'][label]
+        require(row['data'] == sort_csv.describe(groups, n, data, output), (label, 'sort data'))
+        require(all(0 < row[k] <= 2**21 for k in ('peak_bytes', 'rejected_peak_bytes')), label)
+        times = row['runtime']
+        require(set(times) == set(sort_csv.NAMES), (label, 'sort implementations'))
+        for name, values in times.items():
+            stats(values, doc['runs'], (label, name))
+        print('Sort', label, {k: v['median_ms'] for k, v in times.items()}, 'peak', row['peak_bytes'])
+
+
 def memory():
     meter = (PROJECT_ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
     for stage, expected in (
@@ -283,4 +302,5 @@ if __name__ == '__main__':
     rewrites()
     settlements()
     reconciliations()
+    csv_order()
     memory()

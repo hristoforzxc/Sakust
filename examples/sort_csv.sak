@@ -1,0 +1,26 @@
+import std.csv_sort;
+import std.result;
+
+func run(source: String, target: String, column: String) -> Result<Int, String> {
+    if source == "-" {
+        return std.csv_sort.stdin(target, column);
+    }
+    return std.csv_sort.file(source, target, column);
+}
+
+func main() -> Int {
+    if arg_count() != 3 || arg_at(2) == "" {
+        eprint("usage: sort_csv INPUT|- OUTPUT COLUMN");
+        return 2;
+    }
+    match run(arg_at(0), arg_at(1), arg_at(2)) {
+        Err(e) {
+            eprint(e);
+            return 1;
+        }
+        Ok(rows) {
+            print("{\"rows\":" + str(rows) + "}");
+            return 0;
+        }
+    }
+}
