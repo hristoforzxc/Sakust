@@ -1,7 +1,9 @@
-"""Compare a local or published catalog with checked-in sources and a Python report."""
+"""Compare a local or published catalog with source packages and Python reference reports."""
 
 import argparse
+import csv
 from hashlib import sha256
+from io import StringIO
 import json
 from pathlib import Path
 from statistics import mean
@@ -9,6 +11,59 @@ import tempfile
 import tomllib
 
 from check_course import ROOT, check, cli, require
+
+
+def check_order_release(folder, archive, release):
+    selector = f"order_release@{release['version']}"
+    project = folder / 'warehouse'
+    # Restore the exact bytes already checked against the local or public catalog.
+    # Remove this disposable registry before building or running its consumer.
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        registry = Path(temp)
+        index = {'format': 1, 'releases': [release]}
+        (registry / 'index.json').write_text(json.dumps(index), 'utf-8')
+        (registry / f"order_release-{release['version']}.sakpkg").write_bytes(archive.read_bytes())
+        cli('fetch', selector, '--registry', registry, '--sha256', release['sha256'], '-o', project)
+
+    exe = folder / 'order_release.exe'
+    cli('test', project)
+    cli('build', project, '-o', exe)
+    files = folder / 'Склад 1'
+    files.mkdir()
+    args = [files / name for name in ('orders.csv', 'candidate.csv', 'released.csv')]
+    source, candidate, report = args
+    data = ('\ufeffid,buyer,sku,qty,note\r\n"007",Алиса,"чай,зелёный",2,"ящик ""Б"""\r\n'
+            '7,Борис,кофе,3,"верхняя\r\nполка"\r\n010,Карина,какао,1,').encode()
+    source.write_bytes(data)
+    with source.open(encoding='utf-8-sig', newline='') as stream:
+        records = list(csv.DictReader(stream, strict=True))
+    units = sum(int(record['qty']) for record in records)
+    receipt = b'{"rows":%d,"units":%d}\n' % (len(records), units)
+
+    def encode(quoting, newline):
+        stream = StringIO(newline='')
+        writer = csv.DictWriter(stream, ['sku', 'id', 'qty', 'note'], extrasaction='ignore',
+                                quoting=quoting, lineterminator=newline)
+        writer.writeheader()
+        writer.writerows(records)
+        return stream.getvalue().encode()
+
+    good = encode(csv.QUOTE_ALL, '\r\n')
+    want = encode(csv.QUOTE_MINIMAL, '\n')
+    changed = good.replace(b'"007"', b'"7"')
+    require(changed != good and good != want, 'missing ID substitution or noncanonical CSV fixture')
+    report.write_bytes(b'previous')
+    for body in (good, changed, good):
+        candidate.write_bytes(body)
+        if body == changed:
+            check(exe, 'changed order ID', b'', args=args, code=1, error='record 2: id mismatch')
+        else:
+            check(exe, 'verified orders', receipt, args=args)
+        require(report.read_bytes() == want, 'wrong report or failed release replaced verified orders')
+        require(source.read_bytes() == data and candidate.read_bytes() == body and set(files.iterdir()) == set(args),
+                'release changed its inputs or left a temporary file')
+    print(f'PASS offline {selector} vs Python CSV: {len(records)} orders, {units} units, {len(want)} bytes, '
+          f'sha256 {sha256(want).hexdigest()}, ID substitution rejected, rollback and replay')
 
 
 def verify(folder, remote):
@@ -35,6 +90,8 @@ def verify(folder, remote):
         cli('pack', project, '-o', copy)
         require(copy.read_bytes() == raw, f'{selector}: round trip changed the archive')
         if examples.get(name) == version:
+            if name == 'order_release':
+                check_order_release(folder, copy, row)
             cli('pack', ROOT / 'examples' / name, '-o', copy)
             require(copy.read_bytes() == raw, f'{selector}: source changed; publish a new version')
         print('PASS', selector, len(raw), 'bytes, exact repack', digest, flush=True)

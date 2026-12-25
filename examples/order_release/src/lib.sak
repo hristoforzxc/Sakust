@@ -1,0 +1,75 @@
+import std.result;
+
+// Resolve the source by name once. The warehouse format has a fixed order.
+struct Columns {
+    width: Int;
+    sku: Int;
+    id: Int;
+    qty: Int;
+    note: Int;
+}
+
+pub struct Layout {
+    columns: Columns;
+}
+
+pub func layout(header: Array<String>) -> Result<Layout, String> {
+    var positions: Map<String, Int> = {};
+    for i, name in header {
+        if name == "" {
+            return ::Err("empty source column name");
+        }
+        if has(positions, name) {
+            return ::Err("duplicate source column");
+        }
+        positions[name] = i;
+    }
+    for name in ["sku", "id", "qty", "note"] {
+        if !has(positions, name) {
+            return ::Err("missing source column " + name);
+        }
+    }
+    let columns = Columns {
+        width: len(header), sku: positions["sku"], id: positions["id"],
+        qty: positions["qty"], note: positions["note"]
+    };
+    return ::Ok(Layout { columns: columns });
+}
+
+pub func valid_header(fields: Array<String>) -> Bool {
+    return len(fields) == 4 && fields[0] == "sku" && fields[1] == "id" && fields[2] == "qty" && fields[3] == "note";
+}
+
+// Compare decoded strings, including the spelling of qty. Only the sum is numeric.
+pub func verify(plan: Layout, source: Array<String>, candidate: Array<String>, units: Int) -> Result<Int, String> {
+    let index = plan.columns;
+    if len(source) != index.width {
+        return ::Err("wrong source width");
+    }
+    if len(candidate) != 4 {
+        return ::Err("wrong candidate width");
+    }
+    if source[index.sku] != candidate[0] {
+        return ::Err("sku mismatch");
+    }
+    if source[index.id] != candidate[1] {
+        return ::Err("id mismatch");
+    }
+    if source[index.qty] != candidate[2] {
+        return ::Err("qty mismatch");
+    }
+    if source[index.note] != candidate[3] {
+        return ::Err("note mismatch");
+    }
+    if candidate[0] == "" || candidate[1] == "" {
+        return ::Err("empty sku or id");
+    }
+    let qty = try_parse_int(candidate[2]);
+    if !qty.ok || qty.value <= 0 {
+        return ::Err("invalid quantity");
+    }
+    if units < 0 || qty.value > 9223372036854775807 - units {
+        return ::Err("unit count overflow");
+    }
+    return ::Ok(units + qty.value);
+}

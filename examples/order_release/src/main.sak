@@ -1,0 +1,175 @@
+import order_release;
+import std.csv;
+import std.csv_stream;
+import std.fs;
+import std.result;
+
+struct Summary {
+    rows: Int;
+    units: Int;
+}
+
+func problem(n: Int, reason: String) -> String {
+    return "record " + str(n) + ": " + reason;
+}
+
+func take(input: std.csv_stream.Reader, fields: Array<String>, label: String, limit: Int) -> Result<std.csv_stream.Status, String> {
+    let row = std.csv_stream.next(input, fields, limit);
+    if !row.ok {
+        return ::Err(problem(row.record, label + ": " + row.error));
+    }
+    return ::Ok(row);
+}
+
+func source_layout(fields: Array<String>) -> Result<order_release.Layout, String> {
+    match order_release.layout(fields) {
+        Err(reason) {
+            return ::Err(problem(1, reason));
+        }
+        Ok(index) {
+            return ::Ok(index);
+        }
+    }
+}
+
+func compare(source: std.csv_stream.Reader, candidate: std.csv_stream.Reader, out: std.fs.Writer) -> Result<Summary, String> {
+    let limit = 65536;
+    var left: Array<String> = [];
+    var right: Array<String> = [];
+    let first = take(source, left, "source", limit)?;
+    if first.done {
+        return ::Err(problem(1, "missing source header"));
+    }
+    let index = source_layout(left)?;
+    take(candidate, right, "candidate", limit)?;
+    if !order_release.valid_header(right) {
+        return ::Err(problem(1, "expected candidate header sku,id,qty,note"));
+    }
+    let header = std.fs.text(out, "sku,id,qty,note\n");
+    if !header.ok {
+        return ::Err(header.error);
+    }
+    var units = 0;
+    while true {
+        let a = take(source, left, "source", limit)?;
+        let b = take(candidate, right, "candidate", limit)?;
+        if a.done && b.done {
+            return ::Ok(Summary { rows: a.record - 1, units: units });
+        }
+        if a.done {
+            return ::Err(problem(b.record, "extra candidate record"));
+        }
+        if b.done {
+            return ::Err(problem(a.record, "missing candidate record"));
+        }
+        match order_release.verify(index, left, right, units) {
+            Err(reason) {
+                return ::Err(problem(a.record, reason));
+            }
+            Ok(total) {
+                units = total;
+            }
+        }
+        // Write the exact fields we just checked. Never reopen the candidate.
+        let body = std.csv.row(right);
+        if len(body) > limit {
+            return ::Err(problem(a.record, "output record exceeds byte limit"));
+        }
+        let saved = std.fs.text(out, body + "\n");
+        if !saved.ok {
+            return ::Err(problem(a.record, saved.error));
+        }
+    }
+}
+
+func read_inputs(source: String, candidate: String, out: std.fs.Writer) -> Result<Summary, String> {
+    let a = std.fs.open(source);
+    if !a.ok {
+        return ::Err("source: " + a.error);
+    }
+    let b = std.fs.open(candidate);
+    if !b.ok {
+        std.fs.close(a.value);
+        return ::Err("candidate: " + b.error);
+    }
+    let result = compare(std.csv_stream.from_file(a.value), std.csv_stream.from_file(b.value), out);
+    let closed_a = std.fs.close(a.value);
+    let closed_b = std.fs.close(b.value);
+    let summary = result?;
+    if !closed_a.ok {
+        return ::Err("source: " + closed_a.error);
+    }
+    if !closed_b.ok {
+        return ::Err("candidate: " + closed_b.error);
+    }
+    return ::Ok(summary);
+}
+
+func publish(source: String, candidate: String, dest: String) -> Result<Summary, String> {
+    let staged = std.fs.stage(dest);
+    if !staged.ok {
+        return ::Err(staged.error);
+    }
+    defer std.fs.discard(staged.value);
+    let summary = read_inputs(source, candidate, staged.value)?;
+    let committed = std.fs.commit(staged.value);
+    if !committed.ok {
+        return ::Err(committed.error);
+    }
+    return ::Ok(summary);
+}
+
+func main() -> Int {
+    if arg_count() != 3 || arg_at(0) == "" || arg_at(1) == "" || arg_at(2) == "" || arg_at(0) == arg_at(2) {
+        eprint("usage: order_release SOURCE CANDIDATE OUTPUT");
+        return 2;
+    }
+    match publish(arg_at(0), arg_at(1), arg_at(2)) {
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+        Ok(summary) {
+            print("{\"rows\":" + str(summary.rows) + ",\"units\":" + str(summary.units) + "}");
+            return 0;
+        }
+    }
+}
+
+func test_reordered_source_and_leading_zeroes() {
+    match order_release.layout(["note", "id", "buyer", "qty", "sku"]) {
+        Err(reason) {
+            assert(false, reason);
+        }
+        Ok(index) {
+            let source = ["", "007", "Alice", "02", "tea"];
+            match order_release.verify(index, source, ["tea", "007", "02", ""], 4) {
+                Ok(total) {
+                    assert(total == 6, "quantity");
+                }
+                Err(reason) {
+                    assert(false, reason);
+                }
+            }
+            match order_release.verify(index, source, ["tea", "7", "02", ""], 4) {
+                Ok(total) {
+                    assert(false, "lost zeroes");
+                }
+                Err(reason) {
+                    assert(reason == "id mismatch", reason);
+                }
+            }
+        }
+    }
+}
+
+func test_duplicate_extra_column() {
+    match order_release.layout(["sku", "id", "qty", "note", "x", "x"]) {
+        Ok(index) {
+            assert(false, "ambiguous source");
+        }
+        Err(reason) {
+            assert(reason == "duplicate source column", reason);
+        }
+    }
+}
