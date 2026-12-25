@@ -2,6 +2,52 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## Sakust 0.3.0 on Windows x64
+
+[Raw word counts](sakust-0.3.0-words.json) · [Raw compute samples](sakust-0.3.0-benchmarks.json) · [Russian analysis](../docs/comparison.ru.md#результаты-sakust-030)
+
+The practical test reads a UTF-8 file and prints a count for each word in
+first-seen order. Medians in milliseconds include process startup, reading,
+counting and output capture. Every measured round uses the same file for
+all three commands. The 12 rounds cover all six command orders twice after
+three warmups. Each of the 135 invocations must return 0, leave stderr empty,
+match the reference output byte for byte and preserve the input. Validation
+and compilation take place outside the timer.
+
+| File | Input bytes | Unique words | Sakust | Rust checked | CPython |
+|---|---:|---:|---:|---:|---:|
+| source | 73,210 | 1,560 | 3.908 | 4.395 | 40.283 |
+| repeated | 7,077,888 | 8 | 25.697 | 36.028 | 187.744 |
+| distinct | 2,255,560 | 100,000 | 23.028 | 27.235 | 94.269 |
+
+Sakust specializes this counting loop. Rust uses `HashMap` and an ordered
+key vector, compiled with `-C opt-level=3 -C overflow-checks=on`. Python
+uses `Counter`. The ranges of individual Sakust and Rust times overlap on
+all three inputs. Compare on the files and hardware that matter to you.
+
+The five small compute tasks use 11 timed runs after two warmups and three
+separate builds per native implementation. Run times include process startup
+and the output check. Some constant-input loops fold at compile time.
+
+| Program | Sakust | CPython | Rust release | Rust checked | Sakust build |
+|---|---:|---:|---:|---:|---:|
+| sum_loop | 20.719 | 6842.666 | 20.756 | 42.742 | 572.417 |
+| function_calls | 31.352 | 4611.609 | 20.102 | 19.105 | 955.907 |
+| branching | 18.918 | 4761.867 | 33.706 | 42.912 | 685.245 |
+| array_sum | 26.251 | 111.534 | 22.655 | 23.089 | 557.310 |
+| string_bytes | 22.179 | 673.062 | 19.485 | 20.712 | 700.886 |
+
+```bash
+python benchmarks/verify.py
+python benchmarks/word_count_three.py --warmups 3 --runs 12 --output words-local.json
+python benchmarks/word_count_three.py --verify words-local.json
+python benchmarks/run_benchmarks.py --runs 11 --warmups 2 --build-runs 3 --output compute-local.json
+```
+
+The historical ten-language and compute tables below use their own reports
+from Sakust 0.2.0. The two new series use MSVC 14.44, rustc 1.100.1 and
+CPython 3.12.7 on the same Windows 10 x64 machine.
+
 ## Language server latency
 
 ```bash

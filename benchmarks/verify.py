@@ -73,10 +73,11 @@ def words():
                 print(f"{name}: {times['Sakust']['median_ms']:.3f} ms, rank {order.index('Sakust') + 1}/{len(order)}")
 
 
-def compute():
-    report = load(f'sakust-0.2.0-release-{DATE}.json')
+def compute_series(filename, version, runs, builds):
+    report = load(filename)
+    require(report['schema'] == 2 and report['environment']['sakust'] == 'sakust ' + version, filename)
     settings = report['settings']
-    require((settings['runs'], settings['build_runs'], settings['warmups']) == (8, 2, 2), settings)
+    require((settings['runs'], settings['build_runs'], settings['warmups']) == (runs, builds, 2), settings)
     for task, row in zip(WORKLOADS, report['workloads'], strict=True):
         require((task.name, task.expected_output) == (row['name'], row['expected_output']), task.name)
         require(row['source_sha256'] == hashes([task.sakust_source, task.rust_source, task.python_source]), task.name)
@@ -84,18 +85,29 @@ def compute():
         require(names == ['Sakust', 'Python', 'Rust release', 'Rust checked'], names)
         for result in row['results']:
             label = task.name, result['implementation']
-            stats(result['runtime'], 8, label)
+            stats(result['runtime'], runs, label)
             if label[1] == 'Python':
                 require(result['build'] is None and result['executable_bytes'] is None, label)
             else:
-                stats(result['build'], 2, label)
+                stats(result['build'], builds, label)
                 require(result['executable_bytes'] > 0, label)
+    print(f'PASS Sakust {version}: 5 compute tasks, 4 implementations, {runs} executions and {builds} native builds each')
+
+
+def compute():
+    from word_count_three import verify as verify_words
+    compute_series(f'sakust-0.2.0-release-{DATE}.json', '0.2.0', 8, 2)
+    compute_series('sakust-0.3.0-benchmarks.json', '0.3.0', 11, 3)
+    report = load('sakust-0.3.0-words.json')
+    require(report['environment']['sakust'] == 'sakust 0.3.0', 'word-count release')
+    require((report['runs'], report['warmups']) == (12, 3), 'word-count settings')
+    verify_words(report)
     for stage in ('before', 'after'):
         doc = load(f'text-scan-{stage}.json')
         for n, row in zip([65536, 131072, 262144], doc['results'], strict=True):
             require(n == row['bytes'] and row['total'] == sum(b'0123456789abcdef') * (n // 16), n)
             stats(row, doc['runs'], (stage, n))
-    print('PASS 5 compute workloads, 4 implementations, 2 text scan series')
+    print('PASS 2 text scan series')
 
 
 def emitted_hash(program):
