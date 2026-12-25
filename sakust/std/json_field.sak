@@ -1,0 +1,67 @@
+import std.json;
+import std.result;
+
+// Quote arbitrary member names only on failure. One lookup uses one pass
+// over the immediate members, even when the caller requests a conversion.
+func problem(key: String, reason: String) -> String {
+    return "field " + std.json.quote(key) + ": " + reason;
+}
+
+// A present null is a value. Callers can choose their own nullable fields.
+pub func value(parent: std.json.Value, key: String) -> std.result.Result<std.json.Value, String> {
+    let kind = std.json.kind(parent);
+    if kind != "object" {
+        return ::Err(problem(key, "expected object as parent, got " + kind));
+    }
+    let field = std.json.get(parent, key);
+    if !field.ok {
+        return ::Err(problem(key, "missing"));
+    }
+    return ::Ok(field.value);
+}
+
+func expect(parent: std.json.Value, key: String, expected: String) -> std.result.Result<std.json.Value, String> {
+    let field = value(parent, key)?;
+    let actual = std.json.kind(field);
+    if actual != expected {
+        return ::Err(problem(key, "expected " + expected + ", got " + actual));
+    }
+    return ::Ok(field);
+}
+
+pub func object(parent: std.json.Value, key: String) -> std.result.Result<std.json.Value, String> {
+    return expect(parent, key, "object");
+}
+
+pub func array(parent: std.json.Value, key: String) -> std.result.Result<Array<std.json.Value>, String> {
+    return ::Ok(std.json.elements(expect(parent, key, "array")?));
+}
+
+pub func string(parent: std.json.Value, key: String) -> std.result.Result<String, String> {
+    return ::Ok(std.json.text(expect(parent, key, "string")?));
+}
+
+pub func boolean(parent: std.json.Value, key: String) -> std.result.Result<Bool, String> {
+    return ::Ok(std.json.text(expect(parent, key, "bool")?) == "true");
+}
+
+// Keep the original number spelling, including exponents beyond Float range.
+pub func number_text(parent: std.json.Value, key: String) -> std.result.Result<String, String> {
+    return ::Ok(std.json.text(expect(parent, key, "number")?));
+}
+
+pub func integer(parent: std.json.Value, key: String) -> std.result.Result<Int, String> {
+    let n = try_parse_int(number_text(parent, key)?);
+    if !n.ok {
+        return ::Err(problem(key, n.error));
+    }
+    return ::Ok(n.value);
+}
+
+pub func decimal(parent: std.json.Value, key: String) -> std.result.Result<Float, String> {
+    let n = try_parse_float(number_text(parent, key)?);
+    if !n.ok {
+        return ::Err(problem(key, n.error));
+    }
+    return ::Ok(n.value);
+}

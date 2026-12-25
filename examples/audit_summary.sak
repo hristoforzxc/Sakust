@@ -1,0 +1,128 @@
+// Summarize an outbox audit. Pending events can legitimately be missing
+// from the ledger. Only confirmed omissions and conflicts count as issues.
+import std.json;
+import std.json_field;
+import std.result;
+
+struct Counts {
+    total: Int;
+    missing: Int;
+    conflict: Int;
+}
+
+struct Summary {
+    pending: Int;
+    confirmed: Int;
+    issues: Int;
+    first_id: String;
+}
+
+func count(group: std.json.Value, key: String) -> std.result.Result<Int, String> {
+    let n = std.json_field.integer(group, key)?;
+    if n < 0 {
+        return ::Err("field " + std.json.quote(key) + ": negative count");
+    }
+    return ::Ok(n);
+}
+
+func add(a: Int, b: Int) -> std.result.Result<Int, String> {
+    if a > 9223372036854775807 - b {
+        return ::Err("count overflow");
+    }
+    return ::Ok(a + b);
+}
+
+func counts(group: std.json.Value) -> std.result.Result<Counts, String> {
+    let recorded = count(group, "recorded")?;
+    let missing = count(group, "missing")?;
+    let conflict = count(group, "conflict")?;
+    let total = add(add(recorded, missing)?, conflict)?;
+    return ::Ok(Counts { total: total, missing: missing, conflict: conflict });
+}
+
+func section(doc: std.json.Value, key: String) -> std.result.Result<Counts, String> {
+    match counts(std.json_field.object(doc, key)?) {
+        Ok(row) {
+            return ::Ok(row);
+        }
+        Err(reason) {
+            return ::Err(key + ": " + reason);
+        }
+    }
+}
+
+func first_id(issue: std.json.Value, pending: Counts, confirmed: Counts, issues: Int) -> std.result.Result<String, String> {
+    let kind = std.json.kind(issue);
+    if kind == "null" {
+        if issues != 0 {
+            return ::Err("expected an issue");
+        }
+        return ::Ok("null");
+    }
+    if kind != "object" {
+        return ::Err("expected object or null, got " + kind);
+    }
+    if issues == 0 {
+        return ::Err("expected null");
+    }
+    let id = std.json_field.string(issue, "id")?;
+    if len(id) == 0 || len(id) > 128 {
+        return ::Err("invalid id");
+    }
+    let acknowledged = std.json_field.boolean(issue, "confirmed")?;
+    let state = std.json_field.string(issue, "state")?;
+    var group = pending;
+    if acknowledged {
+        group = confirmed;
+    }
+    if (state == "missing" && acknowledged && group.missing > 0) || (state == "conflict" && group.conflict > 0) {
+        return ::Ok(std.json.quote(id));
+    }
+    return ::Err("inconsistent state");
+}
+
+func summarize(doc: std.json.Value) -> std.result.Result<Summary, String> {
+    let pending = section(doc, "pending")?;
+    let confirmed = section(doc, "confirmed")?;
+    let issues = add(add(pending.conflict, confirmed.conflict)?, confirmed.missing)?;
+    let first = std.json_field.value(doc, "first_issue")?;
+    match first_id(first, pending, confirmed, issues) {
+        Err(reason) {
+            return ::Err("first_issue: " + reason);
+        }
+        Ok(id) {
+            return ::Ok(Summary { pending: pending.total, confirmed: confirmed.total, issues: issues, first_id: id });
+        }
+    }
+}
+
+func main() -> Int {
+    if arg_count() != 0 {
+        eprint("usage: audit_summary < audit.json");
+        return 2;
+    }
+    let input = try_read_stdin();
+    if !input.ok {
+        eprint(input.error);
+        return 1;
+    }
+    let doc = std.json.parse(input.value);
+    if !doc.ok {
+        eprint("JSON byte " + str(doc.offset) + ": " + doc.error);
+        return 1;
+    }
+    match summarize(doc.value) {
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+        Ok(row) {
+            print("{\"pending\":" + str(row.pending) + ",\"confirmed\":" + str(row.confirmed) +
+                    ",\"issues\":" + str(row.issues) + ",\"first_id\":" + row.first_id + "}");
+            if row.issues > 0 {
+                return 3;
+            }
+            return 0;
+        }
+    }
+}

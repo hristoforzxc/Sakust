@@ -521,6 +521,16 @@ def readme(base):
     print(f'PASS README: {len(sources)} blocks')
 
 
+def check_audit_summary(exe, reports):
+    for key, status, expected in [
+            ('before', 0, b'{"pending":3,"confirmed":0,"issues":0,"first_id":null}\n'),
+            ('full', 0, b'{"pending":0,"confirmed":3,"issues":0,"first_id":null}\n'),
+            ('restored', 3, b'{"pending":0,"confirmed":3,"issues":2,"first_id":"s2"}\n')]:
+        check(exe, 'audit summary ' + key, expected, reports[key], code=status)
+    check(exe, 'incomplete summary', b'', reports['restored'].replace(b'"id":', b'"other":'),
+          code=1, error='field "id": missing')
+
+
 def check_rewrite(exe):
     source = exe.parent / 'rewrite.bin'
     data = b'\x00' * 16383 + b'ababa\r\n\xffab'
@@ -744,6 +754,8 @@ def labs(base):
         check(fetch, 'Sakust server after CLI rollback', b'5\n', args=[api + '/stock?item=tea', '/stock'])
         get(api, '/stock?item=coffee', 200, b'{"item":"coffee","stock":3}')
     till = build('outbox')
+    [reports] = [e[3]['audit'] for e in examples(COURSE / '32-propagation.md') if 'audit' in e[3]]
+    check_audit_summary(build('audit_summary.sak'), reports)
     queue = base / 'queue.db'
     check(till, 'enqueue with replay', b'{"added":3}\n', rows, ['enqueue', queue])
     check(till, 'server committed before local receipt',
@@ -764,7 +776,7 @@ def labs(base):
         overlap(api, '/select?path=/a~1b/0', '{"a/b":[1.50]}', '1.50', '/health', '{"ok":true}')
     for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox', 'order_release']:
         cli('test', 'examples/' + package)
-    print('PASS 27 command-line programs, 7 package suites')
+    print('PASS 28 command-line programs, 7 package suites')
 
 
 def links(pages):

@@ -12,7 +12,7 @@ import tempfile
 import venv
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from check_course import (ROOT, audit_lesson, check, check_payouts, check_rewrite, check_settlement,
+from check_course import (ROOT, audit_lesson, check, check_audit_summary, check_payouts, check_rewrite, check_settlement,
                           check_sort_csv, check_latency, check_selection, examples, require)
 
 
@@ -22,7 +22,7 @@ PROGRAMS = {
     'csv_totals_db': 'csv_totals_db.sak', 'stock_diff': 'stock_diff.sak',
     'replace_file': 'replace_file.sak', 'settle_csv': 'settle_csv.sak', 'reconcile_csv': 'reconcile_csv.sak',
     'sort_csv': 'sort_csv.sak', 'latency_report': 'latency_report.sak',
-    'select_csv': 'select_csv.sak', 'order_release': 'order_release',
+    'select_csv': 'select_csv.sak', 'order_release': 'order_release', 'audit_summary': 'audit_summary.sak',
     'till': 'outbox', 'ledger': 'ledger', 'import': 'ledger_db', 'api': 'inventory_api',
 }
 PACKAGES = ('series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox', 'order_release')
@@ -104,6 +104,7 @@ def smoke(kit):
     check_selection(bin_dir / 'select_csv.exe', case, release=bin_dir / 'order_release.exe')
     [(name, _, expected, options)] = [e for e in examples(kit / 'src/course/32-propagation.md') if 'audit' in e[3]]
     audit_lesson(bin_dir / 'lost.exe', name, expected, options['audit'], prebuilt=True)
+    check_audit_summary(bin_dir / 'audit_summary.exe', options['audit'])
     print('PASS', len(PROGRAMS) + 1, 'unpacked Windows programs including checked order publication')
 
 

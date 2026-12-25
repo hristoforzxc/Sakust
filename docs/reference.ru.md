@@ -220,6 +220,7 @@ python -m sakust test examples/series --cache-dir $cache --filter summary
 | [std.csv_stream](../sakust/std/csv_stream.sak) | `stdin()`, `from_file(file)`, `next(reader, fields, limit)` читают CSV по одной записи. [Практикум](../course/34-streaming-csv.md). |
 | [std.csv_sort](../sakust/std/csv_sort.sak) | `file(source, target, column)`, `stdin(target, column)` сортируют записи стабильно через временную SQLite (`native`). [Практикум](../course/44-sort-csv.md). |
 | [std.json](../sakust/std/json.sak) | `parse(text)`, `get(v,key)`, `at(v,i)`, `pointer(v,path)` возвращают `Result {ok,value,offset,error}`. `kind(v)` даёт `object`, `array`, `string`, `number`, `bool`, `null` или `invalid`. `text(v)` даёт текст скаляра. `elements(v)` перечисляет элементы массива. `stringify(v)` сериализует поддерево, `quote(s)` кодирует строку. `Value` удерживает общее дерево. До 64 вложенных контейнеров; повторные имена, NUL и непарные суррогаты отклоняются. |
+| [std.json_field](../sakust/std/json_field.sak) | Читает обязательные поля объекта по имени и проверяет их тип. [Вложенные поля и ошибки](#stdjson_field). |
 | [std.sort](../sakust/std/sort.sak) | `indices(xs)` возвращает стабильную перестановку индексов. `sorted(xs)` создаёт новый массив, `sort(xs)` записывает в исходный. `lower_bound(xs,x)` ищет место вставки в отсортированном массиве. Для `Float` NaN после всех чисел. |
 | [std.queue](../sakust/std/queue.sak) | `empty<T>()`, `from_array(xs)` создают FIFO. `add(q,x)`, `size(q)`, `take(q)` добавляют, считают, забирают старейший элемент. Перед `take` исключи пустую очередь. Копии `Queue<T>` разделяют два стека. |
 | [std.binary](../sakust/std/binary.sak) | `u16le`, `u16be`, `u32le`, `u32be` принимают `Bytes` и смещение, возвращают беззнаковое значение в `Int`. `hex(b)` выдаёт текст строчными буквами. |
@@ -239,6 +240,37 @@ python -m sakust test examples/series --cache-dir $cache --filter summary
 | [std.money](../sakust/std/money.sak) | `Amount`, `parse`, `format`, `add`, `subtract`, `multiply`, `basis_points`. [Комиссии по операциям](../course/42-money.md). |
 | [std.time](../sakust/std/time.sak) | Системные и монотонные часы, паузы и сроки на всех целях. |
 | [std.datetime](../sakust/std/datetime.sak) | Перевод между Unix-миллисекундами и календарными датами. [Задания с ответами](../course/31-outbox.md). |
+
+### std.json_field
+
+Функции принимают объект `v: std.json.Value` и точное имя поля `key: String`. Результат имеет тип `std.result.Result<T, String>`. Внутри функции с таким же типом ошибки можно сразу извлечь значение через `?`. Сначала проверь результат `std.json.parse`, чтобы сохранить исходное сообщение и байтовую позицию ошибки разбора.
+
+| Вызов | Тип `T` и поведение |
+|---|---|
+| `value(v,key)` | `std.json.Value` любого типа, включая `null`. Отсутствующее поле даёт `Err`. |
+| `object(v,key)` | `std.json.Value` с типом `object`. Его можно передать следующему вызову. |
+| `array(v,key)` | `Array<std.json.Value>` из непосредственных элементов массива в исходном порядке. |
+| `string(v,key)` | `String` после декодирования JSON. Пустая строка допустима. |
+| `boolean(v,key)` | `Bool` для JSON-значений `true` и `false`. |
+| `number_text(v,key)` | `String` с исходной записью числа, включая `-0.0300E+42` и `1e400`. |
+| `integer(v,key)` | `Int` для целого числа в диапазоне знаковых 64 бит. Записи `1.0`, `1e0` и строка `"1"` дают ошибку. |
+| `decimal(v,key)` | `Float` через `try_parse_float`. Округление возможно. Переполнение и округление ненулевого числа до нуля дают ошибку. |
+
+В отчёте `{"pending":{"missing":2}}` следующий вызов вернёт `Ok(2)`.
+
+```sakust
+import std.json;
+import std.json_field;
+import std.result;
+
+func missing(doc: std.json.Value) -> std.result.Result<Int, String> {
+    return std.json_field.integer(std.json_field.object(doc, "pending")?, "missing");
+}
+```
+
+Для `{"pending":{}}` получишь `field "missing": missing`, для `{"pending":{"missing":null}}` получишь `field "missing": expected number, got null`. Ошибка содержит имя поля, на котором остановилось чтение. Имена со знаком `/` или `~` передавай без преобразований. Для пути JSON Pointer используй `std.json.pointer`. При длительном хранении короткой строки `copy_text` позволяет освободить исходный буфер, когда исчезнут остальные ссылки.
+
+[Команда audit_summary](../examples/audit_summary.sak) читает из stdin один отчёт [outbox audit](../examples/outbox/src/audit.sak). Она суммирует события в группах `pending` и `confirmed`. В `issues` входят все конфликты и подтверждённые события, которых нет в журнале. Поле `first_issue` обязательно. При отсутствии проблем оно равно `null`. При наличии проблем программа проверяет идентификатор и сверяет тип первой проблемы с соответствующим счётчиком. Пример результата — `{"pending":1,"confirmed":1,"issues":2,"first_id":"s1"}`. Код `0` означает отсутствие проблем, `3` означает найденные проблемы. При ошибке данных (`1`) или лишнем аргументе (`2`) stdout остаётся пустым.
 
 ### std.money
 
