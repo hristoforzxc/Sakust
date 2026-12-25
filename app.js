@@ -156,7 +156,7 @@
     // Browsers may navigate to sibling file:// URLs despite the download attribute.
     // A chapter already contains the exact program. The library embeds its own copy.
     if (location.protocol === 'file:') {
-        for (const link of all('a[download][href$=".sak"]')) {
+        for (const link of all('a[download]')) {
             link.addEventListener('click', event => {
                 if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
                 const source = link.dataset.source ?? link.closest('figure')?.querySelector('code')?.textContent;

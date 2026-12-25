@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Протокол проверки кассы · Sakust</title>
+<meta name="description" content="Протокол проверки кассы. Практический курс программирования на Sakust с исходниками, заданиями и разбором результатов.">
+<meta name="theme-color" content="#0b1721"><link rel="icon" href="assets/sakust-avatar.svg" type="image/svg+xml">
+<script>try{if(localStorage.getItem('sakust:theme')==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head>
+<body data-chapters="48" data-exercises="task-01 task-02 task-03 task-05 task-06 task-07 task-10 task-14 task-18 task-25 task-39 task-45 task-46 task-47 task-48 fix-29 fix-32 fix-39 fix-46 fix-47">
+<a class="skip button" href="#main">К содержанию</a>
+<header class="header"><div class="bar wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a>
+<nav class="navigation" aria-label="Основное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a></nav>
+<div class="tools"><button type="button" class="search-button" aria-label="Поиск по курсу" aria-haspopup="dialog" id="find"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><span>Поиск по курсу</span><kbd>Ctrl K</kbd></button>
+<button type="button" class="tool" id="theme" aria-label="Светлая тема" title="Светлая тема"><svg aria-hidden="true" class="icon i-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg aria-hidden="true" class="icon i-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13.1A9.2 9.2 0 1 1 10.9 3 7.2 7.2 0 0 0 21 13.1Z"/></svg></button>
+<a class="tool github" href="https://github.com/hristoforzxc/Sakust" target="_blank" rel="noopener noreferrer" aria-label="Sakust на GitHub" title="Sakust на GitHub"><svg aria-hidden="true" class="icon i-github" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 22v-3.4c-3.9 1.3-4.3-2-5.8-2.5M15 22v-3.5a3.3 3.3 0 0 0-1-2.5c3.3-.3 6.6-1.5 6.6-7.1 0-1.5-.5-2.7-1.4-3.6.3-1 .2-2.4-.3-3.5-1.7 0-3.1.8-4 1.5a14 14 0 0 0-5.8 0c-.9-.7-2.3-1.5-4-1.5-.5 1.1-.6 2.5-.3 3.5a5 5 0 0 0-1.4 3.6c0 5.6 3.3 6.8 6.6 7.1a3.3 3.3 0 0 0-1 2.5"/></svg></a>
+<button type="button" class="tool" id="menu" aria-label="Меню" aria-haspopup="dialog"><svg aria-hidden="true" class="icon i-menu" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button></div></div></header>
+<div class="reader"><aside class="sidebar"><a href="index.html#course" class="back"><svg aria-hidden="true" class="icon i-back" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m7 7-7-7 7-7"/></svg> Программа курса</a>
+    <div class="progress"><div><span>Пройдено</span> <strong data-progress>0 из 48</strong></div><progress aria-label="Пройденные главы" max="48" value="0"></progress></div><nav aria-label="Все главы"><details ><summary>Основы языка<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="01"  href="01-start.html"><span class="num">01</span><span>Первый запуск</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="02"  href="02-values.html"><span class="num">02</span><span>Значения и типы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="03"  href="03-control.html"><span class="num">03</span><span>Условия и циклы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="04"  href="04-functions.html"><span class="num">04</span><span>Функции и ошибки</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="05"  href="05-text.html"><span class="num">05</span><span>Текст</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="06"  href="06-collections.html"><span class="num">06</span><span>Массивы и словари</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="07"  href="07-types.html"><span class="num">07</span><span>Структуры и обобщения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="08"  href="08-cli.html"><span class="num">08</span><span>Командная строка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Данные и алгоритмы<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="09"  href="09-csv.html"><span class="num">09</span><span>CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="10"  href="10-json.html"><span class="num">10</span><span>JSON</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="11"  href="11-algorithms.html"><span class="num">11</span><span>Алгоритмы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="12"  href="12-memory.html"><span class="num">12</span><span>Память</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="13"  href="13-projects.html"><span class="num">13</span><span>Пакеты и тесты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="14"  href="14-wav.html"><span class="num">14</span><span>Двоичный формат WAV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="15"  href="15-ffi.html"><span class="num">15</span><span>Вызов C</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="16"  href="16-compiler.html"><span class="num">16</span><span>Компилятор и скорость</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Первый проект<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="17"  href="17-metrics.html"><span class="num">17</span><span>Потоковая статистика</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="18"  href="18-ledger.html"><span class="num">18</span><span>Проект ledger</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="19"  href="19-reliability.html"><span class="num">19</span><span>Проверка гарантий</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="20"  href="20-release.html"><span class="num">20</span><span>Выпуск и сопровождение</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Базы данных и HTTP<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="21"  href="21-sqlite.html"><span class="num">21</span><span>Журнал на SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="22"  href="22-http.html"><span class="num">22</span><span>Остатки по HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="23"  href="23-parallel.html"><span class="num">23</span><span>Параллельная обработка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="24"  href="24-server.html"><span class="num">24</span><span>Сервер и касса</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="25"  href="25-defer.html"><span class="num">25</span><span>Выход из блока и defer</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="26"  href="26-files.html"><span class="num">26</span><span>Отчёт целиком или прошлая версия</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="27"  href="27-editor.html"><span class="num">27</span><span>VS Code и проверка изменений</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="28"  href="28-concurrent-server.html"><span class="num">28</span><span>Две кассы и последняя пачка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Надёжность сервиса<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="29"  href="29-enums.html"><span class="num">29</span><span>Варианты и match</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="30"  href="30-bundles.html"><span class="num">30</span><span>Передать проект на другую машину</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="31"  href="31-outbox.html"><span class="num">31</span><span>Касса выключилась после продажи</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="32"  href="32-propagation.html"><span class="num">32</span><span>Передача ошибки через ? и сверка квитанций</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="33"  href="33-directories.html"><span class="num">33</span><span>Один отчёт из нескольких выгрузок</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="34"  href="34-streaming-csv.html"><span class="num">34</span><span>Потоковый CSV и перенос в JSON Lines</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="35"  href="35-csv-sqlite.html"><span class="num">35</span><span>Суммы во временной базе SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="36"  href="36-prepared-sql.html"><span class="num">36</span><span>Повторное выполнение SQL</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Инструменты разработчика<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="37"  href="37-format.html"><span class="num">37</span><span>Единый формат исходников</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="38"  href="38-environment.html"><span class="num">38</span><span>Настройки из окружения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="39"  href="39-tasks.html"><span class="num">39</span><span>Фоновые задачи и сверка остатков</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="40"  href="40-search.html"><span class="num">40</span><span>Поиск и замена в больших файлах</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="41"  href="41-registry.html"><span class="num">41</span><span>Каталог пакетов</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Прикладные задачи<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="42"  href="42-money.html"><span class="num">42</span><span>Комиссии и возвраты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="43"  href="43-reconcile.html"><span class="num">43</span><span>Сверка выплат</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="44"  href="44-sort-csv.html"><span class="num">44</span><span>Сортировка выписки CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="45"  href="45-arrays.html"><span class="num">45</span><span>Задержки HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>От требований до выпуска<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="46"  href="46-lambdas.html"><span class="num">46</span><span>Лямбды и короткое замыкание</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="47"  href="47-selection.html"><span class="num">47</span><span>Выбор столбцов CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="48"  href="48-release.html"><span class="num">48</span><span>Проверка перед выпуском</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details>
+    <div class="extras"><a href="course.html" >Контрольные работы и план курса</a><a href="coding.html" >Проверка своего кода</a><a href="checkout.html" aria-current="page">Протокол проверки кассы</a><a href="release.html" >Протокол выпуска отчёта</a><a href="reference.html" >Справочник</a><a href="comparison.html" >Сравнение языков</a><a href="compiler.html" >Компилятор · EN</a><a href="benchmarks.html" >Измерения · EN</a></div></nav></aside><main id="main" tabindex="-1">
+    <div class="trail"><a href="index.html#course">Курс</a><svg aria-hidden="true" class="icon i-next" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg><span>Материалы</span></div>
+    <details class="mini-toc"><summary><svg aria-hidden="true" class="icon i-list" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13"/></svg> На странице <svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary><nav><a href="#1-подготовь-две-учебные-базы">1. Подготовь две учебные базы</a><a href="#2-проследи-одну-продажу">2. Проследи одну продажу</a><a href="#3-проверь-конфликт-и-восстановление">3. Проверь конфликт и восстановление</a><a href="#4-передай-работу-на-проверку">4. Передай работу на проверку</a></nav></details>
+    <article><p class="worksheet"><a href="practice.html#project">Условие проекта</a> · <a href="projects/checkout.md" download data-source="# Касса не дождалась ответа · протокол сдачи
+
+Покажи, как отличить повтор одной продажи от второго списания. Заполни прогнозы до запуска. В графе «Факт» оставь наблюдения, а в последней графе укажи файлы, по которым их можно проверить.
+
+| Сведения о запуске | Заполни |
+| --- | --- |
+| Автор, дата и версия исходников | |
+| ОС, версии Python, Sakust и компилятора C | |
+| Команда запуска твоего сценария в чистом каталоге | |
+| Какие поля определяют повтор и когда нужен отказ | |
+
+## 1. Подготовь две учебные базы
+
+Открой PowerShell в корне исходников или в папке `src` комплекта Windows. В архиве сайта нет каталога `examples`. Если его нет рядом с `pyproject.toml`, вернись к разделу «Найди папку проекта» в главе 01.
+
+Выполни команды по очереди. При ошибке сборки остановись. Сохрани напечатанный путь для второй консоли.
+
+```powershell
+$dir = (New-Item -ItemType Directory -Path (&quot;build/checkout-&quot; + [guid]::NewGuid().ToString('N')) -Force).FullName
+$dir
+python -m sakust build examples/ledger_db -o &quot;$dir/import.exe&quot;
+python -m sakust build examples/inventory_api -o &quot;$dir/api.exe&quot;
+python -m sakust build examples/outbox -o &quot;$dir/till.exe&quot;
+$events = Get-Content -LiteralPath 'examples/ledger/events.jsonl' -Encoding UTF8
+$events[0] | &amp; &quot;$dir/import.exe&quot; &quot;$dir/shop.db&quot;
+$events[2] | &amp; &quot;$dir/till.exe&quot; enqueue &quot;$dir/queue.db&quot;
+```
+
+В первой строке журнала находится поставка `s1` на семь пачек чая. В третьей — продажа `s3` на две пачки. Сними показания **А** сейчас, пока склад получил только поставку. Для каждого снимка используй три SQL-запроса из шага 2.
+
+## 2. Проследи одну продажу
+
+Для снимка **Б** воспроизведи состояние после потери ответа. Передай продажу прямо на склад. Касса пока не получила квитанцию.
+
+```powershell
+$events[2] | &amp; &quot;$dir/import.exe&quot; &quot;$dir/shop.db&quot;
+```
+
+Сохрани снимок **Б** до отправки очереди. Затем открой вторую консоль и запусти сервер на один запрос. Вставь путь из первого шага без кавычек.
+
+```powershell
+$dir = Read-Host 'Путь к каталогу опыта'
+&amp; &quot;$dir/api.exe&quot; &quot;$dir/shop.db&quot; 0 1
+```
+
+В первой консоли отправь очередь. Вставь напечатанный сервером адрес целиком. Сохрани квитанцию и код выхода до следующей команды.
+
+```powershell
+$base = Read-Host 'Адрес сервера'
+&amp; &quot;$dir/till.exe&quot; flush &quot;$dir/queue.db&quot; $base 10000 1
+$LASTEXITCODE
+```
+
+Сними показания **В** после завершения отправки. Для каждого из трёх снимков сохрани полные результаты запросов в отдельном файле. Запускай их между операциями, когда обе базы никто не меняет. Первые два запроса относятся к `shop.db`, третий к `queue.db`.
+
+```sql
+SELECT id, item, delta FROM events ORDER BY id;
+SELECT item, stock FROM balances ORDER BY item;
+SELECT seq, id, item, delta, confirmed_ms IS NOT NULL AS confirmed FROM outbox ORDER BY seq;
+```
+
+| Снимок | Прогноз по складу и кассе | Факт об операциях, остатке и подтверждении | Файл |
+| --- | --- | --- | --- |
+| А. Поставка и очередь | | | |
+| Б. Склад принял продажу, ответ потерян | | | |
+| В. Повтор завершён | | | |
+
+**Самопроверка.** Продажа должна изменить остаток ровно один раз. Между Б и В сравни все поля событий, остаток и признак подтверждения. Убери повторную отправку из копии сценария и запусти её на свежих базах. Запиши в строке «Контрольный запуск» ниже, какая проверка обнаружила пропущенный шаг.
+
+## 3. Проверь конфликт и восстановление
+
+После остановки сервера и закрытия всех соединений сохрани согласованную копию обеих баз на момент В. Оставь её неизменной. Для каждого опыта восстанови из неё отдельную пару файлов. Для баз с журналом WAL используй резервное копирование через SQLite, например `sqlite3.Connection.backup()` в Python.
+
+Для каждого HTTP-запроса заново запусти сервер с нужной копией склада и возьми новый адрес. Отправь JSON прямо в `POST /events/receipt` с заголовком `Content-Type: application/json`. Если провести конфликт через `enqueue`, его может отклонить сама касса до обращения к серверу.
+
+| Опыт | Прогноз | Фактический HTTP-статус или код выхода | Что изменилось в базах и где это видно |
+| --- | --- | --- | --- |
+| Тот же `s3`, товар `tea`, теперь `delta = -3` | | | |
+| Новый номер, `tea`, `delta = -3` на другой копии | | | |
+| Восстановление пары на момент В и сверка | | | |
+| Контрольный запуск без повтора | | | |
+
+Для сверки укажи в `$restored` каталог восстановленной пары. Сравни результат с тремя SQL-запросами из шага 2. Сама по себе пустая очередь не подтверждает полноту журнала склада.
+
+```powershell
+$restored = Read-Host 'Каталог восстановленных shop.db и queue.db'
+&amp; &quot;$dir/till.exe&quot; audit &quot;$restored/queue.db&quot; &quot;$restored/shop.db&quot;
+$LASTEXITCODE
+```
+
+## 4. Передай работу на проверку
+
+- [ ] Приложены сценарий, три снимка, квитанция, оба HTTP-ответа и журнал неудачного контрольного запуска.
+- [ ] Повтор с изменённым количеством даёт HTTP `409` и сохраняет состояние склада. Продажа с новым номером на отдельной копии учитывается один раз.
+- [ ] Другой участник повторил опыт в чистом каталоге, восстановил пару баз и сравнил её со снимком В.
+
+| Вопрос для защиты | Твой ответ и ссылка на доказательство |
+| --- | --- |
+| Какие две разные истории дают один остаток и как их различить? | |
+| На какой момент полна копия, кто остановил запись и когда нельзя возобновлять работу? | |
+| Кто повторил опыт, какой командой и какие расхождения обнаружил? | |
+">Скачать протокол (.md) <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a></p><h1 id="касса-не-дождалась-ответа--протокол-сдачи" tabindex="-1">Касса не дождалась ответа · протокол сдачи</h1>
+<p>Покажи, как отличить повтор одной продажи от второго списания. Заполни прогнозы до запуска. В графе «Факт» оставь наблюдения, а в последней графе укажи файлы, по которым их можно проверить.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Сведения о запуске</th>
+<th>Заполни</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Автор, дата и версия исходников</td>
+<td></td>
+</tr>
+<tr>
+<td>ОС, версии Python, Sakust и компилятора C</td>
+<td></td>
+</tr>
+<tr>
+<td>Команда запуска твоего сценария в чистом каталоге</td>
+<td></td>
+</tr>
+<tr>
+<td>Какие поля определяют повтор и когда нужен отказ</td>
+<td></td>
+</tr>
+</tbody></table>
+</div><h2 id="1-подготовь-две-учебные-базы" tabindex="-1">1. Подготовь две учебные базы</h2>
+<p>Открой PowerShell в корне исходников или в папке <code>src</code> комплекта Windows. В архиве сайта нет каталога <code>examples</code>. Если его нет рядом с <code>pyproject.toml</code>, вернись к разделу «Найди папку проекта» в главе 01.</p>
+<p>Выполни команды по очереди. При ошибке сборки остановись. Сохрани напечатанный путь для второй консоли.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>$dir = (New-Item -ItemType Directory -Path (&quot;build/checkout-&quot; + [guid]::NewGuid().ToString('N')) -Force).FullName
+$dir
+python -m sakust build examples/ledger_db -o &quot;$dir/import.exe&quot;
+python -m sakust build examples/inventory_api -o &quot;$dir/api.exe&quot;
+python -m sakust build examples/outbox -o &quot;$dir/till.exe&quot;
+$events = Get-Content -LiteralPath 'examples/ledger/events.jsonl' -Encoding UTF8
+$events[0] | &amp; &quot;$dir/import.exe&quot; &quot;$dir/shop.db&quot;
+$events[2] | &amp; &quot;$dir/till.exe&quot; enqueue &quot;$dir/queue.db&quot;
+</code></pre></figure>
+<p>В первой строке журнала находится поставка <code>s1</code> на семь пачек чая. В третьей — продажа <code>s3</code> на две пачки. Сними показания <strong>А</strong> сейчас, пока склад получил только поставку. Для каждого снимка используй три SQL-запроса из шага 2.</p>
+<h2 id="2-проследи-одну-продажу" tabindex="-1">2. Проследи одну продажу</h2>
+<p>Для снимка <strong>Б</strong> воспроизведи состояние после потери ответа. Передай продажу прямо на склад. Касса пока не получила квитанцию.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>$events[2] | &amp; &quot;$dir/import.exe&quot; &quot;$dir/shop.db&quot;
+</code></pre></figure>
+<p>Сохрани снимок <strong>Б</strong> до отправки очереди. Затем открой вторую консоль и запусти сервер на один запрос. Вставь путь из первого шага без кавычек.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>$dir = Read-Host 'Путь к каталогу опыта'
+&amp; &quot;$dir/api.exe&quot; &quot;$dir/shop.db&quot; 0 1
+</code></pre></figure>
+<p>В первой консоли отправь очередь. Вставь напечатанный сервером адрес целиком. Сохрани квитанцию и код выхода до следующей команды.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>$base = Read-Host 'Адрес сервера'
+&amp; &quot;$dir/till.exe&quot; flush &quot;$dir/queue.db&quot; $base 10000 1
+$LASTEXITCODE
+</code></pre></figure>
+<p>Сними показания <strong>В</strong> после завершения отправки. Для каждого из трёх снимков сохрани полные результаты запросов в отдельном файле. Запускай их между операциями, когда обе базы никто не меняет. Первые два запроса относятся к <code>shop.db</code>, третий к <code>queue.db</code>.</p>
+<figure  class="block"><figcaption><span>SQL</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать SQL"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>SELECT id, item, delta FROM events ORDER BY id;
+SELECT item, stock FROM balances ORDER BY item;
+SELECT seq, id, item, delta, confirmed_ms IS NOT NULL AS confirmed FROM outbox ORDER BY seq;
+</code></pre></figure>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Снимок</th>
+<th>Прогноз по складу и кассе</th>
+<th>Факт об операциях, остатке и подтверждении</th>
+<th>Файл</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>А. Поставка и очередь</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Б. Склад принял продажу, ответ потерян</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>В. Повтор завершён</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+</tbody></table>
+</div><p><strong>Самопроверка.</strong> Продажа должна изменить остаток ровно один раз. Между Б и В сравни все поля событий, остаток и признак подтверждения. Убери повторную отправку из копии сценария и запусти её на свежих базах. Запиши в строке «Контрольный запуск» ниже, какая проверка обнаружила пропущенный шаг.</p>
+<h2 id="3-проверь-конфликт-и-восстановление" tabindex="-1">3. Проверь конфликт и восстановление</h2>
+<p>После остановки сервера и закрытия всех соединений сохрани согласованную копию обеих баз на момент В. Оставь её неизменной. Для каждого опыта восстанови из неё отдельную пару файлов. Для баз с журналом WAL используй резервное копирование через SQLite, например <code>sqlite3.Connection.backup()</code> в Python.</p>
+<p>Для каждого HTTP-запроса заново запусти сервер с нужной копией склада и возьми новый адрес. Отправь JSON прямо в <code>POST /events/receipt</code> с заголовком <code>Content-Type: application/json</code>. Если провести конфликт через <code>enqueue</code>, его может отклонить сама касса до обращения к серверу.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Опыт</th>
+<th>Прогноз</th>
+<th>Фактический HTTP-статус или код выхода</th>
+<th>Что изменилось в базах и где это видно</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Тот же <code>s3</code>, товар <code>tea</code>, теперь <code>delta = -3</code></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Новый номер, <code>tea</code>, <code>delta = -3</code> на другой копии</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Восстановление пары на момент В и сверка</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Контрольный запуск без повтора</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+</tbody></table>
+</div><p>Для сверки укажи в <code>$restored</code> каталог восстановленной пары. Сравни результат с тремя SQL-запросами из шага 2. Сама по себе пустая очередь не подтверждает полноту журнала склада.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>$restored = Read-Host 'Каталог восстановленных shop.db и queue.db'
+&amp; &quot;$dir/till.exe&quot; audit &quot;$restored/queue.db&quot; &quot;$restored/shop.db&quot;
+$LASTEXITCODE
+</code></pre></figure>
+<h2 id="4-передай-работу-на-проверку" tabindex="-1">4. Передай работу на проверку</h2>
+<ul>
+<li><input disabled="" type="checkbox"> Приложены сценарий, три снимка, квитанция, оба HTTP-ответа и журнал неудачного контрольного запуска.</li>
+<li><input disabled="" type="checkbox"> Повтор с изменённым количеством даёт HTTP <code>409</code> и сохраняет состояние склада. Продажа с новым номером на отдельной копии учитывается один раз.</li>
+<li><input disabled="" type="checkbox"> Другой участник повторил опыт в чистом каталоге, восстановил пару баз и сравнил её со снимком В.</li>
+</ul>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Вопрос для защиты</th>
+<th>Твой ответ и ссылка на доказательство</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Какие две разные истории дают один остаток и как их различить?</td>
+<td></td>
+</tr>
+<tr>
+<td>На какой момент полна копия, кто остановил запись и когда нельзя возобновлять работу?</td>
+<td></td>
+</tr>
+<tr>
+<td>Кто повторил опыт, какой командой и какие расхождения обнаружил?</td>
+<td></td>
+</tr>
+</tbody></table>
+</div></article>
+    <div class="source"><a href="https://github.com/hristoforzxc/Sakust/blob/main/site/projects/checkout.md" target="_blank" rel="noopener noreferrer">Исходник на GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></div>
+    </main>
+    <aside class="toc"><strong>На странице</strong><nav aria-label="На странице"><a href="#1-подготовь-две-учебные-базы">1. Подготовь две учебные базы</a><a href="#2-проследи-одну-продажу">2. Проследи одну продажу</a><a href="#3-проверь-конфликт-и-восстановление">3. Проверь конфликт и восстановление</a><a href="#4-передай-работу-на-проверку">4. Передай работу на проверку</a></nav>
+    </aside></div>
+<footer class="footer"><div class="wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><span>Версия 0.2.0</span><nav aria-label="Материалы"><a href="course.html">Контрольные работы</a><a href="comparison.html">Сравнение языков</a><a href="benchmarks.html">Измерения</a><a href="https://github.com/hristoforzxc/Sakust" rel="noopener noreferrer" target="_blank">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></div></footer>
+<dialog id="navigation" aria-label="Навигация"><div class="dialog-top"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><button data-close aria-label="Закрыть меню"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<nav aria-label="Мобильное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a><a href="course.html">Контрольные работы</a><a href="https://github.com/hristoforzxc/Sakust">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></dialog>
+<dialog id="search" aria-label="Поиск по курсу"><div class="dialog-top"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><input id="query" aria-label="Поисковый запрос" maxlength="200" type="search" autocomplete="off" placeholder="Тема, термин или код" autofocus><button data-close aria-label="Закрыть поиск"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<div id="result-status" role="status"></div><nav id="results" aria-label="Результаты поиска"></nav></dialog>
+<div id="notice" role="status"></div><noscript><p class="wrap">Включи JavaScript для поиска, проверки ответов и сохранения прогресса. Все главы и исходники доступны по ссылкам.</p></noscript>
+</body></html>

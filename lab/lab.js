@@ -124,8 +124,12 @@ function example(button) {
 // Keep the controls beside the task on desktop and above the listing on phones.
 const narrow = matchMedia('(max-width: 54rem)');
 function placeConsole() {
+    const parent = narrow.matches ? task : lab.querySelector('.lab-grid');
+    if (form.parentElement === parent) return;
+    const focused = form.contains(document.activeElement) ? document.activeElement : null;
     if (narrow.matches) task.querySelector('.block').before(form);
-    else lab.querySelector('.lab-grid').append(form);
+    else parent.append(form);
+    focused?.focus({preventScroll: true});
 }
 narrow.addEventListener('change', placeConsole);
 
