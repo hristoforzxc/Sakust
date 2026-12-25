@@ -110,7 +110,7 @@ def guest_compiler(files, assets, work):
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     for name in ('word_count', 'csv_totals', 'csv_to_jsonl', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file',
                  'jsonl_dir', 'wav_info', 'serve_file', 'json_api', 'stock_diff', 'replace_file', 'settle_csv',
-                 'reconcile_csv'):
+                 'reconcile_csv', 'latency_report'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
     # The guest receives neither the checkout nor a sibling series directory.
     for name in ('metrics', 'ledger'):
@@ -165,6 +165,7 @@ python3 -m sakust build stock_diff.sak -o /stock_diff || fail build-stock-diff
 python3 -m sakust build replace_file.sak -o /replace_file || fail build-replace-file
 python3 -m sakust build settle_csv.sak -o /settle || fail build-settle
 python3 -m sakust build reconcile_csv.sak -o /reconcile || fail build-reconcile
+python3 -m sakust build latency_report.sak -o /latency || fail build-latency
 echo 'PASS native CC=gcc build'
 '''
 
@@ -223,6 +224,7 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['replace_file'] = build('replace_file', work / 'replace_file', 'linux-' + cpu)
             files['settle'] = build('settle_csv', work / 'settle', 'linux-' + cpu)
             files['reconcile'] = build('reconcile_csv', work / 'reconcile', 'linux-' + cpu)
+            files['latency'] = build('latency_report', work / 'latency', 'linux-' + cpu)
 
     words = 'ёж 12\v12\r\n🥝\u00a0A\tёж a A 008 8\n'.encode() * 257
     counts = {}
@@ -239,6 +241,16 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
 echo 'PASS word_count status=0,1,2 exact-output'
 '''
     if not options.words:
+        files['requests.csv'] = b'status,ms\r\n' + b'200,2\n204,10\n500,60000\n' * 257
+        files['bad-requests.csv'] = files['requests.csv'] + b'500,60001'
+        files['requests.json'] = b'{"requests":771,"ok":514,"p50_ms":2,"p95_ms":10}\n'
+        script += '''/latency requests.csv >actual || fail latency
+/bin/busybox cmp actual requests.json || fail latency-result
+/latency - <bad-requests.csv >actual 2>error
+[ $? -eq 1 ] && [ ! -s actual ] || fail latency-reject
+[ "$(/bin/busybox cat error)" = 'record 773: expected ms 0..60000' ] || fail latency-message
+echo 'PASS latency_report sequential array operations, exact ranks and late rejection'
+'''
         files['money.csv'] = b'id,amount\r\n007,0.01\nr,-0.05\nx,0.03'
         files['money.saved'] = b'id,amount,fee,net\n007,0.01,0.00,0.01\nr,-0.05,-0.02,-0.03\nx,0.03,0.02,0.01\n'
         files['money.summary'] = b'{"rows":3,"amount":"-0.01","fee":"0.00","net":"-0.01"}\n'

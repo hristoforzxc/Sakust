@@ -18,6 +18,7 @@ import rewrite_ab
 import settle
 import reconcile
 import sort_csv
+import latency
 
 
 HERE = Path(__file__).resolve().parent
@@ -274,6 +275,26 @@ def csv_order():
         print('Sort', label, {k: v['median_ms'] for k, v in times.items()}, 'peak', row['peak_bytes'])
 
 
+def latency_reports():
+    doc = load('latency-2026-12-26.json')
+    require((doc['runs'], doc['warmups']) == (9, 2), 'latency settings')
+    require(doc['sources'] == hashes(latency.SOURCES), 'latency sources')
+    with tempfile.TemporaryDirectory() as tmp:
+        generated = {name: sha256(latency.benchmark_c(program).encode()).hexdigest()
+                     for name, program in latency.variants(Path(tmp)).items()}
+    require(doc['emitted_c_sha256'] == generated, 'latency C')
+    require(set(doc['workloads']) == {'257', '262147'}, 'latency data sets')
+    for label, data, answer in latency.corpora():
+        row = doc['workloads'][label]
+        require(row['data'] == latency.describe(data, answer), (label, 'latency input and ranks'))
+        for field in ('peak_bytes', 'rejected_peak_bytes'):
+            require(set(row[field]) == set(generated) and all(0 < n <= 2**21 for n in row[field].values()), field)
+        require(set(row['runtime']) == set(latency.NAMES), 'latency implementations')
+        for name, values in row['runtime'].items():
+            stats(values, doc['runs'], (label, name))
+        print('Latency', label, {k: v['median_ms'] for k, v in row['runtime'].items()}, 'peak', row['peak_bytes'])
+
+
 def memory():
     meter = (PROJECT_ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
     for stage, expected in (
@@ -303,4 +324,5 @@ if __name__ == '__main__':
     settlements()
     reconciliations()
     csv_order()
+    latency_reports()
     memory()

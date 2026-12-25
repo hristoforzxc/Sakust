@@ -1,0 +1,142 @@
+// Exact nearest-rank percentiles for successful HTTP requests. All input
+// records are validated, including responses excluded from the histogram.
+import std.csv_stream;
+import std.fs;
+import std.result;
+
+struct Request {
+    status: Int;
+    ms: Int;
+}
+
+struct Histogram {
+    bins: Array<Int>;
+    count: Int;
+}
+
+func successful(row: Request) -> Bool {
+    return row.status >= 200 && row.status < 300;
+}
+
+func duration(row: Request) -> Int {
+    return row.ms;
+}
+
+func record(hist: Histogram, ms: Int) -> Histogram {
+    var bins = hist.bins;
+    bins[ms] = bins[ms] + 1;
+    return Histogram { bins: bins, count: hist.count + 1 };
+}
+
+func include_batch(hist: Histogram, batch: Array<Request>) -> Histogram {
+    let times = array_map(array_filter(batch, successful), duration);
+    return array_fold(times, hist, record);
+}
+
+func percentile(hist: Histogram, p: Int) -> String {
+    if hist.count == 0 {
+        return "null";
+    }
+    // ceil(n*p/100), without overflowing the intermediate product.
+    let rank = hist.count / 100 * p + (hist.count % 100 * p + 99) / 100;
+    var seen = 0;
+    for ms, count in hist.bins {
+        seen = seen + count;
+        if seen >= rank {
+            return str(ms);
+        }
+    }
+    assert(false, "inconsistent histogram");
+    return "null";
+}
+
+func parse(fields: Array<String>) -> Result<Request, String> {
+    if len(fields) != 2 {
+        return ::Err("expected two fields");
+    }
+    let status = try_parse_int(fields[0]);
+    if !status.ok || status.value < 100 || status.value > 599 {
+        return ::Err("expected status 100..599");
+    }
+    let ms = try_parse_int(fields[1]);
+    if !ms.ok || ms.value < 0 || ms.value > 60000 {
+        return ::Err("expected ms 0..60000");
+    }
+    return ::Ok(Request { status: status.value, ms: ms.value });
+}
+
+func report(input: std.csv_stream.Reader) -> Result<String, String> {
+    var fields: Array<String> = [];
+    let head = std.csv_stream.next(input, fields, 256);
+    if !head.ok {
+        return ::Err("record 1: " + head.error);
+    }
+    if len(fields) != 2 || fields[0] != "status" || fields[1] != "ms" {
+        return ::Err("expected CSV header: status,ms");
+    }
+    var bins: Array<Int> = [];
+    reserve(bins, 60001);
+    for i in 0..60001 {
+        push(bins, 0);
+    }
+    var hist = Histogram { bins: bins, count: 0 };
+    var batch: Array<Request> = [];
+    reserve(batch, 256);
+    while true {
+        let row = std.csv_stream.next(input, fields, 256);
+        if !row.ok {
+            return ::Err("record " + str(row.record) + ": " + row.error);
+        }
+        if row.done {
+            hist = include_batch(hist, batch);
+            return ::Ok("{\"requests\":" + str(row.record - 1) + ",\"ok\":" + str(hist.count) +
+                    ",\"p50_ms\":" + percentile(hist, 50) + ",\"p95_ms\":" + percentile(hist, 95) + "}");
+        }
+        match parse(fields) {
+            Err(reason) {
+                return ::Err("record " + str(row.record) + ": " + reason);
+            }
+            Ok(request) {
+                push(batch, request);
+            }
+        }
+        if len(batch) == 256 {
+            hist = include_batch(hist, batch);
+            clear(batch);
+        }
+    }
+}
+
+func load() -> Result<String, String> {
+    if arg_count() == 0 || arg_at(0) == "-" {
+        return report(std.csv_stream.stdin());
+    }
+    let file = std.fs.open(arg_at(0));
+    if !file.ok {
+        return ::Err(file.error);
+    }
+    let result = report(std.csv_stream.from_file(file.value));
+    let closed = std.fs.close(file.value);
+    let summary = result?;
+    if !closed.ok {
+        return ::Err(closed.error);
+    }
+    return ::Ok(summary);
+}
+
+func main() -> Int {
+    if arg_count() > 1 {
+        eprint("usage: latency_report [INPUT|-]");
+        return 2;
+    }
+    match load() {
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+        Ok(summary) {
+            print(summary);
+            return 0;
+        }
+    }
+}
