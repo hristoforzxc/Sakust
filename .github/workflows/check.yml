@@ -63,7 +63,8 @@ jobs:
       - name: Check array lambdas, warehouse examples, interpolation and typed JSON
         shell: bash
         run: |
-          for source in build/solutions/4[6789]-*.sak build/solutions/50-*.sak examples/select_csv.sak examples/order_release examples/audit_summary.sak sakust/std/json_field.sak; do
+          for source in build/solutions/4[6789]-*.sak build/solutions/50-*.sak examples/select_csv.sak examples/order_release examples/audit_summary.sak \
+                        examples/report_path.sak sakust/std/json_field.sak sakust/std/path.sak; do
             python -m sakust fmt --check "$source"
           done
           python benchmarks/select_csv.py

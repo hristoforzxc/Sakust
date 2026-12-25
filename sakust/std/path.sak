@@ -1,0 +1,239 @@
+// Lexical paths. The caller selects a grammar, independently of the host OS.
+pub enum Style {
+    Posix;
+    Windows;
+}
+
+func windows(style: Style) -> Bool {
+    match style {
+        Posix {
+            return false;
+        }
+        Windows {
+            return true;
+        }
+    }
+}
+
+func separator(win: Bool, b: Int) -> Bool {
+    return b == 47 || (win && b == 92);
+}
+
+func next_separator(win: Bool, path: String, start: Int) -> Int {
+    var i = start;
+    while i < len(path) && !separator(win, byte_at(path, i)) {
+        i = i + 1;
+    }
+    return i;
+}
+
+// Compare only ASCII drive letters, preserving the spelling of the right one.
+func drive_letter(path: String) -> Int {
+    if len(path) < 2 || byte_at(path, 1) != 58 {
+        return 0;
+    }
+    let b = byte_at(path, 0);
+    if b >= 65 && b <= 90 {
+        return b + 32;
+    }
+    if b >= 97 && b <= 122 {
+        return b;
+    }
+    return 0;
+}
+
+// A UNC volume includes both the server and the share. Device namespaces
+// are outside this grammar. All slices end at ASCII separators or EOF.
+func volume_end(path: String) -> Int {
+    if drive_letter(path) != 0 {
+        return 2;
+    }
+    if len(path) < 5 || !separator(true, byte_at(path, 0)) || !separator(true, byte_at(path, 1)) {
+        return 0;
+    }
+    let server_end = next_separator(true, path, 2);
+    if server_end == len(path) {
+        return 0;
+    }
+    let server = slice(path, 2, server_end);
+    if server == "" || server == "." || server == ".." || server == "?" {
+        return 0;
+    }
+    let end = next_separator(true, path, server_end + 1);
+    let share = slice(path, server_end + 1, end);
+    if share == "" || share == "." || share == ".." {
+        return 0;
+    }
+    return end;
+}
+
+// Byte offsets just after the volume and after its root separator(s).
+struct Anchor {
+    volume: Int;
+    root: Int;
+}
+
+func anchor(win: Bool, path: String) -> Anchor {
+    var volume = 0;
+    if win {
+        volume = volume_end(path);
+    }
+    var root = volume;
+    while root < len(path) && separator(win, byte_at(path, root)) {
+        root = root + 1;
+        if win {
+            break;
+        }
+    }
+    return Anchor { volume: volume, root: root };
+}
+
+pub func is_absolute(style: Style, path: String) -> Bool {
+    let win = windows(style);
+    let a = anchor(win, path);
+    if !win {
+        return a.root > 0;
+    }
+    return a.volume > 2 || (a.volume == 2 && a.root > a.volume);
+}
+
+func name_start(win: Bool, path: String, root: Int) -> Int {
+    var i = len(path);
+    while i > root && !separator(win, byte_at(path, i - 1)) {
+        i = i - 1;
+    }
+    return i;
+}
+
+pub func basename(style: Style, path: String) -> String {
+    let win = windows(style);
+    let a = anchor(win, path);
+    return slice(path, name_start(win, path, a.root), len(path));
+}
+
+pub func dirname(style: Style, path: String) -> String {
+    let win = windows(style);
+    let a = anchor(win, path);
+    var i = name_start(win, path, a.root);
+    while i > a.root && separator(win, byte_at(path, i - 1)) {
+        i = i - 1;
+    }
+    return slice(path, 0, i);
+}
+
+// Leading dots belong to the name. Only the final subsequent dot splits it.
+func extension_start(name: String) -> Int {
+    var dot = len(name);
+    var leading = true;
+    for i in 0..len(name) {
+        if byte_at(name, i) == 46 {
+            if !leading {
+                dot = i;
+            }
+        } else {
+            leading = false;
+        }
+    }
+    return dot;
+}
+
+pub func stem(style: Style, path: String) -> String {
+    let name = basename(style, path);
+    return slice(name, 0, extension_start(name));
+}
+
+pub func extension(style: Style, path: String) -> String {
+    let name = basename(style, path);
+    return slice(name, extension_start(name), len(name));
+}
+
+// Preserve separators and dots already present. A rooted Windows part
+// without its own volume inherits the base drive or UNC share.
+pub func combine(style: Style, base: String, part: String) -> String {
+    let win = windows(style);
+    if base == "" {
+        return part;
+    }
+    if !win {
+        if len(part) > 0 && byte_at(part, 0) == 47 {
+            return part;
+        }
+        if byte_at(base, len(base) - 1) == 47 {
+            return base + part;
+        }
+        return base + "/" + part;
+    }
+    let a = anchor(true, base);
+    let b = anchor(true, part);
+    if b.volume > 2 {
+        return part;
+    }
+    if b.root > b.volume {
+        if b.volume > 0 {
+            return part;
+        }
+        return slice(base, 0, a.volume) + part;
+    }
+    var left = base;
+    var right = part;
+    if b.volume == 2 {
+        if drive_letter(base) != drive_letter(part) {
+            return part;
+        }
+        left = slice(part, 0, 2) + slice(base, 2, len(base));
+        right = slice(part, 2, len(part));
+    }
+    if separator(true, byte_at(left, len(left) - 1)) {
+        return left + right;
+    }
+    if len(left) == a.volume && (a.volume == 2 || right == "") {
+        return left + right;
+    }
+    return left + "\\" + right;
+}
+
+// One scan per component and one final join. A rooted path cannot climb
+// above its anchor. Relative paths retain unmatched parent components.
+pub func normalize(style: Style, path: String) -> String {
+    let win = windows(style);
+    let a = anchor(win, path);
+    let rooted = a.root > a.volume;
+    var sep = "/";
+    if win {
+        sep = "\\";
+    }
+    var prefix = slice(path, 0, a.volume);
+    if a.volume > 2 {
+        prefix = replace(prefix, "/", sep);
+    }
+    if rooted {
+        prefix = prefix + sep;
+    }
+    if !win && a.root == 2 {
+        prefix = "//";
+    }
+    var parts: Array<String> = [];
+    var start = a.root;
+    while start < len(path) {
+        let end = next_separator(win, path, start);
+        let part = slice(path, start, end);
+        start = end + 1;
+        if part == "" || part == "." {
+            continue;
+        }
+        if part == ".." {
+            if len(parts) > 0 && parts[len(parts) - 1] != ".." {
+                pop(parts);
+                continue;
+            }
+            if rooted {
+                continue;
+            }
+        }
+        push(parts, part);
+    }
+    if len(parts) == 0 && prefix == "" {
+        return ".";
+    }
+    return prefix + join(parts, sep);
+}

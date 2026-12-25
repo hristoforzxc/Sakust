@@ -1,0 +1,22 @@
+// Plan a sibling report without opening any local files.
+import std.path;
+
+func main() -> Int {
+    if arg_count() != 2 || (arg_at(0) != "posix" && arg_at(0) != "windows") {
+        eprint("usage: report_path posix|windows SOURCE.csv");
+        return 2;
+    }
+    var style = std.path.Style::Posix;
+    if arg_at(0) == "windows" {
+        style = ::Windows;
+    }
+    let source = arg_at(1);
+    if std.path.extension(style, source) != ".csv" {
+        eprint("expected a .csv filename");
+        return 1;
+    }
+    let reports = std.path.combine(style, std.path.dirname(style, source), "reports");
+    let name = f"{std.path.stem(style, source)}.summary.json";
+    print(std.path.normalize(style, std.path.combine(style, reports, name)));
+    return 0;
+}

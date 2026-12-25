@@ -110,7 +110,7 @@ def guest_compiler(files, assets, work):
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     for name in ('word_count', 'csv_totals', 'csv_to_jsonl', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file',
                  'jsonl_dir', 'wav_info', 'serve_file', 'json_api', 'stock_diff', 'replace_file', 'settle_csv',
-                 'reconcile_csv', 'latency_report', 'select_csv'):
+                 'reconcile_csv', 'latency_report', 'select_csv', 'report_path', 'audit_summary'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
     # The guest receives neither the checkout nor a sibling series directory.
     for name in ('metrics', 'ledger', 'order_release'):
@@ -167,6 +167,8 @@ python3 -m sakust build settle_csv.sak -o /settle || fail build-settle
 python3 -m sakust build reconcile_csv.sak -o /reconcile || fail build-reconcile
 python3 -m sakust build latency_report.sak -o /latency || fail build-latency
 python3 -m sakust build select_csv.sak -o /select_csv || fail build-select
+python3 -m sakust build report_path.sak -o /report_path || fail build-report-path
+python3 -m sakust build audit_summary.sak -o /audit_summary || fail build-audit-summary
 python3 -m sakust test examples/order_release || fail test-release
 python3 -m sakust build examples/order_release -o /order_release || fail build-release
 echo 'PASS native CC=gcc build'
@@ -229,6 +231,8 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['reconcile'] = build('reconcile_csv', work / 'reconcile', 'linux-' + cpu)
             files['latency'] = build('latency_report', work / 'latency', 'linux-' + cpu)
             files['select_csv'] = build('select_csv', work / 'select_csv', 'linux-' + cpu)
+            for name in ('report_path', 'audit_summary'):
+                files[name] = build(name, work / name, 'linux-' + cpu)
             files['order_release'] = build(restored('order_release', work), work / 'order_release', 'linux-' + cpu)
 
     words = 'ёж 12\v12\r\n🥝\u00a0A\tёж a A 008 8\n'.encode() * 257
@@ -246,6 +250,26 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
 echo 'PASS word_count status=0,1,2 exact-output'
 '''
     if not options.words:
+        files['windows-path.txt'] = (r'\\shop\stock\reports\чай.12.summary.json' + '\n').encode()
+        files['posix-path.txt'] = '/in/reports/чай.12.summary.json\n'.encode()
+        files['audit.json'] = (b'{"pending":{"recorded":0,"missing":2,"conflict":0},'
+                               b'"confirmed":{"recorded":3,"missing":1,"conflict":0},'
+                               b'"first_issue":{"id":"007","state":"missing","confirmed":true}}')
+        files['audit-expected.json'] = b'{"pending":2,"confirmed":4,"issues":1,"first_id":"007"}\n'
+        script += '''/report_path windows '//shop/stock/2026/../чай.12.csv' >actual || fail windows-path
+/bin/busybox cmp actual windows-path.txt || fail windows-path-result
+/report_path posix '/in/2026/../чай.12.csv' >actual || fail posix-path
+/bin/busybox cmp actual posix-path.txt || fail posix-path-result
+/report_path windows 'C:/x.csv/' >actual 2>error
+[ $? -eq 1 ] && [ ! -s actual ] || fail path-reject
+echo 'PASS report_path POSIX and UNC paths, UTF-8 interpolation and invalid suffix'
+/audit_summary <audit.json >actual 2>error
+[ $? -eq 3 ] && [ ! -s error ] || fail audit-status
+/bin/busybox cmp actual audit-expected.json || fail audit-result
+echo '{}' | /audit_summary >actual 2>error
+[ $? -eq 1 ] && [ ! -s actual ] && [ -s error ] || fail audit-reject
+echo 'PASS audit_summary typed JSON fields, issue status and missing field'
+'''
         files['requests.csv'] = b'status,ms\r\n' + b'200,2\n204,10\n500,60000\n' * 257
         files['bad-requests.csv'] = files['requests.csv'] + b'500,60001'
         files['requests.json'] = b'{"requests":771,"ok":514,"p50_ms":2,"p95_ms":10}\n'

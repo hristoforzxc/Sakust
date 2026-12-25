@@ -15,6 +15,7 @@ on [multiple CPU cores](course/23-parallel.md) and handle [concurrent HTTP reque
 Use [block-scoped `defer`](course/25-defer.md) and [streaming files](course/26-files.md)
 to publish a complete report even when the input is too large to fit in memory.
 Use [std.dir](course/33-directories.md) to process an entire folder in UTF-8 name order.
+Parse or normalize [Windows and POSIX paths](docs/reference.ru.md#stdpath) on either platform or in WASI.
 Use [enums and exhaustive `match`](course/29-enums.md) to distinguish a missing
 entry, a valid zero and a malformed value without inventing a placeholder.
 Use [process environment settings](course/38-environment.md) for scheduled runs,
@@ -72,7 +73,7 @@ Russian course and [START.ru.txt](tools/book/START.ru.txt) for the commands.
 Open `academy/index.html` for the interactive course and WebAssembly lab.
 For the course alone, download the **sakust-academy** artifact and unpack the
 inner ZIP before opening `index.html`.
-The twenty Windows programs in `bin` run without a compiler. `install` contains
+The twenty-one Windows programs in `bin` run without a compiler. `install` contains
 the CLI wheel and VS Code extension. Use `src` as the working directory for
 the lessons. `solutions` contains the tested examples. `COMMIT` identifies
 the source revision and `SHA256SUMS` covers every other file except itself.
@@ -100,7 +101,7 @@ py -3.12 site/check.py dist/windows-x64/academy
 To build just the offline reader and native tools, omit the Zig and site steps
 and the `--academy build/academy` option. Keep Playwright for the reader check.
 The builder extracts `dist/windows-x64.zip` into a temporary directory,
-checks the files byte for byte and runs the twenty extracted programs there.
+checks the files byte for byte and runs the twenty-one extracted programs there.
 The Windows job also compares the downloaded Actions artifact with its input.
 
 ## Build requirements
@@ -1514,6 +1515,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [sort_csv](examples/sort_csv.sak) — `INPUT|- OUTPUT COLUMN`. Stably sort logical CSV records by one column using temporary SQLite.
 - [tail_lines](examples/tail_lines.sak) — maintain a sliding window from stdin.
 - [replace_file](examples/replace_file.sak) — `INPUT OUTPUT OLD NEW MAX_BYTES`. Stream a literal replacement and print the count after publication.
+- [report_path](examples/report_path.sak) — `posix|windows SOURCE.csv`. Plan a sibling report path without touching the filesystem.
 - [audit_summary](examples/audit_summary.sak) — read an outbox audit from stdin, validate the counts and identify the first incident.
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.
 - [jsonl_get](examples/jsonl_get.sak) — select one value per JSON Lines record in parallel, preserving the valid prefix. Try `Get-Content examples/metrics/records.jsonl | python -m sakust run examples/jsonl_get.sak -- 3 /value`.

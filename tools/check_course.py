@@ -521,6 +521,14 @@ def readme(base):
     print(f'PASS README: {len(sources)} blocks')
 
 
+def check_report_path(exe):
+    check(exe, 'POSIX report name', '/in/reports/чай.12.summary.json\n'.encode(),
+          args=['posix', '/in/2026/../чай.12.csv'])
+    check(exe, 'UNC report name', (r'\\shop\stock\reports\чай.12.summary.json' + '\n').encode(),
+          args=['windows', '//shop/stock/2026/../чай.12.csv'])
+    check(exe, 'report suffix', b'', args=['windows', 'C:/x.csv/'], code=1, error='expected a .csv filename')
+
+
 def check_audit_summary(exe, reports):
     for key, status, expected in [
             ('before', 0, b'{"pending":3,"confirmed":0,"issues":0,"first_id":null}\n'),
@@ -663,7 +671,10 @@ def check_payouts(settle, compare, options, *, reader=None, want=None):
 
 
 def labs(base):
+    programs = set()
+
     def build(name, *extra):
+        programs.add(name)
         exe = base / (Path(name).stem + '.exe')
         cli('build', ROOT / 'examples' / name, '-o', exe, *extra)
         return exe
@@ -756,6 +767,7 @@ def labs(base):
     till = build('outbox')
     [reports] = [e[3]['audit'] for e in examples(COURSE / '32-propagation.md') if 'audit' in e[3]]
     check_audit_summary(build('audit_summary.sak'), reports)
+    check_report_path(build('report_path.sak'))
     queue = base / 'queue.db'
     check(till, 'enqueue with replay', b'{"added":3}\n', rows, ['enqueue', queue])
     check(till, 'server committed before local receipt',
@@ -774,9 +786,10 @@ def labs(base):
         get(api, '/file', 200, wav.read_bytes())
     with running(build('json_api.sak'), '0', '2', '2') as api:
         overlap(api, '/select?path=/a~1b/0', '{"a/b":[1.50]}', '1.50', '/health', '{"ok":true}')
-    for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox', 'order_release']:
+    packages = ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox', 'order_release']
+    for package in packages:
         cli('test', 'examples/' + package)
-    print('PASS 28 command-line programs, 7 package suites')
+    print(f'PASS {len(programs)} command-line programs, {len(packages)} package suites')
 
 
 def links(pages):
