@@ -149,6 +149,26 @@ def check(wheel: Path) -> None:
         if run('run', 'latency.sak', data=requests) != b'{"requests":771,"ok":514,"p50_ms":40,"p95_ms":220}\n':
             raise ValueError('installed array operations changed HTTP latency ranks')
         print('PASS installed array_filter, array_map and array_fold across batches')
+        (cwd / 'predicates.sak').write_text("""func main() {
+    let limit = 2;
+    let xs = array_filter([1, 2, 3], x => x >= limit);
+    print(array_any(xs, x => x == limit));
+    print(array_all(xs, x => x > limit));
+    print(array_fold(xs, 0, (a, x) => a + x));
+}""", encoding='utf-8')
+        if run('run', 'predicates.sak') != b'true\nfalse\n5\n':
+            raise ValueError('installed compiler lost lambda captures or predicate results')
+        shutil.copyfile(ROOT / 'examples/select_csv.sak', cwd / 'select_csv.sak')
+        run('pack', ROOT / 'examples/order_release', '-o', 'order_release.sakpkg')
+        run('unpack', 'order_release.sakpkg', '-o', 'order_release')
+        (cwd / 'orders.csv').write_bytes(b'id,buyer,sku,qty,note\n007,A,"tea,green",2,"top\nshelf"\n')
+        if (run('run', 'select_csv.sak', '--', 'orders.csv', 'draft.csv', 'sku', 'id', 'qty', 'note') !=
+                b'{"rows":1,"columns":4}\n' or
+                run('run', 'order_release', '--', 'orders.csv', 'draft.csv', 'released.csv') !=
+                b'{"rows":1,"units":2}\n' or
+                (cwd / 'released.csv').read_bytes() != b'sku,id,qty,note\n"tea,green",007,2,"top\nshelf"\n'):
+            raise ValueError('installed projection and release changed an order')
+        print('PASS installed lambdas, projection and restored order_release package')
         rows = (cwd / 'metrics/records.jsonl').read_bytes()
         expected = (b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
                     b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')

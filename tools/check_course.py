@@ -70,7 +70,7 @@ def examples(page):
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
                                  'reject', 'inspection', 'library', 'reconcile', 'audit', 'directory', 'csv_file',
                                  'csv_groups', 'batch_rollback', 'fmt', 'env', 'rewrite', 'catalog', 'pin', 'settlement',
-                                 'payouts', 'sort_csv', 'latency'},
+                                 'payouts', 'sort_csv', 'latency', 'selection'},
                 f'{label}: bad options')
         if 'pin' in options:
             pins = re.findall(r"^\$pin = '([a-f0-9]{64})'$", doc, re.M)
@@ -80,8 +80,12 @@ def examples(page):
                     set(options['env']) <= {'SHOP_LABEL', 'SHOP_WORKERS'}, f'{label}: expected one shop setting')
         require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit',
                                                'directory', 'csv_file', 'csv_groups', 'batch_rollback', 'fmt', 'env',
-                                               'rewrite', 'catalog', 'settlement', 'payouts', 'sort_csv', 'latency')) <= 1,
+                                               'rewrite', 'catalog', 'settlement', 'payouts', 'sort_csv', 'latency', 'selection')) <= 1,
                 f'{label}: multiple peers')
+        if 'selection' in options:
+            options['files'] = [b[2].encode() for b in blocks if b[1] == 'csv']
+            require(len(options['files']) == 2, f'{label}: expected orders and shipping CSV')
+            [options['summary']] = [b[2].encode() for b in blocks if b[1] == 'json']
         if 'latency' in options:
             [options['requests']] = [b[2].encode() for b in blocks if b[1] == 'csv']
             [options['summary']] = [b[2].encode() for b in blocks if b[1] == 'json']
@@ -249,6 +253,12 @@ def csv_lesson(exe, label, want, options):
 
 
 def run_lesson(exe, label, want, options):
+    if 'selection' in options:
+        selector = exe.parent / 'select.exe'
+        cli('build', 'examples/select_csv.sak', '-o', selector)
+        check_selection(selector, options, reader=exe, want=want)
+        print(f'PASS {label}: fields, quoted lines, in-place selection, rollback and audit', flush=True)
+        return
     if 'latency' in options:
         tool = exe.parent / 'latency.exe'
         cli('build', 'examples/latency_report.sak', '-o', tool)
@@ -534,6 +544,45 @@ def check_settlement(exe, data, report, rate):
     return actual
 
 
+def check_selection(selector, options, *, reader=None, want=None, release=None):
+    data, projected = options['files']
+    source, report, copy = (selector.parent / f for f in ('orders.csv', 'shipping.csv', 'copy.csv'))
+    source.write_bytes(data)
+    columns = ['sku', 'id', 'qty', 'note']
+    summary = check(selector, 'project shipping fields', options['summary'], args=[source, report, *columns])
+    require(report.read_bytes() == projected and source.read_bytes() == data, 'wrong projected fields or input changed')
+    check(selector, 'reject partial order', b'', data + b'bad\n', ['-', report, *columns], 1,
+          'record 5: expected 5 fields, got 1')
+    require(report.read_bytes() == projected, 'incomplete order replaced the previous report')
+    copy.write_bytes(data)
+    check(selector, 'project fields in place', summary, args=[copy, copy, *columns])
+    require(copy.read_bytes() == projected, 'in-place projection changed the result')
+    if reader:
+        check(reader, 'verify selected orders', want, summary, [report])
+        for bad in (b'{}', b'{', b'{"rows":3,"columns":"4"}', b'{"rows":-1,"columns":4}', summary + b'\n'):
+            check(reader, 'invalid projection summary', b'', bad, [report], 1, 'invalid summary')
+        check(reader, 'missing rows', b'', b'{"rows":2,"columns":4}', [report], 1, 'row count mismatch')
+        for old, new, error in [(b'sku,id,', b'id,sku,', 'invalid report header'),
+                                (b'cocoa,010,1,', b'cocoa,,1,', 'invalid order'),
+                                (b'cocoa,010,1,', b'cocoa,010,0,', 'invalid quantity'),
+                                (b'cocoa,010,1,', b'cocoa,010,9223372036854775807,', 'unit count overflow')]:
+            require(projected.count(old) == 1, f'missing fixture for {error}')
+            copy.write_bytes(projected.replace(old, new))
+            check(reader, 'reject changed report', b'', summary, [copy], 1, error)
+    if release:
+        published = selector.parent / 'released.csv'
+        args = [source, report, published]
+        check(release, 'release verified shipping file', b'{"rows":3,"units":6}\n', args=args)
+        require(published.read_bytes() == projected, 'released data changed')
+        for bad, error in [(projected.replace(b',007,', b',7,'), 'record 2: id mismatch'),
+                           (projected.rsplit(b'cocoa,', 1)[0], 'record 4: missing candidate record'),
+                           (projected + b'extra,42,1,\n', 'record 5: extra candidate record')]:
+            report.write_bytes(bad)
+            check(release, 'reject changed candidate', b'', args=args, code=1, error=error)
+            require(published.read_bytes() == projected and source.read_bytes() == data and report.read_bytes() == bad,
+                    'rejected release changed previous output or inputs')
+
+
 def check_latency(exe, options):
     data = options['requests']
     path = exe.parent / 'requests.csv'
@@ -623,6 +672,8 @@ def labs(base):
     check_rewrite(build('replace_file.sak'))
     check(build('latency_report.sak'), 'nearest rank at 20', b'{"requests":20,"ok":20,"p50_ms":0,"p95_ms":0}\n',
           b'status,ms\n' + b'200,0\n' * 19 + b'200,60000')
+    [case] = [e[3] for e in examples(COURSE / '47-selection.md') if 'selection' in e[3]]
+    check_selection(build('select_csv.sak'), case, release=build('order_release'))
     check(build('settle_csv.sak'), 'full refund', b'{"rows":1,"amount":"-1.20","fee":"-0.02","net":"-1.18"}\n',
           b'id,amount\na,-1.2', ['-', base / 'refund.csv', '125'])
     (base / 'bank.csv').write_bytes(b'id,net\na,-1.10\na,-0.08')
@@ -711,9 +762,9 @@ def labs(base):
         get(api, '/file', 200, wav.read_bytes())
     with running(build('json_api.sak'), '0', '2', '2') as api:
         overlap(api, '/select?path=/a~1b/0', '{"a/b":[1.50]}', '1.50', '/health', '{"ok":true}')
-    for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox']:
+    for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox', 'order_release']:
         cli('test', 'examples/' + package)
-    print('PASS 25 command-line programs, 6 package suites')
+    print('PASS 27 command-line programs, 7 package suites')
 
 
 def links(pages):

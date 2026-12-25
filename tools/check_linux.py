@@ -110,10 +110,10 @@ def guest_compiler(files, assets, work):
             files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     for name in ('word_count', 'csv_totals', 'csv_to_jsonl', 'tail_lines', 'json_get', 'jsonl_get', 'jsonl_file',
                  'jsonl_dir', 'wav_info', 'serve_file', 'json_api', 'stock_diff', 'replace_file', 'settle_csv',
-                 'reconcile_csv', 'latency_report'):
+                 'reconcile_csv', 'latency_report', 'select_csv'):
         files[name + '.sak'] = (ROOT / 'examples' / (name + '.sak')).read_bytes()
     # The guest receives neither the checkout nor a sibling series directory.
-    for name in ('metrics', 'ledger'):
+    for name in ('metrics', 'ledger', 'order_release'):
         archive = bundle(name, work)
         files[archive.name] = archive.read_bytes()
     for name in ('main.sak', 'peak.c'):
@@ -134,13 +134,13 @@ apk --no-network --no-progress --no-cache add gcc musl-dev python3 || fail apk
 export CC=gcc PYTHONUTF8=1
 python3 --version || fail python
 gcc -dumpfullversion || fail gcc
-for p in metrics ledger; do
+for p in metrics ledger order_release; do
     python3 -m sakust inspect "$p.sakpkg" || fail inspect-"$p"
     python3 -m sakust unpack "$p.sakpkg" -o "examples/$p" || fail unpack-"$p"
     python3 -m sakust pack "examples/$p" -o copy.sakpkg || fail pack-"$p"
     /bin/busybox cmp "$p.sakpkg" copy.sakpkg || fail bundle-bytes-"$p"
 done
-echo 'PASS host and guest .sakpkg bytes match for metrics and ledger'
+echo 'PASS host and guest .sakpkg bytes match for metrics, ledger and order_release'
 python3 -m sakust build word_count.sak -o /words || fail build-words
 python3 -m sakust build csv_totals.sak -o /csv || fail build-csv
 python3 -m sakust build csv_to_jsonl.sak -o /convert || fail build-convert
@@ -166,6 +166,9 @@ python3 -m sakust build replace_file.sak -o /replace_file || fail build-replace-
 python3 -m sakust build settle_csv.sak -o /settle || fail build-settle
 python3 -m sakust build reconcile_csv.sak -o /reconcile || fail build-reconcile
 python3 -m sakust build latency_report.sak -o /latency || fail build-latency
+python3 -m sakust build select_csv.sak -o /select_csv || fail build-select
+python3 -m sakust test examples/order_release || fail test-release
+python3 -m sakust build examples/order_release -o /order_release || fail build-release
 echo 'PASS native CC=gcc build'
 '''
 
@@ -225,6 +228,8 @@ fail() { echo "FAILED $1"; /bin/busybox reboot -f; exit 1; }
             files['settle'] = build('settle_csv', work / 'settle', 'linux-' + cpu)
             files['reconcile'] = build('reconcile_csv', work / 'reconcile', 'linux-' + cpu)
             files['latency'] = build('latency_report', work / 'latency', 'linux-' + cpu)
+            files['select_csv'] = build('select_csv', work / 'select_csv', 'linux-' + cpu)
+            files['order_release'] = build(restored('order_release', work), work / 'order_release', 'linux-' + cpu)
 
     words = 'ёж 12\v12\r\n🥝\u00a0A\tёж a A 008 8\n'.encode() * 257
     counts = {}
@@ -250,6 +255,25 @@ echo 'PASS word_count status=0,1,2 exact-output'
 [ $? -eq 1 ] && [ ! -s actual ] || fail latency-reject
 [ "$(/bin/busybox cat error)" = 'record 773: expected ms 0..60000' ] || fail latency-message
 echo 'PASS latency_report sequential array operations, exact ranks and late rejection'
+'''
+        files['orders.csv'] = 'id,buyer,sku,qty,note\r\n007,A,"чай,зелёный",2,"a\nb"\n7,B,milk,1,'.encode()
+        files['shipping.csv'] = 'sku,id,qty,note\n"чай,зелёный",007,2,"a\nb"\nmilk,7,1,\n'.encode()
+        files['wrong-order.csv'] = files['shipping.csv'].replace(b'milk,7,', b'milk,007,')
+        files['truncated.csv'] = files['orders.csv'] + b'\nbad'
+        script += '''/select_csv orders.csv candidate.csv sku id qty note >actual || fail select
+[ "$(/bin/busybox cat actual)" = '{"rows":2,"columns":4}' ] || fail select-summary
+/bin/busybox cmp candidate.csv shipping.csv || fail select-order
+/select_csv - candidate.csv sku id qty note <truncated.csv >actual 2>error
+[ $? -eq 1 ] && [ ! -s actual ] || fail select-reject
+/bin/busybox cmp candidate.csv shipping.csv || fail select-rollback
+/order_release orders.csv candidate.csv report.csv >actual || fail release
+[ "$(/bin/busybox cat actual)" = '{"rows":2,"units":3}' ] || fail release-summary
+/bin/busybox cmp report.csv shipping.csv || fail release-data
+/order_release orders.csv wrong-order.csv report.csv >actual 2>error
+[ $? -eq 1 ] && [ ! -s actual ] || fail release-reject
+[ "$(/bin/busybox cat error)" = 'record 3: id mismatch' ] || fail release-error
+/bin/busybox cmp report.csv shipping.csv || fail release-rollback
+echo 'PASS select_csv and order_release: multiline UTF-8, column order, leading zeros and rollback'
 '''
         files['money.csv'] = b'id,amount\r\n007,0.01\nr,-0.05\nx,0.03'
         files['money.saved'] = b'id,amount,fee,net\n007,0.01,0.00,0.01\nr,-0.05,-0.02,-0.03\nx,0.03,0.02,0.01\n'
@@ -441,7 +465,8 @@ echo 'PASS json_api two workers GET + POST, JSON Pointer and numeric spelling'
     if options.qemu and (options.qemu / 'share').is_dir():
         cmd.extend(['-L', options.qemu / 'share'])
     try:
-        result = subprocess.run(cmd, capture_output=True, timeout=420 if options.native_gcc else 120)
+        # The native guest compiles every example using a single emulated CPU.
+        result = subprocess.run(cmd, capture_output=True, timeout=900 if options.native_gcc else 120)
     except subprocess.TimeoutExpired as error:
         print((error.stdout or b'').decode(errors='replace').replace('\r', ''), flush=True)
         raise
