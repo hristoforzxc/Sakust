@@ -1,0 +1,25 @@
+import std.sqlite;
+
+func main() {
+    let opened = std.sqlite.open_temporary();
+    assert(opened.ok, opened.error);
+    let db = opened.value;
+    defer std.sqlite.close(db);
+    let top = std.sqlite.integer(9223372036854775807);
+    let one = std.sqlite.integer(1);
+    let probe = std.sqlite.query(db, "SELECT typeof(? + ?)", [top, one], 1);
+    assert(probe.ok && len(probe.rows) == 1, probe.error);
+    print(probe.rows[0][0].text);
+
+    let schema = "CREATE TABLE t(amount CHECK(typeof(amount)='integer'))";
+    let created = std.sqlite.exec(db, schema, []);
+    assert(created.ok, created.error);
+    let first = std.sqlite.exec(db, "INSERT INTO t VALUES(?)", [top]);
+    assert(first.ok, first.error);
+    let updated = std.sqlite.exec(db, "UPDATE t SET amount=amount+?", [one]);
+    assert(!updated.ok, "accepted an inexact sum");
+    print(updated.code);
+    let saved = std.sqlite.query(db, "SELECT amount FROM t", [], 1);
+    assert(saved.ok && len(saved.rows) == 1, saved.error);
+    print(saved.rows[0][0].i);
+}

@@ -1,0 +1,29 @@
+struct State { balance: Int; ids: Map<String, Int>; }
+
+func apply(s: State, id: String, d: Int) -> String {
+    var ids = s.ids;
+    if has(ids, id) {
+        if ids[id] == d { return "retry"; }
+        return "conflict";
+    }
+    if d == 0 || d < -s.balance || d > 9223372036854775807 - s.balance { return "rejected"; }
+    ids[id] = d;
+    return "accepted";
+}
+
+func test_rejected_is_reusable() {
+    let s = State { balance: 0, ids: {} };
+    assert(apply(s, "b", -1) == "rejected", "overdraft");
+    assert(len(s.ids) == 0, "consumed rejected id");
+    assert(apply(s, "b", 1) == "accepted", "correction failed");
+}
+
+func main() {
+    var s = State { balance: 1, ids: {} };
+    let status = apply(s, "b", -1);
+    if status == "accepted" { s.balance = s.balance - 1; }
+    print(status);
+    print(apply(s, "b", -1));
+    print(apply(s, "b", -2));
+    print(s.balance);
+}

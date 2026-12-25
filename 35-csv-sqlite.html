@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Суммы во временной базе SQLite · Sakust</title>
+<meta name="description" content="Суммы во временной базе SQLite. Практический курс программирования на Sakust с исходниками, заданиями и разбором результатов.">
+<meta name="theme-color" content="#0b1721"><link rel="icon" href="assets/sakust-avatar.svg" type="image/svg+xml">
+<script>try{if(localStorage.getItem('sakust:theme')==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head>
+<body data-chapters="48" data-exercises="task-01 task-02 task-03 task-05 task-06 task-07 task-10 task-14 task-18 task-25 task-39 task-45 task-46 task-47 task-48 fix-29 fix-32 fix-39 fix-46 fix-47">
+<a class="skip button" href="#main">К содержанию</a>
+<header class="header"><div class="bar wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a>
+<nav class="navigation" aria-label="Основное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a></nav>
+<div class="tools"><button type="button" class="search-button" aria-label="Поиск по курсу" aria-haspopup="dialog" id="find"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><span>Поиск по курсу</span><kbd>Ctrl K</kbd></button>
+<button type="button" class="tool" id="theme" aria-label="Светлая тема" title="Светлая тема"><svg aria-hidden="true" class="icon i-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg aria-hidden="true" class="icon i-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13.1A9.2 9.2 0 1 1 10.9 3 7.2 7.2 0 0 0 21 13.1Z"/></svg></button>
+<a class="tool github" href="https://github.com/hristoforzxc/Sakust" target="_blank" rel="noopener noreferrer" aria-label="Sakust на GitHub" title="Sakust на GitHub"><svg aria-hidden="true" class="icon i-github" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 22v-3.4c-3.9 1.3-4.3-2-5.8-2.5M15 22v-3.5a3.3 3.3 0 0 0-1-2.5c3.3-.3 6.6-1.5 6.6-7.1 0-1.5-.5-2.7-1.4-3.6.3-1 .2-2.4-.3-3.5-1.7 0-3.1.8-4 1.5a14 14 0 0 0-5.8 0c-.9-.7-2.3-1.5-4-1.5-.5 1.1-.6 2.5-.3 3.5a5 5 0 0 0-1.4 3.6c0 5.6 3.3 6.8 6.6 7.1a3.3 3.3 0 0 0-1 2.5"/></svg></a>
+<button type="button" class="tool" id="menu" aria-label="Меню" aria-haspopup="dialog"><svg aria-hidden="true" class="icon i-menu" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button></div></div></header>
+<div class="reader"><aside class="sidebar"><a href="index.html#course" class="back"><svg aria-hidden="true" class="icon i-back" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m7 7-7-7 7-7"/></svg> Программа курса</a>
+    <div class="progress"><div><span>Пройдено</span> <strong data-progress>0 из 48</strong></div><progress aria-label="Пройденные главы" max="48" value="0"></progress></div><nav aria-label="Все главы"><details ><summary>Основы языка<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="01"  href="01-start.html"><span class="num">01</span><span>Первый запуск</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="02"  href="02-values.html"><span class="num">02</span><span>Значения и типы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="03"  href="03-control.html"><span class="num">03</span><span>Условия и циклы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="04"  href="04-functions.html"><span class="num">04</span><span>Функции и ошибки</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="05"  href="05-text.html"><span class="num">05</span><span>Текст</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="06"  href="06-collections.html"><span class="num">06</span><span>Массивы и словари</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="07"  href="07-types.html"><span class="num">07</span><span>Структуры и обобщения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="08"  href="08-cli.html"><span class="num">08</span><span>Командная строка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Данные и алгоритмы<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="09"  href="09-csv.html"><span class="num">09</span><span>CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="10"  href="10-json.html"><span class="num">10</span><span>JSON</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="11"  href="11-algorithms.html"><span class="num">11</span><span>Алгоритмы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="12"  href="12-memory.html"><span class="num">12</span><span>Память</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="13"  href="13-projects.html"><span class="num">13</span><span>Пакеты и тесты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="14"  href="14-wav.html"><span class="num">14</span><span>Двоичный формат WAV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="15"  href="15-ffi.html"><span class="num">15</span><span>Вызов C</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="16"  href="16-compiler.html"><span class="num">16</span><span>Компилятор и скорость</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Первый проект<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="17"  href="17-metrics.html"><span class="num">17</span><span>Потоковая статистика</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="18"  href="18-ledger.html"><span class="num">18</span><span>Проект ledger</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="19"  href="19-reliability.html"><span class="num">19</span><span>Проверка гарантий</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="20"  href="20-release.html"><span class="num">20</span><span>Выпуск и сопровождение</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Базы данных и HTTP<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="21"  href="21-sqlite.html"><span class="num">21</span><span>Журнал на SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="22"  href="22-http.html"><span class="num">22</span><span>Остатки по HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="23"  href="23-parallel.html"><span class="num">23</span><span>Параллельная обработка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="24"  href="24-server.html"><span class="num">24</span><span>Сервер и касса</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="25"  href="25-defer.html"><span class="num">25</span><span>Выход из блока и defer</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="26"  href="26-files.html"><span class="num">26</span><span>Отчёт целиком или прошлая версия</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="27"  href="27-editor.html"><span class="num">27</span><span>VS Code и проверка изменений</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="28"  href="28-concurrent-server.html"><span class="num">28</span><span>Две кассы и последняя пачка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details open><summary>Надёжность сервиса<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="29"  href="29-enums.html"><span class="num">29</span><span>Варианты и match</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="30"  href="30-bundles.html"><span class="num">30</span><span>Передать проект на другую машину</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="31"  href="31-outbox.html"><span class="num">31</span><span>Касса выключилась после продажи</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="32"  href="32-propagation.html"><span class="num">32</span><span>Передача ошибки через ? и сверка квитанций</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="33"  href="33-directories.html"><span class="num">33</span><span>Один отчёт из нескольких выгрузок</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="34"  href="34-streaming-csv.html"><span class="num">34</span><span>Потоковый CSV и перенос в JSON Lines</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="35" aria-current="page" href="35-csv-sqlite.html"><span class="num">35</span><span>Суммы во временной базе SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="36"  href="36-prepared-sql.html"><span class="num">36</span><span>Повторное выполнение SQL</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Инструменты разработчика<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="37"  href="37-format.html"><span class="num">37</span><span>Единый формат исходников</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="38"  href="38-environment.html"><span class="num">38</span><span>Настройки из окружения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="39"  href="39-tasks.html"><span class="num">39</span><span>Фоновые задачи и сверка остатков</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="40"  href="40-search.html"><span class="num">40</span><span>Поиск и замена в больших файлах</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="41"  href="41-registry.html"><span class="num">41</span><span>Каталог пакетов</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Прикладные задачи<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="42"  href="42-money.html"><span class="num">42</span><span>Комиссии и возвраты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="43"  href="43-reconcile.html"><span class="num">43</span><span>Сверка выплат</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="44"  href="44-sort-csv.html"><span class="num">44</span><span>Сортировка выписки CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="45"  href="45-arrays.html"><span class="num">45</span><span>Задержки HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>От требований до выпуска<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="46"  href="46-lambdas.html"><span class="num">46</span><span>Лямбды и короткое замыкание</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="47"  href="47-selection.html"><span class="num">47</span><span>Выбор столбцов CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="48"  href="48-release.html"><span class="num">48</span><span>Проверка перед выпуском</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details>
+    <div class="extras"><a href="course.html" >Контрольные работы и план курса</a><a href="coding.html" >Проверка своего кода</a><a href="reference.html" >Справочник</a><a href="comparison.html" >Сравнение языков</a><a href="compiler.html" >Компилятор · EN</a><a href="benchmarks.html" >Измерения · EN</a></div></nav></aside><main id="main" tabindex="-1">
+    <div class="trail"><a href="index.html#course">Курс</a><svg aria-hidden="true" class="icon i-next" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg><span>Надёжность сервиса</span><svg aria-hidden="true" class="icon i-next" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg><span>Глава 35</span></div>
+    <details class="mini-toc"><summary><svg aria-hidden="true" class="icon i-list" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13"/></svg> На странице <svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary><nav><a href="#1-сначала-посчитай-результат-на-бумаге">1. Сначала посчитай результат на бумаге</a><a href="#2-почему-стоит-проверить-тип-результата-сложения">2. Почему стоит проверить тип результата сложения</a><a href="#3-прочитай-группы-небольшими-порциями">3. Прочитай группы небольшими порциями</a><a href="#4-проверь-в-какой-момент-меняется-отчёт">4. Проверь, в какой момент меняется отчёт</a><a href="#5-проверь-оценку-памяти">5. Проверь оценку памяти</a><a href="#checkpoint">Проверка навыка</a></nav></details>
+    <article><h1 id="35-суммы-во-временной-базе-sqlite" tabindex="-1">Суммы во временной базе SQLite</h1>
+<p>В <a href="34-streaming-csv.html">предыдущей главе</a> ты читал по одной записи. Пока полмиллиона продаж приходилось на 64 кассы, словарю хватало места. Представь, что теперь нужен отчёт по номеру заказа. У каждой продажи свой номер. Даже если освобождать каждую обработанную запись сразу, в словаре останется полмиллиона ключей.</p>
+<p>Соберём отчёт, в котором за хранение групп отвечает SQLite. Условия приёмки: <code>007</code> и <code>7</code> попадают в разные строки, порядок совпадает с первым появлением номера в файле, ошибка на одной копейке сохраняет вчерашний отчёт. В конце измерим, сколько байтов запросила программа у распределителя памяти и что осталось за пределами измерения.</p>
+<p>Нужна нативная сборка Windows или Linux с SQLite версии 3.24.0 или новее: в примере используется <code>ON CONFLICT … DO UPDATE</code>. Подготовка описана в <a href="21-sqlite.html">главе 21</a>. Работай из корня репозитория. В Windows-комплекте это папка <code>src</code>. Для первого опыта можно взять готовую <code>../bin/csv_totals_db.exe</code> и пропустить сборку.</p>
+<h2 id="1-сначала-посчитай-результат-на-бумаге" tabindex="-1">1. Сначала посчитай результат на бумаге</h2>
+<p>Сохрани как <code>sales.csv</code> в UTF-8. Все суммы указаны в копейках. Отрицательная сумма означает возврат.</p>
+<figure  class="block"><figcaption><span>CSV</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать CSV"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>group,amount
+007,120
+7,1
+007,-35
+&quot;hall,2&quot;,50
+7,-1
+</code></pre></figure>
+<p>Выполни в PowerShell или Bash. Для <code>report.csv</code> выбери свободное имя: при успехе команда заменяет файл.</p>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/csv_totals_db.sak -o build/group.exe
+./build/group.exe sales.csv report.csv
+</code></pre></figure>
+<p>При успехе команда <code>group.exe</code> завершается с кодом <code>0</code> и ничего не печатает. Прочти <code>report.csv</code> в текстовом редакторе:</p>
+<figure  class="block"><figcaption><span>CSV</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать CSV"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>group,amount
+007,85
+7,0
+&quot;hall,2&quot;,50
+</code></pre></figure>
+<p>Нулевая сумма показывает, что касса <code>7</code> присылала операции. Если удалить эту строку, по отчёту уже нельзя отличить возврат всей выручки от отсутствия данных. Имя <code>hall,2</code> занимает одно поле благодаря кавычкам. В таблицу попадает текст без внешних кавычек, а при записи <code>std.csv.row</code> снова добавляет их.</p>
+<p>Здесь важно различать <strong>номер записи</strong> и <strong>номер группы</strong>. Нумеруем записи с единицы, заголовок включаем. После каждого шага таблица меняется так:</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th align="right">Запись</th>
+<th>Действие</th>
+<th align="right"><code>seq</code> в таблице</th>
+<th align="right">Сумма изменённой группы</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="right">2</td>
+<td>Вставить <code>007</code></td>
+<td align="right">2</td>
+<td align="right">120</td>
+</tr>
+<tr>
+<td align="right">3</td>
+<td>Вставить <code>7</code></td>
+<td align="right">3</td>
+<td align="right">1</td>
+</tr>
+<tr>
+<td align="right">4</td>
+<td>Обновить <code>007</code></td>
+<td align="right">2</td>
+<td align="right">85</td>
+</tr>
+<tr>
+<td align="right">5</td>
+<td>Вставить <code>hall,2</code></td>
+<td align="right">5</td>
+<td align="right">50</td>
+</tr>
+<tr>
+<td align="right">6</td>
+<td>Обновить <code>7</code></td>
+<td align="right">3</td>
+<td align="right">0</td>
+</tr>
+</tbody></table>
+</div><p>Для первой группы оставляем <code>seq = 2</code>. Если в четвёртой записи присвоить ей <code>seq = 4</code>, первой в отчёте окажется касса <code>7</code>.</p>
+<h2 id="2-почему-стоит-проверить-тип-результата-сложения" tabindex="-1">2. Почему стоит проверить тип результата сложения</h2>
+<p>При ошибке разбора <code>try_parse_int</code> отвергает слишком большое число. Оба числа <code>9223372036854775807</code> и <code>1</code> по отдельности допустимы. Их сумма уже выходит за верхнюю границу <code>Int</code>. Проверь, что получится, если выполнить сложение внутри SQLite. Сохрани решение в <code>overflow.sak</code>.</p>
+<figure id="example-1" tabindex="-1" class="block"><figcaption><span>35-csv-sqlite-1.sak</span>
+            <a href="solutions/35-csv-sqlite-1.sak" download title="Скачать 35-csv-sqlite-1.sak" aria-label="Скачать 35-csv-sqlite-1.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 35-csv-sqlite-1.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.sqlite;
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">let</span> opened = std.sqlite.open_temporary();
+    assert(opened.ok, opened.error);
+    <span class="tok-keyword">let</span> db = opened.value;
+    <span class="tok-keyword">defer</span> std.sqlite.close(db);
+    <span class="tok-keyword">let</span> top = std.sqlite.integer(<span class="tok-number">9223372036854775807</span>);
+    <span class="tok-keyword">let</span> one = std.sqlite.integer(<span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> probe = std.sqlite.query(db, <span class="tok-string">&quot;SELECT typeof(? + ?)&quot;</span>, [top, one], <span class="tok-number">1</span>);
+    assert(probe.ok &amp;&amp; len(probe.rows) == <span class="tok-number">1</span>, probe.error);
+    print(probe.rows[<span class="tok-number">0</span>][<span class="tok-number">0</span>].text);
+
+    <span class="tok-keyword">let</span> schema = <span class="tok-string">&quot;CREATE TABLE t(amount CHECK(typeof(amount)='integer'))&quot;</span>;
+    <span class="tok-keyword">let</span> created = std.sqlite.exec(db, schema, []);
+    assert(created.ok, created.error);
+    <span class="tok-keyword">let</span> first = std.sqlite.exec(db, <span class="tok-string">&quot;INSERT INTO t VALUES(?)&quot;</span>, [top]);
+    assert(first.ok, first.error);
+    <span class="tok-keyword">let</span> updated = std.sqlite.exec(db, <span class="tok-string">&quot;UPDATE t SET amount=amount+?&quot;</span>, [one]);
+    assert(!updated.ok, <span class="tok-string">&quot;accepted an inexact sum&quot;</span>);
+    print(updated.code);
+    <span class="tok-keyword">let</span> saved = std.sqlite.query(db, <span class="tok-string">&quot;SELECT amount FROM t&quot;</span>, [], <span class="tok-number">1</span>);
+    assert(saved.ok &amp;&amp; len(saved.rows) == <span class="tok-number">1</span>, saved.error);
+    print(saved.rows[<span class="tok-number">0</span>][<span class="tok-number">0</span>].i);
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>real
+19
+9223372036854775807
+</code></pre></figure>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust run overflow.sak
+</code></pre></figure>
+<p>Первая строка показывает, что SQLite перешла к вещественному результату. Число <code>2⁶³</code> ещё можно представить точно в двоичном формате с плавающей точкой. А вот <code>2⁶³ + 1</code> при такой точности уже нельзя отличить от <code>2⁶³</code>. Поэтому программа проверяет сам тип каждой промежуточной суммы.</p>
+<p>В объявлении <code>amount CHECK(...)</code> после имени сразу идёт ограничение. Если объявить колонку как <code>INTEGER</code>, SQLite может преобразовать вещественное значение обратно в целое при записи. Для отрицательной границы это особенно опасно: <code>−2⁶³ − 1</code> может округлиться до <code>−2⁶³</code>. У колонки без указанного типа нет такого преобразования. <code>CHECK</code> увидит <code>real</code> и остановит обновление. Последняя строка вывода показывает, что прежняя сумма сохранилась.</p>
+<p>Код SQLite <code>19</code> обозначает нарушение ограничения. В этой таблице оно одно. В рабочей команде есть ещё уникальность имени и первичного ключа. Повтор имени обработан явно, а номер записи при вставке всегда новый. Только с этими условиями можно истолковать <code>19</code> как переполнение. Если добавишь новое ограничение, пересмотри диагностику.</p>
+<p>В учебном примере каждую команду вызывают один раз. В <code>csv_totals_db</code> один и тот же <code>INSERT</code> встречается на каждой продаже. Поэтому <code>collect</code> вызывает <code>prepare_exec</code> перед циклом и передаёт <code>execute</code> три новых значения на каждой итерации. В <a href="36-prepared-sql.html">главе 36</a> проверишь, что происходит с командой после отказа базы.</p>
+<h2 id="3-прочитай-группы-небольшими-порциями" tabindex="-1">3. Прочитай группы небольшими порциями</h2>
+<p><strong>Упражнение.</strong> Запиши пять продаж из начала главы в одну временную базу. Получи три итоговые строки двумя запросами с данными: сначала две строки, затем одну. Сохрани порядок, даже когда в номерах есть пропуск. Для повторной проверки поменяй размер порции на <code>1</code> и <code>32</code>.</p>
+<p><strong>Решение.</strong> Сохрани как <code>pages.sak</code>. Функция <code>add</code> передаёт имя и числа параметрами. Из-за <code>UNIQUE</code> SQLite ищет группу по точному имени. При повторе <code>excluded.amount</code> означает сумму из новой записи. В списке обновляемых колонок есть только <code>amount</code>.</p>
+<figure id="example-2" tabindex="-1" class="block"><figcaption><span>35-csv-sqlite-2.sak</span>
+            <a href="solutions/35-csv-sqlite-2.sak" download title="Скачать 35-csv-sqlite-2.sak" aria-label="Скачать 35-csv-sqlite-2.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 35-csv-sqlite-2.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.sqlite;
+<span class="tok-keyword">import</span> std.csv;
+
+<span class="tok-keyword">func</span> add(db: std.sqlite.<span class="tok-type">Database</span>, seq: <span class="tok-type">Int</span>, name: <span class="tok-type">String</span>, delta: <span class="tok-type">Int</span>) {
+    <span class="tok-keyword">let</span> sql = <span class="tok-string">&quot;INSERT INTO totals VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET amount=amount+excluded.amount&quot;</span>;
+    <span class="tok-keyword">let</span> params = [std.sqlite.integer(seq), std.sqlite.text(name), std.sqlite.integer(delta)];
+    <span class="tok-keyword">let</span> result = std.sqlite.exec(db, sql, params);
+    assert(result.ok, result.error);
+}
+
+<span class="tok-keyword">func</span> read_groups(db: std.sqlite.<span class="tok-type">Database</span>, size: <span class="tok-type">Int</span>) -&gt; <span class="tok-type">Array</span>&lt;<span class="tok-type">String</span>&gt; {
+    assert(size &gt; <span class="tok-number">0</span>, <span class="tok-string">&quot;empty page&quot;</span>);
+    <span class="tok-keyword">let</span> sql = <span class="tok-string">&quot;SELECT seq,name,amount FROM totals WHERE seq&gt;? ORDER BY seq LIMIT ?&quot;</span>;
+    <span class="tok-keyword">var</span> after = <span class="tok-number">0</span>;
+    <span class="tok-keyword">var</span> lines: <span class="tok-type">Array</span>&lt;<span class="tok-type">String</span>&gt; = [];
+    <span class="tok-keyword">while</span> <span class="tok-keyword">true</span> {
+        <span class="tok-keyword">let</span> params = [std.sqlite.integer(after), std.sqlite.integer(size)];
+        <span class="tok-keyword">let</span> page = std.sqlite.query(db, sql, params, size);
+        assert(page.ok, page.error);
+        <span class="tok-keyword">if</span> len(page.rows) == <span class="tok-number">0</span> { <span class="tok-keyword">break</span>; }
+        <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> page.rows {
+            assert(row[<span class="tok-number">0</span>].i &gt; after, <span class="tok-string">&quot;repeated or unordered group&quot;</span>);
+            after = row[<span class="tok-number">0</span>].i;
+            push(lines, std.csv.row([row[<span class="tok-number">1</span>].text, str(row[<span class="tok-number">2</span>].i)]));
+        }
+    }
+    <span class="tok-keyword">return</span> lines;
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">let</span> opened = std.sqlite.open_temporary();
+    assert(opened.ok, opened.error);
+    <span class="tok-keyword">let</span> db = opened.value;
+    <span class="tok-keyword">defer</span> std.sqlite.close(db);
+    <span class="tok-keyword">let</span> schema = <span class="tok-string">&quot;CREATE TABLE totals(seq INTEGER PRIMARY KEY, name TEXT UNIQUE, amount CHECK(typeof(amount)='integer'))&quot;</span>;
+    <span class="tok-keyword">let</span> created = std.sqlite.exec(db, schema, []);
+    assert(created.ok, created.error);
+    add(db, <span class="tok-number">2</span>, <span class="tok-string">&quot;007&quot;</span>, <span class="tok-number">120</span>);
+    add(db, <span class="tok-number">3</span>, <span class="tok-string">&quot;7&quot;</span>, <span class="tok-number">1</span>);
+    add(db, <span class="tok-number">4</span>, <span class="tok-string">&quot;007&quot;</span>, -<span class="tok-number">35</span>);
+    add(db, <span class="tok-number">5</span>, <span class="tok-string">&quot;hall,2&quot;</span>, <span class="tok-number">50</span>);
+    add(db, <span class="tok-number">6</span>, <span class="tok-string">&quot;7&quot;</span>, -<span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> expected = join(read_groups(db, <span class="tok-number">2</span>), <span class="tok-string">&quot;\n&quot;</span>);
+    <span class="tok-keyword">for</span> size <span class="tok-keyword">in</span> [<span class="tok-number">1</span>, <span class="tok-number">32</span>] {
+        assert(join(read_groups(db, size), <span class="tok-string">&quot;\n&quot;</span>) == expected, <span class="tok-string">&quot;page size changed the report&quot;</span>);
+    }
+    print(expected);
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>007,85
+7,0
+&quot;hall,2&quot;,50
+</code></pre></figure>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust run pages.sak
+</code></pre></figure>
+<p>Начальное значение <code>after = 0</code>. Первый запрос вернул <code>2, 3</code>. У второго условие <code>seq &gt; 3</code>, поэтому он нашёл <code>5</code>. Третий запрос вернул пустой массив. Если написать <code>&gt;=</code>, последний элемент прошлой страницы появится снова. Убери знак <code>&gt;</code> и поставь <code>&gt;=</code> в копии программы: проверка <code>repeated or unordered group</code> остановит её до зацикливания.</p>
+<p>Здесь два числа <code>size</code> решают разные задачи. <code>LIMIT ?</code> ограничивает ответ на стороне SQLite. Последний аргумент <code>query</code> задаёт предельное число строк, которое согласен принять Sakust. Убери <code>LIMIT ?</code> вместе со вторым параметром и вызови <code>query</code> с пределом <code>2</code>. Так как групп три, получишь <code>row limit exceeded</code> и пустой массив. Продолжить с третьей группы по такому ответу невозможно.</p>
+<p>В упражнении массив <code>lines</code> нужен для сравнения трёх запусков на маленькой таблице. Оставь его в программе для большого файла, и расход памяти снова будет расти вместе с отчётом. В <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/csv_totals_db.sak" target="_blank" rel="noopener noreferrer">рабочей версии<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> функция <code>report</code> сразу пишет каждую запись во временный файл.</p>
+<h2 id="4-проверь-в-какой-момент-меняется-отчёт" tabindex="-1">4. Проверь, в какой момент меняется отчёт</h2>
+<p>Сохрани рядом с <code>sales.csv</code> файл <code>bad.csv</code>:</p>
+<figure  class="block"><figcaption><span>CSV</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать CSV"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>group,amount
+007,9223372036854775807
+007,1
+007,-1
+</code></pre></figure>
+<p>Математически итог вернулся бы в диапазон <code>Int</code>. Договор с кассой требует точности после каждой операции. Поэтому ошибка возникает уже в третьей записи. Выполни команды после успешного опыта из раздела 1. В PowerShell:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>Copy-Item report.csv before.csv
+./build/group.exe bad.csv report.csv
+$LASTEXITCODE
+fc.exe /b before.csv report.csv
+$LASTEXITCODE
+./build/group.exe report.csv report.csv
+fc.exe /b before.csv report.csv
+$LASTEXITCODE
+</code></pre></figure>
+<p>В Bash:</p>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>cp report.csv before.csv
+./build/group.exe bad.csv report.csv
+echo $?
+cmp before.csv report.csv
+echo $?
+./build/group.exe report.csv report.csv
+cmp before.csv report.csv
+echo $?
+</code></pre></figure>
+<p>Ожидай <code>record 3: integer overflow</code> в stderr. Три выведенных кода: <code>1</code>, <code>0</code>, <code>0</code>. Первая проверка подтверждает, что ошибка не испортила старый файл. Вторая проверяет повторную группировку готового отчёта на месте: в нём уже по одной записи на имя, суммы и порядок сохраняются. <strong>Для исходных продаж используй разные пути</strong>, иначе успешная группировка сотрёт подробности отдельных операций.</p>
+<p>Проследи за ресурсами в <code>publish</code> и <code>prepare</code>:</p>
+<ol>
+<li><code>std.fs.stage</code> создаёт черновик в каталоге назначения. До <code>commit</code> потребитель видит прежний <code>report.csv</code>. На выходе из блока <code>defer</code> попытается удалить незавершённый черновик.</li>
+<li><code>std.sqlite.open_temporary()</code> создаёт отдельную базу. Имя файла придумывать не нужно. Два вызова дают две независимые базы. При нехватке места в кэше SQLite может хранить страницы на диске. Для временного каталога и для отчёта потребуется свободное место.</li>
+<li><code>collect</code> читает заголовок, создаёт таблицу и начинает транзакцию. При отказе незавершённая транзакция откатится при закрытии базы. Успешный <code>std.sqlite.commit</code> завершает импорт в таблицу. Сам <code>report.csv</code> на этом шаге ещё прежний.</li>
+<li><code>load</code> закрывает входной файл. <code>report</code> читает группы по 32, кодирует CSV и проверяет каждую запись. Затем <code>publish</code> закрывает базу. Даже после фиксации транзакции временная база при закрытии исчезнет.</li>
+<li>После успешного закрытия <code>std.fs.commit</code> завершает запись и заменяет файл. Если в Windows другой процесс запретил замену открытого файла, команда может вернуть <code>1</code>. Устрани причину и повтори импорт из исходной выгрузки. После принудительного завершения возможны оставшиеся черновики; <a href="reference.html#stdfs">гарантии файловой системы</a> зависят от платформы.</li>
+</ol>
+<p><strong>Ещё одна граница.</strong> В группе имя длиной 65 534 байта без кавычек. К нему добавили запятую и сумму <code>9</code>. Тело записи занимает ровно 65 536 байт. Вторая продажа добавляет <code>1</code>. Получилось <code>10</code>, и запись выросла на байт. Программа отклоняет весь отчёт с <code>CSV total exceeds byte limit</code>. В сообщении указан номер первого появления этой группы. Такая проверка нужна, чтобы следующий запуск смог прочесть собственный результат.</p>
+<h2 id="5-проверь-оценку-памяти" tabindex="-1">5. Проверь оценку памяти</h2>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python benchmarks/csv_memory.py
+python tools/check_course.py --chapter 35
+python -m unittest discover -s tests -p test_csv_stream.py -k totals -v
+</code></pre></figure>
+<p>В конце первого опыта скрипт строит 8 193 ключа. На каждый приходится пять цифр и 256 букв <code>x</code>. Только текст имён занимает <code>8193 × 261 = 2 138 373</code> байта. Лимит измерителя <code>2 × 1024 × 1024 = 2 097 152</code> байта. Словарю не хватит места даже без учёта самих сумм. Ожидай код <code>70</code> и пустой stdout у <code>csv_totals</code>. Это запланированная проверка. Скрипт продолжит работу и сверит результат <code>csv_totals_db</code> по каждому байту. Первая сумма должна быть <code>−1</code>, последняя <code>5</code>.</p>
+<p>На тестовой машине с Windows x64 пик выделений в коде Sakust при включённой сборке мусора на каждой безопасной точке составил 21 598 байт. Цифра относится к этому конкретному набору. Сам SQLite выделяет память отдельно. Измеритель не видит его кэш, размер индекса на диске, стек и служебные расходы ОС. Поэтому по этому опыту нельзя назначать процессу лимит памяти в 22 КБ.</p>
+<p><strong>Самопроверка.</strong> Сколько запросов чтения итогов выполняет <code>report</code> для 8 193 групп? Как повлияют на ответ десять тысяч новых операций по существующим именам?</p>
+<p><strong>Ответ.</strong> Получится 256 полных страниц по 32 группы, одна страница с остатком и один запрос, который обнаружит конец. Всего 258. Повторные имена меняют суммы, число групп сохраняется. Если все суммы и размеры записей по-прежнему допустимы, запросов чтения итогов будет столько же. Число операций обновления таблицы при этом вырастет на десять тысяч.</p>
+<p><a href="34-streaming-csv.html">Глава 34</a> · <a href="course.html">Оглавление</a> · <a href="reference.html#работа-с-sqlite">Справочник SQLite</a> · <a href="comparison.html#потоковый-csv">Измерения и сравнение с Python</a> · <a href="36-prepared-sql.html">Далее: повторное выполнение SQL</a></p>
+</article>
+    <div class="source"><a href="https://github.com/hristoforzxc/Sakust/blob/main/course/35-csv-sqlite.md" target="_blank" rel="noopener noreferrer">Исходник на GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></div>
+    <section id="checkpoint"><h2>Проверка навыка</h2><p>Обнаружишь округление при переполнении, проверишь границу страниц и замену файла после успешного импорта.</p>
+        <button class="button" type="button" id="complete" data-number="35" aria-pressed="false"><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg><span>Отметить главу пройденной</span></button></section>
+        <nav class="pager" aria-label="Переход между главами"><a rel="prev" href="34-streaming-csv.html"><svg aria-hidden="true" class="icon i-back" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m7 7-7-7 7-7"/></svg><span><small>Назад</small>Потоковый CSV и перенос в JSON Lines</span></a>
+        <a rel="next" href="36-prepared-sql.html"><span><small>Дальше</small>Повторное выполнение SQL</span><svg aria-hidden="true" class="icon i-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a></nav></main>
+    <aside class="toc"><strong>На странице</strong><nav aria-label="На странице"><a href="#1-сначала-посчитай-результат-на-бумаге">1. Сначала посчитай результат на бумаге</a><a href="#2-почему-стоит-проверить-тип-результата-сложения">2. Почему стоит проверить тип результата сложения</a><a href="#3-прочитай-группы-небольшими-порциями">3. Прочитай группы небольшими порциями</a><a href="#4-проверь-в-какой-момент-меняется-отчёт">4. Проверь, в какой момент меняется отчёт</a><a href="#5-проверь-оценку-памяти">5. Проверь оценку памяти</a><a href="#checkpoint">Проверка навыка</a></nav>
+    <a class="to-library" href="practice.html#library-35"><svg aria-hidden="true" class="icon i-braces" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H7q-2 0-2 2v4q0 3-3 3 3 0 3 3v4q0 2 2 2h1m8 0h1q2 0 2-2v-4q0-3 3-3-3 0-3-3V5q0-2-2-2h-1M10 12h.1m4 0h.1"/></svg> 2 программы</a></aside></div>
+<footer class="footer"><div class="wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><span>Версия 0.2.0</span><nav aria-label="Материалы"><a href="course.html">Контрольные работы</a><a href="comparison.html">Сравнение языков</a><a href="benchmarks.html">Измерения</a><a href="https://github.com/hristoforzxc/Sakust" rel="noopener noreferrer" target="_blank">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></div></footer>
+<dialog id="navigation" aria-label="Навигация"><div class="dialog-top"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><button data-close aria-label="Закрыть меню"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<nav aria-label="Мобильное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a><a href="course.html">Контрольные работы</a><a href="https://github.com/hristoforzxc/Sakust">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></dialog>
+<dialog id="search" aria-label="Поиск по курсу"><div class="dialog-top"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><input id="query" aria-label="Поисковый запрос" maxlength="200" type="search" autocomplete="off" placeholder="Тема, термин или код" autofocus><button data-close aria-label="Закрыть поиск"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<div id="result-status" role="status"></div><nav id="results" aria-label="Результаты поиска"></nav></dialog>
+<div id="notice" role="status"></div><noscript><p class="wrap">Включи JavaScript для поиска, проверки ответов и сохранения прогресса. Все главы и исходники доступны по ссылкам.</p></noscript>
+</body></html>

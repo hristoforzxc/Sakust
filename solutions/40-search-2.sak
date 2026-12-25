@@ -1,0 +1,30 @@
+import std.result;
+import std.search;
+
+func scan(p: std.search.Pattern, overlap: Bool) {
+    var cursor = std.search.start(p, overlap);
+    var hits: Array<Int> = [];
+    for block in ["ab", "a", "ba"] {
+        cursor = std.search.feed(cursor, encode_utf8(block), hits);
+        let pos = std.search.position(cursor);
+        let held = std.search.pending(cursor);
+        print(str(pos) + " read, " + str(held) + " pending");
+        for offset in hits {
+            print("hit " + str(offset));
+        }
+    }
+}
+
+func main() {
+    match std.search.compile(encode_utf8("aba")) {
+        Err(reason) {
+            eprint(reason);
+        }
+        Ok(pattern) {
+            print("overlap");
+            scan(pattern, true);
+            print("disjoint");
+            scan(pattern, false);
+        }
+    }
+}

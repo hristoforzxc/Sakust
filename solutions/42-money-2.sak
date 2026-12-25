@@ -1,0 +1,41 @@
+import std.money;
+import std.result;
+
+func compare(payments: Array<String>, rate: Int) -> Result<String, String> {
+    var gross = std.money.Amount { cents: 0 };
+    var fees = std.money.Amount { cents: 0 };
+    for text in payments {
+        let amount = std.money.parse(text)?;
+        let fee = std.money.basis_points(amount, rate)?;
+        gross = std.money.add(gross, amount)?;
+        fees = std.money.add(fees, fee)?;
+    }
+    let once = std.money.basis_points(gross, rate)?;
+    let net = std.money.subtract(gross, fees)?;
+    return ::Ok("per row: " + std.money.format(fees) + "\nper day: " + std.money.format(once) + "\nnet: " + std.money.format(net));
+}
+
+func test_ties() {
+    for n in [-5, -3, -1, 1, 3, 5] {
+        match std.money.basis_points(std.money.Amount { cents: n }, 5000) {
+            Ok(fee) {
+                assert(fee.cents % 2 == 0, "odd tie");
+                assert(abs(2 * fee.cents - n) == 1, "wrong distance");
+            }
+            Err(reason) {
+                assert(false, reason);
+            }
+        }
+    }
+}
+
+func main() {
+    match compare(["0.40", "0.40", "2.40", "-1.20"], 125) {
+        Ok(report) {
+            print(report);
+        }
+        Err(reason) {
+            eprint(reason);
+        }
+    }
+}

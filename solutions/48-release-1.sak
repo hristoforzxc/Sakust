@@ -1,0 +1,27 @@
+func first_change(source: Array<String>, candidate: Array<String>) -> Int {
+    for i, id in source {
+        if i >= len(candidate) || id != candidate[i] {
+            return i + 2;
+        }
+    }
+    if len(candidate) > len(source) {
+        return len(source) + 2;
+    }
+    return 0;
+}
+
+func test_ends() {
+    let empty: Array<String> = [];
+    assert(first_change(empty, empty) == 0, "no orders");
+    assert(first_change(["007"], empty) == 2, "missing first");
+    assert(first_change(["007"], ["007", "7"]) == 3, "extra last");
+    assert(first_change(["007", "7"], ["007"]) == 3, "missing last");
+}
+
+func main() {
+    let orders = ["007", "7", "010"];
+    print(first_change(orders, ["7", "007", "010"]));
+    print(first_change(orders, ["007", "7"]));
+    print(first_change(orders, ["007", "7", "010", "11"]));
+    print(first_change(orders, orders));
+}

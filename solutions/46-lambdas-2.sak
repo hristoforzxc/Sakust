@@ -1,0 +1,21 @@
+func within(ms: Int, limit: Int) -> Bool {
+    print(ms);
+    return ms <= limit;
+}
+
+func test_boundaries() {
+    let empty: Array<Int> = [];
+    assert(!array_any(empty, ms => ms > 200), "unexpected slow request");
+    assert(array_all(empty, ms => ms <= 200), "unexpected counterexample");
+    assert(array_all([199, 200], ms => ms <= 200), "boundary rejected");
+    assert(array_any([200, 201], ms => ms > 200), "missed last request");
+}
+
+func main() {
+    let times = [40, 300, 200, 220, 40];
+    let limit = 200;
+    print(array_any(times, ms => !within(ms, limit)));
+    print(array_all(times, ms => within(ms, limit)));
+    let batches = [[40, 100], [300, 20], [1000]];
+    print(array_all(batches, batch => array_any(batch, ms => ms <= limit)));
+}

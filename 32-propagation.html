@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Передача ошибки через ? и сверка квитанций · Sakust</title>
+<meta name="description" content="Передача ошибки через ? и сверка квитанций. Практический курс программирования на Sakust с исходниками, заданиями и разбором результатов.">
+<meta name="theme-color" content="#0b1721"><link rel="icon" href="assets/sakust-avatar.svg" type="image/svg+xml">
+<script>try{if(localStorage.getItem('sakust:theme')==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head>
+<body data-chapters="48" data-exercises="task-01 task-02 task-03 task-05 task-06 task-07 task-10 task-14 task-18 task-25 task-39 task-45 task-46 task-47 task-48 fix-29 fix-32 fix-39 fix-46 fix-47">
+<a class="skip button" href="#main">К содержанию</a>
+<header class="header"><div class="bar wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a>
+<nav class="navigation" aria-label="Основное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a></nav>
+<div class="tools"><button type="button" class="search-button" aria-label="Поиск по курсу" aria-haspopup="dialog" id="find"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><span>Поиск по курсу</span><kbd>Ctrl K</kbd></button>
+<button type="button" class="tool" id="theme" aria-label="Светлая тема" title="Светлая тема"><svg aria-hidden="true" class="icon i-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg aria-hidden="true" class="icon i-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13.1A9.2 9.2 0 1 1 10.9 3 7.2 7.2 0 0 0 21 13.1Z"/></svg></button>
+<a class="tool github" href="https://github.com/hristoforzxc/Sakust" target="_blank" rel="noopener noreferrer" aria-label="Sakust на GitHub" title="Sakust на GitHub"><svg aria-hidden="true" class="icon i-github" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 22v-3.4c-3.9 1.3-4.3-2-5.8-2.5M15 22v-3.5a3.3 3.3 0 0 0-1-2.5c3.3-.3 6.6-1.5 6.6-7.1 0-1.5-.5-2.7-1.4-3.6.3-1 .2-2.4-.3-3.5-1.7 0-3.1.8-4 1.5a14 14 0 0 0-5.8 0c-.9-.7-2.3-1.5-4-1.5-.5 1.1-.6 2.5-.3 3.5a5 5 0 0 0-1.4 3.6c0 5.6 3.3 6.8 6.6 7.1a3.3 3.3 0 0 0-1 2.5"/></svg></a>
+<button type="button" class="tool" id="menu" aria-label="Меню" aria-haspopup="dialog"><svg aria-hidden="true" class="icon i-menu" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button></div></div></header>
+<div class="reader"><aside class="sidebar"><a href="index.html#course" class="back"><svg aria-hidden="true" class="icon i-back" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m7 7-7-7 7-7"/></svg> Программа курса</a>
+    <div class="progress"><div><span>Пройдено</span> <strong data-progress>0 из 48</strong></div><progress aria-label="Пройденные главы" max="48" value="0"></progress></div><nav aria-label="Все главы"><details ><summary>Основы языка<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="01"  href="01-start.html"><span class="num">01</span><span>Первый запуск</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="02"  href="02-values.html"><span class="num">02</span><span>Значения и типы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="03"  href="03-control.html"><span class="num">03</span><span>Условия и циклы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="04"  href="04-functions.html"><span class="num">04</span><span>Функции и ошибки</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="05"  href="05-text.html"><span class="num">05</span><span>Текст</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="06"  href="06-collections.html"><span class="num">06</span><span>Массивы и словари</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="07"  href="07-types.html"><span class="num">07</span><span>Структуры и обобщения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="08"  href="08-cli.html"><span class="num">08</span><span>Командная строка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Данные и алгоритмы<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="09"  href="09-csv.html"><span class="num">09</span><span>CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="10"  href="10-json.html"><span class="num">10</span><span>JSON</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="11"  href="11-algorithms.html"><span class="num">11</span><span>Алгоритмы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="12"  href="12-memory.html"><span class="num">12</span><span>Память</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="13"  href="13-projects.html"><span class="num">13</span><span>Пакеты и тесты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="14"  href="14-wav.html"><span class="num">14</span><span>Двоичный формат WAV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="15"  href="15-ffi.html"><span class="num">15</span><span>Вызов C</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="16"  href="16-compiler.html"><span class="num">16</span><span>Компилятор и скорость</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Первый проект<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="17"  href="17-metrics.html"><span class="num">17</span><span>Потоковая статистика</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="18"  href="18-ledger.html"><span class="num">18</span><span>Проект ledger</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="19"  href="19-reliability.html"><span class="num">19</span><span>Проверка гарантий</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="20"  href="20-release.html"><span class="num">20</span><span>Выпуск и сопровождение</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Базы данных и HTTP<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="21"  href="21-sqlite.html"><span class="num">21</span><span>Журнал на SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="22"  href="22-http.html"><span class="num">22</span><span>Остатки по HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="23"  href="23-parallel.html"><span class="num">23</span><span>Параллельная обработка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="24"  href="24-server.html"><span class="num">24</span><span>Сервер и касса</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="25"  href="25-defer.html"><span class="num">25</span><span>Выход из блока и defer</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="26"  href="26-files.html"><span class="num">26</span><span>Отчёт целиком или прошлая версия</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="27"  href="27-editor.html"><span class="num">27</span><span>VS Code и проверка изменений</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="28"  href="28-concurrent-server.html"><span class="num">28</span><span>Две кассы и последняя пачка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details open><summary>Надёжность сервиса<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="29"  href="29-enums.html"><span class="num">29</span><span>Варианты и match</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="30"  href="30-bundles.html"><span class="num">30</span><span>Передать проект на другую машину</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="31"  href="31-outbox.html"><span class="num">31</span><span>Касса выключилась после продажи</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="32" aria-current="page" href="32-propagation.html"><span class="num">32</span><span>Передача ошибки через ? и сверка квитанций</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="33"  href="33-directories.html"><span class="num">33</span><span>Один отчёт из нескольких выгрузок</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="34"  href="34-streaming-csv.html"><span class="num">34</span><span>Потоковый CSV и перенос в JSON Lines</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="35"  href="35-csv-sqlite.html"><span class="num">35</span><span>Суммы во временной базе SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="36"  href="36-prepared-sql.html"><span class="num">36</span><span>Повторное выполнение SQL</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Инструменты разработчика<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="37"  href="37-format.html"><span class="num">37</span><span>Единый формат исходников</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="38"  href="38-environment.html"><span class="num">38</span><span>Настройки из окружения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="39"  href="39-tasks.html"><span class="num">39</span><span>Фоновые задачи и сверка остатков</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="40"  href="40-search.html"><span class="num">40</span><span>Поиск и замена в больших файлах</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="41"  href="41-registry.html"><span class="num">41</span><span>Каталог пакетов</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Прикладные задачи<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="42"  href="42-money.html"><span class="num">42</span><span>Комиссии и возвраты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="43"  href="43-reconcile.html"><span class="num">43</span><span>Сверка выплат</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="44"  href="44-sort-csv.html"><span class="num">44</span><span>Сортировка выписки CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="45"  href="45-arrays.html"><span class="num">45</span><span>Задержки HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>От требований до выпуска<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="46"  href="46-lambdas.html"><span class="num">46</span><span>Лямбды и короткое замыкание</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="47"  href="47-selection.html"><span class="num">47</span><span>Выбор столбцов CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="48"  href="48-release.html"><span class="num">48</span><span>Проверка перед выпуском</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details>
+    <div class="extras"><a href="course.html" >Контрольные работы и план курса</a><a href="coding.html" >Проверка своего кода</a><a href="reference.html" >Справочник</a><a href="comparison.html" >Сравнение языков</a><a href="compiler.html" >Компилятор · EN</a><a href="benchmarks.html" >Измерения · EN</a></div></nav></aside><main id="main" tabindex="-1">
+    <div class="trail"><a href="index.html#course">Курс</a><svg aria-hidden="true" class="icon i-next" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg><span>Надёжность сервиса</span><svg aria-hidden="true" class="icon i-next" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg><span>Глава 32</span></div>
+    <details class="mini-toc"><summary><svg aria-hidden="true" class="icon i-list" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13"/></svg> На странице <svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary><nav><a href="#1-найти-поле-на-котором-прервался-расчёт">1. Найти поле, на котором прервался расчёт</a><a href="#2-сохранить-нулевую-скидку">2. Сохранить нулевую скидку</a><a href="#3-два-поиска-с-одним-исходом-при-отсутствии">3. Два поиска с одним исходом при отсутствии</a><a href="#4-проверить-успел-ли-зарегистрироваться-defer">4. Проверить, успел ли зарегистрироваться defer</a><a href="#5-сверить-чеки-после-восстановления-склада">5. Сверить чеки после восстановления склада</a><a href="#6-получить-оба-потерянных-номера">6. Получить оба потерянных номера</a><a href="#7-проверить-границы-отчёта-по-коду">7. Проверить границы отчёта по коду</a><a href="#8-защита-проекта-восстановить-журнал-и-проверить-откат">8. Защита проекта: восстановить журнал и проверить откат</a><a href="#checkpoint">Проверка навыка</a></nav></details>
+    <article><h1 id="32-как-передать-ошибку-вызывающей-функции-и-закрыть-обе-базы" tabindex="-1">Как передать ошибку вызывающей функции и закрыть обе базы</h1>
+<p>Кассир видит <code>pending: 0</code>. Вчера он получил три квитанции. Сегодня администратор восстановил склад из копии, где есть только первая поставка. При повторном <code>flush</code> касса не отправит ничего: все три квитанции лежат на её диске. Как узнать, какие две записи потерял склад?</p>
+<p>К концу главы ты сможешь запустить <code>outbox audit</code>, прочитать его отчёт и объяснить два разных кода завершения: <code>1</code> при ошибке чтения и <code>3</code> при расхождении в успешно прочитанных данных. По пути разберёшь, где <code>?</code> позволяет убрать повторяющийся <code>match</code>, а где нужно самому выбрать смысл ошибки.</p>
+<p>Понадобятся <a href="29-enums.html">перечисления</a>, <a href="25-defer.html">отложенные вызовы</a> и <a href="31-outbox.html">очередь кассы</a>. Первые четыре программы запускай по отдельности из корня репозитория. Сохрани один блок в <code>lesson.sak</code>, выполни <code>python -m sakust run lesson.sak</code>. Для опыта с двумя базами нужна нативная сборка с <a href="21-sqlite.html">SQLite</a>.</p>
+<h2 id="1-найти-поле-на-котором-прервался-расчёт" tabindex="-1">1. Найти поле, на котором прервался расчёт</h2>
+<p>Для склада подготовили ценники. В каждой записи цена в копейках и количество единиц. Прими цену от 0 до 1 000 000 включительно, количество от 1 до 10 000. В случае ошибки укажи имя поля. Перед запуском предскажи, какое сообщение увидит кассир, если сразу оба поля содержат буквы.</p>
+<figure id="example-1" tabindex="-1" class="block"><figcaption><span>32-propagation-1.sak</span>
+            <a href="solutions/32-propagation-1.sak" download title="Скачать 32-propagation-1.sak" aria-label="Скачать 32-propagation-1.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 32-propagation-1.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">func</span> field(name: <span class="tok-type">String</span>, text: <span class="tok-type">String</span>, low: <span class="tok-type">Int</span>, high: <span class="tok-type">Int</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Int</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">match</span> std.result.integer(text) {
+        <span class="tok-type">Err</span>(why) { <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(name + <span class="tok-string">&quot;: &quot;</span> + why); }
+        <span class="tok-type">Ok</span>(n) {
+            <span class="tok-keyword">if</span> n &lt; low || n &gt; high { <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(name + <span class="tok-string">&quot;: outside limits&quot;</span>); }
+            <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(n);
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> label(price: <span class="tok-type">String</span>, units: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> p = field(<span class="tok-string">&quot;price&quot;</span>, price, <span class="tok-number">0</span>, <span class="tok-number">1000000</span>)?;
+    <span class="tok-keyword">let</span> n = field(<span class="tok-string">&quot;units&quot;</span>, units, <span class="tok-number">1</span>, <span class="tok-number">10000</span>)?;
+    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(str(p * n) + <span class="tok-string">&quot; kop&quot;</span>);
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">for</span> pair <span class="tok-keyword">in</span> [[<span class="tok-string">&quot;125&quot;</span>, <span class="tok-string">&quot;4&quot;</span>], [<span class="tok-string">&quot;0&quot;</span>, <span class="tok-string">&quot;3&quot;</span>], [<span class="tok-string">&quot;X&quot;</span>, <span class="tok-string">&quot;Y&quot;</span>], [<span class="tok-string">&quot;7&quot;</span>, <span class="tok-string">&quot;0&quot;</span>]] {
+        <span class="tok-keyword">match</span> label(pair[<span class="tok-number">0</span>], pair[<span class="tok-number">1</span>]) {
+            <span class="tok-type">Ok</span>(text) { print(text); }
+            <span class="tok-type">Err</span>(why) { print(why); }
+        }
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>500 kop
+0 kop
+price: invalid decimal Int
+units: outside limits
+</code></pre></figure>
+<p>Для <code>&quot;X&quot;</code> функция <code>field</code> получает <code>Err(&quot;invalid decimal Int&quot;)</code>. Внутри <code>match</code> ты добавляешь имя поля. После этого <code>label</code> уже знает всё нужное для ответа. Первый <code>?</code> возвращает <code>Err(&quot;price: invalid decimal Int&quot;)</code> из <code>label</code>. До проверки <code>&quot;Y&quot;</code> выполнение не доходит. Цикл в <code>main</code> получает ошибку, печатает её и переходит к паре <code>&quot;7&quot;, &quot;0&quot;</code>.</p>
+<p>При успехе <code>p</code> имеет тип <code>Int</code>. В переменной нет тега <code>Ok</code>. Выражение справа от <code>=</code> вызвало <code>field</code> один раз и извлекло число. Умножать безопасно благодаря верхним границам: наибольшая сумма равна 10 000 000 000 копеек и помещается в <code>Int</code>. Если снять границы, <code>?</code> после разбора двух чисел не спасёт от переполнения их произведения.</p>
+<p><strong>Почему в <code>field</code> остался <code>match</code>?</strong> Замени весь его <code>match</code> на получение <code>let n = std.result.integer(text)?;</code>, проверку диапазона и <code>return ::Ok(n);</code>. Для <code>&quot;X&quot;</code> увидишь <code>invalid decimal Int</code> без <code>price:</code>. Используй <code>?</code>, когда текст или другие данные ошибки уже подходят получателю. Для смены вида ошибки нужен явный разбор.</p>
+<p><strong>Два опыта с компилятором.</strong> Делай по одной правке и возвращай исходный код после каждой. Запускай <code>python -m sakust check lesson.sak --json</code>.</p>
+<ol>
+<li>Поменяй результат <code>label</code> на <code>Result&lt;String, Int&gt;</code>. На первом <code>?</code> получишь <code>expected Int, found String</code>. В исходнике <code>field</code> и <code>label</code> возвращают разные типы успеха, <code>Int</code> и <code>String</code>. Для передачи отказа у обеих функций должен совпадать второй аргумент типа.</li>
+<li>В <code>field</code> замени выражение <code>std.result.integer(text)</code> на <code>try_parse_int(text)?</code>. Компилятор укажет на <code>?</code> и назовёт <code>IntResult</code>. У этой структуры есть поля <code>ok</code>, <code>value</code>, <code>error</code>. В <a href="https://github.com/hristoforzxc/Sakust/blob/main/sakust/std/result.sak" target="_blank" rel="noopener noreferrer">std.result.integer<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> можно увидеть, как превратить их в <code>Ok</code> и <code>Err</code>.</li>
+</ol>
+<h2 id="2-сохранить-нулевую-скидку" tabindex="-1">2. Сохранить нулевую скидку</h2>
+<p>В <a href="29-enums.html">задаче из главы 29</a> у строки <code>a</code> отсутствует колонка со скидкой, у <code>b</code> есть явный ноль, у <code>c</code> есть пустая ячейка. По правилам магазина эти строки означают три разных действия: взять тариф магазина, сохранить полную цену, отклонить ценник. Перепиши решение, оставив внутри <code>discount</code> один <code>match</code>. Проверь те же шесть примеров.</p>
+<figure id="example-2" tabindex="-1" class="block"><figcaption><span>32-propagation-2.sak</span>
+            <a href="solutions/32-propagation-2.sak" download title="Скачать 32-propagation-2.sak" aria-label="Скачать 32-propagation-2.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 32-propagation-2.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.option;
+<span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">func</span> discount(row: <span class="tok-type">Array</span>&lt;<span class="tok-type">String</span>&gt;) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Option</span>&lt;<span class="tok-type">Int</span>&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">match</span> std.option.at(row, <span class="tok-number">1</span>) {
+        <span class="tok-type">None</span> { <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(::<span class="tok-type">None</span>); }
+        <span class="tok-type">Some</span>(text) {
+            <span class="tok-keyword">let</span> n = std.result.integer(text)?;
+            <span class="tok-keyword">if</span> n &lt; <span class="tok-number">0</span> || n &gt; <span class="tok-number">100</span> { <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;вне 0..100&quot;</span>); }
+            <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(::<span class="tok-type">Some</span>(n));
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> [[<span class="tok-string">&quot;a&quot;</span>], [<span class="tok-string">&quot;b&quot;</span>, <span class="tok-string">&quot;0&quot;</span>], [<span class="tok-string">&quot;c&quot;</span>, <span class="tok-string">&quot;&quot;</span>], [<span class="tok-string">&quot;d&quot;</span>, <span class="tok-string">&quot;12.5&quot;</span>], [<span class="tok-string">&quot;e&quot;</span>, <span class="tok-string">&quot;101&quot;</span>], [<span class="tok-string">&quot;f&quot;</span>, <span class="tok-string">&quot;100&quot;</span>]] {
+        <span class="tok-keyword">match</span> discount(row) {
+            <span class="tok-type">Err</span>(problem) { print(row[<span class="tok-number">0</span>] + <span class="tok-string">&quot;: &quot;</span> + problem); }
+            <span class="tok-type">Ok</span>(rate) { print(row[<span class="tok-number">0</span>] + <span class="tok-string">&quot;: &quot;</span> + str(std.option.unwrap_or(rate, <span class="tok-number">7</span>)) + <span class="tok-string">&quot;%&quot;</span>); }
+        }
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>a: 7%
+b: 0%
+c: invalid decimal Int
+d: invalid decimal Int
+e: вне 0..100
+f: 100%
+</code></pre></figure>
+<p>Прочитай <code>return ::Ok(::Some(n));</code> снаружи внутрь. Функция обещала <code>Result&lt;Option&lt;Int&gt;, String&gt;</code>. У <code>Ok</code> есть одно поле типа <code>Option&lt;Int&gt;</code>, поэтому <code>::Some</code> относится к <code>Option&lt;Int&gt;</code>. Внутри <code>Some</code> компилятор ждёт <code>Int</code>. Полная запись выглядела бы так: <code>return Result&lt;Option&lt;Int&gt;, String&gt;::Ok(Option&lt;Int&gt;::Some(n));</code>.</p>
+<p>Поставь <code>?</code> после <code>std.option.at(row, 1)</code>. Теперь отсутствие колонки потребовало бы выполнить <code>return ::None;</code> из <code>discount</code>. У внешнего <code>Result</code> такого варианта нет. Выбор <code>::Ok(::None)</code> отражает правило магазина: товар без отдельной скидки можно продавать. Если бы колонка стала обязательной, здесь можно было бы вернуть <code>::Err(&quot;нет колонки скидки&quot;)</code>.</p>
+<h2 id="3-два-поиска-с-одним-исходом-при-отсутствии" tabindex="-1">3. Два поиска с одним исходом при отсутствии</h2>
+<p>Для отчёта нужен первый ценник на полке. Неизвестная полка и пустая полка означают одно и то же: показывать нечего. Цена <code>0</code> допустима. Сначала запиши решение двумя <code>match</code>, затем проверь этот вариант.</p>
+<figure id="example-3" tabindex="-1" class="block"><figcaption><span>32-propagation-3.sak</span>
+            <a href="solutions/32-propagation-3.sak" download title="Скачать 32-propagation-3.sak" aria-label="Скачать 32-propagation-3.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 32-propagation-3.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.option;
+
+<span class="tok-keyword">struct</span> <span class="tok-type">Price</span> { cents: <span class="tok-type">Int</span>; }
+
+<span class="tok-keyword">func</span> first(shelves: <span class="tok-type">Map</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">Array</span>&lt;<span class="tok-type">Price</span>&gt;&gt;, name: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">Int</span>&gt; {
+    <span class="tok-keyword">let</span> prices = std.option.get(shelves, name)?;
+    <span class="tok-keyword">return</span> ::<span class="tok-type">Some</span>(std.option.at(prices, <span class="tok-number">0</span>)?.cents);
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">let</span> shelves: <span class="tok-type">Map</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">Array</span>&lt;<span class="tok-type">Price</span>&gt;&gt; = {
+        <span class="tok-string">&quot;tea&quot;</span>: [<span class="tok-type">Price</span> { cents: <span class="tok-number">0</span> }], <span class="tok-string">&quot;milk&quot;</span>: [], <span class="tok-string">&quot;bread&quot;</span>: [<span class="tok-type">Price</span> { cents: <span class="tok-number">49</span> }]
+    };
+    <span class="tok-keyword">for</span> key <span class="tok-keyword">in</span> [<span class="tok-string">&quot;tea&quot;</span>, <span class="tok-string">&quot;milk&quot;</span>, <span class="tok-string">&quot;soda&quot;</span>, <span class="tok-string">&quot;bread&quot;</span>] {
+        <span class="tok-keyword">match</span> first(shelves, key) {
+            <span class="tok-type">None</span> { print(key + <span class="tok-string">&quot;: absent&quot;</span>); }
+            <span class="tok-type">Some</span>(n) { print(key + <span class="tok-string">&quot;: &quot;</span> + str(n)); }
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> test_empty_shelf() {
+    <span class="tok-keyword">let</span> missing: <span class="tok-type">Option</span>&lt;<span class="tok-type">Int</span>&gt; = ::<span class="tok-type">None</span>;
+    <span class="tok-keyword">let</span> empty: <span class="tok-type">Map</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">Array</span>&lt;<span class="tok-type">Price</span>&gt;&gt; = {<span class="tok-string">&quot;tea&quot;</span>: []};
+    <span class="tok-keyword">match</span> first(empty, <span class="tok-string">&quot;tea&quot;</span>) {
+        <span class="tok-type">None</span> { assert(std.option.unwrap_or(missing, <span class="tok-number">17</span>) == <span class="tok-number">17</span>, <span class="tok-string">&quot;fallback&quot;</span>); }
+        <span class="tok-type">Some</span>(n) { assert(<span class="tok-keyword">false</span>, <span class="tok-string">&quot;invented a price: &quot;</span> + str(n)); }
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>tea: 0
+milk: absent
+soda: absent
+bread: 49
+</code></pre></figure>
+<p>На <code>soda</code> функция вернёт <code>None</code> при первом поиске. На <code>milk</code> она получит массив длины ноль и вернёт <code>None</code> при поиске по индексу. На <code>tea</code> второй <code>?</code> извлекает структуру <code>Price</code>, после этого <code>.cents</code> читает её поле. Выражение <code>prices[0]</code> на пустой полке завершило бы процесс с ошибкой индекса. За проверку границ отвечает <code>std.option.at</code>.</p>
+<p>Запусти <code>python -m sakust test lesson.sak</code>. Удали <code>: Option&lt;Int&gt;</code> из объявления <code>missing</code>. У <code>::None</code> нет данных, из которых можно было бы узнать тип элемента. Даже если дальше стоит <code>unwrap_or(missing, 17)</code>, в точке объявления компилятор ещё не знает тип. Восстанови аннотацию либо напиши <code>let missing = Option&lt;Int&gt;::None;</code>.</p>
+<p><strong>Проверка в редакторе.</strong> Открой второй пример по инструкции <a href="27-editor.html">главы 27</a>. После <code>return ::</code> нажми <strong>Ctrl+Space</strong>: у <code>Ok</code> увидишь <code>Option&lt;Int&gt;</code>, у <code>Err</code> увидишь <code>String</code>. Внутри скобок <code>::Ok(::</code> варианты сменятся на <code>Some(Int)</code> и <code>None</code>. Восстанови программу и наведи курсор на <code>?</code>: подсказка покажет тип числа и ранний возврат с <code>Err(String)</code>. <strong>F12</strong> на этом знаке откроет объявление <code>Err</code> в стандартной библиотеке.</p>
+<h2 id="4-проверить-успел-ли-зарегистрироваться-defer" tabindex="-1">4. Проверить, успел ли зарегистрироваться <code>defer</code></h2>
+<p>У отложенного вызова есть два момента: сначала программа вычисляет и сохраняет аргументы, потом при выходе из блока вызывает функцию. Что произойдёт, если ошибка случится между первым и вторым аргументами? Выпиши ожидаемый вывод для <code>&quot;bad&quot;</code>, затем для <code>&quot;4&quot;</code>.</p>
+<figure id="example-4" tabindex="-1" class="block"><figcaption><span>32-propagation-4.sak</span>
+            <a href="solutions/32-propagation-4.sak" download title="Скачать 32-propagation-4.sak" aria-label="Скачать 32-propagation-4.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 32-propagation-4.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">func</span> mark(s: <span class="tok-type">String</span>) -&gt; <span class="tok-type">String</span> { print(<span class="tok-string">&quot;read &quot;</span> + s); <span class="tok-keyword">return</span> s; }
+<span class="tok-keyword">func</span> log_pair(a: <span class="tok-type">String</span>, n: <span class="tok-type">Int</span>) { print(a + <span class="tok-string">&quot;=&quot;</span> + str(n)); }
+
+<span class="tok-keyword">func</span> process(text: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Bool</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">defer</span> print(<span class="tok-string">&quot;close&quot;</span>);
+    {
+        <span class="tok-keyword">defer</span> print(<span class="tok-string">&quot;release&quot;</span>);
+        <span class="tok-keyword">defer</span> log_pair(mark(<span class="tok-string">&quot;qty&quot;</span>), std.result.integer(text)?);
+        print(<span class="tok-string">&quot;accepted&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(<span class="tok-keyword">true</span>);
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">for</span> s <span class="tok-keyword">in</span> [<span class="tok-string">&quot;bad&quot;</span>, <span class="tok-string">&quot;4&quot;</span>] {
+        <span class="tok-keyword">match</span> process(s) { <span class="tok-type">Err</span>(why) { print(why); } <span class="tok-type">Ok</span>(done) { print(done); } }
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>read qty
+release
+close
+invalid decimal Int
+read qty
+accepted
+qty=4
+release
+close
+true
+</code></pre></figure>
+<p>В первом запуске <code>mark</code> уже напечатала строку. Второй аргумент привёл к раннему возврату до регистрации <code>log_pair</code>. Остались два действия: сначала <code>release</code> из внутреннего блока, затем <code>close</code> из внешнего. Вызывающая функция увидела ошибку после обоих действий.</p>
+<p>Во втором запуске <code>log_pair</code> зарегистрирован последним внутри блока. У закрывающей скобки он напечатал <code>qty=4</code> перед <code>release</code>. Внешний <code>close</code> выполнился уже при возврате <code>true</code> внутри <code>Ok</code>.</p>
+<p><strong>Проверь порядок.</strong> Перенеси <code>defer print(&quot;release&quot;);</code> под строку с <code>log_pair</code>. В первом запуске <code>release</code> исчезнет, во втором окажется перед <code>qty=4</code>. При работе с файлом или соединением регистрируй закрытие сразу после успешного открытия. Иначе следующая операция с <code>?</code> может завершить функцию до регистрации закрытия.</p>
+<p><strong>Задача для разработчика компилятора.</strong> При вычислении второго аргумента первый занимал 1,1 МБ. Во время <code>defer</code> нужно прочесть ещё одну строку такого размера. Что должен сохранить сборщик мусора при раннем возврате? Проверь свой ответ командой:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m unittest discover -s tests -p test_memory.py -k propagat -v
+</code></pre></figure>
+<p>В <a href="https://github.com/hristoforzxc/Sakust/blob/main/tests/test_memory.py" target="_blank" rel="noopener noreferrer">тесте<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> на память выделено 2 МиБ. Оба буфера одновременно туда не поместятся. При ошибке незавершённый вызов уже не понадобится, поэтому его аргументы можно убрать из корней. Остаются корни вызывающего кода, сохранённые аргументы зарегистрированных <code>defer</code> и возвращаемая ошибка. Если сама ошибка хранит срез первой строки, весь исходный буфер останется жив. Когда нужна короткая самостоятельная копия, используй <code>copy_text</code>. Посмотри, где именно <a href="https://github.com/hristoforzxc/Sakust/blob/main/sakust/codegen.py" target="_blank" rel="noopener noreferrer">генератор C<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> в <code>_emit_propagation</code> сохраняет ошибку до <code>_cleanup(0)</code>.</p>
+<h2 id="5-сверить-чеки-после-восстановления-склада" tabindex="-1">5. Сверить чеки после восстановления склада</h2>
+<p>Возьми новый каталог <code>build/lesson32</code> и <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/ledger/events.jsonl" target="_blank" rel="noopener noreferrer">учебные данные<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>. Для повторного опыта выбери другой свободный каталог: касса помнит квитанции между запусками. Сначала собери программы. Команды одинаковы в PowerShell и Bash:</p>
+<figure  class="block"><figcaption><span>Shell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Shell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/outbox -o build/lesson32/till.exe
+python -m sakust build examples/ledger_db -o build/lesson32/import.exe
+python -m sakust build examples/inventory_api -o build/lesson32/api.exe
+</code></pre></figure>
+<p>Сохрани на кассе все события. В <code>partial.db</code> запиши только первую поставку, как если бы ты восстановил склад из старой копии. Мы создаём два учебных склада с нуля. Рабочую базу для этого опыта открывать не нужно.</p>
+<p>В PowerShell:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>Get-Content examples/ledger/events.jsonl | .\build\lesson32\till.exe enqueue build/lesson32/q.db
+Get-Content examples/ledger/events.jsonl -TotalCount 1 | .\build\lesson32\import.exe build/lesson32/partial.db
+.\build\lesson32\till.exe audit build/lesson32/q.db build/lesson32/partial.db
+$LASTEXITCODE
+</code></pre></figure>
+<p>В Bash:</p>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>./build/lesson32/till.exe enqueue build/lesson32/q.db &lt; examples/ledger/events.jsonl
+head -n 1 examples/ledger/events.jsonl | ./build/lesson32/import.exe build/lesson32/partial.db
+./build/lesson32/till.exe audit build/lesson32/q.db build/lesson32/partial.db
+echo $?
+</code></pre></figure>
+<p>Касса примет три разных номера. В <code>partial.db</code> есть только <code>s1</code>. Для <code>audit</code> ожидай код <code>0</code> и такой отчёт:</p>
+<figure  class="block"><figcaption><span>JSON</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать JSON"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>{&quot;pending&quot;:{&quot;recorded&quot;:1,&quot;missing&quot;:2,&quot;conflict&quot;:0},&quot;confirmed&quot;:{&quot;recorded&quot;:0,&quot;missing&quot;:0,&quot;conflict&quot;:0},&quot;first_issue&quot;:null}
+</code></pre></figure>
+<p>Сейчас <code>s2</code> и <code>s3</code> ещё ждут отправки. Отсутствие на складе допустимо. Запусти сервер с <strong>новой</strong> базой <code>full.db</code> в первой консоли. В Bash для исполняемых файлов используй префикс <code>./build/lesson32/</code>.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>.\build\lesson32\api.exe build/lesson32/full.db 0 3
+</code></pre></figure>
+<p>Во второй консоли подставь адрес из первой вместо примера с портом <code>51423</code>. Передавай его только в <code>flush</code>. Для <code>audit</code> нужны пути к файлам.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>.\build\lesson32\till.exe flush build/lesson32/q.db http://127.0.0.1:51423
+.\build\lesson32\till.exe audit build/lesson32/q.db build/lesson32/full.db
+$LASTEXITCODE
+.\build\lesson32\till.exe audit build/lesson32/q.db build/lesson32/partial.db
+$LASTEXITCODE
+</code></pre></figure>
+<p>В Bash узнай код каждой команды через <code>echo $?</code> сразу после её выполнения. Сервер завершится после трёх запросов. Касса напечатает три квитанции. Сверка с <code>full.db</code> даст код <code>0</code>:</p>
+<figure  class="block"><figcaption><span>JSON</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать JSON"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>{&quot;pending&quot;:{&quot;recorded&quot;:0,&quot;missing&quot;:0,&quot;conflict&quot;:0},&quot;confirmed&quot;:{&quot;recorded&quot;:3,&quot;missing&quot;:0,&quot;conflict&quot;:0},&quot;first_issue&quot;:null}
+</code></pre></figure>
+<p>Сверка с <code>partial.db</code> даст код <code>3</code>:</p>
+<figure  class="block"><figcaption><span>JSON</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать JSON"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>{&quot;pending&quot;:{&quot;recorded&quot;:0,&quot;missing&quot;:0,&quot;conflict&quot;:0},&quot;confirmed&quot;:{&quot;recorded&quot;:1,&quot;missing&quot;:2,&quot;conflict&quot;:0},&quot;first_issue&quot;:{&quot;id&quot;:&quot;s2&quot;,&quot;confirmed&quot;:true,&quot;state&quot;:&quot;missing&quot;}}
+</code></pre></figure>
+<p>Оба раза в <code>partial.db</code> не хватало одних и тех же двух событий. Изменилась касса: она уже сохранила квитанции. <code>first_issue</code> содержит первый проблемный номер по порядку <code>seq</code>. Счётчики учитывают и остальные строки.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Квитанция на кассе</th>
+<th>Состояние на складе</th>
+<th>Решение оператора</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>pending</code></td>
+<td><code>missing</code></td>
+<td>Дождаться отправки. Текущих данных недостаточно, чтобы судить о прошлых попытках</td>
+</tr>
+<tr>
+<td><code>pending</code></td>
+<td><code>recorded</code></td>
+<td>Проверить, что выбран тот же склад. Повторить с исходным номером, получить квитанцию</td>
+</tr>
+<tr>
+<td><code>pending</code></td>
+<td><code>conflict</code></td>
+<td>Остановить отправку, сверить номер, товар и количество с первичным документом</td>
+</tr>
+<tr>
+<td><code>confirmed</code></td>
+<td><code>recorded</code></td>
+<td>Для этого номера данные совпали</td>
+</tr>
+<tr>
+<td><code>confirmed</code></td>
+<td><code>missing</code></td>
+<td>Проверить выбор базы и дату резервной копии. Обычный <code>flush</code> пропустит эту запись</td>
+</tr>
+<tr>
+<td><code>confirmed</code></td>
+<td><code>conflict</code></td>
+<td>Сохранить обе версии события для разбора. Проверить историю восстановления и правила выдачи номеров</td>
+</tr>
+</tbody></table>
+</div><p>Код <code>3</code> дают оба конфликта и <code>confirmed.missing</code>. При ошибке открытия, неподдерживаемой версии схемы, неверном типе <code>confirmed_ms</code> или ошибке запроса получишь код <code>1</code>, пояснение в stderr и пустой stdout. Для неверного числа аргументов код <code>2</code>. Если программа завершилась с кодом <code>0</code>, ещё проверь <code>pending</code>: очередь может ждать отправки.</p>
+<p><strong>Проверь два отказа.</strong> Замени последний аргумент <code>build/lesson32/partial.db</code> на путь к отсутствующему <code>build/lesson32/absent.db</code>. Проверь код <code>1</code>, начало сообщения <code>ledger open:</code> и отсутствие файла после запуска. Теперь убери последний аргумент целиком. Получишь код <code>2</code> и подсказку <code>usage: outbox …</code>. В обоих случаях отчёта нет. Нельзя подставлять в него нулевые счётчики: ты ещё ничего не узнал о складе.</p>
+<h2 id="6-получить-оба-потерянных-номера" tabindex="-1">6. Получить оба потерянных номера</h2>
+<p>В отчёте есть число <code>2</code> и один номер <code>s2</code>. Угадывать следующий номер по порядку нельзя: кассир мог выдать чек <code>return-7</code> или <code>sale-100</code>. Выпиши все номера, для которых касса сохранила квитанцию, а в складской таблице <code>events</code> нет строки. Выведи каждый номер отдельной строкой JSON, чтобы перевод строки внутри номера не разделил чек надвое.</p>
+<p><strong>Решение для учебных копий.</strong> Здесь происхождение и схема файлов известны, писатели остановлены. Возьмём до 10 000 подтверждённых записей. Для каждого номера выполним один запрос с параметром. <code>query</code> возвращает структуру <code>std.sqlite.Result</code>. Преобразуем её в <code>std.result.Result</code> в одном месте и добавим к ошибке имя базы. Так <code>?</code> в цикле сможет передать ошибку без потери причины.</p>
+<figure id="example-5" tabindex="-1" class="block"><figcaption><span>32-propagation-5.sak</span>
+            <a href="solutions/32-propagation-5.sak" download title="Скачать 32-propagation-5.sak" aria-label="Скачать 32-propagation-5.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 32-propagation-5.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.json;
+<span class="tok-keyword">import</span> std.result;
+<span class="tok-keyword">import</span> std.sqlite;
+
+<span class="tok-keyword">func</span> open_copy(path: <span class="tok-type">String</span>, name: <span class="tok-type">String</span>) -&gt; std.result.<span class="tok-type">Result</span>&lt;std.sqlite.<span class="tok-type">Database</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> r = std.sqlite.open_readonly(path, <span class="tok-number">1000</span>);
+    <span class="tok-keyword">if</span> !r.ok { <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(name + <span class="tok-string">&quot; open: &quot;</span> + r.error); }
+    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(r.value);
+}
+
+<span class="tok-keyword">func</span> rows(r: std.sqlite.<span class="tok-type">Result</span>, name: <span class="tok-type">String</span>) -&gt; std.result.<span class="tok-type">Result</span>&lt;<span class="tok-type">Array</span>&lt;<span class="tok-type">Array</span>&lt;std.sqlite.<span class="tok-type">Value</span>&gt;&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">if</span> !r.ok { <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(name + <span class="tok-string">&quot; query: &quot;</span> + r.error); }
+    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(r.rows);
+}
+
+<span class="tok-keyword">func</span> lost(queue_path: <span class="tok-type">String</span>, shop_path: <span class="tok-type">String</span>) -&gt; std.result.<span class="tok-type">Result</span>&lt;<span class="tok-type">Array</span>&lt;<span class="tok-type">String</span>&gt;, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> q = open_copy(queue_path, <span class="tok-string">&quot;queue&quot;</span>)?;
+    <span class="tok-keyword">defer</span> std.sqlite.close(q);
+    <span class="tok-keyword">let</span> shop = open_copy(shop_path, <span class="tok-string">&quot;ledger&quot;</span>)?;
+    <span class="tok-keyword">defer</span> std.sqlite.close(shop);
+    <span class="tok-keyword">let</span> sql = <span class="tok-string">&quot;SELECT id FROM outbox WHERE confirmed_ms IS NOT NULL ORDER BY seq&quot;</span>;
+    <span class="tok-keyword">let</span> receipts = rows(std.sqlite.query(q, sql, [], <span class="tok-number">10000</span>), <span class="tok-string">&quot;queue&quot;</span>)?;
+    <span class="tok-keyword">var</span> missing: <span class="tok-type">Array</span>&lt;<span class="tok-type">String</span>&gt; = [];
+    <span class="tok-keyword">for</span> receipt <span class="tok-keyword">in</span> receipts {
+        <span class="tok-keyword">let</span> id = receipt[<span class="tok-number">0</span>];
+        <span class="tok-keyword">if</span> id.kind != <span class="tok-string">&quot;text&quot;</span> { <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;invalid receipt id&quot;</span>); }
+        <span class="tok-keyword">let</span> found = rows(std.sqlite.query(shop, <span class="tok-string">&quot;SELECT 1 FROM events WHERE id=?&quot;</span>, [id], <span class="tok-number">1</span>), <span class="tok-string">&quot;ledger&quot;</span>)?;
+        <span class="tok-keyword">if</span> len(found) == <span class="tok-number">0</span> { push(missing, id.text); }
+    }
+    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(missing);
+}
+
+<span class="tok-keyword">func</span> main() -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">if</span> arg_count() != <span class="tok-number">2</span> { eprint(<span class="tok-string">&quot;usage: lost QUEUE LEDGER&quot;</span>); <span class="tok-keyword">return</span> <span class="tok-number">2</span>; }
+    <span class="tok-keyword">match</span> lost(arg_at(<span class="tok-number">0</span>), arg_at(<span class="tok-number">1</span>)) {
+        <span class="tok-type">Err</span>(reason) { eprint(reason); <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+        <span class="tok-type">Ok</span>(ids) {
+            <span class="tok-keyword">for</span> id <span class="tok-keyword">in</span> ids { print(std.json.quote(id)); }
+            <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+        }
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>&quot;s2&quot;
+&quot;s3&quot;
+</code></pre></figure>
+<p>Сохрани решение в <code>build/lesson32/lost.sak</code>. Запусти с двумя разными копиями:</p>
+<figure  class="block"><figcaption><span>Shell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Shell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust run build/lesson32/lost.sak -- build/lesson32/q.db build/lesson32/partial.db
+python -m sakust run build/lesson32/lost.sak -- build/lesson32/q.db build/lesson32/full.db
+</code></pre></figure>
+<p>Второй вызов завершится без вывода. Сравни результаты с <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/ledger/events.jsonl" target="_blank" rel="noopener noreferrer">исходным файлом<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>. Склад из старой копии потерял поставку трёх пачек кофе и продажу двух пачек чая. Поэтому на нём ещё семь пачек чая, а в полной базе пять. Повтор <code>s3</code> в файле не создаёт вторую квитанцию.</p>
+<p><strong>Проверь предел решения.</strong> Создай третью базу, в которой номер <code>s1</code> есть, но количество равно восьми. Используй команду из <a href="31-outbox.html">главы 31</a> с путями <code>build/lesson32/import.exe</code> и <code>build/lesson32/other.db</code>. Программа <code>lost</code> снова напечатает только <code>s2</code> и <code>s3</code>: запрос <code>SELECT 1</code> проверяет существование номера. Касса при <code>audit</code> обнаружит ещё и конфликт <code>s1</code>, поскольку сверяет товар и количество. По списку <code>lost</code> нельзя принимать решение о повторном списании.</p>
+<h2 id="7-проверить-границы-отчёта-по-коду" tabindex="-1">7. Проверить границы отчёта по коду</h2>
+<p>Открой <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/outbox/src/audit.sak" target="_blank" rel="noopener noreferrer">audit.sak<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> рядом с учебным решением. Найди четыре места с <code>?</code> внутри <code>compare</code>. Для каждого запиши, какие соединения уже открыты и в каком порядке они закроются при отказе.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Место отказа</th>
+<th>Что произойдёт</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>reader(queue, &quot;queue&quot;)?</code></td>
+<td>В <code>compare</code> ещё нет <code>defer</code>. Если открытие удалось, а <code>begin_read</code> отказал, <code>reader</code> сам закроет соединение</td>
+</tr>
+<tr>
+<td><code>reader(shop, &quot;ledger&quot;)?</code></td>
+<td>В <code>compare</code> уже зарегистрировано закрытие очереди</td>
+</tr>
+<tr>
+<td><code>page(q, after)?</code> или <code>lookup(db, batch)?</code></td>
+<td>Сначала закроется склад, потом очередь. Незавершённые транзакции чтения закончатся при закрытии</td>
+</tr>
+</tbody></table>
+</div><p>На успешном пути программа проверяет оба <code>commit</code> и только потом отдаёт <code>Ok(report)</code>. В <code>run</code> она собирает JSON. Если последняя страница повреждена, первые счётчики не попадут в вывод. Внутри отчёта <code>first_issue</code> имеет тип <code>Option&lt;Issue&gt;</code>. Значение JSON <code>null</code> появляется только при печати.</p>
+<h3 id="какие-строки-видит-читатель" tabindex="-1">Какие строки видит читатель</h3>
+<p><code>open_readonly</code> открывает существующий файл только для чтения. <code>begin_read</code> выполняет <code>BEGIN DEFERRED</code>. Снимок закрепляет первое чтение базы. В <a href="https://github.com/hristoforzxc/Sakust/blob/main/tests/test_sqlite.py" target="_blank" rel="noopener noreferrer">тесте с WAL<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> писатель успевает добавить строку между <code>BEGIN</code> и первым <code>SELECT</code>, затем добавляет ещё одну между двумя <code>SELECT</code>. Получается <code>2, 2, 3</code>: читатель увидел третью строку после завершения транзакции. Проверь:</p>
+<figure  class="block"><figcaption><span>Shell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Shell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m unittest discover -s tests -p test_sqlite.py -k first_read_pins -k open_readonly -v
+</code></pre></figure>
+<p>Касса читает метаданные очереди раньше метаданных склада. Между чтениями другой процесс может подтвердить продажу. Увидишь старое <code>pending</code> в очереди и новое <code>recorded</code> на складе. Для отчёта на определённый момент останови писателей или подготовь согласованные копии. Длительное чтение может задержать фиксацию записи при обычном журнале SQLite или очистку WAL. Проверка <code>application_id</code> различает форматы склада и очереди. Два магазина с одной схемой она не различит.</p>
+<h3 id="как-обработать-10-002-строки" tabindex="-1">Как обработать 10 002 строки</h3>
+<p>В первой выборке нет нижней границы: иначе повреждённый <code>seq=0</code> мог бы исчезнуть из отчёта. Остальные страницы используют <code>WHERE seq&gt;? ORDER BY seq LIMIT 256</code>. Знак <code>?</code> внутри кавычек обозначает параметр SQLite. В него передают последний обработанный <code>seq</code>. Даже при <code>9223372036854775807</code> прибавлять единицу не требуется.</p>
+<p>Получится 39 полных страниц, одна на 18 строк и пустая выборка для завершения цикла. Для каждой непустой страницы <code>lookup</code> запрашивает все номера одним <code>IN</code>. SQLite не обязана возвращать их по порядку очереди. Сложи результаты в <code>Map</code> по номеру и пройди исходную страницу по <code>seq</code>. Так первый конфликт останется первым, даже если склад вернул его последним.</p>
+<p><strong>Контрольная работа.</strong> Придумай вход, на котором программа ошибочно покажет успех, если разработчик пропустит проверку последней страницы. Затем запусти проверки:</p>
+<figure  class="block"><figcaption><span>Shell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Shell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m unittest discover -s tests -p test_outbox.py -k audit -k commit_before -v
+python tools/check_course.py --chapter 32
+</code></pre></figure>
+<p><strong>Разбор.</strong> В <a href="https://github.com/hristoforzxc/Sakust/blob/main/tests/test_outbox.py" target="_blank" rel="noopener noreferrer">проверке границ<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> у последней строки максимальный <code>seq</code>. Сначала она корректна, и сумма всех шести счётчиков обязана равняться 10 002. Затем в <code>confirmed_ms</code> этой строки записывают текст. Теперь нужен отказ без JSON. Только второй опыт не поймает программу, которая отвергает все большие очереди. Первый проверяет, что она способна прочитать такую очередь до конца.</p>
+<p>Ещё один тест оставляет конфликт на первой странице и 4096 совпадений после него. При сборке мусора на каждой безопасной точке идентификатор первой ошибки должен дожить до печати. Лимит в 2 МиБ относится к запросам памяти сгенерированной программы, которые видит <a href="https://github.com/hristoforzxc/Sakust/blob/main/tests/heap_meter.h" target="_blank" rel="noopener noreferrer">счётчик<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>. Внутренние выделения системной библиотеки SQLite и общий объём памяти процесса он не измеряет.</p>
+<p>Сверка отвечает на вопрос о номерах, которые <strong>остались на кассе</strong>. Потерянную строку самой очереди, чужую продажу на складе и неправильную сумму в <code>balances</code> ищут другими проверками. Для последней пересчитай журнал <code>events</code> и сравни результат по каждому товару, как в <a href="18-ledger.html">проекте с остатками</a>.</p>
+<h2 id="8-защита-проекта-восстановить-журнал-и-проверить-откат" tabindex="-1">8. Защита проекта: восстановить журнал и проверить откат</h2>
+<p>У тебя есть исходный журнал смены, касса с тремя квитанциями и склад с одной поставкой. В этом опыте журнал полный: его четыре строки описывают все операции единственной кассы, начальные остатки нулевые. Сохрани <code>q.db</code>, <code>full.db</code> и <code>partial.db</code> без изменений. Работай с новой базой <code>candidate.db</code>. Сначала воспроизведи в ней состояние старой копии.</p>
+<h3 id="сможешь-ли-ты-заметить-частичную-запись" tabindex="-1">Сможешь ли ты заметить частичную запись?</h3>
+<p>Отправь за один вызов импортёра две строки. Первая добавит три пачки кофе под номером <code>s2</code>. Вторая попытается изменить уже известную поставку <code>s1</code> с семи пачек на восемь. До запуска запиши, какие номера должен напечатать <code>lost</code>, если импортёр по ошибке зафиксирует первую строку отдельно.</p>
+<p>В PowerShell:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>$dir = 'build/lesson32'
+$journal = 'examples/ledger/events.jsonl'
+Get-Content $journal -TotalCount 1 | &amp; &quot;$dir/import.exe&quot; &quot;$dir/candidate.db&quot;
+@('{&quot;id&quot;:&quot;s2&quot;,&quot;item&quot;:&quot;coffee&quot;,&quot;delta&quot;:3}', '{&quot;id&quot;:&quot;s1&quot;,&quot;item&quot;:&quot;tea&quot;,&quot;delta&quot;:8}') | &amp; &quot;$dir/import.exe&quot; &quot;$dir/candidate.db&quot;
+$LASTEXITCODE
+&amp; &quot;$dir/till.exe&quot; audit &quot;$dir/q.db&quot; &quot;$dir/candidate.db&quot;
+$LASTEXITCODE
+</code></pre></figure>
+<p>В Bash:</p>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>dir=build/lesson32
+journal=examples/ledger/events.jsonl
+head -n 1 &quot;$journal&quot; | &quot;$dir/import.exe&quot; &quot;$dir/candidate.db&quot;
+printf '%s\n' '{&quot;id&quot;:&quot;s2&quot;,&quot;item&quot;:&quot;coffee&quot;,&quot;delta&quot;:3}' '{&quot;id&quot;:&quot;s1&quot;,&quot;item&quot;:&quot;tea&quot;,&quot;delta&quot;:8}' | &quot;$dir/import.exe&quot; &quot;$dir/candidate.db&quot;
+echo $?
+&quot;$dir/till.exe&quot; audit &quot;$dir/q.db&quot; &quot;$dir/candidate.db&quot;
+echo $?
+</code></pre></figure>
+<p>Первый импорт напечатает <code>{&quot;item&quot;:&quot;tea&quot;,&quot;stock&quot;:7}</code>. Второй вернёт <code>1</code> с сообщением <code>line 2: event id conflict</code> в stderr. Сверка вернёт <code>3</code> и тот же отчёт, что для <code>partial.db</code>: <code>confirmed.recorded</code> равен 1, <code>confirmed.missing</code> равен 2, первое расхождение у <code>s2</code>. Повтори запуск <code>lost.sak</code> из раздела 6 с <code>candidate.db</code>. Если увидишь один <code>s3</code>, значит, импортёр сохранил <code>s2</code> из неудавшейся партии. При полном откате увидишь оба номера.</p>
+<p>Открой <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/ledger_db/src/main.sak" target="_blank" rel="noopener noreferrer">код импортёра<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>. Найди начало транзакции в <code>process</code>, выход из <code>write_batch</code> при <code>Conflict</code> и откат в <code>process</code>. Первая строка успела изменить и <code>events</code>, и <code>balances</code> внутри транзакции. Теперь проверь, что после отката кофе исчез и из остатков. Пустой ввод заставит импортёр показать текущее состояние учебной базы.</p>
+<h3 id="как-отличить-восстановление-от-двойного-списания" tabindex="-1">Как отличить восстановление от двойного списания?</h3>
+<p>Проверь остатки после отказа. Затем дважды подай исходный журнал. В той же консоли PowerShell:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>@() | &amp; &quot;$dir/import.exe&quot; &quot;$dir/candidate.db&quot;
+Get-Content $journal | &amp; &quot;$dir/import.exe&quot; &quot;$dir/candidate.db&quot;
+Get-Content $journal | &amp; &quot;$dir/import.exe&quot; &quot;$dir/candidate.db&quot;
+&amp; &quot;$dir/till.exe&quot; audit &quot;$dir/q.db&quot; &quot;$dir/candidate.db&quot;
+$LASTEXITCODE
+</code></pre></figure>
+<p>В Bash:</p>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>&quot;$dir/import.exe&quot; &quot;$dir/candidate.db&quot; &lt; /dev/null
+&quot;$dir/import.exe&quot; &quot;$dir/candidate.db&quot; &lt; &quot;$journal&quot;
+&quot;$dir/import.exe&quot; &quot;$dir/candidate.db&quot; &lt; &quot;$journal&quot;
+&quot;$dir/till.exe&quot; audit &quot;$dir/q.db&quot; &quot;$dir/candidate.db&quot;
+echo $?
+</code></pre></figure>
+<p>Сначала должна остаться только строка с семью пачками чая. Оба последующих импорта должны вернуть код <code>0</code> и одинаковые две строки:</p>
+<figure  class="block"><figcaption><span>JSON Lines</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать JSON Lines"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>{&quot;item&quot;:&quot;coffee&quot;,&quot;stock&quot;:3}
+{&quot;item&quot;:&quot;tea&quot;,&quot;stock&quot;:5}
+</code></pre></figure>
+<p>Проверь расчёт вручную. На первом проходе <code>s1</code> уже есть. <code>s2</code> даёт три пачки кофе, <code>s3</code> уменьшает семь пачек чая до пяти. В четвёртой строке снова <code>s3</code> с теми же данными. Если списать его повторно, останется три пачки чая. На втором проходе все номера уже известны. Последняя сверка должна вернуть <code>0</code> и отчёт как у <code>full.db</code>. Теперь <code>lost</code> завершится без вывода.</p>
+<p><strong>Что передать следующей смене.</strong> Запиши, из какого журнала ты восстанавливал данные, на какой момент он полон и какие кассы в него входят. Приложи отчёт до восстановления, оба результата импорта, сверку после повтора и путь к сохранённой старой копии. Объясни, какой результат заставит остановить переключение. Например, если у второй кассы есть продажи после конца твоего журнала, все три проверенных номера могут совпасть, а остатки магазина окажутся неверными. Сначала получи недостающий журнал и согласуй время отсечения. В этом опыте рабочую базу мы не заменяем.</p>
+<p><a href="course.html">Оглавление</a> · <a href="reference.html">Справочник</a> · <a href="https://github.com/hristoforzxc/Sakust/blob/main/tests/test_propagation.py" target="_blank" rel="noopener noreferrer">Тесты компилятора<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> · <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/outbox/src/audit.sak" target="_blank" rel="noopener noreferrer">Код сверки<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> · <a href="33-directories.html">Далее: отчёт из нескольких файлов</a></p>
+</article>
+    <div class="source"><a href="https://github.com/hristoforzxc/Sakust/blob/main/course/32-propagation.md" target="_blank" rel="noopener noreferrer">Исходник на GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></div>
+    <section id="checkpoint"><h2>Проверка навыка</h2><p>Получишь три квитанции, обнаружишь две пропажи после восстановления склада и выведешь оба номера.</p>
+        <button class="button" type="button" id="complete" data-number="32" aria-pressed="false"><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg><span>Отметить главу пройденной</span></button></section>
+        <nav class="pager" aria-label="Переход между главами"><a rel="prev" href="31-outbox.html"><svg aria-hidden="true" class="icon i-back" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m7 7-7-7 7-7"/></svg><span><small>Назад</small>Касса выключилась после продажи</span></a>
+        <a rel="next" href="33-directories.html"><span><small>Дальше</small>Один отчёт из нескольких выгрузок</span><svg aria-hidden="true" class="icon i-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a></nav></main>
+    <aside class="toc"><strong>На странице</strong><nav aria-label="На странице"><a href="#1-найти-поле-на-котором-прервался-расчёт">1. Найти поле, на котором прервался расчёт</a><a href="#2-сохранить-нулевую-скидку">2. Сохранить нулевую скидку</a><a href="#3-два-поиска-с-одним-исходом-при-отсутствии">3. Два поиска с одним исходом при отсутствии</a><a href="#4-проверить-успел-ли-зарегистрироваться-defer">4. Проверить, успел ли зарегистрироваться defer</a><a href="#5-сверить-чеки-после-восстановления-склада">5. Сверить чеки после восстановления склада</a><a href="#6-получить-оба-потерянных-номера">6. Получить оба потерянных номера</a><a href="#7-проверить-границы-отчёта-по-коду">7. Проверить границы отчёта по коду</a><a href="#8-защита-проекта-восстановить-журнал-и-проверить-откат">8. Защита проекта: восстановить журнал и проверить откат</a><a href="#checkpoint">Проверка навыка</a></nav>
+    <a class="to-library" href="practice.html#library-32"><svg aria-hidden="true" class="icon i-braces" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H7q-2 0-2 2v4q0 3-3 3 3 0 3 3v4q0 2 2 2h1m8 0h1q2 0 2-2v-4q0-3 3-3-3 0-3-3V5q0-2-2-2h-1M10 12h.1m4 0h.1"/></svg> 5 программ</a></aside></div>
+<footer class="footer"><div class="wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><span>Версия 0.2.0</span><nav aria-label="Материалы"><a href="course.html">Контрольные работы</a><a href="comparison.html">Сравнение языков</a><a href="benchmarks.html">Измерения</a><a href="https://github.com/hristoforzxc/Sakust" rel="noopener noreferrer" target="_blank">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></div></footer>
+<dialog id="navigation" aria-label="Навигация"><div class="dialog-top"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><button data-close aria-label="Закрыть меню"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<nav aria-label="Мобильное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a><a href="course.html">Контрольные работы</a><a href="https://github.com/hristoforzxc/Sakust">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></dialog>
+<dialog id="search" aria-label="Поиск по курсу"><div class="dialog-top"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><input id="query" aria-label="Поисковый запрос" maxlength="200" type="search" autocomplete="off" placeholder="Тема, термин или код" autofocus><button data-close aria-label="Закрыть поиск"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<div id="result-status" role="status"></div><nav id="results" aria-label="Результаты поиска"></nav></dialog>
+<div id="notice" role="status"></div><noscript><p class="wrap">Включи JavaScript для поиска, проверки ответов и сохранения прогресса. Все главы и исходники доступны по ссылкам.</p></noscript>
+</body></html>

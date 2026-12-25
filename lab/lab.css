@@ -1,0 +1,71 @@
+.lab { margin-block: clamp(2rem, 4vw, 3.45rem) 4.5rem; color: var(--body); overflow-wrap: anywhere }
+.lab h1 { margin-block: .85rem .8rem }
+.lab-intro { max-width: 51rem; font-size: 1.1rem; line-height: 1.62 }
+.lab-nav { display: flex; flex-wrap: wrap; gap: .25rem clamp(1rem, 3vw, 2.8rem); margin-block: 1.6rem 2.15rem; border-bottom: 1px solid var(--line) }
+.lab-nav a { font-weight: 600; padding: .68rem .1rem .84rem; border-bottom: 2px solid transparent; margin-bottom: -1px }
+.lab-nav a[aria-current] { color: var(--mint); border-color: currentColor }
+.lab-nav span { font: .86rem/1 var(--mono); margin-right: .62rem; color: var(--muted) }
+.lab-nav a[aria-current] span { color: inherit }
+.lab-grid { display: grid; grid-template-columns: minmax(0, 1.32fr) minmax(21rem, 1fr); gap: clamp(1.75rem, 4vw, 3.8rem); align-items: start }
+.lab h2 { font-size: clamp(1.55rem, 2.45vw, 1.95rem); margin-bottom: 1rem }
+.lab-problems section + section { margin-top: 2.4rem }
+.lab-problems section[hidden] + section { margin-top: 0 }
+.lab-problems p { font-size: 1.06rem; line-height: 1.6; margin-block: .7rem }
+.lab-problems .lab-format { margin-bottom: 1.1rem }
+.lab-samples { display: flex; flex-wrap: wrap; gap: .48rem }
+.lab-samples button { padding: .46rem .79rem; border: 1px solid var(--line); background: var(--panel); font-size: .96rem; min-height: 2.55rem }
+.lab-samples button:hover { border-color: var(--strong) }
+.lab-samples button[aria-pressed="true"] { color: var(--mint); background: var(--tint); border-color: currentColor }
+.lab summary { font-weight: 600; color: var(--mint); min-height: 2.6rem; gap: .6rem }
+.lab summary::before { content: ''; width: .45rem; height: .45rem; flex-shrink: 0; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); margin-inline: .1rem }
+.lab details[open] summary::before { transform: translateY(-.12rem) rotate(45deg) }
+.lab-hint { margin-block: .5rem .35rem }
+.lab-hint p { padding-inline-start: 1.24rem; color: var(--body) }
+.lab .block { margin: .4rem 0 1.05rem }
+.lab .block figcaption :is(button, a) { width: auto; padding-inline: .65rem; font: 500 .92rem/1.35 var(--head); color: #c7d9e4 }
+.lab .block figcaption :is(button, a):hover { color: #94edc6 }
+.lab .block pre { font-size: .94rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 31rem }
+.lab-lesson, .lab-guide a { color: var(--mint); text-decoration: underline; text-decoration-color: var(--strong) }
+.lab-lesson:hover, .lab-guide a:hover { text-decoration-color: currentColor }
+.lab-console { background: var(--panel); border: 1px solid var(--line); border-radius: .9rem; padding: clamp(1.1rem, 2.1vw, 1.7rem); position: sticky; top: calc(var(--top) + 1rem) }
+.lab-row, .lab-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem 1rem }
+.lab-row { justify-content: space-between; color: var(--ink) }
+.lab-row label, .lab-row strong { font-size: 1.03rem; font-weight: 650 }
+.lab-row span, #lab-rule, #lab-status { color: var(--muted); font-size: .92rem; line-height: 1.47 }
+#lab-size, #lab-exit { font: .83rem/1.5 var(--mono) }
+.lab textarea, #lab-output, .lab-guide pre { display: block; width: 100%; background: var(--bg); color: var(--ink); padding: .78rem .98rem; border: 1px solid var(--strong); border-radius: .48rem; font: 1rem/1.52 var(--mono); margin-block: .5rem; resize: vertical; min-height: 3.2rem }
+.lab textarea::placeholder { color: var(--muted); opacity: 1 }
+.lab textarea[aria-invalid="true"] { border-color: var(--error) }
+#lab-input { margin-bottom: 1.3rem }
+.lab-actions { gap: .6rem 1.3rem; margin-block: 1.23rem; border-bottom: 1px solid var(--line); padding-bottom: 1.35rem }
+.lab-actions .button { min-height: 2.95rem; gap: .6rem; padding: .79rem 1.1rem }
+.lab-actions .button[aria-disabled="true"] { cursor: wait; opacity: .75 }
+.lab-actions button[type=reset] { min-height: 2.65rem; font-weight: 550 }
+#lab-status { margin-top: .56rem }
+#lab-status[data-kind=ok] { color: var(--mint) }
+#lab-status[data-kind=error] { color: var(--error) }
+#lab-output { margin-block: .77rem 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15rem; min-height: 0; border-color: var(--line); resize: none }
+.lab-reason { margin-top: 1.1rem; font-size: .98rem }
+.lab-reason strong { color: var(--ink) }
+.lab-reason p { margin-top: .38rem }
+.lab-guide { margin-top: 2.05rem; border-top: 1px solid var(--line); padding-top: 1.1rem }
+.lab-guide p { max-width: 53rem; margin: .75rem 0 }
+.lab-guide pre { max-width: 40rem; resize: none; min-height: 0; white-space: pre-wrap }
+@media (max-height: 54rem) { .lab-console { position: static } }
+@media (max-width: 54rem) {
+    .lab-grid { display: block }
+    .lab-console { margin-block: 1rem 1.4rem; position: static }
+    .lab-nav { display: grid; grid-template-columns: 1fr 1fr; gap: .18rem .75rem; margin-block: 1.1rem 1.55rem; border: 0 }
+    .lab-nav a { border-bottom-color: var(--line); padding-block: .59rem }
+    .lab-nav span { margin-right: .45rem }
+    .lab .block pre { padding: .95rem; font-size: .875rem }
+    .lab-intro, .lab-problems p { font-size: 1rem }
+}
+@media (max-width: 30rem) {
+    .lab .block figcaption { padding-left: .65rem; font-size: .79rem }
+    .lab .block figcaption :is(button, a) { font-size: .85rem; padding-inline: .39rem }
+    .lab-nav { font-size: .93rem }
+    .lab-nav span { font-size: .77rem }
+    .lab-actions { gap: .25rem .87rem }
+    .lab-actions .button { flex: 1 1 auto }
+}

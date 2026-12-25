@@ -1,0 +1,13 @@
+func main() -> Int {
+    if arg_count() != 1 { return 2; }
+    let n = try_parse_int(arg_at(0));
+    if !n.ok || n.value < 0 || n.value > 1000000000 { return 2; }
+    var i = 0;
+    var total = 0;
+    while i < n.value {
+        total = total + i;
+        i = i + 1;
+    }
+    print(total);
+    return 0;
+}

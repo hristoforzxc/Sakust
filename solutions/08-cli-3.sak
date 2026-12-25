@@ -1,0 +1,23 @@
+func main() -> Int {
+    var total = 0;
+    var number = 0;
+    while true {
+        let row = try_read_line_limit(32);
+        if row.done { break; }
+        number = number + 1;
+        let prefix = "line " + str(number) + ": ";
+        if !row.ok { eprint(prefix + row.error); return 1; }
+        let amount = try_parse_int(row.value);
+        if !amount.ok || amount.value < 0 {
+            eprint(prefix + "invalid amount");
+            return 1;
+        }
+        if amount.value > 9223372036854775807 - total {
+            eprint(prefix + "sum overflow");
+            return 1;
+        }
+        total = total + amount.value;
+    }
+    print(total);
+    return 0;
+}

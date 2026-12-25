@@ -1,0 +1,24 @@
+func show(items: Array<Int>) { print(items[0]); }
+
+func take(items: Array<Int>) -> Int {
+    defer clear(items);
+    return items[0];
+}
+
+func test_return_before_cleanup() {
+    var a = [8];
+    assert(take(a) == 8, "saved result");
+    assert(len(a) == 0, "caller can see cleanup");
+}
+
+func main() {
+    var xs = [7];
+    {
+        defer show(xs);
+        defer print(xs[0]);
+        xs[0] = 5;
+        xs = [42];
+    }
+    print(take(xs));
+    print(len(xs));
+}

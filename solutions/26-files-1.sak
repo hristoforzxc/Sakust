@@ -1,0 +1,20 @@
+import std.fs;
+
+func main() {
+    write_text("records.txt", "ёж\r\n\n12345\rtea");
+    let opened = std.fs.open("records.txt");
+    assert(opened.ok, opened.error);
+    defer std.fs.close(opened.value);
+    var number = 0;
+    while true {
+        let row = std.fs.line(opened.value, 4);
+        if row.ok && row.done { break; }
+        number = number + 1;
+        if !row.ok {
+            assert(row.error == "line exceeds byte limit", row.error);
+            print(str(number) + ": too long");
+            continue;
+        }
+        print(str(number) + ": [" + row.value + "] " + str(len(row.value)));
+    }
+}

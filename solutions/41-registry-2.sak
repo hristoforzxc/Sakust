@@ -1,0 +1,30 @@
+import ledger.stock;
+
+func receive(book: ledger.stock.Book, id: String, packs: Int) -> String {
+    let before = len(book.seen);
+    let error = ledger.stock.apply(book, id, "tea", packs);
+    if error != "" {
+        return error;
+    }
+    if len(book.seen) == before {
+        return "repeat";
+    }
+    return "accepted";
+}
+
+func test_conflict_keeps_original() {
+    let book = ledger.stock.empty(1);
+    assert(receive(book, "A17", 7) == "accepted", "first delivery");
+    assert(receive(book, "A17", 8) == "event id conflict", "different count");
+    assert(receive(book, "A17", 7) == "repeat", "lost original");
+    assert(book.totals["tea"] == 7, "stock changed");
+}
+
+func main() {
+    let book = ledger.stock.empty(1);
+    print(receive(book, "A17", 7));
+    print(receive(book, "A17", 7));
+    print(receive(book, "A17", 8));
+    print(receive(book, "B02", 1));
+    print("tea=" + str(book.totals["tea"]));
+}

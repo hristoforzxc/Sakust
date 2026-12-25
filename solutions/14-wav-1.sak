@@ -1,0 +1,9 @@
+import std.binary;
+
+func main() {
+    let field = bytes_from([128, 187, 0, 0]);
+    print(std.binary.hex(field));
+    print(std.binary.u32le(field, 0));
+    print(std.binary.u16be(field, 0));
+    print(try_decode_utf8(field).ok);
+}

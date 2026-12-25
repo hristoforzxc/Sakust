@@ -1,0 +1,29 @@
+import std.option;
+
+struct Price { cents: Int; }
+
+func first(shelves: Map<String, Array<Price>>, name: String) -> Option<Int> {
+    let prices = std.option.get(shelves, name)?;
+    return ::Some(std.option.at(prices, 0)?.cents);
+}
+
+func main() {
+    let shelves: Map<String, Array<Price>> = {
+        "tea": [Price { cents: 0 }], "milk": [], "bread": [Price { cents: 49 }]
+    };
+    for key in ["tea", "milk", "soda", "bread"] {
+        match first(shelves, key) {
+            None { print(key + ": absent"); }
+            Some(n) { print(key + ": " + str(n)); }
+        }
+    }
+}
+
+func test_empty_shelf() {
+    let missing: Option<Int> = ::None;
+    let empty: Map<String, Array<Price>> = {"tea": []};
+    match first(empty, "tea") {
+        None { assert(std.option.unwrap_or(missing, 17) == 17, "fallback"); }
+        Some(n) { assert(false, "invented a price: " + str(n)); }
+    }
+}

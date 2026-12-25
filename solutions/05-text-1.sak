@@ -1,0 +1,13 @@
+import std.utf8;
+
+func main() {
+    let s = "Aёж🐈";
+    print(len(s));
+    print(std.utf8.count(s));
+    var p = 0;
+    while p < len(s) {
+        let end = std.utf8.next_offset(s, p);
+        print(str(p) + ": " + slice(s, p, end));
+        p = end;
+    }
+}

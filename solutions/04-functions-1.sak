@@ -1,0 +1,12 @@
+func trips(boxes: Int, capacity: Int) -> Int {
+    assert(boxes >= 0 && capacity > 0, "invalid shipment");
+    let full = boxes / capacity;
+    if boxes % capacity == 0 { return full; }
+    return full + 1;
+}
+
+func main() {
+    print(trips(0, 3));
+    print(trips(6, 3));
+    print(trips(7, 3));
+}

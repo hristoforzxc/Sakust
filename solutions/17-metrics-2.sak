@@ -1,0 +1,15 @@
+struct Batch { n: Int; mean: Float; }
+
+func merge(a: Batch, b: Batch) -> Batch {
+    assert(a.n > 0 && b.n > 0 && a.n <= 1000000 && b.n <= 1000000, "count");
+    assert(a.mean >= -1e9 && a.mean <= 1e9 && b.mean >= -1e9 && b.mean <= 1e9, "mean");
+    let n = a.n + b.n;
+    let weight = to_float(b.n) / to_float(n);
+    return Batch { n: n, mean: a.mean + (b.mean - a.mean) * weight };
+}
+
+func main() {
+    let result = merge(Batch { n: 1, mean: 10.0 }, Batch { n: 3, mean: 2.0 });
+    print(result.n);
+    print(result.mean);
+}

@@ -1,0 +1,25 @@
+import std.option;
+
+func delivery(rule: Option<Bool>) -> String {
+    match rule {
+        None { return "по тарифу магазина"; }
+        Some(enabled) {
+            if enabled { return "можно"; }
+            return "нельзя";
+        }
+    }
+}
+
+func fallback() -> Int { print("вызван fallback"); return 9; }
+
+func main() {
+    let rules = {"чай": false, "кофе": true};
+    for item in ["чай", "кофе", "какао"] {
+        print(item + ": " + delivery(std.option.get(rules, item)));
+    }
+    let counts = [0, 8];
+    print(std.option.unwrap_or(std.option.at(counts, 0), fallback()));
+    for i in [-1, 2] {
+        print(std.option.unwrap_or(std.option.at(counts, i), 9));
+    }
+}

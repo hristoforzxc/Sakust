@@ -1,0 +1,13 @@
+func report(times: Array<Int>, limit: Int) {
+    let slow = array_filter(times, ms => ms > limit);
+    let excess = array_map(slow, ms => ms - limit);
+    let sum = array_fold(excess, 0, (total, extra) => total + extra);
+    print(join(array_map(slow, ms => str(ms)), ", "));
+    print(sum);
+}
+
+func main() {
+    let times = [40, 300, 200, 220, 40];
+    report(times, 200);
+    report(times, 219);
+}

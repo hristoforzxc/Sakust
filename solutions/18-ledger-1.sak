@@ -1,0 +1,19 @@
+func next_balance(previous: Int, delta: Int) -> Int {
+    assert(previous >= 0, "negative balance in storage");
+    if delta == 0 || delta < -previous { return -1; }
+    if delta > 9223372036854775807 - previous { return -1; }
+    return previous + delta;
+}
+
+func test_limits() {
+    let top = 9223372036854775807;
+    assert(next_balance(0, top) == top, "max is valid");
+    assert(next_balance(top, 1) == -1, "overflow");
+    assert(next_balance(top, -9223372036854775808) == -1, "min delta");
+    assert(next_balance(1, -1) == 0, "last unit");
+}
+
+func main() {
+    print(next_balance(7, -2));
+    print(next_balance(5, -6));
+}

@@ -1,0 +1,13 @@
+import std.http;
+
+func inspect(r: std.http.Response) {
+    print(str(r.ok) + " " + str(r.status) + " " + str(std.http.success(r)) + " " + str(len(r.body)));
+    if !r.ok { assert(len(r.error) > 0, "missing diagnostic"); }
+}
+
+func main() {
+    let base = arg_at(0);
+    inspect(std.http.get(base + "/stock?item=water", 4096, 3000));
+    inspect(std.http.get(base + "/stock?item=water", 1, 3000));
+    inspect(std.http.get(base + "/cut", 4096, 3000));
+}

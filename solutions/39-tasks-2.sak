@@ -1,0 +1,31 @@
+import std.result;
+import std.task;
+import std.time;
+
+func wait_for_stop(name: String) -> String {
+    while !std.task.cancelled() {
+        std.time.sleep_ms(1);
+    }
+    return name + ": stopped";
+}
+
+func run() -> Result<String, String> {
+    let job = task_start("reader", wait_for_stop)?;
+    defer std.task.discard(job);
+    print(std.task.ready(job));
+    print(std.task.cancel(job));
+    let message = std.task.join(job)?;
+    print(std.task.cancel(job));
+    return ::Ok(message);
+}
+
+func main() {
+    match run() {
+        Ok(message) {
+            print(message);
+        }
+        Err(reason) {
+            eprint(reason);
+        }
+    }
+}

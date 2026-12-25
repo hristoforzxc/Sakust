@@ -1,0 +1,1485 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Компилятор · EN · Sakust</title>
+<meta name="description" content="Компилятор · EN. Практический курс программирования на Sakust с исходниками, заданиями и разбором результатов.">
+<meta name="theme-color" content="#0b1721"><link rel="icon" href="assets/sakust-avatar.svg" type="image/svg+xml">
+<script>try{if(localStorage.getItem('sakust:theme')==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head>
+<body data-chapters="48" data-exercises="task-01 task-02 task-03 task-05 task-06 task-07 task-10 task-14 task-18 task-25 task-39 task-45 task-46 task-47 task-48 fix-29 fix-32 fix-39 fix-46 fix-47">
+<a class="skip button" href="#main">К содержанию</a>
+<header class="header"><div class="bar wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a>
+<nav class="navigation" aria-label="Основное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a></nav>
+<div class="tools"><button type="button" class="search-button" aria-label="Поиск по курсу" aria-haspopup="dialog" id="find"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><span>Поиск по курсу</span><kbd>Ctrl K</kbd></button>
+<button type="button" class="tool" id="theme" aria-label="Светлая тема" title="Светлая тема"><svg aria-hidden="true" class="icon i-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg aria-hidden="true" class="icon i-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13.1A9.2 9.2 0 1 1 10.9 3 7.2 7.2 0 0 0 21 13.1Z"/></svg></button>
+<a class="tool github" href="https://github.com/hristoforzxc/Sakust" target="_blank" rel="noopener noreferrer" aria-label="Sakust на GitHub" title="Sakust на GitHub"><svg aria-hidden="true" class="icon i-github" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 22v-3.4c-3.9 1.3-4.3-2-5.8-2.5M15 22v-3.5a3.3 3.3 0 0 0-1-2.5c3.3-.3 6.6-1.5 6.6-7.1 0-1.5-.5-2.7-1.4-3.6.3-1 .2-2.4-.3-3.5-1.7 0-3.1.8-4 1.5a14 14 0 0 0-5.8 0c-.9-.7-2.3-1.5-4-1.5-.5 1.1-.6 2.5-.3 3.5a5 5 0 0 0-1.4 3.6c0 5.6 3.3 6.8 6.6 7.1a3.3 3.3 0 0 0-1 2.5"/></svg></a>
+<button type="button" class="tool" id="menu" aria-label="Меню" aria-haspopup="dialog"><svg aria-hidden="true" class="icon i-menu" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button></div></div></header>
+<div class="reader"><aside class="sidebar"><a href="index.html#course" class="back"><svg aria-hidden="true" class="icon i-back" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m7 7-7-7 7-7"/></svg> Программа курса</a>
+    <div class="progress"><div><span>Пройдено</span> <strong data-progress>0 из 48</strong></div><progress aria-label="Пройденные главы" max="48" value="0"></progress></div><nav aria-label="Все главы"><details ><summary>Основы языка<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="01"  href="01-start.html"><span class="num">01</span><span>Первый запуск</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="02"  href="02-values.html"><span class="num">02</span><span>Значения и типы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="03"  href="03-control.html"><span class="num">03</span><span>Условия и циклы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="04"  href="04-functions.html"><span class="num">04</span><span>Функции и ошибки</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="05"  href="05-text.html"><span class="num">05</span><span>Текст</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="06"  href="06-collections.html"><span class="num">06</span><span>Массивы и словари</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="07"  href="07-types.html"><span class="num">07</span><span>Структуры и обобщения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="08"  href="08-cli.html"><span class="num">08</span><span>Командная строка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Данные и алгоритмы<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="09"  href="09-csv.html"><span class="num">09</span><span>CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="10"  href="10-json.html"><span class="num">10</span><span>JSON</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="11"  href="11-algorithms.html"><span class="num">11</span><span>Алгоритмы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="12"  href="12-memory.html"><span class="num">12</span><span>Память</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="13"  href="13-projects.html"><span class="num">13</span><span>Пакеты и тесты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="14"  href="14-wav.html"><span class="num">14</span><span>Двоичный формат WAV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="15"  href="15-ffi.html"><span class="num">15</span><span>Вызов C</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="16"  href="16-compiler.html"><span class="num">16</span><span>Компилятор и скорость</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Первый проект<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="17"  href="17-metrics.html"><span class="num">17</span><span>Потоковая статистика</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="18"  href="18-ledger.html"><span class="num">18</span><span>Проект ledger</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="19"  href="19-reliability.html"><span class="num">19</span><span>Проверка гарантий</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="20"  href="20-release.html"><span class="num">20</span><span>Выпуск и сопровождение</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Базы данных и HTTP<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="21"  href="21-sqlite.html"><span class="num">21</span><span>Журнал на SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="22"  href="22-http.html"><span class="num">22</span><span>Остатки по HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="23"  href="23-parallel.html"><span class="num">23</span><span>Параллельная обработка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="24"  href="24-server.html"><span class="num">24</span><span>Сервер и касса</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="25"  href="25-defer.html"><span class="num">25</span><span>Выход из блока и defer</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="26"  href="26-files.html"><span class="num">26</span><span>Отчёт целиком или прошлая версия</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="27"  href="27-editor.html"><span class="num">27</span><span>VS Code и проверка изменений</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="28"  href="28-concurrent-server.html"><span class="num">28</span><span>Две кассы и последняя пачка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Надёжность сервиса<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="29"  href="29-enums.html"><span class="num">29</span><span>Варианты и match</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="30"  href="30-bundles.html"><span class="num">30</span><span>Передать проект на другую машину</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="31"  href="31-outbox.html"><span class="num">31</span><span>Касса выключилась после продажи</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="32"  href="32-propagation.html"><span class="num">32</span><span>Передача ошибки через ? и сверка квитанций</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="33"  href="33-directories.html"><span class="num">33</span><span>Один отчёт из нескольких выгрузок</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="34"  href="34-streaming-csv.html"><span class="num">34</span><span>Потоковый CSV и перенос в JSON Lines</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="35"  href="35-csv-sqlite.html"><span class="num">35</span><span>Суммы во временной базе SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="36"  href="36-prepared-sql.html"><span class="num">36</span><span>Повторное выполнение SQL</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Инструменты разработчика<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="37"  href="37-format.html"><span class="num">37</span><span>Единый формат исходников</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="38"  href="38-environment.html"><span class="num">38</span><span>Настройки из окружения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="39"  href="39-tasks.html"><span class="num">39</span><span>Фоновые задачи и сверка остатков</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="40"  href="40-search.html"><span class="num">40</span><span>Поиск и замена в больших файлах</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="41"  href="41-registry.html"><span class="num">41</span><span>Каталог пакетов</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Прикладные задачи<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="42"  href="42-money.html"><span class="num">42</span><span>Комиссии и возвраты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="43"  href="43-reconcile.html"><span class="num">43</span><span>Сверка выплат</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="44"  href="44-sort-csv.html"><span class="num">44</span><span>Сортировка выписки CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="45"  href="45-arrays.html"><span class="num">45</span><span>Задержки HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>От требований до выпуска<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="46"  href="46-lambdas.html"><span class="num">46</span><span>Лямбды и короткое замыкание</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="47"  href="47-selection.html"><span class="num">47</span><span>Выбор столбцов CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="48"  href="48-release.html"><span class="num">48</span><span>Проверка перед выпуском</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details>
+    <div class="extras"><a href="course.html" >Контрольные работы и план курса</a><a href="coding.html" >Проверка своего кода</a><a href="reference.html" >Справочник</a><a href="comparison.html" >Сравнение языков</a><a href="compiler.html" aria-current="page">Компилятор · EN</a><a href="benchmarks.html" >Измерения · EN</a></div></nav></aside><main id="main" tabindex="-1">
+    <div class="trail"><a href="index.html#course">Курс</a><svg aria-hidden="true" class="icon i-next" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg><span>Материалы</span></div>
+    <details class="mini-toc"><summary><svg aria-hidden="true" class="icon i-list" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13"/></svg> На странице <svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary><nav><a href="#learn-sakust-in-russian">Learn Sakust in Russian</a><a href="#windows-x64-kit-with-the-offline-course">Windows x64 kit with the offline course</a><a href="#build-requirements">Build requirements</a><a href="#install-the-cli">Install the CLI</a><a href="#edit-sakust-in-vs-code">Edit Sakust in VS Code</a><a href="#format-a-file-or-package">Format a file or package</a><a href="#run">Run</a><a href="#hello-world">Hello world</a><a href="#projects-and-tests">Projects and tests</a><a href="#language-reference">Language reference</a><a href="#timestamps-and-deadlines">Timestamps and deadlines</a><a href="#publishing-a-complete-file">Publishing a complete file</a><a href="#find-a-delimiter-or-replace-a-byte-sequence">Find a delimiter or replace a byte sequence</a><a href="#calculate-a-fee-for-each-payment">Calculate a fee for each payment</a><a href="#reconcile-two-ordered-csv-files">Reconcile two ordered CSV files</a><a href="#sort-a-csv-file-stably-before-reconciliation">Sort a CSV file stably before reconciliation</a><a href="#stream-csv-into-json-lines">Stream CSV into JSON Lines</a><a href="#merge-a-folder-of-json-lines-files">Merge a folder of JSON Lines files</a><a href="#persisting-inventory-with-sqlite">Persisting inventory with SQLite</a><a href="#reading-json-over-http">Reading JSON over HTTP</a><a href="#serving-the-same-inventory-over-http">Serving the same inventory over HTTP</a><a href="#restarting-a-checkout-after-a-lost-reply">Restarting a checkout after a lost reply</a><a href="#answering-another-client-during-an-upload">Answering another client during an upload</a><a href="#calling-c11-adapters">Calling C11 adapters</a><a href="#compiler-layout">Compiler layout</a><a href="#memory-model-and-supported-boundaries">Memory model and supported boundaries</a><a href="#select-and-verify-a-shipping-report">Select and verify a shipping report</a><a href="#sequential-array-processing">Sequential array processing</a><a href="#parallel-array-processing">Parallel array processing</a><a href="#background-tasks">Background tasks</a><a href="#current-limits">Current limits</a><a href="#examples">Examples</a></nav></details>
+    <article lang="en"><p><img class="doc-image" src="assets/sakust-social-preview.png" alt="Sakust"></p>
+<h1 id="sakust-020" tabindex="-1">Sakust 0.2.0</h1>
+<p><strong><a href="course.html">Начать с нуля: курс на русском</a></strong> · <a href="27-editor.html">VS Code</a> · <a href="reference.html">Справочник</a> · <a href="comparison.html">Сравнение с 50 языками</a> · <a href="benchmarks.html">Измерения</a></p>
+<p>Sakust is a statically typed language for CLI tools and local services. Its Python
+compiler checks <code>.sak</code> source, specializes generic functions and types, and
+emits a C11 translation unit with the Sakust runtime included. Native programs run
+without Python. The standard library includes CSV, JSON, binary readers,
+Unicode scalars, calendar conversions, URL components, sorting and queues, written in Sakust. Native
+programs can store data with <a href="21-sqlite.html">SQLite</a>, make bounded
+<a href="22-http.html">HTTP and HTTPS requests</a>, process independent records
+on <a href="23-parallel.html">multiple CPU cores</a> and handle <a href="28-concurrent-server.html">concurrent HTTP requests</a>.
+Use <a href="25-defer.html">block-scoped <code>defer</code></a> and <a href="26-files.html">streaming files</a>
+to publish a complete report even when the input is too large to fit in memory.
+Use <a href="33-directories.html">std.dir</a> to process an entire folder in UTF-8 name order.
+Use <a href="29-enums.html">enums and exhaustive <code>match</code></a> to distinguish a missing
+entry, a valid zero and a malformed value without inventing a placeholder.
+Use <a href="38-environment.html">process environment settings</a> for scheduled runs,
+and read them before launching parallel workers.
+Start a <a href="39-tasks.html">background task</a> to read one file while the main thread reads another.
+Use <a href="40-search.html">streaming search and replacement</a> for binary files, including matches split across reads.
+Find a <a href="https://github.com/hristoforzxc/Sakust/blob/main/registry/index.json" target="_blank" rel="noopener noreferrer">published package<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> and <a href="41-registry.html">build it offline</a> after one download.
+Calculate <a href="42-money.html">fees and refunds</a> with checked integer hundredths and half-even rounding.
+Compare <a href="43-reconcile.html">bank transfers and payouts</a> even when the grand totals agree.
+Compute <a href="45-arrays.html">exact HTTP latency percentiles</a> from bounded batches of requests.
+Select <a href="47-selection.html">CSV columns by name</a> and <a href="48-release.html">verify each order</a>
+against the original before replacing a warehouse report.
+Use <a href="32-propagation.html">postfix <code>?</code></a> to pass a failure to the caller
+and <code>return ::Ok(value);</code> when the signature already specifies the result type.</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">var</span> counts: <span class="tok-type">Map</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">Int</span>&gt; = {};
+    <span class="tok-keyword">for</span> word <span class="tok-keyword">in</span> words(<span class="tok-string">&quot;tea coffee tea&quot;</span>) {
+        counts[word] = get_or(counts, word, <span class="tok-number">0</span>) + <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">for</span> name, n <span class="tok-keyword">in</span> counts { print(name + <span class="tok-string">&quot;: &quot;</span> + str(n)); }
+}
+</code></pre></figure>
+<p>Output: <code>tea: 2</code>, then <code>coffee: 1</code>. A map iterates in first insertion order.</p>
+<h2 id="learn-sakust-in-russian" tabindex="-1">Learn Sakust in Russian</h2>
+<p>The <a href="course.html">course</a> takes you from the first terminal command to a
+warehouse service, incident recovery and a verified release. The <a href="https://github.com/hristoforzxc/Sakust/blob/main/site/README.md" target="_blank" rel="noopener noreferrer">interactive
+edition<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> includes 48 chapters, 120 downloadable examples,
+15 output questions and five compiler diagnostics to repair. Open <code>lab.html</code>
+to run five precompiled Sakust programs in a WebAssembly worker. Edit the input
+and compare your prediction with the actual output, even offline.</p>
+<p>To change a program, follow <a href="coding.html">the five coding exercises</a>.
+Run <code>python tools/check_practice.py --list</code> at the repository root, then
+<code>python tools/check_practice.py --show cart</code>. Save your solution as <code>my_cart.sak</code>
+and run <code>python tools/check_practice.py cart my_cart.sak</code>. The checker compiles
+and executes your file locally. Use code you trust. Across the five exercises
+there are 50 checks for correct answers, boundary cases and error handling.</p>
+<h2 id="windows-x64-kit-with-the-offline-course" tabindex="-1">Windows x64 kit with the offline course</h2>
+<p>Open a successful <a href="https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml" target="_blank" rel="noopener noreferrer">Actions run<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+and download <strong>sakust-0.2.0-windows-x64</strong> under Artifacts. Sign in to GitHub
+to download it. Extract the whole ZIP. Open <code>index.html</code> for the searchable
+Russian course and <a href="https://github.com/hristoforzxc/Sakust/blob/main/tools/book/START.ru.txt" target="_blank" rel="noopener noreferrer">START.ru.txt<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> for the commands.
+Open <code>academy/index.html</code> for the interactive course and WebAssembly lab.
+For the course alone, download the <strong>sakust-academy</strong> artifact and unpack the
+inner ZIP before opening <code>index.html</code>.
+The nineteen Windows programs in <code>bin</code> run without a compiler. <code>install</code> contains
+the CLI wheel and VS Code extension. Use <code>src</code> as the working directory for
+the lessons. <code>solutions</code> contains the tested examples. <code>COMMIT</code> identifies
+the source revision and <code>SHA256SUMS</code> covers every other file except itself.</p>
+<p>To rebuild from a clean Windows clone with Git, Node 22, Python 3.12 and the
+tools below, use new output directories. The final browser check also needs
+Google Chrome and <code>python -m pip install playwright==1.65.0</code>.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>py -3.12 tools/check_course.py --export build/solutions
+py -3.12 -m pip wheel . --no-deps -w dist
+npm.cmd --prefix editors/vscode ci --ignore-scripts
+npm.cmd --prefix editors/vscode run package
+npm.cmd --prefix tools/book ci --ignore-scripts
+py -3.12 -m pip install ziglang==0.14.1 playwright==1.65.0
+$env:SAKUST_ZIG = py -3.12 -c &quot;from pathlib import Path; import ziglang; print(Path(ziglang.__file__).parent / 'zig.exe')&quot;
+$env:PYTHON = py -3.12 -c &quot;import sys; print(sys.executable)&quot;
+node site/build.mjs build/academy
+py -3.12 site/package.py build/academy build/solutions dist/sakust-academy.zip
+py -3.12 tools/windows_kit.py build dist/windows-x64 dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix build/solutions --academy build/academy
+py -3.12 tools/check_book.py dist/windows-x64
+py -3.12 site/check.py dist/windows-x64/academy
+</code></pre></figure>
+<p>To build just the offline reader and native tools, omit the Zig and site steps
+and the <code>--academy build/academy</code> option. Keep Playwright for the reader check.
+The builder extracts <code>dist/windows-x64.zip</code> into a temporary directory,
+checks the files byte for byte and runs the nineteen extracted programs there.
+The Windows job also compares the downloaded Actions artifact with its input.</p>
+<h2 id="build-requirements" tabindex="-1">Build requirements</h2>
+<p>Use Python 3.11+ (examples use 3.12). <code>check</code>, <code>fmt</code>, <code>lsp</code> and <code>emit-c</code> need only the
+standard library. For <code>run</code>, <code>test</code> and native builds, install:</p>
+<ul>
+<li><strong>Windows x64:</strong> Visual Studio Build Tools with Desktop development with C++,
+MSVC x64 and a Windows SDK. The driver discovers the tools and SDK directly,
+falling back to <code>vcvars64.bat</code>. Flags include <code>/std:c11 /O2 /GL /MT</code>.</li>
+<li><strong>Linux:</strong> GCC or Clang with C headers and libm. <code>CC</code> names one compiler
+executable (default <code>cc</code>); the driver uses <code>-std=c11 -O2 -lm</code>.</li>
+<li><strong>Cross-compilation:</strong> Zig 0.14.1 on <code>PATH</code> or <code>SAKUST_ZIG</code> set to the Zig
+executable. Use <code>--target linux-x64</code>, <code>linux-arm64</code> (both static musl),
+or <code>wasm32-wasi</code>. <code>run</code> and <code>test</code> use the host, not an emulator.</li>
+</ul>
+<p><code>std.sqlite</code> and <code>std.http</code> require a <strong>native</strong> build. On Windows the SDK
+provides <code>winsqlite3</code> and WinHTTP. On Ubuntu install the development packages
+with <code>sudo apt-get install libsqlite3-dev libcurl4-openssl-dev</code> to run the
+full suite and course. The driver links each library only when imported.
+<code>std.url</code> also works on the cross targets. <code>std.server</code> uses Winsock on Windows
+and libc on Linux, including both static Linux targets. It is unavailable on WASI.
+<code>std.task</code> supports native and both static Linux targets. It requires OS threads.
+<code>std.dir</code>, <code>std.env</code>, <code>std.fs</code>, <code>std.csv_stream</code>, <code>std.time</code> and <code>std.datetime</code> build for all targets. For manual MSVC
+builds using <code>std.fs</code>, link <code>bcrypt.lib</code>. On WASI the host must grant access to the directory.
+Directory enumeration needs <code>fd_readdir</code>; use Wasmtime on Windows, where Node 22.23.4
+returns <code>ENOSYS</code> for that operation. <a href="reference.html#stddir">WASI example</a>.</p>
+<h2 id="install-the-cli" tabindex="-1">Install the CLI</h2>
+<p>Run in a clone. Installing the local project gives you the <code>sakust</code> command
+outside this directory. On Linux substitute <code>python3</code> and <code>.venv/bin/</code>.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .
+.\.venv\Scripts\sakust.exe --version
+</code></pre></figure>
+<p>To build an offline installable wheel with <code>setuptools&gt;=70.1</code> already installed:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>py -3.12 -m pip wheel . --no-build-isolation --no-deps --no-index -w dist
+py -3.12 tools/check_wheel.py dist/sakust-0.2.0-py3-none-any.whl
+</code></pre></figure>
+<p><code>tools/check_wheel.py</code> checks packaged runtime headers and library modules,
+installs into a fresh environment and builds programs outside the repository.
+It also packs the inventory service, removes the original project copies and
+builds the restored service to query a real SQLite database.</p>
+<h2 id="edit-sakust-in-vs-code" tabindex="-1">Edit Sakust in VS Code</h2>
+<p>Install the CLI above. Download the <code>sakust-0.2.0</code> artifact from a successful
+<a href="https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml" target="_blank" rel="noopener noreferrer">GitHub Actions run<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+and install the extracted <code>.vsix</code> using <strong>Extensions: Install from VSIX</strong>.
+To build the <a href="https://github.com/hristoforzxc/Sakust/tree/main/editors/vscode/" target="_blank" rel="noopener noreferrer">extension<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> locally, use Node.js 22:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>npm.cmd --prefix editors/vscode ci --ignore-scripts
+npm.cmd --prefix editors/vscode run package
+code.cmd --install-extension editors/vscode/sakust-0.2.0.vsix
+(Resolve-Path .venv/Scripts/sakust.exe).Path
+</code></pre></figure>
+<p>Paste the printed path in the <strong>Sakust: Server Path</strong> user setting and reload
+the window. On Linux use <code>npm</code>, <code>code</code> and the absolute path to <code>.venv/bin/sakust</code>.
+Open <code>examples/metrics/src/main.sak</code> and press F12 on <code>first</code> in <code>series.first</code>
+to see the implementation in the local library. F2 renames local variables,
+parameters, loop bindings and <code>match</code> bindings. The server checks for accidental
+name capture. Use Ctrl+Space between <code>match</code> arms for the remaining variants.
+After <code>return ::</code> the editor offers variants of the declared return type.
+Hover over <code>?</code> for its value type and early return; F12 opens <code>Err</code> or <code>None</code>.</p>
+<p>For another LSP client, run <code>sakust lsp</code> over stdin/stdout. The server uses
+UTF-16 positions, full document sync and local <code>file:</code> URIs. It reports the first
+error per open root and indexes successful roots and their imports. See the
+<a href="27-editor.html">editor lab</a> for diagnostics, completions and lock files.</p>
+<h2 id="format-a-file-or-package" tabindex="-1">Format a file or package</h2>
+<figure  class="block"><figcaption><span>Shell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Shell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>sakust fmt --stdout examples/metrics/src/main.sak
+sakust fmt examples/metrics
+sakust fmt --check examples/metrics
+</code></pre></figure>
+<p><code>fmt</code> reads syntax without resolving imports or linking code. A package target
+selects its own <code>.sak</code> files under <code>src</code>, including unimported modules. The check
+prints paths that need formatting and exits with 1. A syntax error goes to
+stderr; the formatter validates every selected source before writing any changes.
+Format Document in VS Code uses the same four-space layout on the unsaved buffer.
+When formatting a library used by another package, refresh the consumer&#39;s lock
+after reviewing the changes: the lock records source bytes.
+<a href="37-format.html">Exercises and CI example</a>.</p>
+<h2 id="run" tabindex="-1">Run</h2>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>py -3.12 -m sakust --version
+py -3.12 -m sakust check .\examples\fibonacci.sak
+py -3.12 -m sakust build .\examples\fibonacci.sak
+.\examples\fibonacci.exe
+py -3.12 -m sakust run .\examples\control_flow.sak
+py -3.12 -m sakust run .\examples\generics.sak
+py -3.12 -m sakust run examples/word_count.sak -- README.md
+py -3.12 -m sakust test examples/ledger
+Get-Content examples/ledger/events.jsonl | py -3.12 -m sakust run examples/ledger
+</code></pre></figure>
+<p><code>build</code> uses the source stem with <code>.exe</code> on Windows, no extension on Linux,
+<code>-linux-x64</code> or <code>-linux-arm64</code> for cross-built ELF, and <code>.wasm</code> for WASI.
+For projects the default is <code>build/</code> under the project root.
+Provide a different destination with <code>-o</code> or <code>--output</code>:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>py -3.12 -m sakust build .\examples\hello.sak -o .\hello.exe
+py -3.12 -m sakust emit-c examples/hello.sak -o build/hello.c
+py -3.12 -m sakust build examples/metrics --target wasm32-wasi -o build/metrics.wasm
+Get-Content examples/metrics/records.jsonl | node --no-warnings tests/wasi.cjs build/metrics.wasm
+</code></pre></figure>
+<p>Use <code>sakust.cmd</code> when invoking the CLI from another working directory:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>.\sakust.cmd check .\examples\hello.sak
+.\sakust.cmd run .\examples\hello.sak
+</code></pre></figure>
+<p>Arguments following <code>--</code> on the <code>run</code> command are passed to the compiled
+program. Built executables also receive ordinary Windows command-line
+arguments. <code>arg_count()</code> returns their count (excluding the executable path),
+and <code>arg_at(index)</code> returns one argument as a UTF-8 <code>String</code>; indexes are
+zero-based and bounds-checked.</p>
+<p>The compiler reports syntax and type errors with the source path, line, column,
+and a concrete message. Compilation errors return status <code>1</code>; invalid CLI
+arguments return argparse&#39;s status <code>2</code>. <code>run</code> returns the compiled program&#39;s
+exit code. <code>check --json</code> writes a single document on stdout, with an <code>ok</code>
+flag and either an empty <code>diagnostics</code> list or the first error. Each diagnostic
+has <code>path</code>, <code>message</code>, <code>start</code> and <code>end</code>. Positions are one-based pairs of
+line and Unicode code point column, end exclusive; either position can be null
+for project or I/O errors. For example: <code>python -m sakust check examples/ledger --json</code>.</p>
+<p>To run the complete test suite:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>py -3.12 -m unittest discover -s tests -v
+py -3.12 tools/check_course.py
+py -3.12 benchmarks/verify.py
+</code></pre></figure>
+<p><code>build.ps1</code> runs the Python test suite. Set <code>SAKUST_ZIG</code> and install Node 22 and
+the Python package <code>wasmtime==51.0.0</code>
+for the optional cross-target tests. <code>tools/check_linux.py</code> runs separate
+QEMU guest checks with matching Alpine assets; see the <a href="reference.html">reference</a>.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>powershell -ExecutionPolicy Bypass -File .\build.ps1
+</code></pre></figure>
+<h2 id="hello-world" tabindex="-1">Hello world</h2>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">func</span> main() -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">let</span> language = <span class="tok-string">&quot;Sakust&quot;</span>;
+    print(<span class="tok-string">&quot;Hello, &quot;</span> + language + <span class="tok-string">&quot;!&quot;</span>);
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></figure>
+<p>The compiler supplies a native entry point that calls Sakust&#39;s <code>main</code>. The
+source function takes no arguments and returns either <code>Int</code> (used as the
+process exit code) or <code>Unit</code> (which produces process exit code <code>0</code>).</p>
+<h2 id="projects-and-tests" tabindex="-1">Projects and tests</h2>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>py -3.12 -m sakust init demo
+py -3.12 -m sakust init util --lib
+py -3.12 -m sakust run demo
+py -3.12 -m sakust check examples/series
+py -3.12 -m sakust test examples/series --filter summary --timeout 10
+py -3.12 -m sakust test examples/metrics
+</code></pre></figure>
+<p>An application starts in <code>src/main.sak</code>, a library in <code>src/lib.sak</code>. Check,
+test, run, build and emit-c accept a file, project directory or <code>sakust.toml</code>.
+Libraries support check and test directly. The <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/metrics/sakust.toml" target="_blank" rel="noopener noreferrer">metrics manifest<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+links a local <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/series/src/lib.sak" target="_blank" rel="noopener noreferrer">statistics library<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> by relative path
+and version. Use <code>import series;</code> for its library and <code>import ledger.stock;</code>
+for <code>src/stock.sak</code> inside <code>ledger</code>. Packages see their direct dependencies only.</p>
+<p>Run <code>python -m sakust lock examples/metrics</code> after reviewing changes to its
+manifest or dependencies. Commit the lock file. It pins the root manifest
+and the transitive dependencies&#39; versions, manifests and source bytes, including
+line endings. It neither downloads packages nor pins your own application code.</p>
+<p>Write <code>func test_name() { assert(condition, &quot;message&quot;); }</code> in the entry file
+or an imported module of the root package. A standalone file needs no <code>main</code>
+for <code>test</code>. The runner compiles once and runs each matching test in its own
+process, without invoking <code>main</code>. Tests have no parameters, type parameters
+or return value. A failure, a timeout (default 30 seconds per test), or no
+matches gives status 1. Dependency tests run in their own package.</p>
+<h3 id="fetch-an-exact-package-release" tabindex="-1">Fetch an exact package release</h3>
+<p>With Sakust installed, these commands work outside the checkout. Pick a new
+output directory. The default <a href="https://github.com/hristoforzxc/Sakust/blob/main/registry/index.json" target="_blank" rel="noopener noreferrer">public catalog<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> on GitHub
+includes <code>series</code>, <code>metrics</code>, <code>ledger</code>, <code>ledger_db</code>, <code>inventory_api</code>, <code>outbox</code> and <code>order_release</code>.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust search metrics
+python -m sakust fetch metrics@0.1.0 -o daily --sha256 5810c8267d16dc15336a2071a2d2b6cd62aa8f29fe373c9801978aa94af9a3ab
+python -m sakust test daily/vendor/series
+python -m sakust test daily
+'{&quot;group&quot;:&quot;east&quot;,&quot;value&quot;:7}' | python -m sakust run daily
+</code></pre></figure>
+<p>Expect <code>{&quot;group&quot;:&quot;east&quot;,&quot;count&quot;:1,&quot;min&quot;:7,&quot;max&quot;:7,&quot;mean&quot;:7}</code>. The archive
+contains the exact <code>series</code> sources used by <code>metrics</code>. Only <code>search</code> and
+<code>fetch</code> contact the catalog. For offline use, add <code>--registry registry</code> to
+those commands from the checkout. <code>search --json</code> includes archive sizes and
+digests. Supply a SHA-256 from a trusted record to pin the download independently
+of the catalog. Review code before running programs or tests.</p>
+<p>To share a project, publish into your own directory, then copy the directory
+or serve it over HTTPS. A release includes its description and is immutable.
+Publishing requires hard links; <code>publish</code> never uploads anything.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust publish daily --registry team --description &quot;Daily readings&quot;
+python -m sakust search readings --registry team --json
+python -m sakust fetch metrics@0.1.0 --registry team -o received
+</code></pre></figure>
+<p>See <a href="41-registry.html">chapter 41</a> for a library consumer, version
+changes and recovery. From a checkout, run <code>python tools/check_registry.py</code>
+to compare the catalog with the examples and verify a 4,096-row report against
+Python. Add <code>--public</code> to fetch the same releases from GitHub.</p>
+<h3 id="send-a-project-without-its-checkout" tabindex="-1">Send a project without its checkout</h3>
+<p>Copying <code>examples/inventory_api</code> alone loses two sibling libraries. Ship the
+checked sources and their dependency graph together:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust pack examples/inventory_api -o build/shop.sakpkg
+python -m sakust inspect build/shop.sakpkg
+python -m sakust unpack build/shop.sakpkg -o build/shop
+python -m sakust test build/shop/vendor/ledger
+python -m sakust test build/shop/vendor/ledger_db
+python -m sakust test build/shop
+python -m sakust build build/shop
+</code></pre></figure>
+<p><code>pack</code> defaults to <code>build/NAME-VERSION.sakpkg</code> in the project. It checks the
+root lock and all <code>.sak</code> files under each package&#39;s <code>src</code>, including unused
+modules. <code>inspect --json</code> reports the root, versions, dependencies, source
+digests and archive SHA-256. Both <code>inspect</code> and <code>unpack</code> accept <code>--sha256 HEX</code>
+to compare against a digest supplied by the sender. Use a <strong>new</strong> destination:
+<code>unpack</code> creates local manifests and locks, checks the result, then renames it
+into place. Repacking preserves the archive bytes even at a different path.</p>
+<p>The bundle carries Sakust sources. Supply the compiler, input files, database
+and any C adapters separately. The <a href="https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml" target="_blank" rel="noopener noreferrer">CI artifact<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+includes seven <code>.sakpkg</code> examples in <code>dist/</code>, the offline <code>registry/</code>, the wheel, VSIX and <code>SHA256SUMS</code>.
+See <a href="30-bundles.html">chapter 30</a> for standalone libraries and a worked
+example of checking a delivery before using it.</p>
+<h2 id="language-reference" tabindex="-1">Language reference</h2>
+<h3 id="functions" tabindex="-1">Functions</h3>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">func</span> add(left: <span class="tok-type">Int</span>, right: <span class="tok-type">Int</span>) -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">return</span> left + right;
+}
+
+<span class="tok-keyword">func</span> greet(name: <span class="tok-type">String</span>) {
+    print(<span class="tok-string">&quot;Hello, &quot;</span>);
+    print(name);
+}
+</code></pre></figure>
+<p>Functions can be recursive and may call any declaration in the same file.
+Parameters always have explicit types. A missing return annotation means
+<code>Unit</code>. <code>Unit</code> functions may use <code>return;</code> or reach the end of their body. A
+function that returns another type cannot reach the end of its body. A literal
+<code>while true</code> with no reachable <code>break</code> targeting that loop satisfies this rule:
+execution either returns or keeps iterating. A <code>break</code> in an inner loop exits
+only that loop. Both arms of <code>if</code> count even for constant conditions. <code>for</code>
+and other <code>while</code> conditions may run zero times. <code>return expression;</code> and
+<code>return;</code> both require a semicolon.</p>
+<h3 id="generic-functions" tabindex="-1">Generic functions</h3>
+<p>Declare type parameters after the function name. Sakust infers them from the
+arguments at each call, including the element types of nested arrays:</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">func</span> first_or&lt;<span class="tok-type">T</span>&gt;(values: <span class="tok-type">Array</span>&lt;<span class="tok-type">T</span>&gt;, fallback: <span class="tok-type">T</span>) -&gt; <span class="tok-type">T</span> {
+    <span class="tok-keyword">if</span> len(values) == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> fallback;
+    }
+    <span class="tok-keyword">return</span> values[<span class="tok-number">0</span>];
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">let</span> empty: <span class="tok-type">Array</span>&lt;<span class="tok-type">String</span>&gt; = [];
+    print(first_or([<span class="tok-number">42</span>, <span class="tok-number">7</span>], <span class="tok-number">0</span>));       <span class="tok-comment">// 42</span>
+    print(first_or(empty, <span class="tok-string">&quot;ready&quot;</span>));   <span class="tok-comment">// ready</span>
+}
+</code></pre></figure>
+<p>Every type parameter must occur in the signature. A function can declare
+several, as in <code>func second&lt;A, B&gt;(a: A, b: B) -&gt; B { return b; }</code>. Each one
+stands for a single non-<code>Unit</code> type. For example, <code>first_or([1], &quot;none&quot;)</code>
+fails at <code>&quot;none&quot;</code> because the first argument already fixed <code>T</code> to <code>Int</code>.</p>
+<p>The checker validates the body even if the function is never called. It allows
+indexing <code>Array&lt;T&gt;</code> and returning a <code>T</code>, but rejects <code>x + x</code> for an unconstrained
+<code>x: T</code>. Use <code>T: Number</code> for <code>Int</code> and <code>Float</code>, <code>T: Ordered</code> to also admit
+<code>String</code> for ordering, or <code>T: Equatable</code> for equality on those types, <code>Bool</code>
+and <code>Bytes</code>. Specify the full list for return-only parameters and to give
+empty collections a type: <code>std.queue.empty&lt;String&gt;()</code>, <code>first_or&lt;Int&gt;([], 0)</code>.
+The root <code>main</code> cannot be generic.</p>
+<p>Use <code>pub</code> to export a generic function. Calls such as <code>common.identity(42)</code>
+follow the same import rules as other calls. The compiler generates one native
+function per declaration and distinct set of inferred type arguments. Recursive
+calls can reuse a specialization; cycles that keep wrapping a type in more
+arrays are rejected.</p>
+<h3 id="modules-and-visibility" tabindex="-1">Modules and visibility</h3>
+<p>Outside a package, imports are relative to the root source directory.
+<code>std.*</code> always comes from the compiler&#39;s own library. Dotted paths map to directories, so
+<code>import math.stats;</code> loads <code>math/stats.sak</code>. Imported modules are loaded
+recursively, and a missing file or cyclic import is reported at the import site.</p>
+<p>Functions are private to their module by default. Mark a function <code>pub</code> to make
+it callable from an importing module. Calls to imported functions use the full
+module path:</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-comment">// math.sak</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">func</span> double(value: <span class="tok-type">Int</span>) -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">return</span> value * <span class="tok-number">2</span>;
+}
+</code></pre></figure>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-comment">// main.sak</span>
+<span class="tok-keyword">import</span> math;
+
+<span class="tok-keyword">func</span> main() -&gt; <span class="tok-type">Int</span> {
+    print(math.double(<span class="tok-number">21</span>));
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></figure>
+<p>Each module has its own function namespace, so different modules may declare
+functions with the same name. The native backend emits distinct C symbols for
+those functions.</p>
+<h3 id="variables-scopes-and-conversion" tabindex="-1">Variables, scopes, and conversion</h3>
+<ul>
+<li><code>let value = expression;</code> declares an immutable local.</li>
+<li><code>var count: Int = 0;</code> declares a mutable local.</li>
+<li>An optional annotation can also be used on <code>let</code>.</li>
+<li>Initializers are mandatory. The initializer&#39;s type is inferred if no
+annotation is present.</li>
+<li><code>name = expression;</code> reassigns a mutable local of exactly the same type.</li>
+<li>Parameters and locals share their function&#39;s outer scope. <code>{ ... }</code> creates a
+nested scope; nested scopes may shadow an outer name, but declaring the same
+name twice in one scope is an error.</li>
+<li>There are <strong>no implicit conversions</strong> between <code>Int</code>, <code>Float</code>, <code>Bool</code>,
+<code>String</code>, <code>Bytes</code> or <code>Unit</code>. Use <code>to_float(1)</code> or <code>to_int(1.5)</code> explicitly.
+The latter truncates towards zero and checks the signed 64-bit range first.</li>
+<li>Variables and parameters cannot have type <code>Unit</code>.</li>
+</ul>
+<p><code>Array&lt;T&gt;</code> is a heap-backed, shared collection parameterized by its element
+type. <code>T</code> can be any supported non-<code>Unit</code> value type, including primitive,
+struct, and nested array types. Array bindings follow the same <code>let</code>/<code>var</code> rule
+as scalar bindings: <code>let</code> prevents rebinding and element mutation, while <code>var</code>
+permits both. Functions with <code>Array&lt;String&gt;</code> or generic <code>Array&lt;T&gt;</code> parameters
+can mutate the shared collection passed to them.</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">func</span> increment_first(values: <span class="tok-type">Array</span>&lt;<span class="tok-type">Int</span>&gt;) {
+    values[<span class="tok-number">0</span>] = values[<span class="tok-number">0</span>] + <span class="tok-number">1</span>;
+}
+
+<span class="tok-keyword">func</span> main() -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">var</span> values: <span class="tok-type">Array</span>&lt;<span class="tok-type">Int</span>&gt; = [<span class="tok-number">10</span>, <span class="tok-number">20</span>];
+    push(values, <span class="tok-number">30</span>);
+    increment_first(values);
+    print(values[<span class="tok-number">0</span>]);
+    print(len(values));
+    print(pop(values));
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></figure>
+<p>Array literal elements must all have the same type. An empty literal <code>[]</code>
+defaults to <code>Array&lt;Int&gt;</code> unless the binding supplies an array type, as in
+<code>var names: Array&lt;String&gt; = [];</code>. Indexes are checked at runtime and produce
+exit status <code>70</code> with a diagnostic when they are negative or outside the array.
+<code>push</code> and <code>pop</code> mutate the shared array; popping an empty array is also a
+runtime error.</p>
+<p><code>Map&lt;K,V&gt;</code> takes <code>String</code>, <code>Int</code> or <code>Bool</code> keys. A literal such as <code>{&quot;tea&quot;: 2}</code>
+infers both types. Supply a type for <code>{}</code>. <code>m[k]</code> fails on a missing key;
+<code>has(m,k)</code> tests for presence and <code>get_or(m,k,default)</code> evaluates the default
+even on a hit. Replacing an entry keeps its place. Collection bindings are
+shallow: another writable alias can change the contents seen through <code>let</code>.</p>
+<h3 id="structs" tabindex="-1">Structs</h3>
+<p>Structs are value types. Fields have explicit types, and struct literals must
+initialize every field exactly once. Structs can contain other non-recursive
+struct types and can be passed to or returned from functions:</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">struct</span> <span class="tok-type">Point</span> {
+    x: <span class="tok-type">Int</span>;
+    y: <span class="tok-type">Int</span>;
+}
+
+<span class="tok-keyword">struct</span> <span class="tok-type">Segment</span> {
+    start: <span class="tok-type">Point</span>;
+    end: <span class="tok-type">Point</span>;
+}
+
+<span class="tok-keyword">func</span> moved(point: <span class="tok-type">Point</span>) -&gt; <span class="tok-type">Point</span> {
+    <span class="tok-keyword">return</span> <span class="tok-type">Point</span> { x: point.x + <span class="tok-number">1</span>, y: point.y };
+}
+
+<span class="tok-keyword">func</span> main() -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">var</span> segment = <span class="tok-type">Segment</span> {
+        start: <span class="tok-type">Point</span> { x: <span class="tok-number">2</span>, y: <span class="tok-number">3</span> },
+        end: <span class="tok-type">Point</span> { x: <span class="tok-number">8</span>, y: <span class="tok-number">9</span> }
+    };
+    segment.start.x = <span class="tok-number">4</span>;
+    <span class="tok-keyword">let</span> shifted = moved(segment.start);
+    print(shifted.x);
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></figure>
+<p>Field reads can be chained. A field assignment requires a mutable <code>var</code> at the
+root of the field path; <code>let</code> values and immutable parameters cannot be changed.
+Struct literals evaluate their field expressions from left to right. Public
+structs declared with <code>pub struct</code> are available to modules that import their
+module. A unique imported name can be used unqualified; a module-qualified name
+such as <code>geometry.Point</code> disambiguates same-named types. Private structs remain
+local to their declaring module. Recursive by-value layouts are rejected; a
+struct may contain <code>Array&lt;Int&gt;</code>, whose backing storage remains shared. Generic
+structs use explicit arguments: <code>struct Box&lt;T&gt; { value: T; }</code> and
+<code>Box&lt;String&gt; { value: &quot;tea&quot; }</code>. Recursion through a collection handle such
+as <code>Array&lt;Node&lt;T&gt;&gt;</code> is finite; infinitely expanding type arguments are rejected.</p>
+<h3 id="enums-and-exhaustive-match" tabindex="-1">Enums and exhaustive match</h3>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.option;
+<span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">enum</span> <span class="tok-type">Reading</span> { <span class="tok-type">Missing</span>; <span class="tok-type">Value</span>(<span class="tok-type">Int</span>); <span class="tok-type">Invalid</span>(<span class="tok-type">String</span>); }
+
+<span class="tok-keyword">func</span> read(rows: <span class="tok-type">Map</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt;, key: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Reading</span> {
+    <span class="tok-keyword">match</span> std.option.get(rows, key) {
+        <span class="tok-type">None</span> { <span class="tok-keyword">return</span> <span class="tok-type">Reading</span>::<span class="tok-type">Missing</span>; }
+        <span class="tok-type">Some</span>(text) {
+            <span class="tok-keyword">match</span> std.result.integer(text) {
+                <span class="tok-type">Ok</span>(n) { <span class="tok-keyword">return</span> <span class="tok-type">Reading</span>::<span class="tok-type">Value</span>(n); }
+                <span class="tok-type">Err</span>(reason) { <span class="tok-keyword">return</span> <span class="tok-type">Reading</span>::<span class="tok-type">Invalid</span>(reason); }
+            }
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">let</span> rows = {<span class="tok-string">&quot;tea&quot;</span>: <span class="tok-string">&quot;0&quot;</span>, <span class="tok-string">&quot;milk&quot;</span>: <span class="tok-string">&quot;?&quot;</span>};
+    <span class="tok-keyword">for</span> key <span class="tok-keyword">in</span> [<span class="tok-string">&quot;tea&quot;</span>, <span class="tok-string">&quot;coffee&quot;</span>, <span class="tok-string">&quot;milk&quot;</span>] {
+        <span class="tok-keyword">match</span> read(rows, key) {
+            <span class="tok-type">Value</span>(n) { print(n); }
+            <span class="tok-type">Missing</span> { print(<span class="tok-string">&quot;absent&quot;</span>); }
+            <span class="tok-type">Invalid</span>(reason) { print(reason); }
+        }
+    }
+}
+</code></pre></figure>
+<p>This prints <code>0</code>, <code>absent</code> and <code>invalid decimal Int</code> on separate lines. A variant
+has either no payload or one typed value (use a struct for several fields).
+<code>match</code> is a statement. It evaluates the subject once, requires one arm per
+variant and binds the payload to an immutable name inside that arm only. Adding
+a variant makes every incomplete <code>match</code> fail at check time. Use <code>pub enum</code> to
+export a type. Give all type arguments in an explicit constructor. If the
+context already supplies the enum type, start the constructor with <code>::</code>.</p>
+<p><a href="https://github.com/hristoforzxc/Sakust/blob/main/sakust/std/option.sak" target="_blank" rel="noopener noreferrer">std.option<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> provides <code>Option&lt;T&gt;::Some(value)</code> and
+<code>Option&lt;T&gt;::None</code>, safe array lookup <code>at</code>, map lookup <code>get</code> and eager <code>unwrap_or</code>.
+<a href="https://github.com/hristoforzxc/Sakust/blob/main/sakust/std/result.sak" target="_blank" rel="noopener noreferrer">std.result<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> provides <code>Result&lt;T, E&gt;::Ok(value)</code> and
+<code>Result&lt;T, E&gt;::Err(error)</code>, checked <code>integer</code> and <code>decimal</code> conversions and
+<code>collect</code> for an array of results. It returns the first error in input order or
+all values, including an empty array for empty input. Qualify <code>std.result.Result</code>
+if <code>std.json.Result</code> or <code>std.sqlite.Result</code> is also in scope. See <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/ledger/src/lib.sak" target="_blank" rel="noopener noreferrer">the inventory parser<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+and <a href="29-enums.html">its three callers</a>.</p>
+<h3 id="passing-an-error-to-the-caller" tabindex="-1">Passing an error to the caller</h3>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">func</span> percent(text: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> n = std.result.integer(text)?;
+    <span class="tok-keyword">if</span> n &lt; <span class="tok-number">0</span> || n &gt; <span class="tok-number">100</span> { <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;outside 0..100&quot;</span>); }
+    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(str(n) + <span class="tok-string">&quot;%&quot;</span>);
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">for</span> input <span class="tok-keyword">in</span> [<span class="tok-string">&quot;0&quot;</span>, <span class="tok-string">&quot;oops&quot;</span>, <span class="tok-string">&quot;125&quot;</span>] {
+        <span class="tok-keyword">match</span> percent(input) {
+            <span class="tok-type">Ok</span>(label) { print(label); }
+            <span class="tok-type">Err</span>(problem) { print(problem); }
+        }
+    }
+}
+</code></pre></figure>
+<p>The output is <code>0%</code>, <code>invalid decimal Int</code>, then <code>outside 0..100</code>. The <code>?</code>
+evaluates its operand once. <code>Ok(n)</code> gives the expression an <code>Int</code> value.
+<code>Err(reason)</code> exits <code>percent</code> with the same error. The function can change the
+success type, but the error types must match. <code>Option</code> works the same way with
+<code>Some</code> and <code>None</code>. An early return runs registered <code>defer</code> calls in reverse order.
+For a standalone binding, use <code>let x: Option&lt;Int&gt; = ::None;</code> after importing
+<code>std.option</code>. <code>let x = ::None;</code> lacks an expected type. See
+<a href="32-propagation.html">the exercises</a> for nested results and cleanup.</p>
+<h3 id="types-operators-and-output" tabindex="-1">Types, operators, and output</h3>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Meaning in Sakust 0.2</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Int</code></td>
+<td>Signed 64-bit integer.</td>
+</tr>
+<tr>
+<td><code>Float</code></td>
+<td>64-bit floating-point value, represented as C <code>double</code>.</td>
+</tr>
+<tr>
+<td><code>Bool</code></td>
+<td><code>true</code> or <code>false</code>.</td>
+</tr>
+<tr>
+<td><code>String</code></td>
+<td>Immutable, validated UTF-8, without NUL.</td>
+</tr>
+<tr>
+<td><code>Bytes</code></td>
+<td>Immutable arbitrary bytes, including zero.</td>
+</tr>
+<tr>
+<td><code>Map&lt;K,V&gt;</code></td>
+<td>Insertion-ordered, shared key/value collection.</td>
+</tr>
+<tr>
+<td><code>Array&lt;T&gt;</code></td>
+<td>Heap-backed shared collection whose elements have one statically checked value type.</td>
+</tr>
+<tr>
+<td>Struct type</td>
+<td>Named value with explicitly typed fields.</td>
+</tr>
+<tr>
+<td><code>Unit</code></td>
+<td>Function with no return value.</td>
+</tr>
+</tbody></table>
+</div><p>All binary operators associate from left to right. Precedence, highest to
+lowest, is postfix <code>[]</code>/<code>.</code>/<code>?</code>, unary <code>!</code>/<code>-</code>, <code>*</code>/<code>/</code>/<code>%</code>, <code>+</code>/<code>-</code>, <code>&lt;</code>/<code>&lt;=</code>/<code>&gt;</code>/<code>&gt;=</code>, <code>==</code>/<code>!=</code>,
+<code>&amp;&amp;</code>, <code>||</code>. Parentheses override precedence.</p>
+<ul>
+<li><code>Int</code> and <code>Float</code> support <code>+</code>, <code>-</code>, <code>*</code>, and <code>/</code> with two operands of the
+same type. <code>%</code> accepts only two <code>Int</code> operands.</li>
+<li><code>Int</code> arithmetic is signed 64-bit. Addition, subtraction, multiplication,
+negation, division overflow, and division by zero stop the program with a
+message on standard error and process exit status <code>70</code>.
+<code>Int % -1</code> with the minimum <code>Int</code> produces <code>0</code>.</li>
+<li><code>Float</code> operations never convert between numeric types: both operands must
+already be <code>Float</code>. A decimal point or exponent such as <code>2.0</code> or <code>2e3</code> makes
+a floating-point literal.</li>
+<li>The driver checks a <code>main</code> result against the host C <code>int</code> range. Use small
+nonnegative exit codes for portable shell behavior.</li>
+<li><code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, and <code>&gt;=</code> compare <code>Int</code>, <code>Float</code> or <code>String</code> pairs.
+<code>==</code> and <code>!=</code> compare two <code>Int</code>, <code>Float</code>, <code>Bool</code>, <code>Bytes</code> or <code>String</code> values of the
+same type. Strings compare UTF-8 contents exactly; no Unicode normalization
+is performed.</li>
+<li><code>&amp;&amp;</code> and <code>||</code> require two <code>Bool</code> operands and use short-circuit evaluation.
+Function arguments and ordinary binary operands evaluate left to right.
+Unary <code>!</code> requires <code>Bool</code>. Unary <code>-</code> requires <code>Int</code> or <code>Float</code>.</li>
+<li><code>print(value);</code> accepts one <code>Int</code>, <code>Float</code>, <code>Bool</code>, or <code>String</code>, and writes
+its value followed by a newline to standard output. It returns <code>Unit</code>, so it
+is a statement rather than a value-producing expression.</li>
+</ul>
+<p>Integer literals must fit signed 64-bit <code>Int</code>. <code>Float</code> literals must be finite.
+Supported string escapes are <code>\n</code>, <code>\r</code>, <code>\t</code>, <code>\\</code>, and <code>\&quot;</code>. A <code>String</code>
+literal containing NUL is rejected. Construct binary data with <code>bytes_from([0, 255])</code>.
+<code>+</code> concatenates strings or byte sequences of the same type.</p>
+<h3 id="control-flow-and-comments" tabindex="-1">Control flow and comments</h3>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">func</span> main() -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">var</span> count = <span class="tok-number">0</span>;
+    <span class="tok-keyword">while</span> count &lt; <span class="tok-number">3</span> {
+        count = count + <span class="tok-number">1</span>;
+    }
+
+    <span class="tok-keyword">if</span> count == <span class="tok-number">3</span> {
+        print(<span class="tok-string">&quot;finished&quot;</span>);
+    } <span class="tok-keyword">else</span> {
+        print(<span class="tok-string">&quot;unfinished&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></figure>
+<p><code>if</code> and <code>while</code> conditions require <code>Bool</code>. Their bodies use braces; <code>else</code> is
+optional and accepts another <code>if</code> or a braced block. Use <code>//</code> for a line comment and
+<code>/* ... */</code> for a block comment. Semicolons are required after declarations,
+assignments, expression statements, <code>defer</code>, <code>return</code>, <code>break</code> and <code>continue</code>.</p>
+<p><code>defer f(x);</code> evaluates the arguments now, left to right, and calls <code>f</code> on
+exit from the current block. Later registrations run first. A loop body has
+its own block per iteration. <code>return</code> evaluates its result before cleanup;
+<code>break</code> and <code>continue</code> leave only the scopes inside the nearest loop.
+Capturing an array or map keeps a reference to the same storage. Cleanup
+discards the call&#39;s result. Check a commit explicitly. Runtime errors
+terminate the process without unwinding pending calls.</p>
+<p>Use a half-open integer range with <code>for</code>. The loop variable is an immutable
+<code>Int</code> visible only inside the loop body. <code>break</code> exits the nearest loop and
+<code>continue</code> starts its next iteration.</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">func</span> main() -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">var</span> total = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> index <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">10</span> {
+        <span class="tok-keyword">if</span> index == <span class="tok-number">3</span> {
+            <span class="tok-keyword">continue</span>;
+        }
+        <span class="tok-keyword">if</span> index == <span class="tok-number">8</span> {
+            <span class="tok-keyword">break</span>;
+        }
+        total = total + index;
+    }
+    print(total);
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></figure>
+<p><code>for item in items</code> visits array elements, map keys or unsigned bytes of a
+<code>String</code> or <code>Bytes</code>. <code>for key, value in m</code> visits map pairs. For other collections,
+<code>for i, item in items</code> adds a zero-based <code>Int</code> index. Both names are immutable.
+For a string the index is a UTF-8 byte offset. For <code>words(s)</code> or <code>lines(s)</code> it
+counts words or lines. Ranges take one name. The loop evaluates the collection
+once and captures its initial length. Updates to unvisited
+slots are visible; appends do not extend the loop. A removed slot can cause a
+bounds error. Direct loops over <code>words(s)</code> and <code>lines(s)</code> stream views of <code>s</code>.</p>
+<h3 id="built-in-standard-library" tabindex="-1">Built-in standard library</h3>
+<p>The compiler provides small, typed native primitives without a foreign
+language wrapper:</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Type</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>print(value)</code></td>
+<td><code>Int</code>, <code>Float</code>, <code>Bool</code>, or <code>String</code> → <code>Unit</code></td>
+<td>Writes the value and a newline.</td>
+</tr>
+<tr>
+<td><code>flush_stdout()</code></td>
+<td><code>() → Unit</code></td>
+<td>Flushes buffered output before waiting for a peer. A flush failure is a runtime error.</td>
+</tr>
+<tr>
+<td><code>len(value)</code></td>
+<td><code>String</code>, <code>Bytes</code>, <code>Array&lt;T&gt;</code> or <code>Map&lt;K,V&gt;</code> → <code>Int</code></td>
+<td>Bytes or element count.</td>
+</tr>
+<tr>
+<td><code>byte_at(value, index)</code></td>
+<td><code>String</code> or <code>Bytes</code>, <code>Int</code> → <code>Int</code></td>
+<td>Unsigned byte at a checked zero-based index.</td>
+</tr>
+<tr>
+<td><code>arg_count()</code></td>
+<td><code>() → Int</code></td>
+<td>Returns the count of command-line arguments passed to the program.</td>
+</tr>
+<tr>
+<td><code>arg_at(index)</code></td>
+<td><code>Int → String</code></td>
+<td>Returns a zero-based command-line argument as UTF-8; an invalid index is a runtime error.</td>
+</tr>
+<tr>
+<td><code>read_text(path)</code></td>
+<td><code>String → String</code></td>
+<td>Reads a UTF-8 text file from a UTF-8 path; missing files, invalid UTF-8, and NUL bytes are runtime errors.</td>
+</tr>
+<tr>
+<td><code>write_text(path, value)</code></td>
+<td><code>String, String → Unit</code></td>
+<td>Creates or replaces a UTF-8 text file at a UTF-8 path.</td>
+</tr>
+<tr>
+<td><code>try_read_text(path)</code></td>
+<td><code>String → IoResult</code></td>
+<td>Returns a typed result with <code>ok</code>, <code>value</code>, and <code>error</code> fields instead of terminating for file I/O and UTF-8 content errors.</td>
+</tr>
+<tr>
+<td><code>try_write_text(path, value)</code></td>
+<td><code>String, String → IoResult</code></td>
+<td>Returns a typed result; <code>value</code> is an empty string and <code>error</code> is populated on failure.</td>
+</tr>
+<tr>
+<td><code>abs(value)</code></td>
+<td><code>Int</code> → <code>Int</code></td>
+<td>Checked absolute value.</td>
+</tr>
+<tr>
+<td><code>min(left, right)</code></td>
+<td><code>Int, Int</code> → <code>Int</code></td>
+<td>Returns the smaller integer.</td>
+</tr>
+<tr>
+<td><code>max(left, right)</code></td>
+<td><code>Int, Int</code> → <code>Int</code></td>
+<td>Returns the larger integer.</td>
+</tr>
+<tr>
+<td><code>sqrt(value)</code></td>
+<td><code>Float</code> → <code>Float</code></td>
+<td>Checked non-negative square root.</td>
+</tr>
+<tr>
+<td><code>push(values, value)</code></td>
+<td><code>Array&lt;T&gt;, T</code> → <code>Unit</code></td>
+<td>Appends a value of the array&#39;s element type.</td>
+</tr>
+<tr>
+<td><code>pop(values)</code></td>
+<td><code>Array&lt;T&gt;</code> → <code>T</code></td>
+<td>Removes and returns the last element.</td>
+</tr>
+<tr>
+<td><code>reserve(values, capacity)</code></td>
+<td><code>Array&lt;T&gt;, Int</code> → <code>Unit</code></td>
+<td>Reserves native capacity before repeated appends.</td>
+</tr>
+<tr>
+<td><code>clear(values)</code></td>
+<td><code>Array&lt;T&gt;</code> → <code>Unit</code></td>
+<td>Sets length to zero and retains capacity.</td>
+</tr>
+</tbody></table>
+</div><p>See <a href="reference.html">the API reference</a> for <code>slice</code>, <code>copy_text</code>,
+<code>words</code>, <code>lines</code>, <code>split</code>, <code>join</code>, <code>replace</code>, <code>str</code>, <code>float_text</code>, the <code>try_*</code>
+results, line limits, binary streams, conversions and the <code>std.*</code> modules.</p>
+<h2 id="timestamps-and-deadlines" tabindex="-1">Timestamps and deadlines</h2>
+<p>Store Unix milliseconds with the event. Use a monotonic clock to decide
+whether there is time for another attempt. A deadline is local to a run.</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.datetime;
+<span class="tok-keyword">import</span> std.time;
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">let</span> stamp = std.datetime.format_utc(std.time.unix_ms());
+    assert(stamp.ok, stamp.error);
+    print(stamp.value);
+    <span class="tok-keyword">let</span> deadline = std.time.after_ms(<span class="tok-number">10</span>);
+    std.time.sleep_ms(<span class="tok-number">15</span>);
+    print(std.time.remaining_ms(deadline));
+}
+</code></pre></figure>
+<p>The last line is <code>0</code>. <code>std.datetime.parse_rfc3339</code> reads years 0001–9999
+with an explicit <code>Z</code> or signed <code>HH:MM</code> offset and up to three fractional digits.
+For example, <code>1970-01-01T00:59:59.999+01:00</code> represents <code>-1</code> millisecond.</p>
+<h2 id="publishing-a-complete-file" tabindex="-1">Publishing a complete file</h2>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/jsonl_file.sak -o build/jsonl_file.exe
+.\build\jsonl_file.exe examples/metrics/records.jsonl build/values.jsonl /value
+Get-Content build/values.jsonl
+</code></pre></figure>
+<p>The result contains <code>13.25</code>, <code>-2</code> and <code>8.75</code>, each followed by LF. Unlike
+<code>jsonl_get</code> on stdout, <code>jsonl_file</code> only replaces the destination after every
+record succeeds. It reads up to 65,536 bytes per line. The input and output
+may name the same file. An empty input publishes an empty file.</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.fs;
+
+<span class="tok-keyword">func</span> save(path: <span class="tok-type">String</span>, rows: <span class="tok-type">Array</span>&lt;<span class="tok-type">String</span>&gt;) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">let</span> w = std.fs.stage(path);
+    <span class="tok-keyword">if</span> !w.ok { <span class="tok-keyword">return</span> w.error; }
+    <span class="tok-keyword">defer</span> std.fs.discard(w.value);
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> rows {
+        <span class="tok-keyword">let</span> s = std.fs.text(w.value, row + <span class="tok-string">&quot;\n&quot;</span>);
+        <span class="tok-keyword">if</span> !s.ok { <span class="tok-keyword">return</span> s.error; }
+    }
+    <span class="tok-keyword">return</span> std.fs.commit(w.value).error;
+}
+</code></pre></figure>
+<p><code>commit</code> flushes and closes the sibling temporary file, then requests one
+replacement (<code>rename</code> or <code>MoveFileExW</code>). It consumes the writer on either
+outcome. The deferred discard can only remove an uncommitted file. Use a
+stable directory and a filesystem supporting same-directory replacement.
+This does not preserve destination metadata, coordinate competing writers
+or guarantee durability after power loss. <a href="reference.html#stdfs">File API</a>.</p>
+<h2 id="find-a-delimiter-or-replace-a-byte-sequence" tabindex="-1">Find a delimiter or replace a byte sequence</h2>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.search;
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">let</span> packet = bytes_from([<span class="tok-number">65</span>, <span class="tok-number">0</span>, <span class="tok-number">66</span>, <span class="tok-number">0</span>]);
+    print(std.search.byte(packet, <span class="tok-number">0</span>, <span class="tok-number">2</span>));
+    print(std.search.find(<span class="tok-string">&quot;чай=12&quot;</span>, <span class="tok-string">&quot;=&quot;</span>));
+}
+</code></pre></figure>
+<p>This prints <code>3</code> and <code>6</code>. Both positions count bytes from zero. A missing match
+returns <code>-1</code>. For a sequence spanning reads, use <code>std.search.compile</code> once and
+pass the cursor returned by <code>feed</code> into the next call. Each call refills the
+output array with absolute starts of matches completed in that block.</p>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust run examples/replace_file.sak -- examples/stock/after.jsonl stock-copy.jsonl tea green 1024
+</code></pre></figure>
+<p>This creates or replaces <code>stock-copy.jsonl</code> and prints <code>1</code>. The command treats
+the two text arguments as literal UTF-8 byte sequences. It leaves all other bytes
+intact, including NUL and invalid UTF-8. Matches are non-overlapping. The last
+argument limits the entire output in bytes. Use the same input and output path
+for in-place replacement. A limit or read error leaves the old file intact.
+The <a href="#publishing-a-complete-file">publication rules</a> apply even with zero matches.
+Use <code>std.rewrite.file</code> with <code>Bytes</code> to handle arbitrary binary patterns and
+replacements. <a href="reference.html#stdsearch">API</a> · <a href="benchmarks.html#binary-file-replacement">Benchmarks</a>.</p>
+<h2 id="calculate-a-fee-for-each-payment" tabindex="-1">Calculate a fee for each payment</h2>
+<p><code>std.money.Amount</code> stores signed hundredths in an <code>Int</code>. Pick one currency
+with two decimal places. <code>parse</code>, <code>add</code>, <code>subtract</code>, <code>multiply</code> by a whole
+quantity and <code>basis_points</code> return <code>Result&lt;Amount, String&gt;</code>. <code>format</code> always
+prints two decimal places. A basis point is 0.01%; <code>125</code> means 1.25%.</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.money;
+<span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">func</span> payout(text: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Result</span>&lt;std.money.<span class="tok-type">Amount</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> amount = std.money.parse(text)?;
+    <span class="tok-keyword">let</span> fee = std.money.basis_points(amount, <span class="tok-number">125</span>)?;
+    <span class="tok-keyword">return</span> std.money.subtract(amount, fee);
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">match</span> payout(<span class="tok-string">&quot;1.20&quot;</span>) {
+        <span class="tok-type">Ok</span>(value) { print(std.money.format(value)); }
+        <span class="tok-type">Err</span>(reason) { eprint(reason); }
+    }
+}
+</code></pre></figure>
+<p>The fee is exactly 1.5 cents. The nearest even cent is 2, so this prints
+<code>1.18</code>. For a CSV file, keep each payment or refund on its own record:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/settle_csv.sak -o build/settle.exe
+@('id,amount','007,0.40','007,0.40','&quot;north,1&quot;,2.40','r,-1.20') | .\build\settle.exe - build/paid.csv 125
+Get-Content build/paid.csv
+</code></pre></figure>
+<p>The JSON summary gives <code>amount</code> of <code>2.00</code>, <code>fee</code> of <code>0.01</code> and <code>net</code> of <code>1.99</code>.
+Applying the fee once to the total would charge <code>0.02</code>. Each row counts,
+even if the ID repeats. Use whole basis points from 0 to 10000. Input amounts
+accept an optional sign, digits and an optional dot with one or two digits.
+Whitespace, exponents and extra decimal places are errors. The command checks
+each running total and limits input and output records to 65,536 bytes each.
+It publishes <code>id,amount,fee,net</code> after the entire input succeeds. A failed
+conversion preserves the old destination. <a href="42-money.html">Worked example</a>
+and <a href="benchmarks.html#payment-fees">comparison with Python Decimal</a>.</p>
+<h2 id="reconcile-two-ordered-csv-files" tabindex="-1">Reconcile two ordered CSV files</h2>
+<p>Use the <code>paid.csv</code> above as the expected payouts. Both inputs must be sorted
+by the UTF-8 bytes of the decoded <code>id</code> field. Adjacent payments and split
+transfers for the same ID are added on their respective sides.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/reconcile_csv.sak -o build/reconcile.exe
+@('id,net','007,0.80','&quot;north,1&quot;,2.36','r,-1.18') | Set-Content -Encoding ascii build/bank.csv
+.\build\reconcile.exe build/paid.csv build/bank.csv build/issues.csv
+$LASTEXITCODE
+Get-Content build/issues.csv
+</code></pre></figure>
+<p>This exits <code>3</code> and reports <code>&quot;north,1&quot;,2.37,2.36,different</code>. A missing transfer
+leaves the actual field empty; a real zero is <code>0.00</code>. Exit <code>0</code> publishes a
+header-only report. Exit <code>1</code> preserves the previous report after a data or I/O
+error. Exit <code>2</code> means incorrect usage. Check the exit code before reading a
+possibly stale report. The command validates <code>amount = fee + net</code> per row and
+compares totals by ID. It cannot identify individual transfers within a group.
+<a href="43-reconcile.html">Walkthrough</a> · <a href="benchmarks.html#ordered-payout-reconciliation">Measured comparison</a>.</p>
+<h2 id="sort-a-csv-file-stably-before-reconciliation" tabindex="-1">Sort a CSV file stably before reconciliation</h2>
+<p>If payouts or bank statements arrive out of order, sort them by the decoded
+UTF-8 bytes of a column while keeping equal keys in their original sequence:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/sort_csv.sak -o build/sort_csv.exe
+@('id,net','7,0.01','2,1.97','&quot;007&quot;,0.70','007,0.08') | .\build\sort_csv.exe - build/bank.csv id
+Get-Content build/bank.csv
+</code></pre></figure>
+<p><code>sort_csv INPUT|- OUTPUT COLUMN</code> prints <code>{&quot;rows&quot;:4}</code> after validating and
+publishing the output, supports in-place replacement, preserves multiline quoted
+fields and strips a leading UTF-8 BOM. It uses a temporary SQLite <code>WITHOUT ROWID</code>
+table on native Windows and Linux (<code>winsqlite3</code> / <code>libsqlite3</code>, SQLite 3.24.0+)
+and is rejected on WASI and Zig static cross-builds. Input and re-encoded output
+records are limited to 65,536 bytes each. Exit codes: <code>0</code> published, <code>1</code> data or
+I/O error (previous output preserved), <code>2</code> usage.
+<a href="44-sort-csv.html">Walkthrough</a> · <a href="benchmarks.html#stable-csv-sorting">Measured comparison</a>.</p>
+<h2 id="stream-csv-into-json-lines" tabindex="-1">Stream CSV into JSON Lines</h2>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/csv_to_jsonl.sak -o build/csv_to_jsonl.exe
+@('id,note','007,&quot;tea, green&quot;','008,null') | .\build\csv_to_jsonl.exe - build/shop.jsonl
+Get-Content build/shop.jsonl
+</code></pre></figure>
+<figure  class="block"><figcaption><span>JSON Lines</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать JSON Lines"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>{&quot;id&quot;:&quot;007&quot;,&quot;note&quot;:&quot;tea, green&quot;}
+{&quot;id&quot;:&quot;008&quot;,&quot;note&quot;:&quot;null&quot;}
+</code></pre></figure>
+<p><code>csv_to_jsonl INPUT.csv|- OUTPUT.jsonl</code> takes a UTF-8 file or stdin. Use
+distinct input and output paths with the indicated lowercase suffixes.
+Column names must be unique and nonempty. Each data row must have the
+header&#39;s width. Values stay strings, including empty fields and numbers.
+Both the source record and the encoded JSON object have a 65,536-byte limit,
+excluding the final line ending. A bad record leaves the old file intact.
+A header alone publishes an empty file. The result feeds <code>jsonl_dir</code> below.</p>
+<p><code>std.csv_stream.next</code> reads one logical record from stdin or a borrowed
+<code>std.fs.Reader</code>. It preserves CR, LF and CRLF inside quoted fields. The
+<code>csv_totals [FILE|-]</code> example now keeps one record and one total per distinct
+group, with a 16 MiB input limit per record. It prints only after validating
+the entire input. <a href="34-streaming-csv.html">Exercises</a> · <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/csv_memory.py" target="_blank" rel="noopener noreferrer">Memory check<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
+<h3 id="group-more-names-than-fit-in-a-map" tabindex="-1">Group more names than fit in a map</h3>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/csv_totals_db.sak -o build/csv_totals_db.exe
+@('group,amount','007,4','7,1','007,-2') | .\build\csv_totals_db.exe - build/totals.csv
+Get-Content build/totals.csv
+</code></pre></figure>
+<figure  class="block"><figcaption><span>CSV</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать CSV"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>group,amount
+007,2
+7,1
+</code></pre></figure>
+<p><code>csv_totals_db INPUT.csv|- OUTPUT.csv</code> uses <code>std.sqlite.open_temporary()</code> on
+native Windows and Linux with SQLite 3.24.0 or newer. SQLite manages the cache
+and any temporary storage. The program reads up to 32 groups per query, in
+first appearance order. Each input and output record must fit in 65,536 bytes
+before its terminator. Every signed sum must fit in <code>Int</code>, including intermediate
+values. The program accepts the same path twice for in-place grouping. A successful
+run then replaces the original rows with their totals. Use a different output
+path to retain the original data. Exit codes: 0 published, 1 data or I/O error,
+2 usage. <a href="35-csv-sqlite.html">Worked example with overflow and recovery</a>.</p>
+<p>For repeated writes, call <code>std.sqlite.prepare_exec(db, sql)</code> once. Check
+<code>prepared.ok</code>, then pass <code>prepared.value</code> and a complete array of parameters to
+<code>std.sqlite.execute</code> for each row. Check every returned <code>Status</code>. A call to
+<code>std.sqlite.finalize</code> releases that statement and invalidates its copies.
+Transaction boundaries remain explicit. Use <code>query</code> for statements returning
+rows. <a href="36-prepared-sql.html">Batch import and retry</a> · <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/csv_sqlite.py" target="_blank" rel="noopener noreferrer">Benchmark<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
+<h2 id="merge-a-folder-of-json-lines-files" tabindex="-1">Merge a folder of JSON Lines files</h2>
+<p>For a scheduled job, run <code>jsonl_dir --env</code>. Set <code>SAKUST_JSONL_INPUT</code> to the
+input directory and <code>SAKUST_JSONL_OUTPUT</code> to the destination <code>.ndjson</code> path.
+An absent or empty <code>SAKUST_JSONL_POINTER</code> selects whole documents. Positional
+arguments keep their existing behavior and ignore these settings. Configuration
+errors for the paths return 2. A missing field in a record returns 1 and leaves
+the last published report intact. See <a href="38-environment.html">the environment lab</a>.</p>
+<p>In your own program, <code>import std.env;</code> and call <code>std.env.get(name)</code>. Check <code>ok</code>
+for errors, then <code>found</code> to distinguish an absent variable from an empty <code>value</code>.
+Read settings before starting workers. A WASI host supplies its own environment.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/jsonl_dir.sak -o build/jsonl_dir.exe
+.\build\jsonl_dir.exe examples/metrics build/values.ndjson /value
+Get-Content build/values.ndjson
+</code></pre></figure>
+<p>This prints <code>13.25</code>, <code>-2</code>, <code>8.75</code> on separate lines. The command processes
+regular <code>.jsonl</code> files in one directory, preserving record order within each
+file. The suffix is case-sensitive. It skips links and subdirectories. Use
+an unchanged input directory: listing names and opening files are separate operations.
+<code>std.dir.list</code> accepts up to 65,536 children including ignored entries. The
+line limit is 65,536 bytes. No matching files is an error; matching empty
+files produce an empty report. A bad record leaves the old report intact.
+Output must end in <code>.ndjson</code> so a rerun excludes its own output. Exit codes:
+<code>0</code> published, <code>1</code> processing failed, <code>2</code> incorrect arguments. Keep
+<code>jsonl_file.sak</code> next to <code>jsonl_dir.sak</code> when building from copied sources.
+<a href="33-directories.html">Exercise with a late error</a>.</p>
+<h2 id="persisting-inventory-with-sqlite" tabindex="-1">Persisting inventory with SQLite</h2>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/ledger_db -o build/ledger_db.exe
+Get-Content examples/ledger/events.jsonl | .\build\ledger_db.exe build/stock.db
+Get-Content examples/ledger/events.jsonl | .\build\ledger_db.exe build/stock.db
+</code></pre></figure>
+<p>With a fresh database both runs report <code>coffee: 3</code> and <code>tea: 5</code> as JSON Lines.
+The command reads up to 10,000 input records before taking a writer lock. It
+commits the balances and event IDs together, then prints its own snapshot.
+Conflicting IDs or invalid balances reject the entire batch. An empty input
+prints the saved balances. <a href="21-sqlite.html">Chapter 21</a> shows how to
+test rollback and what a lost acknowledgement means.</p>
+<h2 id="reading-json-over-http" tabindex="-1">Reading JSON over HTTP</h2>
+<p>Run <code>python tools/course_api.py</code> in one terminal. In a second terminal run:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust run examples/fetch_json.sak -- &quot;http://127.0.0.1:8765/stock?item=%D1%87%D0%B0%D0%B9%20%2B%20%D0%BA%D0%BE%D1%84%D0%B5&quot; /stock
+</code></pre></figure>
+<p>Expected output: <code>5</code>. The client accepts up to 1 MiB and waits up to 5000 ms
+for the transfer. It requires a 2xx response, validates UTF-8 and JSON, and
+prints the selected subtree without rounding its numbers. Stop the server
+with Ctrl+C. <a href="22-http.html">Chapter 22</a> also covers JSON POST and short reads.</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.http;
+<span class="tok-keyword">import</span> std.url;
+
+<span class="tok-keyword">func</span> main() -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">let</span> part = std.url.encode_component(<span class="tok-string">&quot;чай + кофе&quot;</span>);
+    <span class="tok-keyword">let</span> r = std.http.get(arg_at(<span class="tok-number">0</span>) + <span class="tok-string">&quot;/stock?item=&quot;</span> + part, <span class="tok-number">4096</span>, <span class="tok-number">3000</span>);
+    <span class="tok-keyword">if</span> !r.ok { eprint(r.error); <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+    <span class="tok-keyword">if</span> !std.http.success(r) { eprint(<span class="tok-string">&quot;HTTP &quot;</span> + str(r.status)); <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+    write_stdout_bytes(r.body);
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></figure>
+<p>Pass <code>http://127.0.0.1:8765</code> as the first program argument. <code>r.ok</code> means the
+transfer completed, including for 404 or 500. The client does not follow
+redirects. On transfer failure it exposes no partial body.</p>
+<h2 id="serving-the-same-inventory-over-http" tabindex="-1">Serving the same inventory over HTTP</h2>
+<p>Use the <code>build/stock.db</code> from the SQLite example above. Start the server in
+one terminal, then run the client in another:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust run examples/inventory_api -- build/stock.db 8877 1
+</code></pre></figure>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust run examples/fetch_json.sak -- &quot;http://127.0.0.1:8877/stock?item=tea&quot; /stock
+</code></pre></figure>
+<p>The client prints <code>5</code> and the server exits after one connection. Omit the last
+argument to keep serving, or set the port to <code>0</code> and use the printed address.
+<code>POST /events</code> takes JSON such as <code>{&quot;id&quot;:&quot;s4&quot;,&quot;item&quot;:&quot;tea&quot;,&quot;delta&quot;:-1}</code>.
+Repeating that event returns the current stock without deducting another unit,
+even after restart. Reusing <code>s4</code> with different data returns <code>409</code>.</p>
+<p><code>inventory_api</code> runs up to four handlers. Each opens the existing database
+after reading the request, checks the application ID, schema version and
+columns inside the transaction and closes the connection before sending the
+reply. SQLite still admits one writer at a time. <a href="24-server.html">Chapter 24</a>
+covers recovery after a lost reply.</p>
+<h2 id="restarting-a-checkout-after-a-lost-reply" tabindex="-1">Restarting a checkout after a lost reply</h2>
+<p>Use fresh files for this example. The checkout can accept events while the
+server is offline. Run these commands in PowerShell:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/outbox -o build/till.exe
+Get-Content examples/ledger/events.jsonl | .\build\till.exe enqueue build/till.db
+.\build\till.exe status build/till.db
+python -m sakust run examples/inventory_api -- build/shop.db 8877 3
+</code></pre></figure>
+<p>Four input lines give three pending events. In another terminal run:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>.\build\till.exe flush build/till.db http://127.0.0.1:8877 10000 3
+.\build\till.exe status build/till.db
+.\build\till.exe audit build/till.db build/shop.db
+</code></pre></figure>
+<p><code>flush</code> prints one receipt per newly confirmed row. The final status is
+<code>{&quot;pending&quot;:0,&quot;confirmed&quot;:3,&quot;next&quot;:null,&quot;queued_at&quot;:null}</code>. The server
+exits after three connections. A second <code>flush</code> needs no connection.</p>
+<p><code>POST /events/receipt</code> returns the committed <code>id</code>, <code>item</code> and <code>delta</code> with
+<code>committed: true</code>. A missing response leaves the original event available
+for replay. Retries use the same ID and data, up to three attempts per event
+within a shared 10,000 ms budget here. A conflict stops the queue at that row.
+Keep using the same inventory database: the URL is supplied at each run, and
+each store has its own history of accepted IDs. <a href="31-outbox.html">Chapter 31</a>
+walks through killing the client after the server commits and reconciling both files.</p>
+<p><code>audit QUEUE LEDGER</code> opens both files read-only. In this example the JSON report
+has <code>confirmed.recorded = 3</code> and <code>first_issue = null</code>. It checks queued IDs in
+sequence order, 256 per page. Exit <code>3</code> means a conflicting event or a locally
+confirmed event missing from the ledger. Exit <code>0</code> also allows pending entries
+that have yet to reach the server. Exit <code>1</code> means the check failed without a
+report; <code>2</code> indicates usage. The <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/outbox/src/audit.sak" target="_blank" rel="noopener noreferrer">audit<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> reads
+one snapshot per database. For a fixed cutoff, stop writers or use coordinated
+backups. It does not change confirmations or check unrelated inventory events.</p>
+<h2 id="answering-another-client-during-an-upload" tabindex="-1">Answering another client during an upload</h2>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.server;
+
+<span class="tok-keyword">func</span> handle(r: std.server.<span class="tok-type">Request</span>) -&gt; std.server.<span class="tok-type">Reply</span> {
+    <span class="tok-keyword">if</span> r.method == <span class="tok-string">&quot;POST&quot;</span> &amp;&amp; std.server.path(r) == <span class="tok-string">&quot;/size&quot;</span> {
+        <span class="tok-keyword">return</span> std.server.reply_text(<span class="tok-number">200</span>, str(len(r.body)));
+    }
+    <span class="tok-keyword">return</span> std.server.reply_text(<span class="tok-number">404</span>, <span class="tok-string">&quot;not found&quot;</span>);
+}
+
+<span class="tok-keyword">func</span> main() -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">let</span> s = std.server.listen(<span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> !s.ok { eprint(s.error); <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+    <span class="tok-keyword">defer</span> std.server.close(s);
+    print(<span class="tok-string">&quot;http://127.0.0.1:&quot;</span> + str(s.port));
+    flush_stdout();
+    <span class="tok-keyword">let</span> report = parallel_serve(s, <span class="tok-number">2</span>, <span class="tok-number">65536</span>, <span class="tok-number">5000</span>, <span class="tok-number">2</span>, handle);
+    <span class="tok-keyword">if</span> !report.ok { eprint(report.error); <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+    <span class="tok-keyword">if</span> report.replied != <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></figure>
+<p>The example accepts two connections, with up to two workers, a 64 KiB body
+limit and separate 5 s budgets for reading and writing. Use <code>0</code> for the
+connection count to keep serving. A handler returns a <code>Reply</code>; the runtime
+sends it and closes the socket. Pass an immutable context before the function
+name for a two-argument handler. The call waits for the workers to finish.
+<code>report.ok</code> tracks pool and listener errors. Check <code>replied</code>, <code>rejected</code> and
+<code>failed</code> separately. <a href="28-concurrent-server.html">Chapter 28</a> tests a
+slow upload and concurrent sales against the last item in stock.</p>
+<p>Both <code>parallel_serve</code> and the sequential <code>std.server.receive</code> use IPv4 loopback
+and one HTTP/1.0 or HTTP/1.1 request per connection. There is no TLS listener,
+chunked decoding or keep-alive. With <code>receive</code>, answer or discard the pending
+request before accepting another. For manual threaded Linux builds use <code>-pthread</code>.</p>
+<h2 id="calling-c11-adapters" tabindex="-1">Calling C11 adapters</h2>
+<p>Declare <code>extern func peak16(data: Bytes) -&gt; Int;</code> and implement
+<code>int64_t sakust_ffi_peak16(const uint8_t *data, size_t length)</code> in a C file.
+Build the <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/pcm/main.sak" target="_blank" rel="noopener noreferrer">raw PCM peak meter<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> with its <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/pcm/peak.c" target="_blank" rel="noopener noreferrer">adapter<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>py -3.12 -m sakust emit-c examples/pcm/main.sak --header -o build/pcm.h
+py -3.12 -m sakust test examples/pcm/main.sak --link-c examples/pcm/peak.c
+py -3.12 -m sakust build examples/pcm/main.sak --link-c examples/pcm/peak.c -o build/peak.exe
+</code></pre></figure>
+<p><code>--link-c</code> is repeatable. With <code>run</code>, put it <strong>before</strong> the entry file. The
+driver forces the generated prototypes into each translation unit. <code>Int</code>,
+<code>Float</code>, <code>Bool</code>, and a <code>Unit</code> result map to <code>int64_t</code>, <code>double</code>, <code>bool</code> and
+<code>void</code>. Input-only <code>String</code> and <code>Bytes</code> expand to a borrowed <code>const char *</code>
+or <code>const uint8_t *</code> followed by a <code>size_t</code> byte count. Read only within
+that count, keep no pointer after return and do not call back into Sakust.
+The C adapter runs with the program&#39;s privileges, outside Sakust&#39;s runtime
+checks. See <a href="15-ffi.html">the interop lab</a> for ownership and tests.</p>
+<h2 id="compiler-layout" tabindex="-1">Compiler layout</h2>
+<ul>
+<li><code>sakust/lexer.py</code> tokenizes source, string escapes, ranges, and collection syntax.</li>
+<li><code>sakust/parser.py</code> parses imports, visibility, functions, expressions, loops,
+arrays, structs, enums and <code>match</code> into <code>sakust/ast.py</code>.</li>
+<li><code>sakust/checker.py</code> resolves module and local names, infers generic type
+arguments, specializes functions, and checks visibility, lexical scopes,
+arrays, struct layouts, built-ins, types, loop control, and returns.</li>
+<li><code>sakust/codegen.py</code> emits C11, including checked arithmetic, arrays, struct
+values, loop lowering, command-line arguments, UTF-8 file I/O, and the
+standard-output runtime.</li>
+<li><code>sakust/native.py</code> invokes MSVC, a host C compiler or Zig.</li>
+<li><code>sakust/stdlib.py</code> lists optional system libraries. The compiler embeds the
+matching <code>runtime/*.h</code> implementation for each imported native module.</li>
+<li><code>sakust/compiler.py</code> owns the end-to-end pipeline, including recursive module
+loading; <code>sakust/cli.py</code> dispatches commands to it, <code>project.py</code> and <code>testing.py</code>.</li>
+<li><code>sakust/lsp.py</code> handles editor messages and document versions. <code>sakust/editor.py</code>
+uses the compiler&#39;s bindings to resolve names, complete expressions and check renames.</li>
+<li><code>examples/</code> contains real Sakust programs; <code>tests/</code> checks parsing, typing,
+locations, native compilation, program output, and the CLI.</li>
+</ul>
+<h2 id="memory-model-and-supported-boundaries" tabindex="-1">Memory model and supported boundaries</h2>
+<p>Version 0.2 allocates scalar variables as ordinary C automatic locals and
+parameters; C handles function call frames. Strings use UTF-8: literals are
+static data, and command-line arguments are converted from Windows UTF-16 into
+owned UTF-8 buffers that remain valid until <code>main</code> returns. File paths use native
+UTF-16 on Windows. <code>String</code> and <code>Bytes</code> store a pointer, length and owner. A
+nonempty slice keeps the full allocation alive; use <code>copy_text</code> or <code>copy_bytes</code>
+to retain only the slice. Arrays and maps have stable shared handles.</p>
+<p>The nonmoving mark-and-sweep collector traces typed roots and follows live
+elements iteratively, including cycles. Allocation does not trigger collection;
+the compiler inserts safe points at relevant function entries and loops.
+The initial trigger is 512 KiB, then twice the live bytes with that floor.
+This is a trigger, not a memory cap. See <a href="12-memory.html">the memory lab</a>.</p>
+<p><code>IoResult</code> is the built-in result type for recoverable text-file operations:</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">func</span> main() -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">let</span> result = try_read_text(<span class="tok-string">&quot;input.txt&quot;</span>);
+    <span class="tok-keyword">if</span> result.ok {
+        print(result.value);
+    } <span class="tok-keyword">else</span> {
+        print(result.error);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></figure>
+<p>The <code>ok</code> field distinguishes success from failure. <code>value</code> contains file text
+on success, and <code>error</code> contains a diagnostic on failure. <code>IoResult</code> is
+reserved; programs cannot declare another type with that name. The existing
+<code>read_text</code> and <code>write_text</code> functions use the same implementation and turn a
+failed result into a runtime diagnostic.</p>
+<h2 id="select-and-verify-a-shipping-report" tabindex="-1">Select and verify a shipping report</h2>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>New-Item -ItemType Directory -Force -Path build | Out-Null
+python -m sakust build examples/select_csv.sak -o build/select_csv.exe
+python -m sakust build examples/order_release -o build/order_release.exe
+@('id,buyer,sku,qty,note','007,Alice,&quot;tea,green&quot;,2,box','7,Bob,coffee,3,') | Set-Content -Encoding ascii build/orders.csv
+.\build\select_csv.exe build/orders.csv build/candidate.csv sku id qty note
+if ($LASTEXITCODE -ne 0) { throw 'selection failed' }
+.\build\order_release.exe build/orders.csv build/candidate.csv build/shipping.csv
+if ($LASTEXITCODE -ne 0) { throw 'validation failed' }
+Get-Content -Encoding UTF8 build/shipping.csv
+</code></pre></figure>
+<p>Selection prints <code>{&quot;rows&quot;:2,&quot;columns&quot;:4}</code>. Release checks the decoded fields in
+order, including the spelling of IDs and quantities, then prints <code>{&quot;rows&quot;:2,&quot;units&quot;:5}</code>.
+Changing <code>007</code> to <code>7</code> in the candidate preserves the totals but fails verification.
+A failure leaves the previous shipping report in place. Keep input files stable
+throughout the run and use a single writer for the destination. The CLI checks
+whether source and output arguments are identical strings. It cannot detect
+all aliases of a filesystem path. See the <a href="https://github.com/hristoforzxc/Sakust/blob/main/tests/test_order_release.py" target="_blank" rel="noopener noreferrer">CLI tests<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+and the <a href="benchmarks.html#csv-column-selection">selection benchmark</a>.</p>
+<p>On Linux, this example also checks the exit status, empty stdout and unchanged
+file after introducing a mismatched ID. Expect <code>record 2: id mismatch</code> on stderr.</p>
+<figure  class="block"><figcaption><span>Shell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Shell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>(
+  set -eu
+  mkdir -p build
+  d=$(mktemp -d 'build/shipping.XXXXXX')
+  python3 -m sakust build examples/select_csv.sak -o &quot;$d/select_csv&quot;
+  python3 -m sakust build examples/order_release -o &quot;$d/order_release&quot;
+  printf '%s\n' 'id,buyer,sku,qty,note' '007,Alice,&quot;tea,green&quot;,2,box' '7,Bob,coffee,3,' &gt; &quot;$d/orders.csv&quot;
+  &quot;$d/select_csv&quot; &quot;$d/orders.csv&quot; &quot;$d/candidate.csv&quot; sku id qty note
+  &quot;$d/order_release&quot; &quot;$d/orders.csv&quot; &quot;$d/candidate.csv&quot; &quot;$d/shipping.csv&quot;
+  cat &quot;$d/shipping.csv&quot;
+  cp &quot;$d/shipping.csv&quot; &quot;$d/approved.csv&quot;
+  sed 's/,007,/,7,/' &quot;$d/candidate.csv&quot; &gt; &quot;$d/changed.csv&quot;
+  code=0
+  &quot;$d/order_release&quot; &quot;$d/orders.csv&quot; &quot;$d/changed.csv&quot; &quot;$d/shipping.csv&quot; &gt; &quot;$d/reply&quot; || code=$?
+  [ &quot;$code&quot; -eq 1 ] &amp;&amp; [ ! -s &quot;$d/reply&quot; ] || exit 1
+  cmp &quot;$d/approved.csv&quot; &quot;$d/shipping.csv&quot;
+  printf 'Verified %s/shipping.csv\n' &quot;$d&quot;
+)
+</code></pre></figure>
+<h2 id="sequential-array-processing" tabindex="-1">Sequential array processing</h2>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">func</span> positive(x: <span class="tok-type">Int</span>) -&gt; <span class="tok-type">Bool</span> { <span class="tok-keyword">return</span> x &gt; <span class="tok-number">0</span>; }
+<span class="tok-keyword">func</span> twice(x: <span class="tok-type">Int</span>) -&gt; <span class="tok-type">Int</span> { <span class="tok-keyword">return</span> x * <span class="tok-number">2</span>; }
+<span class="tok-keyword">func</span> add(a: <span class="tok-type">Int</span>, x: <span class="tok-type">Int</span>) -&gt; <span class="tok-type">Int</span> { <span class="tok-keyword">return</span> a + x; }
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">let</span> xs = array_filter([<span class="tok-number">5</span>, -<span class="tok-number">2</span>, <span class="tok-number">1</span>, <span class="tok-number">5</span>], positive);
+    print(array_fold(array_map(xs, twice), <span class="tok-number">0</span>, add));
+}
+</code></pre></figure>
+<p>This prints <code>22</code>. <code>array_filter</code> keeps the elements selected by a <code>Bool</code>
+predicate. <code>array_map</code> returns one value per element. Both create new arrays
+in input order, sharing any nested collections. <code>array_fold(xs, seed, step)</code>
+calls <code>step(state, element)</code> from left to right and returns the final state
+or the seed for an empty array. All three are eager. Each accepts a named
+function, including imported and inferred generic functions, or a single
+expression with <a href="46-lambdas.html">inferred parameters and local captures</a>.</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">let</span> limit = <span class="tok-number">200</span>;
+    <span class="tok-keyword">let</span> times = [<span class="tok-number">40</span>, <span class="tok-number">300</span>, <span class="tok-number">200</span>, <span class="tok-number">220</span>];
+    <span class="tok-keyword">let</span> slow = array_filter(times, ms =&gt; ms &gt; limit);
+    print(array_fold(slow, <span class="tok-number">0</span>, (sum, ms) =&gt; sum + (ms - limit)));
+    print(array_any(times, ms =&gt; ms &gt; limit));
+    print(array_all(times, ms =&gt; ms &lt;= limit));
+}
+</code></pre></figure>
+<p>This prints <code>120</code>, <code>true</code> and <code>false</code>. <code>array_any</code> stops at the first match and
+returns <code>false</code> for an empty array. <code>array_all</code> stops at the first failure and
+returns <code>true</code> for an empty array. All five operations run on the current
+thread, including on WASI. The compiler emits a loop and captures values once
+at the call or <code>defer</code> registration. Collections still share their storage.
+Lambdas only appear as the last argument of these five built-ins. Use a named
+worker for <code>parallel_map</code> and a named function or loop to propagate errors with <code>?</code>.</p>
+<p>The <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/latency_report.sak" target="_blank" rel="noopener noreferrer">latency report<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> limits the intermediate
+arrays to 256 records, counts all requests and measures only 2xx responses.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/latency_report.sak -o build/latency_report.exe
+@('status,ms','200,10','503,2','204,300') | .\build\latency_report.exe -
+</code></pre></figure>
+<p>Output: <code>{&quot;requests&quot;:3,&quot;ok&quot;:2,&quot;p50_ms&quot;:10,&quot;p95_ms&quot;:300}</code>. Each percentile is
+the smallest observation covering at least that percentage of successful
+requests. Both are <code>null</code> if there are no successes. Invalid records abort
+the entire report. <a href="benchmarks.html#http-latency">Compare with a loop and Python</a>.</p>
+<h2 id="parallel-array-processing" tabindex="-1">Parallel array processing</h2>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">func</span> square(n: <span class="tok-type">Int</span>) -&gt; <span class="tok-type">Int</span> { <span class="tok-keyword">return</span> n * n; }
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">let</span> results = parallel_map([<span class="tok-number">3</span>, -<span class="tok-number">5</span>, <span class="tok-number">2</span>], <span class="tok-number">2</span>, square);
+    <span class="tok-keyword">for</span> n <span class="tok-keyword">in</span> results { print(n); }
+}
+</code></pre></figure>
+<p>This prints <code>9</code>, <code>25</code>, <code>4</code> in input order. <code>parallel_map(items, workers, fn)</code>
+waits for all ranges and returns a new array. Pass a named unary function,
+including an imported or inferred generic function. Use 1–64 workers. The
+caller participates; Windows and Linux use native threads, WASI runs serially.
+Use <code>-pthread</code> for manual Linux builds of threaded C output.</p>
+<p>Each worker has its own heap. Input elements may include immutable text and
+bytes but no arrays, maps, file handles, SQLite connections or server handles,
+even inside structs or inactive enum variants. Return
+new collections or an error value to the caller. The compiler rejects nested
+parallel work, access to standard streams, file writes, native <code>std.fs</code>, <code>std.csv_stream</code>, SQLite or server calls and user
+C adapters from workers. Workers can use <code>std.time</code> and <code>std.dir</code>. Whole-file reads and HTTP requests may overlap. Result
+order does not imply request order. <a href="23-parallel.html">Chapter 23</a>
+demonstrates error reporting and the limits of this model.</p>
+<h2 id="background-tasks" tabindex="-1">Background tasks</h2>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.result;
+<span class="tok-keyword">import</span> std.task;
+
+<span class="tok-keyword">func</span> twice(n: <span class="tok-type">Int</span>) -&gt; <span class="tok-type">Int</span> { <span class="tok-keyword">return</span> n * <span class="tok-number">2</span>; }
+
+<span class="tok-keyword">func</span> compute() -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">Int</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> job = task_start(<span class="tok-number">21</span>, twice)?;
+    <span class="tok-keyword">defer</span> std.task.discard(job);
+    print(<span class="tok-string">&quot;main&quot;</span>);
+    <span class="tok-keyword">return</span> std.task.join(job);
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">match</span> compute() {
+        <span class="tok-type">Ok</span>(n) { print(n); }
+        <span class="tok-type">Err</span>(reason) { eprint(reason); }
+    }
+}
+</code></pre></figure>
+<p><code>task_start(value, f)</code> returns <code>Result&lt;Task&lt;T&gt;, String&gt;</code> for a unary function
+returning <code>T</code>. A successful launch lets the caller continue before joining.
+The example prints <code>main</code> then <code>42</code>. All copies share a single result. Call
+<code>std.task.join(job)</code> once to wait and claim it. A deferred <code>discard</code> also
+covers early returns. At most 64 tasks may remain open, including completed
+ones. <code>ready</code> checks for a result without consuming it. <code>cancel</code> sets a flag;
+the worker decides when to check <code>std.task.cancelled()</code> and what to return.
+<code>discard</code> requests cancellation and waits. Normal process exit also signals
+and waits for leftover tasks. Blocking I/O can delay exit indefinitely.</p>
+<p>Inputs follow the <code>parallel_map</code> rules. Task workers can also open their own
+<code>std.fs</code> readers, call <code>line</code>, <code>read</code> and <code>close</code>, and return new collections.
+Handles cannot cross threads. A runtime error terminates the entire process.
+See <a href="reference.html#stdtask">the contract</a> and <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/stock_diff.sak" target="_blank" rel="noopener noreferrer">the full example<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>:</p>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust run examples/stock_diff.sak -- examples/ledger/expected.jsonl examples/stock/after.jsonl
+</code></pre></figure>
+<p>This produces <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/stock/changes.jsonl" target="_blank" rel="noopener noreferrer">three changes<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>, distinguishing
+missing items (<code>null</code>) from zero stock. Each file is read one record at a time,
+up to 65,536 UTF-8 bytes per line. Memory grows with the distinct item names.
+Invalid input produces no report. <a href="benchmarks.html#stock-snapshots">Measured results</a>.</p>
+<h2 id="current-limits" tabindex="-1">Current limits</h2>
+<p>The catalog supports exact versions and local publication. It has no account
+service, automatic upgrades or version-range solver. There is no general socket
+API, GUI toolkit or direct machine-code backend.
+WASI targets Preview 1 command-line hosts; the runtime does not expose a browser DOM.</p>
+<h2 id="examples" tabindex="-1">Examples</h2>
+<ul>
+<li><code>examples/hello.sak</code> — entry point and string output.</li>
+<li><code>examples/fibonacci.sak</code> — recursion, branches, and an inferred <code>Int</code>.</li>
+<li><code>examples/control_flow.sak</code> — functions, mutation, loops, comparisons,
+booleans, and floating-point output.</li>
+<li><code>examples/unit_and_strings.sak</code> — an omitted return annotation and a call to
+a <code>Unit</code>-returning function.</li>
+<li><code>examples/structs.sak</code> — nested struct values, field mutation, and a function
+returning a struct.</li>
+<li><code>examples/collections.sak</code> — array indexing and in-place mutation.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/generics.sak" target="_blank" rel="noopener noreferrer">examples/generics.sak<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — reverse an array and read its
+first element with a fallback, for both <code>Int</code> and <code>String</code>.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/word_count.sak" target="_blank" rel="noopener noreferrer">word_count<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> and <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/csv_totals.sak" target="_blank" rel="noopener noreferrer">csv_totals<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — exact token counts and quoted CSV fields.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/select_csv.sak" target="_blank" rel="noopener noreferrer">select_csv<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — <code>INPUT|- OUTPUT COLUMN [COLUMN ...]</code>. Stream a projection in the requested order.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/order_release/src/main.sak" target="_blank" rel="noopener noreferrer">order_release<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — <code>SOURCE CANDIDATE OUTPUT</code>. Check each decoded order before publishing it.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/latency_report.sak" target="_blank" rel="noopener noreferrer">latency_report<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — <code>[INPUT|-]</code>. Read <code>status,ms</code> CSV and print JSON counts, p50 and p95.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/csv_to_jsonl.sak" target="_blank" rel="noopener noreferrer">csv_to_jsonl<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — <code>INPUT.csv|- OUTPUT.jsonl</code>. Convert a header and records into one JSON object per line.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/csv_totals_db.sak" target="_blank" rel="noopener noreferrer">csv_totals_db<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — <code>INPUT.csv|- OUTPUT.csv</code>. Aggregate signed amounts with a private temporary SQLite database.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/settle_csv.sak" target="_blank" rel="noopener noreferrer">settle_csv<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — <code>INPUT|- OUTPUT BPS</code>. Calculate each fee, then publish the detailed CSV and print JSON totals.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/reconcile_csv.sak" target="_blank" rel="noopener noreferrer">reconcile_csv<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — <code>SETTLED BANK REPORT</code>. Compare net payouts by ID and publish just the discrepancies.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/sort_csv.sak" target="_blank" rel="noopener noreferrer">sort_csv<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — <code>INPUT|- OUTPUT COLUMN</code>. Stably sort logical CSV records by one column using temporary SQLite.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/tail_lines.sak" target="_blank" rel="noopener noreferrer">tail_lines<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — maintain a sliding window from stdin.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/replace_file.sak" target="_blank" rel="noopener noreferrer">replace_file<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — <code>INPUT OUTPUT OLD NEW MAX_BYTES</code>. Stream a literal replacement and print the count after publication.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/json_get.sak" target="_blank" rel="noopener noreferrer">json_get<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — select a subtree with a JSON Pointer.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/jsonl_get.sak" target="_blank" rel="noopener noreferrer">jsonl_get<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — select one value per JSON Lines record in parallel, preserving the valid prefix. Try <code>Get-Content examples/metrics/records.jsonl | python -m sakust run examples/jsonl_get.sak -- 3 /value</code>.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/jsonl_file.sak" target="_blank" rel="noopener noreferrer">jsonl_file<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — <code>INPUT OUTPUT [POINTER]</code>. Stream a complete JSON Lines snapshot to a file or compact it in place.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/jsonl_dir.sak" target="_blank" rel="noopener noreferrer">jsonl_dir<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — <code>DIRECTORY OUTPUT.ndjson [POINTER]</code>. Publish one report from all regular <code>.jsonl</code> files in a stable folder.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/fetch_json.sak" target="_blank" rel="noopener noreferrer">fetch_json<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — select a JSON subtree from a bounded HTTP(S) response.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/serve_file.sak" target="_blank" rel="noopener noreferrer">serve_file<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — serve one selected file at <code>/file</code> until the first successful GET.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/json_api.sak" target="_blank" rel="noopener noreferrer">json_api<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — <code>json_api [PORT [CONNECTIONS [WORKERS]]]</code>. POST a UTF-8 document to <code>/select?path=/items/0</code> or check <code>GET /health</code>. An empty <code>path=</code> selects the entire document.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/inventory_api/src/main.sak" target="_blank" rel="noopener noreferrer">inventory_api<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — apply stock changes over HTTP using the <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/ledger_db/src/lib.sak" target="_blank" rel="noopener noreferrer">same transactions<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> as the CLI.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/outbox/src/main.sak" target="_blank" rel="noopener noreferrer">outbox<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — queue sales in <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/outbox/src/store.sak" target="_blank" rel="noopener noreferrer">SQLite<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>, resume after losing a receipt and <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/outbox/src/audit.sak" target="_blank" rel="noopener noreferrer">check the ledger<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/wav_info.sak" target="_blank" rel="noopener noreferrer">wav_info<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — inspect 8/16-bit mono/stereo PCM in a RIFF file.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/metrics/src/main.sak" target="_blank" rel="noopener noreferrer">metrics<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — group JSON Lines with a <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/series/src/lib.sak" target="_blank" rel="noopener noreferrer">local library<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/ledger/src/main.sak" target="_blank" rel="noopener noreferrer">ledger<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — replay inventory events with deduplication, a size budget and sorted JSON Lines output. Pass <code>[--output REPORT] [MAX_EVENTS]</code> to publish to a file or limit distinct events.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/ledger_db/src/main.sak" target="_blank" rel="noopener noreferrer">ledger_db<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> — keep event IDs and balances across runs in a local SQLite file.</li>
+</ul>
+</article>
+    <div class="source"><a href="https://github.com/hristoforzxc/Sakust/blob/main/README.md" target="_blank" rel="noopener noreferrer">Исходник на GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></div>
+    </main>
+    <aside class="toc"><strong>На странице</strong><nav aria-label="На странице"><a href="#learn-sakust-in-russian">Learn Sakust in Russian</a><a href="#windows-x64-kit-with-the-offline-course">Windows x64 kit with the offline course</a><a href="#build-requirements">Build requirements</a><a href="#install-the-cli">Install the CLI</a><a href="#edit-sakust-in-vs-code">Edit Sakust in VS Code</a><a href="#format-a-file-or-package">Format a file or package</a><a href="#run">Run</a><a href="#hello-world">Hello world</a><a href="#projects-and-tests">Projects and tests</a><a href="#language-reference">Language reference</a><a href="#timestamps-and-deadlines">Timestamps and deadlines</a><a href="#publishing-a-complete-file">Publishing a complete file</a><a href="#find-a-delimiter-or-replace-a-byte-sequence">Find a delimiter or replace a byte sequence</a><a href="#calculate-a-fee-for-each-payment">Calculate a fee for each payment</a><a href="#reconcile-two-ordered-csv-files">Reconcile two ordered CSV files</a><a href="#sort-a-csv-file-stably-before-reconciliation">Sort a CSV file stably before reconciliation</a><a href="#stream-csv-into-json-lines">Stream CSV into JSON Lines</a><a href="#merge-a-folder-of-json-lines-files">Merge a folder of JSON Lines files</a><a href="#persisting-inventory-with-sqlite">Persisting inventory with SQLite</a><a href="#reading-json-over-http">Reading JSON over HTTP</a><a href="#serving-the-same-inventory-over-http">Serving the same inventory over HTTP</a><a href="#restarting-a-checkout-after-a-lost-reply">Restarting a checkout after a lost reply</a><a href="#answering-another-client-during-an-upload">Answering another client during an upload</a><a href="#calling-c11-adapters">Calling C11 adapters</a><a href="#compiler-layout">Compiler layout</a><a href="#memory-model-and-supported-boundaries">Memory model and supported boundaries</a><a href="#select-and-verify-a-shipping-report">Select and verify a shipping report</a><a href="#sequential-array-processing">Sequential array processing</a><a href="#parallel-array-processing">Parallel array processing</a><a href="#background-tasks">Background tasks</a><a href="#current-limits">Current limits</a><a href="#examples">Examples</a></nav>
+    </aside></div>
+<footer class="footer"><div class="wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><span>Версия 0.2.0</span><nav aria-label="Материалы"><a href="course.html">Контрольные работы</a><a href="comparison.html">Сравнение языков</a><a href="benchmarks.html">Измерения</a><a href="https://github.com/hristoforzxc/Sakust" rel="noopener noreferrer" target="_blank">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></div></footer>
+<dialog id="navigation" aria-label="Навигация"><div class="dialog-top"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><button data-close aria-label="Закрыть меню"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<nav aria-label="Мобильное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a><a href="course.html">Контрольные работы</a><a href="https://github.com/hristoforzxc/Sakust">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></dialog>
+<dialog id="search" aria-label="Поиск по курсу"><div class="dialog-top"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><input id="query" aria-label="Поисковый запрос" maxlength="200" type="search" autocomplete="off" placeholder="Тема, термин или код" autofocus><button data-close aria-label="Закрыть поиск"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<div id="result-status" role="status"></div><nav id="results" aria-label="Результаты поиска"></nav></dialog>
+<div id="notice" role="status"></div><noscript><p class="wrap">Включи JavaScript для поиска, проверки ответов и сохранения прогресса. Все главы и исходники доступны по ссылкам.</p></noscript>
+</body></html>

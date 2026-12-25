@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Проверка своего кода · Sakust</title>
+<meta name="description" content="Проверка своего кода. Практический курс программирования на Sakust с исходниками, заданиями и разбором результатов.">
+<meta name="theme-color" content="#0b1721"><link rel="icon" href="assets/sakust-avatar.svg" type="image/svg+xml">
+<script>try{if(localStorage.getItem('sakust:theme')==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head>
+<body data-chapters="48" data-exercises="task-01 task-02 task-03 task-05 task-06 task-07 task-10 task-14 task-18 task-25 task-39 task-45 task-46 task-47 task-48 fix-29 fix-32 fix-39 fix-46 fix-47">
+<a class="skip button" href="#main">К содержанию</a>
+<header class="header"><div class="bar wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a>
+<nav class="navigation" aria-label="Основное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a></nav>
+<div class="tools"><button type="button" class="search-button" aria-label="Поиск по курсу" aria-haspopup="dialog" id="find"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><span>Поиск по курсу</span><kbd>Ctrl K</kbd></button>
+<button type="button" class="tool" id="theme" aria-label="Светлая тема" title="Светлая тема"><svg aria-hidden="true" class="icon i-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg aria-hidden="true" class="icon i-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13.1A9.2 9.2 0 1 1 10.9 3 7.2 7.2 0 0 0 21 13.1Z"/></svg></button>
+<a class="tool github" href="https://github.com/hristoforzxc/Sakust" target="_blank" rel="noopener noreferrer" aria-label="Sakust на GitHub" title="Sakust на GitHub"><svg aria-hidden="true" class="icon i-github" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 22v-3.4c-3.9 1.3-4.3-2-5.8-2.5M15 22v-3.5a3.3 3.3 0 0 0-1-2.5c3.3-.3 6.6-1.5 6.6-7.1 0-1.5-.5-2.7-1.4-3.6.3-1 .2-2.4-.3-3.5-1.7 0-3.1.8-4 1.5a14 14 0 0 0-5.8 0c-.9-.7-2.3-1.5-4-1.5-.5 1.1-.6 2.5-.3 3.5a5 5 0 0 0-1.4 3.6c0 5.6 3.3 6.8 6.6 7.1a3.3 3.3 0 0 0-1 2.5"/></svg></a>
+<button type="button" class="tool" id="menu" aria-label="Меню" aria-haspopup="dialog"><svg aria-hidden="true" class="icon i-menu" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button></div></div></header>
+<div class="reader"><aside class="sidebar"><a href="index.html#course" class="back"><svg aria-hidden="true" class="icon i-back" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m7 7-7-7 7-7"/></svg> Программа курса</a>
+    <div class="progress"><div><span>Пройдено</span> <strong data-progress>0 из 48</strong></div><progress aria-label="Пройденные главы" max="48" value="0"></progress></div><nav aria-label="Все главы"><details ><summary>Основы языка<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="01"  href="01-start.html"><span class="num">01</span><span>Первый запуск</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="02"  href="02-values.html"><span class="num">02</span><span>Значения и типы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="03"  href="03-control.html"><span class="num">03</span><span>Условия и циклы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="04"  href="04-functions.html"><span class="num">04</span><span>Функции и ошибки</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="05"  href="05-text.html"><span class="num">05</span><span>Текст</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="06"  href="06-collections.html"><span class="num">06</span><span>Массивы и словари</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="07"  href="07-types.html"><span class="num">07</span><span>Структуры и обобщения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="08"  href="08-cli.html"><span class="num">08</span><span>Командная строка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Данные и алгоритмы<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="09"  href="09-csv.html"><span class="num">09</span><span>CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="10"  href="10-json.html"><span class="num">10</span><span>JSON</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="11"  href="11-algorithms.html"><span class="num">11</span><span>Алгоритмы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="12"  href="12-memory.html"><span class="num">12</span><span>Память</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="13"  href="13-projects.html"><span class="num">13</span><span>Пакеты и тесты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="14"  href="14-wav.html"><span class="num">14</span><span>Двоичный формат WAV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="15"  href="15-ffi.html"><span class="num">15</span><span>Вызов C</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="16"  href="16-compiler.html"><span class="num">16</span><span>Компилятор и скорость</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Первый проект<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="17"  href="17-metrics.html"><span class="num">17</span><span>Потоковая статистика</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="18"  href="18-ledger.html"><span class="num">18</span><span>Проект ledger</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="19"  href="19-reliability.html"><span class="num">19</span><span>Проверка гарантий</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="20"  href="20-release.html"><span class="num">20</span><span>Выпуск и сопровождение</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Базы данных и HTTP<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="21"  href="21-sqlite.html"><span class="num">21</span><span>Журнал на SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="22"  href="22-http.html"><span class="num">22</span><span>Остатки по HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="23"  href="23-parallel.html"><span class="num">23</span><span>Параллельная обработка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="24"  href="24-server.html"><span class="num">24</span><span>Сервер и касса</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="25"  href="25-defer.html"><span class="num">25</span><span>Выход из блока и defer</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="26"  href="26-files.html"><span class="num">26</span><span>Отчёт целиком или прошлая версия</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="27"  href="27-editor.html"><span class="num">27</span><span>VS Code и проверка изменений</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="28"  href="28-concurrent-server.html"><span class="num">28</span><span>Две кассы и последняя пачка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Надёжность сервиса<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="29"  href="29-enums.html"><span class="num">29</span><span>Варианты и match</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="30"  href="30-bundles.html"><span class="num">30</span><span>Передать проект на другую машину</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="31"  href="31-outbox.html"><span class="num">31</span><span>Касса выключилась после продажи</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="32"  href="32-propagation.html"><span class="num">32</span><span>Передача ошибки через ? и сверка квитанций</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="33"  href="33-directories.html"><span class="num">33</span><span>Один отчёт из нескольких выгрузок</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="34"  href="34-streaming-csv.html"><span class="num">34</span><span>Потоковый CSV и перенос в JSON Lines</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="35"  href="35-csv-sqlite.html"><span class="num">35</span><span>Суммы во временной базе SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="36"  href="36-prepared-sql.html"><span class="num">36</span><span>Повторное выполнение SQL</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Инструменты разработчика<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="37"  href="37-format.html"><span class="num">37</span><span>Единый формат исходников</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="38"  href="38-environment.html"><span class="num">38</span><span>Настройки из окружения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="39"  href="39-tasks.html"><span class="num">39</span><span>Фоновые задачи и сверка остатков</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="40"  href="40-search.html"><span class="num">40</span><span>Поиск и замена в больших файлах</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="41"  href="41-registry.html"><span class="num">41</span><span>Каталог пакетов</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Прикладные задачи<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="42"  href="42-money.html"><span class="num">42</span><span>Комиссии и возвраты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="43"  href="43-reconcile.html"><span class="num">43</span><span>Сверка выплат</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="44"  href="44-sort-csv.html"><span class="num">44</span><span>Сортировка выписки CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="45"  href="45-arrays.html"><span class="num">45</span><span>Задержки HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>От требований до выпуска<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="46"  href="46-lambdas.html"><span class="num">46</span><span>Лямбды и короткое замыкание</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="47"  href="47-selection.html"><span class="num">47</span><span>Выбор столбцов CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="48"  href="48-release.html"><span class="num">48</span><span>Проверка перед выпуском</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details>
+    <div class="extras"><a href="course.html" >Контрольные работы и план курса</a><a href="coding.html" aria-current="page">Проверка своего кода</a><a href="reference.html" >Справочник</a><a href="comparison.html" >Сравнение языков</a><a href="compiler.html" >Компилятор · EN</a><a href="benchmarks.html" >Измерения · EN</a></div></nav></aside><main id="main" tabindex="-1">
+    <div class="trail"><a href="index.html#course">Курс</a><svg aria-hidden="true" class="icon i-next" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg><span>Материалы</span></div>
+    <details class="mini-toc"><summary><svg aria-hidden="true" class="icon i-list" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13"/></svg> На странице <svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary><nav><a href="#как-решать-задачи">Как решать задачи</a><a href="#как-изменить-код">Как изменить код</a><a href="#пять-заданий-с-проверкой-своего-кода">Пять заданий с проверкой своего кода</a><a href="#ограничения-браузера">Ограничения браузера</a><a href="#сборка-из-исходников">Сборка из исходников</a></nav></details>
+    <article><h1 id="тренажёр-sakust" tabindex="-1">Тренажёр Sakust</h1>
+<p>Если хочешь писать код самостоятельно, перейди к <a href="#пять-заданий-с-проверкой-своего-кода">пяти заданиям с локальной проверкой</a>.</p>
+<p>Распакуй архив курса целиком, открой <code>lab.html</code> в браузере и выбери задачу. Оставь рядом каталог <code>lab/</code> и остальные ресурсы сайта. После загрузки страницы сервер и подключение к интернету для вычислений не нужны. Браузер должен поддерживать WebAssembly и Web Workers.</p>
+<h2 id="как-решать-задачи" tabindex="-1">Как решать задачи</h2>
+<ol>
+<li>Прочитай условие и открой подсказку, если нужна. Кнопки под условием подставляют примеры и очищают прогноз.</li>
+<li>В поле «Входные данные» измени текст, который программа прочитает из <code>stdin</code>. Вход в браузере использует UTF-8 и переводы строк LF. Поле передаётся целиком, без добавочного перевода строки.</li>
+<li>Введи предполагаемый вывод в поле «Твой прогноз». Нажми «Проверить прогноз» или Ctrl+Enter, на Mac — ⌘+Enter. Чтобы просто увидеть результат, оставь прогноз пустым и нажми «Запустить».</li>
+<li>Сравни ответ и разбор. Учитываются пробелы, кавычки, регистр и порядок строк. Последний перевод строки можно опустить. При расхождении тренажёр назовёт первую несовпавшую строку. При ошибке ввода он покажет <code>stderr</code> и код завершения. В этом случае прогноз не оценивается.</li>
+<li>«Сбросить» возвращает первый пример текущей задачи. Изменение данных, прогноза или задачи отменяет текущий запуск и убирает его результат. Черновики ввода и прогноза сохраняются при переключении задач в пределах открытой страницы.</li>
+</ol>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Задача</th>
+<th>Что проверить</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Скидка</td>
+<td>Сравни <code>7 120</code> и <code>8 120</code>. Вторая полная четвёрка даёт ещё одну бесплатную книгу.</td>
+</tr>
+<tr>
+<td>Словарь</td>
+<td>Введи <code>Дом дом Дом</code>. Наблюдай, как регистр влияет на число ключей и порядок вывода.</td>
+</tr>
+<tr>
+<td>CSV в JSON</td>
+<td>Введи <code>1,&quot;Земля, море&quot;</code>. Запятая в кавычках останется внутри названия. Попробуй разделить название переводом строки, сохранив кавычки.</td>
+</tr>
+<tr>
+<td>Замыкание</td>
+<td>Оставь только порог <code>200</code>. Для пустого массива получишь три строки — <code>[]</code>, <code>false</code> и <code>true</code>.</td>
+</tr>
+<tr>
+<td>Отгрузка</td>
+<td>Сравни <code>010,1,010,1</code> и <code>010,1,10,1</code>. При потере ведущего нуля проверка прервётся. В этой задаче пара записей сведена в одну строку. В <a href="48-release.html">главе 48</a> проверяются два файла и замена отчёта.</td>
+</tr>
+</tbody></table>
+</div><h2 id="как-изменить-код" tabindex="-1">Как изменить код</h2>
+<p>Браузер запускает пять заранее собранных программ. Нажми «Скачать» в тренажёре. Сохрани файл в корне репозитория под предложенным именем с <code>my_</code> в начале. Для задания «Замыкание» это <code>my_threshold.sak</code>. Если используешь другое имя, замени его в командах. Подготовь <a href="01-start.html">локальный компилятор</a> и выполни команду в папке проекта. Ниже приведён пример для задачи о замыканиях.</p>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust check my_threshold.sak
+python -m sakust run my_threshold.sak
+</code></pre></figure>
+<p>Введи данные и нажми Enter. Для завершения ввода в Windows нажми Ctrl+Z и Enter, в Linux — Ctrl+D. Команда <code>run</code> заново компилирует файл.</p>
+<h2 id="пять-заданий-с-проверкой-своего-кода" tabindex="-1">Пять заданий с проверкой своего кода</h2>
+<p>В браузере можно предсказывать результат. Здесь ты меняешь программу и запускаешь её на своём компьютере. Начни с копии одного из пяти файлов. Каждое следующее задание можно решать независимо.</p>
+<h3 id="подготовка-в-windows" tabindex="-1">Подготовка в Windows</h3>
+<p>Открой PowerShell в корне репозитория или в папке <code>src</code> распакованного комплекта Windows. Рядом должны находиться <code>pyproject.toml</code>, <code>sakust</code>, <code>site</code> и <code>tools</code>. Если у тебя только архив сайта с <code>lab.html</code>, возьми полный комплект или исходники проекта. Установи Python 3.11 или новее и Visual Studio Build Tools с MSVC x64 и Windows SDK по <a href="01-start.html">главе 01</a>. После установки проверка работает без сети. Для неё достаточно Python и штатного компилятора C.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python tools/check_practice.py --list
+python tools/check_practice.py --show cart
+Get-ChildItem -Path .\site\lab\*.sak -File | ForEach-Object {
+    $copy = &quot;.\my_$($_.Name)&quot;
+    if (-not (Test-Path -LiteralPath $copy)) {
+        Copy-Item -LiteralPath $_.FullName -Destination $copy
+    }
+}
+python tools/check_practice.py cart my_cart.sak
+</code></pre></figure>
+<p>Блок с <code>Get-ChildItem</code> создаст пять рабочих копий и сохранит уже существующие. При первом запуске увидишь, что для <code>4 120</code> исходная версия печатает <code>360</code>, а задача требует <code>480</code>. Открой <code>my_cart.sak</code> в редакторе, измени расчёт, сохрани файл в UTF-8 и повтори <strong>только последнюю команду</strong>. Если путь содержит пробелы, возьми его в кавычки. На Linux подготовь GCC или Clang и создай копию командой <code>cp -n site/lab/cart.sak my_cart.sak</code>.</p>
+<h3 id="как-читать-результат" tabindex="-1">Как читать результат</h3>
+<ul>
+<li><code>--list</code> перечисляет задачи и число проверок. <code>--show words</code> печатает условие и все входы с ожидаемыми ответами. Эти команды не собирают и не запускают программы.</li>
+<li>Для проверки передай имя задания и свой файл <code>.sak</code>. <a href="https://github.com/hristoforzxc/Sakust/blob/main/tools/check_practice.py" target="_blank" rel="noopener noreferrer">Проверяющая программа<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> собирает его один раз и запускает каждый пример в новом процессе в отдельной временной папке. Программа работает с твоими правами. Запускай только свой код или код, которому доверяешь.</li>
+<li>При успехе упражнения пиши через <code>print</code> в <code>stdout</code> и заверши программу с кодом <code>0</code>. Каждая строка, включая последнюю, должна заканчиваться переводом строки. Поток <code>stderr</code> должен оставаться пустым.</li>
+<li>На ошибочных данных напиши причину в <code>stderr</code> через <code>eprint</code> и верни <code>1</code>. Сохрани <code>stdout</code> пустым даже при ошибке в последней записи. Для первых трёх задач текст ошибки свободный. Для двух последних важен номер записи.</li>
+<li>На первой неудаче увидишь вход, ожидаемый и фактический вывод, подсказку и при расхождении в <code>stdout</code> номер строки и столбца. В кавычках <code>\n</code> обозначает перенос, <code>\r</code> — возврат каретки, <code>\t</code> — табуляцию. Для каждого примера действуют лимиты 3 секунды и 32 КиБ на каждый поток вывода.</li>
+<li>Сразу после запуска в PowerShell проверь <code>$LASTEXITCODE</code>. Код самой проверки <code>0</code> означает, что все примеры прошли, <code>1</code> — расхождение или превышение лимита, <code>2</code> — ошибка вызова, сборки или запуска. Правильный отказ программы на ошибочных данных засчитывается как пройденный пример.</li>
+</ul>
+<h3 id="1-каждая-пятая-книга-в-подарок--10-проверок" tabindex="-1">1. Каждая пятая книга в подарок · 10 проверок</h3>
+<p>Возьми <a href="lab/cart.sak" download="my_cart.sak" data-source="func main() -&gt; Int {
+    let fields = words(read_stdin());
+    if len(fields) != 2 {
+        eprint(&quot;Введите количество и цену через пробел.&quot;);
+        return 1;
+    }
+    let count = try_parse_int(fields[0]);
+    let price = try_parse_int(fields[1]);
+    if !count.ok || !price.ok || count.value &lt; 0 || price.value &lt; 0
+        || count.value &gt; 1000000 || price.value &gt; 1000000 {
+        eprint(&quot;Нужны два целых числа от 0 до 1000000.&quot;);
+        return 1;
+    }
+    let free = count.value / 4;
+    let paid = count.value - free;
+    print(paid * price.value);
+    return 0;
+}
+">cart.sak <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a>. Покупатель получает бесплатную книгу за каждую полную пятёрку. Сохрани проверку двух целых чисел от 0 до 1 000 000 включительно. Выведи сумму к оплате. Вспомни <a href="02-values.html">целочисленное деление</a>.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Вход</th>
+<th>Что должно произойти</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>4 120</code></td>
+<td>К оплате <code>480</code>. Полной пятёрки ещё нет.</td>
+</tr>
+<tr>
+<td><code>5 120</code></td>
+<td>Снова <code>480</code>. Пятая книга бесплатна.</td>
+</tr>
+<tr>
+<td><code>12 30</code></td>
+<td>К оплате <code>300</code> за десять книг.</td>
+</tr>
+<tr>
+<td><code>3 -1</code></td>
+<td>Отрицательная цена. Верни ошибку.</td>
+</tr>
+</tbody></table>
+</div><p>Проверь решение командой <code>python tools/check_practice.py cart my_cart.sak</code>.</p>
+<h3 id="2-замеры-на-границе-порога--8-проверок" tabindex="-1">2. Замеры на границе порога · 8 проверок</h3>
+<p>Возьми <a href="lab/threshold.sak" download="my_threshold.sak" data-source="import std.result;
+
+func main() -&gt; Int {
+    let tokens = words(read_stdin());
+    if len(tokens) == 0 {
+        eprint(&quot;Введите порог и, по желанию, замеры.&quot;);
+        return 1;
+    }
+    let parsed = array_map(tokens, std.result.integer);
+    match std.result.collect(parsed) {
+        Err(reason) {
+            eprint(&quot;Порог и замеры должны быть целыми числами.&quot;);
+            return 1;
+        }
+        Ok(data) {
+            let limit = data[0];
+            var times: Array&lt;Int&gt; = [];
+            for i in 1..len(data) {
+                push(times, data[i]);
+            }
+            let slow = array_filter(times, ms =&gt; ms &gt; limit);
+            let labels = array_map(slow, ms =&gt; str(ms));
+            print(&quot;[&quot; + join(labels, &quot;,&quot;) + &quot;]&quot;);
+            print(array_any(times, ms =&gt; ms &gt; limit));
+            print(array_all(times, ms =&gt; ms &gt; limit));
+            return 0;
+        }
+    }
+}
+">threshold.sak <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a>. Первый элемент задаёт порог. Замер считается медленным, если он <strong>больше порога или равен ему</strong>. Примени это условие в отборе и в обеих проверках. Сохрани порядок и повторы. В <a href="46-lambdas.html">главе 46</a> разбирается, как лямбда захватывает порог.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Вход</th>
+<th>Ожидаемые строки вывода или ошибка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>200 200</code></td>
+<td><code>[200]</code>, <code>true</code>, <code>true</code></td>
+</tr>
+<tr>
+<td><code>5 9 2 5 5 1 7</code></td>
+<td><code>[9,5,5,7]</code>, <code>true</code>, <code>false</code></td>
+</tr>
+<tr>
+<td><code>7</code></td>
+<td><code>[]</code>, <code>false</code>, <code>true</code>. У пустого набора нет контрпримера.</td>
+</tr>
+<tr>
+<td><code>5 7 x</code></td>
+<td>Ошибка в последнем замере.</td>
+</tr>
+</tbody></table>
+</div><p>Проверь решение командой <code>python tools/check_practice.py threshold my_threshold.sak</code>.</p>
+<h3 id="3-словарь-частых-слов--10-проверок" tabindex="-1">3. Словарь частых слов · 10 проверок</h3>
+<p>Возьми <a href="lab/words.sak" download="my_words.sak" data-source="func main() {
+    var counts: Map&lt;String, Int&gt; = {};
+    for word in words(read_stdin()) {
+        counts[word] = get_or(counts, word, 0) + 1;
+    }
+    print(len(counts));
+    for word, count in counts {
+        print(word + &quot; &quot; + str(count));
+    }
+}
+">words.sak <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a>. Первый элемент задаёт минимальную частоту, это положительное целое число. Считай только следующие за ним слова. Измени сигнатуру <code>main</code>, чтобы она возвращала <code>Int</code>. Также добавь <code>return 0</code> в конце успешного пути. Выведи число разных слов с частотой не меньше минимума, затем по строке <code>слово частота</code> для каждого из них в порядке первого появления. Сохрани регистр и пунктуацию. В <a href="06-collections.html">главе 06</a> показан обход словаря.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Вход</th>
+<th>Ожидаемые строки вывода или ошибка</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>2 я он он я я все</code></td>
+<td><code>2</code>, <code>я 3</code>, <code>он 2</code>. Слово «я» встретилось первым.</td>
+</tr>
+<tr>
+<td><code>2 2 2 1</code></td>
+<td><code>1</code>, <code>2 2</code>. Первое число задаёт условие.</td>
+</tr>
+<tr>
+<td><code>1</code></td>
+<td>Только <code>0</code>, так как слов нет.</td>
+</tr>
+<tr>
+<td><code>0 текст</code></td>
+<td>Ошибка в минимальной частоте.</td>
+</tr>
+</tbody></table>
+</div><p>Проверь решение командой <code>python tools/check_practice.py words my_words.sak</code>.</p>
+<h3 id="4-каталог-из-csv--10-проверок" tabindex="-1">4. Каталог из CSV · 10 проверок</h3>
+<p>Возьми <a href="lab/records.sak" download="my_records.sak" data-source="import std.csv;
+import std.json;
+
+func main() -&gt; Int {
+    let rows = std.csv.parse(read_stdin());
+    if !rows.ok {
+        eprint(&quot;Ошибка CSV в записи &quot; + str(rows.record)
+                + &quot;. Проверьте кавычки.&quot;);
+        return 1;
+    }
+    var titles: Array&lt;String&gt; = [];
+    for i, fields in rows.value {
+        if len(fields) != 2 {
+            eprint(&quot;В записи &quot; + str(i + 1)
+                    + &quot; нужны два поля через запятую.&quot;);
+            return 1;
+        }
+        push(titles, std.json.quote(fields[1]));
+    }
+    print(&quot;[&quot; + join(titles, &quot;,&quot;) + &quot;]&quot;);
+    return 0;
+}
+">records.sak <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a>. В каждой записи без заголовка три поля — непустой номер, название и признак <code>да</code> или <code>нет</code>. Выведи компактный JSON-массив названий с признаком <code>да</code>. Разреши пустые названия, сохрани порядок и повторы. Проверь также записи с признаком <code>нет</code>. Начинай сообщение об ошибке с <code>Запись N. </code> и допиши причину. Считай записи с единицы. Перенос внутри кавычек остаётся частью поля. Сверься с главами про <a href="09-csv.html">CSV</a> и <a href="10-json.html">JSON</a>.</p>
+<figure  class="block"><figcaption><span>CSV</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать CSV"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>1,&quot;Земля, море&quot;,да
+2,Лес,нет
+3,&quot;Порт &quot;&quot;Мир&quot;&quot;&quot;,да
+</code></pre></figure>
+<figure  class="block"><figcaption><span>JSON</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать JSON"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>[&quot;Земля, море&quot;,&quot;Порт \&quot;Мир\&quot;&quot;]
+</code></pre></figure>
+<p>Убери <code>2</code> перед первой запятой во второй записи. Теперь программа должна указать на запись 2 в <code>stderr</code>. При пустом вводе ожидается <code>[]</code>.</p>
+<p>Проверь решение командой <code>python tools/check_practice.py records my_records.sak</code>.</p>
+<h3 id="5-повторный-номер-заказа--12-проверок" tabindex="-1">5. Повторный номер заказа · 12 проверок</h3>
+<p>Возьми <a href="lab/release.sak" download="my_release.sak" data-source="import std.csv;
+
+func reject(record: Int, reason: String) -&gt; Int {
+    eprint(&quot;Запись &quot; + str(record) + &quot;. &quot; + reason);
+    return 1;
+}
+
+func main() -&gt; Int {
+    let rows = std.csv.parse(read_stdin());
+    if !rows.ok {
+        return reject(rows.record, &quot;Проверьте кавычки CSV.&quot;);
+    }
+    if len(rows.value) == 0 {
+        eprint(&quot;Добавьте хотя бы один заказ.&quot;);
+        return 1;
+    }
+    var units = 0;
+    for i, fields in rows.value {
+        if len(fields) != 4 {
+            return reject(i + 1, &quot;Нужно четыре поля.&quot;);
+        }
+        if fields[0] == &quot;&quot; || fields[0] != fields[2] {
+            return reject(i + 1, &quot;Номер заказа пуст или изменён.&quot;);
+        }
+        if fields[1] != fields[3] {
+            return reject(i + 1, &quot;Запись количества изменилась.&quot;);
+        }
+        let qty = try_parse_int(fields[1]);
+        if !qty.ok || qty.value &lt;= 0 {
+            return reject(i + 1, &quot;Нужно положительное целое количество.&quot;);
+        }
+        if qty.value &gt; 9223372036854775807 - units {
+            return reject(i + 1, &quot;Сумма не помещается в Int.&quot;);
+        }
+        units = units + qty.value;
+    }
+    let count = str(len(rows.value));
+    print(&quot;{\&quot;rows\&quot;:&quot; + count + &quot;,\&quot;units\&quot;:&quot; + str(units) + &quot;}&quot;);
+    return 0;
+}
+">release.sak <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a>. Сохрани исходные проверки и их сообщения. CSV содержит четыре поля — номер, количество, копия номера, копия количества. Сверяй поля как текст. Например, <code>007</code> и <code>7</code> обозначают разные заказы, а записи количества <code>2</code> и <code>02</code> внутри одной пары расходятся.</p>
+<p>После сверки полей и проверки положительного количества проверь, встречался ли номер раньше. Сделай это <strong>до</strong> проверки переполнения суммы. На повторе верни <code>1</code> и выведи через <code>eprint</code> строку <code>Запись N. Повтор номера из записи M.</code>. Здесь <code>N</code> обозначает текущую запись, <code>M</code> — первую с этим номером. Для хранения номеров записей подойдёт <code>Map&lt;String, Int&gt;</code>.</p>
+<figure  class="block"><figcaption><span>CSV</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать CSV"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>007,2,007,2
+7,03,7,03
+007,1,007,1
+</code></pre></figure>
+<p>Ожидается <code>Запись 3. Повтор номера из записи 1.</code> в <code>stderr</code> и пустой <code>stdout</code>. Удали третью строку и получишь <code>{&quot;rows&quot;:2,&quot;units&quot;:5}</code>. В <a href="48-release.html">главе 48</a> похожая сверка применяется к двум файлам.</p>
+<p>Проверь решение командой <code>python tools/check_practice.py release my_release.sak</code>.</p>
+<h3 id="сравнение-с-готовыми-решениями" tabindex="-1">Сравнение с готовыми решениями</h3>
+<p>После самостоятельной попытки открой нужный файл — <a href="lab/answers/cart.sak" download="answer_cart.sak" data-source="func main() -&gt; Int {
+    let fields = words(read_stdin());
+    if len(fields) != 2 {
+        eprint(&quot;Введите количество и цену через пробел.&quot;);
+        return 1;
+    }
+    let count = try_parse_int(fields[0]);
+    let price = try_parse_int(fields[1]);
+    if !count.ok || !price.ok || count.value &lt; 0 || price.value &lt; 0
+        || count.value &gt; 1000000 || price.value &gt; 1000000 {
+        eprint(&quot;Нужны два целых числа от 0 до 1000000.&quot;);
+        return 1;
+    }
+    let free = count.value / 5;
+    let paid = count.value - free;
+    print(paid * price.value);
+    return 0;
+}
+">cart <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a>, <a href="lab/answers/threshold.sak" download="answer_threshold.sak" data-source="import std.result;
+
+func main() -&gt; Int {
+    let tokens = words(read_stdin());
+    if len(tokens) == 0 {
+        eprint(&quot;Введите порог и, по желанию, замеры.&quot;);
+        return 1;
+    }
+    let parsed = array_map(tokens, std.result.integer);
+    match std.result.collect(parsed) {
+        Err(reason) {
+            eprint(&quot;Порог и замеры должны быть целыми числами.&quot;);
+            return 1;
+        }
+        Ok(data) {
+            let limit = data[0];
+            var times: Array&lt;Int&gt; = [];
+            for i in 1..len(data) {
+                push(times, data[i]);
+            }
+            let slow = array_filter(times, ms =&gt; ms &gt;= limit);
+            let labels = array_map(slow, ms =&gt; str(ms));
+            print(&quot;[&quot; + join(labels, &quot;,&quot;) + &quot;]&quot;);
+            print(array_any(times, ms =&gt; ms &gt;= limit));
+            print(array_all(times, ms =&gt; ms &gt;= limit));
+            return 0;
+        }
+    }
+}
+">threshold <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a>, <a href="lab/answers/words.sak" download="answer_words.sak" data-source="func main() -&gt; Int {
+    let tokens = words(read_stdin());
+    if len(tokens) == 0 {
+        eprint(&quot;Укажите минимальную частоту.&quot;);
+        return 1;
+    }
+    let minimum = try_parse_int(tokens[0]);
+    if !minimum.ok || minimum.value &lt;= 0 {
+        eprint(&quot;Минимальная частота должна быть положительным целым числом.&quot;);
+        return 1;
+    }
+    var counts: Map&lt;String, Int&gt; = {};
+    for i in 1..len(tokens) {
+        let word = tokens[i];
+        counts[word] = get_or(counts, word, 0) + 1;
+    }
+    var selected: Array&lt;String&gt; = [];
+    for word, count in counts {
+        if count &gt;= minimum.value {
+            push(selected, word + &quot; &quot; + str(count));
+        }
+    }
+    print(len(selected));
+    for line in selected {
+        print(line);
+    }
+    return 0;
+}
+">words <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a>, <a href="lab/answers/records.sak" download="answer_records.sak" data-source="import std.csv;
+import std.json;
+
+func reject(record: Int, reason: String) -&gt; Int {
+    eprint(&quot;Запись &quot; + str(record) + &quot;. &quot; + reason);
+    return 1;
+}
+
+func main() -&gt; Int {
+    let rows = std.csv.parse(read_stdin());
+    if !rows.ok {
+        return reject(rows.record, &quot;Проверьте кавычки CSV.&quot;);
+    }
+    var titles: Array&lt;String&gt; = [];
+    for i, fields in rows.value {
+        if len(fields) != 3 {
+            return reject(i + 1, &quot;Нужны три поля.&quot;);
+        }
+        if fields[0] == &quot;&quot; {
+            return reject(i + 1, &quot;Укажите номер.&quot;);
+        }
+        if fields[2] == &quot;да&quot; {
+            push(titles, std.json.quote(fields[1]));
+        } else if fields[2] != &quot;нет&quot; {
+            return reject(i + 1, &quot;В третьем поле укажите да или нет.&quot;);
+        }
+    }
+    print(&quot;[&quot; + join(titles, &quot;,&quot;) + &quot;]&quot;);
+    return 0;
+}
+">records <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a> или <a href="lab/answers/release.sak" download="answer_release.sak" data-source="import std.csv;
+
+func reject(record: Int, reason: String) -&gt; Int {
+    eprint(&quot;Запись &quot; + str(record) + &quot;. &quot; + reason);
+    return 1;
+}
+
+func main() -&gt; Int {
+    let rows = std.csv.parse(read_stdin());
+    if !rows.ok {
+        return reject(rows.record, &quot;Проверьте кавычки CSV.&quot;);
+    }
+    if len(rows.value) == 0 {
+        eprint(&quot;Добавьте хотя бы один заказ.&quot;);
+        return 1;
+    }
+    var seen: Map&lt;String, Int&gt; = {};
+    var units = 0;
+    for i, fields in rows.value {
+        if len(fields) != 4 {
+            return reject(i + 1, &quot;Нужно четыре поля.&quot;);
+        }
+        if fields[0] == &quot;&quot; || fields[0] != fields[2] {
+            return reject(i + 1, &quot;Номер заказа пуст или изменён.&quot;);
+        }
+        if fields[1] != fields[3] {
+            return reject(i + 1, &quot;Запись количества изменилась.&quot;);
+        }
+        let qty = try_parse_int(fields[1]);
+        if !qty.ok || qty.value &lt;= 0 {
+            return reject(i + 1, &quot;Нужно положительное целое количество.&quot;);
+        }
+        if has(seen, fields[0]) {
+            return reject(i + 1, &quot;Повтор номера из записи &quot; + str(seen[fields[0]]) + &quot;.&quot;);
+        }
+        seen[fields[0]] = i + 1;
+        if qty.value &gt; 9223372036854775807 - units {
+            return reject(i + 1, &quot;Сумма не помещается в Int.&quot;);
+        }
+        units = units + qty.value;
+    }
+    let count = str(len(rows.value));
+    print(&quot;{\&quot;rows\&quot;:&quot; + count + &quot;,\&quot;units\&quot;:&quot; + str(units) + &quot;}&quot;);
+    return 0;
+}
+">release <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a>. Допустимы разные способы решения. Проверка сравнивает поведение программы на 50 примерах по пяти заданиям. Для дополнительной проверки придумай собственный вход на границе условия и запусти свой файл, например <code>python -m sakust run my_threshold.sak</code>.</p>
+<h2 id="ограничения-браузера" tabindex="-1">Ограничения браузера</h2>
+<p>Каждый запуск получает отдельный воркер. Лимиты составляют 8192 байта входа, 32768 байт суммарного вывода <code>stdout</code> и <code>stderr</code>, 32 МиБ линейной памяти WebAssembly и 3 секунды на выполнение. При превышении лимита вывода частичный результат отбрасывается. Счётчик ввода показывает байты UTF-8. Например, буква «я» занимает два байта.</p>
+<p>Если браузер запрещает локальные воркеры, из каталога с <code>lab.html</code> можно запустить <code>python -m http.server 8000 --bind 127.0.0.1</code> и открыть <code>http://127.0.0.1:8000/lab.html</code>. Для остановки нажми Ctrl+C.</p>
+<h2 id="сборка-из-исходников" tabindex="-1">Сборка из исходников</h2>
+<p>Понадобятся Python 3.11 или новее, Node.js 22 и Zig 0.14.1. Помести Zig в <code>PATH</code> или задай переменную <code>SAKUST_ZIG</code> с путём к исполняемому файлу. Выполни команды из корня репозитория.</p>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>npm --prefix tools/book ci --ignore-scripts --no-audit --no-fund
+node site/build.mjs build/academy
+python -m unittest discover -s tests -p test_site_lab.py -v
+</code></pre></figure>
+<p>Сборщик сайта вызывает <code>python site/lab/build.py build/academy</code> и оформляет страницу <code>build/academy/lab.html</code>. Каждая программа компилируется из своего <code>.sak</code> в C, затем Zig создаёт модуль <code>wasm32-wasi</code>. В итоговый <code>lab/lab.js</code> входят модули, воркер WASI Preview 1 и интерфейс. Тесты проверяют примеры, диагностику, ограничения, воспроизводимость сборки из разных каталогов и совпадение вывода с Node WASI.</p>
+</article>
+    <div class="source"><a href="https://github.com/hristoforzxc/Sakust/blob/main/site/lab/README.md" target="_blank" rel="noopener noreferrer">Исходник на GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></div>
+    </main>
+    <aside class="toc"><strong>На странице</strong><nav aria-label="На странице"><a href="#как-решать-задачи">Как решать задачи</a><a href="#как-изменить-код">Как изменить код</a><a href="#пять-заданий-с-проверкой-своего-кода">Пять заданий с проверкой своего кода</a><a href="#ограничения-браузера">Ограничения браузера</a><a href="#сборка-из-исходников">Сборка из исходников</a></nav>
+    </aside></div>
+<footer class="footer"><div class="wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><span>Версия 0.2.0</span><nav aria-label="Материалы"><a href="course.html">Контрольные работы</a><a href="comparison.html">Сравнение языков</a><a href="benchmarks.html">Измерения</a><a href="https://github.com/hristoforzxc/Sakust" rel="noopener noreferrer" target="_blank">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></div></footer>
+<dialog id="navigation" aria-label="Навигация"><div class="dialog-top"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><button data-close aria-label="Закрыть меню"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<nav aria-label="Мобильное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a><a href="course.html">Контрольные работы</a><a href="https://github.com/hristoforzxc/Sakust">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></dialog>
+<dialog id="search" aria-label="Поиск по курсу"><div class="dialog-top"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><input id="query" aria-label="Поисковый запрос" maxlength="200" type="search" autocomplete="off" placeholder="Тема, термин или код" autofocus><button data-close aria-label="Закрыть поиск"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<div id="result-status" role="status"></div><nav id="results" aria-label="Результаты поиска"></nav></dialog>
+<div id="notice" role="status"></div><noscript><p class="wrap">Включи JavaScript для поиска, проверки ответов и сохранения прогресса. Все главы и исходники доступны по ссылкам.</p></noscript>
+</body></html>

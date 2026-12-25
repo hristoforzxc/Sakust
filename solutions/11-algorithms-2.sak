@@ -1,0 +1,23 @@
+import std.queue;
+
+func distances(edges: Array<Array<Int>>) -> Array<Int> {
+    var dist: Array<Int> = [];
+    for row in edges { push(dist, -1); }
+    let pending = std.queue.empty<Int>();
+    dist[0] = 0;
+    std.queue.add(pending, 0);
+    while std.queue.size(pending) > 0 {
+        let v = std.queue.take(pending);
+        for next in edges[v] {
+            if dist[next] != -1 { continue; }
+            dist[next] = dist[v] + 1;
+            std.queue.add(pending, next);
+        }
+    }
+    return dist;
+}
+
+func main() {
+    let edges: Array<Array<Int>> = [[1, 2], [0, 3], [3], [1], []];
+    for d in distances(edges) { print(d); }
+}

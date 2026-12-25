@@ -1,0 +1,20 @@
+import std.http;
+import std.json;
+
+func main() {
+    let url = arg_at(0) + "/echo";
+    let item = "чай \"Утро\"";
+    let body = "{\"id\":\"s1\",\"item\":" + std.json.quote(item) + "}";
+    let r = std.http.post_json(url, body, 4096, 3000);
+    assert(r.ok, r.error);
+    assert(r.status == 200, "unexpected status");
+    let doc = std.json.parse(decode_utf8(r.body));
+    assert(doc.ok, doc.error);
+    let field = std.json.get(doc.value, "item");
+    assert(field.ok, field.error);
+    print(std.json.text(field.value));
+    let broken = std.http.post_json(url, "{", 4096, 3000);
+    assert(broken.ok, broken.error);
+    print(broken.status);
+    print(decode_utf8(broken.body));
+}

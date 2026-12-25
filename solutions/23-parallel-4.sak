@@ -1,0 +1,14 @@
+import std.http;
+import std.url;
+
+func status(path: String) -> String {
+    let r = std.http.get(arg_at(0) + path, 4096, 3000);
+    if !r.ok { return "transfer failed"; }
+    return "HTTP " + str(r.status);
+}
+
+func main() {
+    let known = "/stock?item=" + std.url.encode_component("чай + кофе");
+    let paths = ["/stock?item=missing", known, "/cut"];
+    for row in parallel_map(paths, 3, status) { print(row); }
+}

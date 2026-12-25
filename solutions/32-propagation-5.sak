@@ -1,0 +1,42 @@
+import std.json;
+import std.result;
+import std.sqlite;
+
+func open_copy(path: String, name: String) -> std.result.Result<std.sqlite.Database, String> {
+    let r = std.sqlite.open_readonly(path, 1000);
+    if !r.ok { return ::Err(name + " open: " + r.error); }
+    return ::Ok(r.value);
+}
+
+func rows(r: std.sqlite.Result, name: String) -> std.result.Result<Array<Array<std.sqlite.Value>>, String> {
+    if !r.ok { return ::Err(name + " query: " + r.error); }
+    return ::Ok(r.rows);
+}
+
+func lost(queue_path: String, shop_path: String) -> std.result.Result<Array<String>, String> {
+    let q = open_copy(queue_path, "queue")?;
+    defer std.sqlite.close(q);
+    let shop = open_copy(shop_path, "ledger")?;
+    defer std.sqlite.close(shop);
+    let sql = "SELECT id FROM outbox WHERE confirmed_ms IS NOT NULL ORDER BY seq";
+    let receipts = rows(std.sqlite.query(q, sql, [], 10000), "queue")?;
+    var missing: Array<String> = [];
+    for receipt in receipts {
+        let id = receipt[0];
+        if id.kind != "text" { return ::Err("invalid receipt id"); }
+        let found = rows(std.sqlite.query(shop, "SELECT 1 FROM events WHERE id=?", [id], 1), "ledger")?;
+        if len(found) == 0 { push(missing, id.text); }
+    }
+    return ::Ok(missing);
+}
+
+func main() -> Int {
+    if arg_count() != 2 { eprint("usage: lost QUEUE LEDGER"); return 2; }
+    match lost(arg_at(0), arg_at(1)) {
+        Err(reason) { eprint(reason); return 1; }
+        Ok(ids) {
+            for id in ids { print(std.json.quote(id)); }
+            return 0;
+        }
+    }
+}

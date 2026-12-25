@@ -1,0 +1,40 @@
+import std.csv;
+
+func reject(record: Int, reason: String) -> Int {
+    eprint("Запись " + str(record) + ". " + reason);
+    return 1;
+}
+
+func main() -> Int {
+    let rows = std.csv.parse(read_stdin());
+    if !rows.ok {
+        return reject(rows.record, "Проверьте кавычки CSV.");
+    }
+    if len(rows.value) == 0 {
+        eprint("Добавьте хотя бы один заказ.");
+        return 1;
+    }
+    var units = 0;
+    for i, fields in rows.value {
+        if len(fields) != 4 {
+            return reject(i + 1, "Нужно четыре поля.");
+        }
+        if fields[0] == "" || fields[0] != fields[2] {
+            return reject(i + 1, "Номер заказа пуст или изменён.");
+        }
+        if fields[1] != fields[3] {
+            return reject(i + 1, "Запись количества изменилась.");
+        }
+        let qty = try_parse_int(fields[1]);
+        if !qty.ok || qty.value <= 0 {
+            return reject(i + 1, "Нужно положительное целое количество.");
+        }
+        if qty.value > 9223372036854775807 - units {
+            return reject(i + 1, "Сумма не помещается в Int.");
+        }
+        units = units + qty.value;
+    }
+    let count = str(len(rows.value));
+    print("{\"rows\":" + count + ",\"units\":" + str(units) + "}");
+    return 0;
+}

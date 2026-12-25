@@ -1,0 +1,27 @@
+import std.money;
+import std.result;
+
+func invoice(price: String, units: Int) -> Result<std.money.Amount, String> {
+    let each = std.money.parse(price)?;
+    return std.money.multiply(each, units);
+}
+
+func show(price: String, units: Int) {
+    match invoice(price, units) {
+        Ok(total) {
+            print(str(total.cents) + " -> " + std.money.format(total));
+        }
+        Err(reason) {
+            print(reason);
+        }
+    }
+}
+
+func main() {
+    show("129.90", 3);
+    show("+001.2", 1);
+    show("-0.01", 1);
+    show("1.200", 1);
+    show("-92233720368547758.08", 1);
+    show("-92233720368547758.08", -1);
+}

@@ -1,0 +1,21 @@
+struct Mean { count: Int; value: Float; }
+
+func add(old: Mean, x: Float) -> Mean {
+    let count = old.count + 1;
+    let n = to_float(count);
+    let diff = x - old.value;
+    var mean = old.value;
+    if is_finite(diff) { mean = mean + diff / n; }
+    else { mean = (mean - mean / n) + x / n; }
+    return Mean { count: count, value: mean };
+}
+
+func test_extreme() {
+    let s = Mean { count: 1, value: 1.7e308 };
+    assert(add(s, -1.7e308).value == 0.0, "nonfinite subtraction");
+}
+
+func main() {
+    let start = Mean { count: 1, value: 13.25 };
+    print(float_text(add(start, 8.75).value));
+}

@@ -1,0 +1,16 @@
+import std.env;
+
+func main() -> Int {
+    let label = std.env.get("SHOP_LABEL");
+    if !label.ok {
+        eprint(label.error);
+        return 2;
+    }
+    if !label.found {
+        print("Daily sales");
+    } else if label.value != "" {
+        print(label.value);
+    }
+    print("007: 120");
+    return 0;
+}

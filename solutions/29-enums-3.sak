@@ -1,0 +1,47 @@
+import std.result;
+
+struct Line { number: Int; raw: String; }
+struct Problem { line: Line; reason: String; }
+
+func quantity(line: Line) -> Result<Int, Problem> {
+    match std.result.integer(line.raw) {
+        Err(reason) { return Result<Int, Problem>::Err(Problem { line: line, reason: reason }); }
+        Ok(n) {
+            if n < 0 {
+                return Result<Int, Problem>::Err(Problem { line: line, reason: "отрицательное количество" });
+            }
+            return Result<Int, Problem>::Ok(n);
+        }
+    }
+}
+
+func check(lines: Array<String>, workers: Int) -> Result<Array<Int>, Problem> {
+    var input: Array<Line> = [];
+    for i in 0..len(lines) { push(input, Line { number: i + 1, raw: lines[i] }); }
+    let results = parallel_map(input, workers, quantity);
+    return std.result.collect(results);
+}
+
+func show(lines: Array<String>) {
+    match check(lines, 3) {
+        Ok(values) { print("принято: " + str(len(values))); }
+        Err(p) { print(str(p.line.number) + ": " + p.line.raw + " (" + p.reason + ")"); }
+    }
+}
+
+func test_first_error() {
+    for workers in [1, 2, 4] {
+        match check(["12", "x", "-3", "5"], workers) {
+            Ok(xs) { assert(false, "ожидали ошибку"); }
+            Err(p) { assert(p.line.number == 2 && p.line.raw == "x", "порядок строк"); }
+        }
+    }
+}
+
+func main() {
+    show(["12", "x", "-3", "5"]);
+    show(["12", "0", "-3", "5"]);
+    show(["12", "0", "3", "5"]);
+    let empty: Array<String> = [];
+    show(empty);
+}

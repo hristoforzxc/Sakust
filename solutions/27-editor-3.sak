@@ -1,0 +1,14 @@
+func receive(stock: Int, delivery: Int) -> Int {
+    if delivery > 0 {
+        let boxes = delivery;
+        return stock + boxes;
+    }
+    return stock;
+}
+
+func test_delivery() {
+    assert(receive(7, 3) == 10, "wrong stock after delivery");
+    assert(receive(7, 0) == 7, "empty delivery changed stock");
+}
+
+func main() { print(receive(7, 3)); }

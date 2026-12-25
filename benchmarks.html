@@ -1,0 +1,793 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Измерения · EN · Sakust</title>
+<meta name="description" content="Измерения · EN. Практический курс программирования на Sakust с исходниками, заданиями и разбором результатов.">
+<meta name="theme-color" content="#0b1721"><link rel="icon" href="assets/sakust-avatar.svg" type="image/svg+xml">
+<script>try{if(localStorage.getItem('sakust:theme')==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head>
+<body data-chapters="48" data-exercises="task-01 task-02 task-03 task-05 task-06 task-07 task-10 task-14 task-18 task-25 task-39 task-45 task-46 task-47 task-48 fix-29 fix-32 fix-39 fix-46 fix-47">
+<a class="skip button" href="#main">К содержанию</a>
+<header class="header"><div class="bar wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a>
+<nav class="navigation" aria-label="Основное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a></nav>
+<div class="tools"><button type="button" class="search-button" aria-label="Поиск по курсу" aria-haspopup="dialog" id="find"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><span>Поиск по курсу</span><kbd>Ctrl K</kbd></button>
+<button type="button" class="tool" id="theme" aria-label="Светлая тема" title="Светлая тема"><svg aria-hidden="true" class="icon i-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg aria-hidden="true" class="icon i-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13.1A9.2 9.2 0 1 1 10.9 3 7.2 7.2 0 0 0 21 13.1Z"/></svg></button>
+<a class="tool github" href="https://github.com/hristoforzxc/Sakust" target="_blank" rel="noopener noreferrer" aria-label="Sakust на GitHub" title="Sakust на GitHub"><svg aria-hidden="true" class="icon i-github" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 22v-3.4c-3.9 1.3-4.3-2-5.8-2.5M15 22v-3.5a3.3 3.3 0 0 0-1-2.5c3.3-.3 6.6-1.5 6.6-7.1 0-1.5-.5-2.7-1.4-3.6.3-1 .2-2.4-.3-3.5-1.7 0-3.1.8-4 1.5a14 14 0 0 0-5.8 0c-.9-.7-2.3-1.5-4-1.5-.5 1.1-.6 2.5-.3 3.5a5 5 0 0 0-1.4 3.6c0 5.6 3.3 6.8 6.6 7.1a3.3 3.3 0 0 0-1 2.5"/></svg></a>
+<button type="button" class="tool" id="menu" aria-label="Меню" aria-haspopup="dialog"><svg aria-hidden="true" class="icon i-menu" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button></div></div></header>
+<div class="reader"><aside class="sidebar"><a href="index.html#course" class="back"><svg aria-hidden="true" class="icon i-back" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m7 7-7-7 7-7"/></svg> Программа курса</a>
+    <div class="progress"><div><span>Пройдено</span> <strong data-progress>0 из 48</strong></div><progress aria-label="Пройденные главы" max="48" value="0"></progress></div><nav aria-label="Все главы"><details ><summary>Основы языка<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="01"  href="01-start.html"><span class="num">01</span><span>Первый запуск</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="02"  href="02-values.html"><span class="num">02</span><span>Значения и типы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="03"  href="03-control.html"><span class="num">03</span><span>Условия и циклы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="04"  href="04-functions.html"><span class="num">04</span><span>Функции и ошибки</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="05"  href="05-text.html"><span class="num">05</span><span>Текст</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="06"  href="06-collections.html"><span class="num">06</span><span>Массивы и словари</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="07"  href="07-types.html"><span class="num">07</span><span>Структуры и обобщения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="08"  href="08-cli.html"><span class="num">08</span><span>Командная строка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Данные и алгоритмы<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="09"  href="09-csv.html"><span class="num">09</span><span>CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="10"  href="10-json.html"><span class="num">10</span><span>JSON</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="11"  href="11-algorithms.html"><span class="num">11</span><span>Алгоритмы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="12"  href="12-memory.html"><span class="num">12</span><span>Память</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="13"  href="13-projects.html"><span class="num">13</span><span>Пакеты и тесты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="14"  href="14-wav.html"><span class="num">14</span><span>Двоичный формат WAV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="15"  href="15-ffi.html"><span class="num">15</span><span>Вызов C</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="16"  href="16-compiler.html"><span class="num">16</span><span>Компилятор и скорость</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Первый проект<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="17"  href="17-metrics.html"><span class="num">17</span><span>Потоковая статистика</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="18"  href="18-ledger.html"><span class="num">18</span><span>Проект ledger</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="19"  href="19-reliability.html"><span class="num">19</span><span>Проверка гарантий</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="20"  href="20-release.html"><span class="num">20</span><span>Выпуск и сопровождение</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Базы данных и HTTP<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="21"  href="21-sqlite.html"><span class="num">21</span><span>Журнал на SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="22"  href="22-http.html"><span class="num">22</span><span>Остатки по HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="23"  href="23-parallel.html"><span class="num">23</span><span>Параллельная обработка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="24"  href="24-server.html"><span class="num">24</span><span>Сервер и касса</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="25"  href="25-defer.html"><span class="num">25</span><span>Выход из блока и defer</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="26"  href="26-files.html"><span class="num">26</span><span>Отчёт целиком или прошлая версия</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="27"  href="27-editor.html"><span class="num">27</span><span>VS Code и проверка изменений</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="28"  href="28-concurrent-server.html"><span class="num">28</span><span>Две кассы и последняя пачка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Надёжность сервиса<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="29"  href="29-enums.html"><span class="num">29</span><span>Варианты и match</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="30"  href="30-bundles.html"><span class="num">30</span><span>Передать проект на другую машину</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="31"  href="31-outbox.html"><span class="num">31</span><span>Касса выключилась после продажи</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="32"  href="32-propagation.html"><span class="num">32</span><span>Передача ошибки через ? и сверка квитанций</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="33"  href="33-directories.html"><span class="num">33</span><span>Один отчёт из нескольких выгрузок</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="34"  href="34-streaming-csv.html"><span class="num">34</span><span>Потоковый CSV и перенос в JSON Lines</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="35"  href="35-csv-sqlite.html"><span class="num">35</span><span>Суммы во временной базе SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="36"  href="36-prepared-sql.html"><span class="num">36</span><span>Повторное выполнение SQL</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Инструменты разработчика<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="37"  href="37-format.html"><span class="num">37</span><span>Единый формат исходников</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="38"  href="38-environment.html"><span class="num">38</span><span>Настройки из окружения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="39"  href="39-tasks.html"><span class="num">39</span><span>Фоновые задачи и сверка остатков</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="40"  href="40-search.html"><span class="num">40</span><span>Поиск и замена в больших файлах</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="41"  href="41-registry.html"><span class="num">41</span><span>Каталог пакетов</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Прикладные задачи<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="42"  href="42-money.html"><span class="num">42</span><span>Комиссии и возвраты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="43"  href="43-reconcile.html"><span class="num">43</span><span>Сверка выплат</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="44"  href="44-sort-csv.html"><span class="num">44</span><span>Сортировка выписки CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="45"  href="45-arrays.html"><span class="num">45</span><span>Задержки HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>От требований до выпуска<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="46"  href="46-lambdas.html"><span class="num">46</span><span>Лямбды и короткое замыкание</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="47"  href="47-selection.html"><span class="num">47</span><span>Выбор столбцов CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="48"  href="48-release.html"><span class="num">48</span><span>Проверка перед выпуском</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details>
+    <div class="extras"><a href="course.html" >Контрольные работы и план курса</a><a href="coding.html" >Проверка своего кода</a><a href="reference.html" >Справочник</a><a href="comparison.html" >Сравнение языков</a><a href="compiler.html" >Компилятор · EN</a><a href="benchmarks.html" aria-current="page">Измерения · EN</a></div></nav></aside><main id="main" tabindex="-1">
+    <div class="trail"><a href="index.html#course">Курс</a><svg aria-hidden="true" class="icon i-next" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg><span>Материалы</span></div>
+    <details class="mini-toc"><summary><svg aria-hidden="true" class="icon i-list" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13"/></svg> На странице <svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary><nav><a href="#csv-column-selection">CSV column selection</a><a href="#http-latency">HTTP latency</a><a href="#stable-csv-sorting">Stable CSV sorting</a><a href="#ordered-payout-reconciliation">Ordered payout reconciliation</a><a href="#payment-fees">Payment fees</a><a href="#binary-file-replacement">Binary file replacement</a><a href="#stock-snapshots">Stock snapshots</a><a href="#csv-totals-repeated-and-distinct-groups">CSV totals: repeated and distinct groups</a><a href="#csv-to-sqlite-cost-of-preparing-the-same-upsert-per-row">CSV to SQLite: cost of preparing the same UPSERT per row</a><a href="#word-count-ten-implementations">Word count: ten implementations</a><a href="#compute-workloads">Compute workloads</a><a href="#run">Run</a><a href="#interpretation">Interpretation</a><a href="#workload-parity-criteria">Workload parity criteria</a><a href="#json-lines-ordered-selection">JSON Lines: ordered selection</a><a href="#memory-and-historical-comparisons">Memory and historical comparisons</a></nav></details>
+    <article lang="en"><h1 id="sakust-benchmarks" tabindex="-1">Sakust benchmarks</h1>
+<p><a href="comparison.html">Сравнение на русском</a> · <a href="16-compiler.html">Лабораторная работа</a></p>
+<h2 id="csv-column-selection" tabindex="-1">CSV column selection</h2>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python benchmarks/select_csv.py
+python benchmarks/select_csv.py --output select-csv-local.json
+python benchmarks/verify.py
+</code></pre></figure>
+<p><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/select_csv.sak" target="_blank" rel="noopener noreferrer">select_csv<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> looks up column positions once. For
+each row, <code>array_map(indices, i =&gt; fields[i])</code> reads from the current
+record. The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/select_csv.py" target="_blank" rel="noopener noreferrer">driver<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> builds a second Sakust program by
+replacing just this expression with a loop that reserves the same space
+and pushes the chosen fields into a new array. The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/select_csv_peer.py" target="_blank" rel="noopener noreferrer">Python peer<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+uses <code>csv.reader</code>, <code>itemgetter</code> and <code>csv.writer</code>. All three stream the input
+and write a temporary file next to the destination. They replace the destination
+only after reading the full input. The Python peer covers the measured data.
+Only the Sakust CLI enforces the separate 65,536-byte limits on input and output
+records.</p>
+<p>The narrow projection selects <code>note</code>, <code>id</code> and <code>точка,код</code> in that order. The
+wide projection reverses all eight columns of the same 4,426,528-byte input.
+A generator constructs the expected bytes directly from the row number.
+The inputs include a UTF-8 BOM, leading zeros, empty fields, doubled quotes
+and embedded CRLF pairs. After each run the driver verifies the exact output,
+JSON summary, input bytes and absence of temporary files. A separate test
+appends a two-field row and requires exit code 1, the logical record number,
+empty stdout and an unchanged previous report.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th align="right">Rows</th>
+<th align="right">Selected</th>
+<th align="right">Output bytes</th>
+<th align="right">Sakust lambda</th>
+<th align="right">Sakust loop</th>
+<th align="right">CPython 3.12.7</th>
+<th align="right">Peak bytes in each Sakust build</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="right">257</td>
+<td align="right">3</td>
+<td align="right">10,573</td>
+<td align="right">4.766 ms</td>
+<td align="right">4.678 ms</td>
+<td align="right">47.507 ms</td>
+<td align="right">187,447</td>
+</tr>
+<tr>
+<td align="right">65,536</td>
+<td align="right">3</td>
+<td align="right">2,699,286</td>
+<td align="right">106.757 ms</td>
+<td align="right">103.925 ms</td>
+<td align="right">163.539 ms</td>
+<td align="right">524,842</td>
+</tr>
+<tr>
+<td align="right">65,536</td>
+<td align="right">8</td>
+<td align="right">4,098,844</td>
+<td align="right">139.663 ms</td>
+<td align="right">135.265 ms</td>
+<td align="right">192.398 ms</td>
+<td align="right">525,063</td>
+</tr>
+</tbody></table>
+</div><p><a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/select-csv-2026-12-26.json" target="_blank" rel="noopener noreferrer">Medians of nine runs<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> after two warmups per command
+in rotating order on Windows 10 x64, Ryzen 5 5600X, MSVC 14.44.35207. Timing
+includes process startup, I/O and file replacement. It excludes building,
+generating inputs and verifying the result. The two Sakust ranges overlap on
+all three workloads. On eight columns the loop ranged from 131.385 to 316.671 ms,
+including the slowest sample, and the lambda ranged from 129.377 to 160.940 ms.
+Separate builds measured requested heap bytes in generated C under a 2 MiB
+limit. All ended with zero live bytes on success and late rejection. The meter
+excludes stacks, library internals and OS caches. <a href="https://github.com/hristoforzxc/Sakust/blob/main/tests/test_select_csv.py" target="_blank" rel="noopener noreferrer">CLI tests<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
+<h2 id="http-latency" tabindex="-1">HTTP latency</h2>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python benchmarks/latency.py
+python benchmarks/latency.py --output latency-local.json
+python benchmarks/verify.py
+</code></pre></figure>
+<p>The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/latency.py" target="_blank" rel="noopener noreferrer">driver<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> runs <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/latency_report.sak" target="_blank" rel="noopener noreferrer">Sakust array operations<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>,
+a generated single-loop variant of the same batch function and a
+<a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/latency_peer.py" target="_blank" rel="noopener noreferrer">streaming Python histogram<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>. Each reads CSV, validates
+every row, counts HTTP 2xx responses and computes nearest-rank p50 and p95.
+An independent full sort checks the exact JSON. A final <code>500,60001</code> must
+fail with the correct record number and empty stdout even though it is a
+non-2xx response. The Python peer covers these fixtures; the CLI also
+limits record bytes and accepts only signed decimal integers.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th align="right">Requests</th>
+<th align="right">Sakust arrays</th>
+<th align="right">Sakust loop</th>
+<th align="right">CPython 3.12.7</th>
+<th align="right">C heap peak, arrays / loop</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="right">257</td>
+<td align="right">4.511 ms</td>
+<td align="right">4.965 ms</td>
+<td align="right">55.372 ms</td>
+<td align="right">524,490 / 524,490 bytes</td>
+</tr>
+<tr>
+<td align="right">262,147</td>
+<td align="right">87.654 ms</td>
+<td align="right">77.851 ms</td>
+<td align="right">200.512 ms</td>
+<td align="right">970,249 / 969,494 bytes</td>
+</tr>
+</tbody></table>
+</div><p><a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/latency-2026-12-26.json" target="_blank" rel="noopener noreferrer">Nine samples<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> per command after two warmups, rotating
+the order, Windows 10 x64, Ryzen 5 5600X, MSVC 14.44.35207. Medians include
+startup and I/O. On the larger input the single loop avoided intermediate
+arrays and finished 9.803 ms sooner by median. Separate metered builds
+reported zero live bytes on both success and late rejection. Counts exclude
+stacks, libraries and OS caches. <a href="45-arrays.html">Lesson</a>.</p>
+<h2 id="stable-csv-sorting" tabindex="-1">Stable CSV sorting</h2>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python benchmarks/sort_csv.py
+python benchmarks/sort_csv.py --output sort-csv-local.json
+python benchmarks/verify.py
+</code></pre></figure>
+<p>Compares three stable UTF-8 sorts over 65,536 records (1,870,182 bytes) with
+quoted Cyrillic keys and a multiline note every 17th row:
+<a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/sort_csv.sak" target="_blank" rel="noopener noreferrer">Sakust<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> using a temporary SQLite <code>WITHOUT ROWID</code>
+table, a <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/sort_csv_peer.py" target="_blank" rel="noopener noreferrer">Python sqlite3 peer<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> using the same schema and page
+query, and Python in-memory <code>sorted()</code>. Every run checks byte-for-byte parity
+with an independent bucket oracle and verifies rollback on a malformed record at
+line 65,538.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Workload</th>
+<th align="right">Distinct keys</th>
+<th align="right">Sakust (SQLite)</th>
+<th align="right">Python (SQLite)</th>
+<th align="right">Python (in memory)</th>
+<th align="right">Sakust heap peak</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>repeated</td>
+<td align="right">128</td>
+<td align="right">210.254 ms</td>
+<td align="right">367.249 ms</td>
+<td align="right">160.788 ms</td>
+<td align="right">530,604 bytes</td>
+</tr>
+<tr>
+<td>distinct</td>
+<td align="right">65,536</td>
+<td align="right">379.622 ms</td>
+<td align="right">551.161 ms</td>
+<td align="right">153.722 ms</td>
+<td align="right">530,573 bytes</td>
+</tr>
+</tbody></table>
+</div><p><a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/sort-csv-2026-12-24.json" target="_blank" rel="noopener noreferrer">Medians of nine runs<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> after two warmups in rotating
+order on Windows 10 x64, Ryzen 5 5600X, MSVC 14.44.35207, CPython 3.12.7
+(linked SQLite <code>3.43.2</code> for Sakust vs <code>3.45.3</code> for Python). On the same external
+SQLite design Sakust is faster on both workloads, while Python in-memory sorting
+is faster on this 1.87 MB file because it skips B-tree writes and row encoding.
+The emitted-C heap meter peaked at 530,604 / 530,573 bytes on success and
+525,034 bytes on late rejection, all ending with <code>live=0</code>. SQLite&#39;s own cache,
+stacks and OS file cache are outside that meter.
+<a href="44-sort-csv.html">Walkthrough</a> · <a href="https://github.com/hristoforzxc/Sakust/blob/main/tests/test_csv_sort.py" target="_blank" rel="noopener noreferrer">Tests<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
+<h2 id="ordered-payout-reconciliation" tabindex="-1">Ordered payout reconciliation</h2>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python benchmarks/reconcile.py
+python benchmarks/reconcile.py --output reconcile-local.json
+python benchmarks/verify.py
+</code></pre></figure>
+<p>Both <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/reconcile_csv.sak" target="_blank" rel="noopener noreferrer">Sakust<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> and <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/reconcile_peer.py" target="_blank" rel="noopener noreferrer">Python<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+read two ordered CSV files, check settlement arithmetic and group adjacent
+IDs. They publish the same discrepancy report and counts. The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/reconcile.py" target="_blank" rel="noopener noreferrer">generator<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+writes known outcomes directly. Appending one out-of-order key must preserve
+the old report and produce no stdout. The Python peer uses <code>groupby</code> and
+<code>Decimal</code> on these fixtures; the Sakust command also limits input record bytes.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th align="right">Distinct IDs</th>
+<th align="right">Settlement rows</th>
+<th align="right">Bank rows</th>
+<th align="right">Sakust</th>
+<th align="right">Python 3.12.7</th>
+<th align="right">Sakust heap peak</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="right">512</td>
+<td align="right">896</td>
+<td align="right">768</td>
+<td align="right">5.251 ms</td>
+<td align="right">50.130 ms</td>
+<td align="right">416,136 bytes</td>
+</tr>
+<tr>
+<td align="right">65,536</td>
+<td align="right">114,688</td>
+<td align="right">98,304</td>
+<td align="right">140.526 ms</td>
+<td align="right">663.364 ms</td>
+<td align="right">524,919 bytes</td>
+</tr>
+<tr>
+<td align="right">1</td>
+<td align="right">1</td>
+<td align="right">131,072</td>
+<td align="right">34.823 ms</td>
+<td align="right">184.348 ms</td>
+<td align="right">524,732 bytes</td>
+</tr>
+</tbody></table>
+</div><p><a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/reconcile-2026-12-24.json" target="_blank" rel="noopener noreferrer">Medians of ten runs<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> with two warmups and alternating
+order on Windows 10 x64, Ryzen 5 5600X, MSVC 14.44.35207. Includes process startup
+and file publication; excludes sorting. A separate build meters requests from
+the generated C, excluding stacks, library internals and OS caches. All three
+workloads ended with zero live bytes on both acceptance and late rejection.
+<a href="43-reconcile.html">Exercise</a> · <a href="https://github.com/hristoforzxc/Sakust/blob/main/tests/test_reconcile.py" target="_blank" rel="noopener noreferrer">Dictionary oracle<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
+<h2 id="payment-fees" tabindex="-1">Payment fees</h2>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python benchmarks/settle.py
+python benchmarks/settle.py --output settle-local.json
+python benchmarks/verify.py
+</code></pre></figure>
+<p>The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/settle.py" target="_blank" rel="noopener noreferrer">harness<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> checks every CSV byte and the JSON summary for
+<a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/settle_csv.sak" target="_blank" rel="noopener noreferrer">settle_csv<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> and a <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/settle_peer.py" target="_blank" rel="noopener noreferrer">Python Decimal peer<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.
+At 125 basis points the fee in cents is the amount in cents divided by 80.
+An independent integer calculation uses the remainder to round ties to even.
+The workloads include duplicate IDs, a quoted comma, negative amounts and
+both tie directions. Appending a third fractional digit to a final payment
+must preserve the previous report. Python covers these fixtures; the Sakust
+CLI also enforces separate byte limits for input and output records.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th align="right">Payments</th>
+<th align="right">Sakust</th>
+<th align="right">Python 3.12.7</th>
+<th align="right">Sakust heap peak</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="right">512</td>
+<td align="right">5.419 ms</td>
+<td align="right">46.740 ms</td>
+<td align="right">524,665 bytes</td>
+</tr>
+<tr>
+<td align="right">65,536</td>
+<td align="right">111.730 ms</td>
+<td align="right">264.885 ms</td>
+<td align="right">524,876 bytes</td>
+</tr>
+</tbody></table>
+</div><p><a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/settle-2026-12-24.json" target="_blank" rel="noopener noreferrer">Ten samples<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> per command after two warmups, alternating
+order on Windows 10 x64, Ryzen 5 5600X, MSVC 14.44.35207. Medians include
+process startup, file I/O and publication. A separate build meters allocations
+requested by the emitted C under a 2 MiB limit. Both successful and rejected
+batches ended with zero live bytes. This excludes stacks, library internals
+and the OS file cache. <a href="42-money.html">Lesson and expected totals</a>.</p>
+<h2 id="binary-file-replacement" tabindex="-1">Binary file replacement</h2>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python benchmarks/rewrite_file.py
+python benchmarks/rewrite_ab.py --output rewrite-ab-local.json
+python benchmarks/verify.py
+</code></pre></figure>
+<p>The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/rewrite_file.py" target="_blank" rel="noopener noreferrer">memory check<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> builds <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/replace_file.sak" target="_blank" rel="noopener noreferrer">replace_file<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+with the test allocator and a 2 MiB budget. It checks the count, exit status,
+output bytes, preservation of the old destination one byte below the required
+limit, and zero live allocations on both exits. Stacks, library internals and
+the operating system&#39;s file cache are outside this measurement.</p>
+<p>The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/rewrite_ab.py" target="_blank" rel="noopener noreferrer">comparison<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> changes the <code>feed</code> loop in memory for the
+scalar baseline. With no prefix pending, the current version skips to the next
+possible first byte with <code>memchr</code>. The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/rewrite_peer.py" target="_blank" rel="noopener noreferrer">Python peer<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> reads
+the entire file, counts matches, checks the size, calls <code>bytes.replace</code> and
+publishes through a sibling temporary file. Each command starts a new process.
+The harness rotates the order, warms up three times, then times twelve runs
+per implementation. It verifies each output after stopping the clock.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th align="right">Input bytes</th>
+<th align="right">Replacements</th>
+<th align="right">Scalar Sakust</th>
+<th align="right">Current Sakust</th>
+<th align="right">Python</th>
+<th align="right">Current peak bytes</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="right">1,048,578</td>
+<td align="right">32</td>
+<td align="right">8.551 ms</td>
+<td align="right">6.620 ms</td>
+<td align="right">45.505 ms</td>
+<td align="right">525,877</td>
+</tr>
+<tr>
+<td align="right">8,388,610</td>
+<td align="right">256</td>
+<td align="right">30.527 ms</td>
+<td align="right">19.627 ms</td>
+<td align="right">65.097 ms</td>
+<td align="right">525,877</td>
+</tr>
+<tr>
+<td align="right">1,048,576</td>
+<td align="right">209,715</td>
+<td align="right">23.026 ms</td>
+<td align="right">22.343 ms</td>
+<td align="right">46.078 ms</td>
+<td align="right">525,797</td>
+</tr>
+</tbody></table>
+</div><p>Medians on Windows 10 x64, Ryzen 5 5600X, MSVC 14.44.35207, CPython 3.12.7.
+Each <code>猫</code> in the first two cases straddles a 16 KiB boundary. The dense case
+replaces <code>aba</code> in repeated <code>ababa</code>; the small difference between the two Sakust
+medians falls within the run-to-run variation. <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/rewrite-skip-2026-12-23.json" target="_blank" rel="noopener noreferrer">Samples and digests<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.
+The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/rewrite-file-2026-12-23.json" target="_blank" rel="noopener noreferrer">initial series<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> from <code>05c0719</code> had large
+outliers. Use the same-session comparison above to assess the loop change.</p>
+<h2 id="stock-snapshots" tabindex="-1">Stock snapshots</h2>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python benchmarks/stock_diff.py --output stock-local.json
+python benchmarks/stock_memory.py
+python benchmarks/verify.py
+</code></pre></figure>
+<p>The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/stock_diff.py" target="_blank" rel="noopener noreferrer">timing harness<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> builds two variants of <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/stock_diff.sak" target="_blank" rel="noopener noreferrer">stock_diff<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.
+They use the same parser, per-record cancellation checks and output path. The serial
+variant loads the current snapshot first, then the previous one. The task version
+starts loading the previous snapshot on its own thread before loading the current
+one. A <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/stock_peer.py" target="_blank" rel="noopener noreferrer">Python implementation<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> covers these valid LF inputs. Each
+launch includes process startup, both reads and captured stdout. The harness checks
+every output byte outside the timer, rotating the first implementation each round.
+Two warmups precede nine samples per program and input size.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th align="right">Rows per file</th>
+<th align="right">Changes</th>
+<th align="right">Serial Sakust</th>
+<th align="right">Sakust with task</th>
+<th align="right">Python 3.12.7</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="right">16</td>
+<td align="right">3</td>
+<td align="right">3.658 ms</td>
+<td align="right">3.493 ms</td>
+<td align="right">32.751 ms</td>
+</tr>
+<tr>
+<td align="right">32,768</td>
+<td align="right">6,144</td>
+<td align="right">112.168 ms</td>
+<td align="right">64.492 ms</td>
+<td align="right">175.369 ms</td>
+</tr>
+</tbody></table>
+</div><p>Medians on Windows x64, Ryzen 5 5600X, MSVC 14.44.35207. The two small Sakust
+series overlap. The larger run took 1.74 times as long in the serial version.
+The Python peer uses a different parser and starts a fresh interpreter each time.
+<a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/stock-diff-2026-12-23.json" target="_blank" rel="noopener noreferrer">Raw samples, corpus and C hashes<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
+<p>The separate <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/stock_memory.py" target="_blank" rel="noopener noreferrer">allocation check<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> serializes the test meter&#39;s
+updates across threads. Each file holds 128 rows of 65,536 bytes plus LF. The
+two threads share a 2 MiB budget for allocations requested by the generated C.
+Success and errors in either file must leave zero live bytes, with normal GC and
+collection at every safe point. Stack reservations, library internals and RSS are
+outside the meter. More distinct keys require more storage in the two maps.</p>
+<h2 id="csv-totals-repeated-and-distinct-groups" tabindex="-1">CSV totals: repeated and distinct groups</h2>
+<p>Run <code>python benchmarks/csv_memory.py</code> from the project root with the native
+toolchain. The harness feeds 64 distinct groups with 65,536 padding spaces
+each, then 20,000 or 500,000 updates to one group. It checks every output
+byte from stdin and file runs, the 2 MiB live allocation budget and a zero
+final balance. It repeats both cases with collection at every safe point.
+The last experiment feeds 8,193 distinct names totaling 2,138,373 bytes.
+The map must exhaust the budget before printing (exit 70). <code>csv_totals_db</code>
+must publish the exact result (exit 0). This part needs native SQLite with
+UPSERT support. The meter excludes SQLite&#39;s cache and any temporary files.
+These are allocation requests inside the generated program. RSS, stack,
+library internals and elapsed time are outside the experiment.
+<a href="comparison.html#потоковый-csv">Results and Python compatibility</a>.</p>
+<h2 id="csv-to-sqlite-cost-of-preparing-the-same-upsert-per-row" tabindex="-1">CSV to SQLite: cost of preparing the same UPSERT per row</h2>
+<figure  class="block"><figcaption><span>Bash</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Bash"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python benchmarks/csv_sqlite.py --output csv-local.json
+python benchmarks/verify.py
+</code></pre></figure>
+<p>The first command builds two native variants from the same <code>csv_totals_db.sak</code>
+and runs a Python peer with the default SQLite statement cache. Each reads
+65,536 valid ASCII sales, uses one transaction, fetches 32 groups per query
+and replaces a pre-existing file. We rotate launch order for two warmup and
+nine measured rounds per corpus. Each sample includes process startup through
+exit. The harness sets up the files and checks all output bytes outside the
+timer. Separate instrumented builds count explicit <code>sqlite3_prepare_v2</code> calls
+and verify the same output on each input. The timed C embeds logical module
+paths in assertion messages so its hash survives checkout relocation.
+The Python peer only covers this input format. The SQLite versions
+in the two runtimes can differ. The second command checks the <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/csv-sqlite-2026-12-23.json" target="_blank" rel="noopener noreferrer">published
+samples<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>, the <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/csv-sqlite-task-2026-12-23.json" target="_blank" rel="noopener noreferrer">repeat after the file registry change<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>, source files, generated C and corpora.
+<a href="comparison.html#время-импорта-csv-в-sqlite">Medians and limitations</a>.</p>
+<h2 id="word-count-ten-implementations" tabindex="-1">Word count: ten implementations</h2>
+<p>Each program reads the same file, validates UTF-8, rejects NUL, counts exact
+case-sensitive tokens and prints <code>token&lt;TAB&gt;decimal frequency&lt;LF&gt;</code> in order of
+first appearance. Separators are ASCII space and bytes 9 through 13. Vertical
+tab separates tokens; nonbreaking space does not. The harness computes an
+independent reference with a byte regex. It checks the entire stdout byte
+sequence and exit code after every warmup and timed process. Timing includes
+launch, file I/O, validation by the program, counting, formatting and capture;
+comparison by the harness is outside this timer. Each run is a fresh process,
+including JVM/JavaScript/.NET startup. Warmups warm the OS caches, not a
+persistent VM. Rotation changes the starting implementation in each round.</p>
+<p><strong>Median milliseconds</strong>, 8 samples after 2 warmups, Windows x64, 12 logical CPUs.
+<a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/words-release-2026-12-23.json" target="_blank" rel="noopener noreferrer">Raw measurements, source digests and versions<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Implementation</th>
+<th align="right">source</th>
+<th align="right">repeated</th>
+<th align="right">distinct</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Sakust 0.2.0</td>
+<td align="right">4.033</td>
+<td align="right">25.514</td>
+<td align="right">22.636</td>
+</tr>
+<tr>
+<td>Python 3.12.7</td>
+<td align="right">31.208</td>
+<td align="right">166.224</td>
+<td align="right">82.309</td>
+</tr>
+<tr>
+<td>Rust 1.100.1, checked</td>
+<td align="right">4.316</td>
+<td align="right">34.642</td>
+<td align="right">26.925</td>
+</tr>
+<tr>
+<td>C (MSVC)</td>
+<td align="right">3.477</td>
+<td align="right">16.549</td>
+<td align="right">27.240</td>
+</tr>
+<tr>
+<td>C++20 (MSVC)</td>
+<td align="right">3.648</td>
+<td align="right">34.222</td>
+<td align="right">38.670</td>
+</tr>
+<tr>
+<td>C# (Framework csc)</td>
+<td align="right">19.811</td>
+<td align="right">175.675</td>
+<td align="right">56.133</td>
+</tr>
+<tr>
+<td>Go 1.27.5</td>
+<td align="right">5.756</td>
+<td align="right">76.190</td>
+<td align="right">44.853</td>
+</tr>
+<tr>
+<td>JavaScript (Node 22)</td>
+<td align="right">38.676</td>
+<td align="right">143.303</td>
+<td align="right">120.561</td>
+</tr>
+<tr>
+<td>TypeScript (Bun 1.4.4)</td>
+<td align="right">20.589</td>
+<td align="right">137.371</td>
+<td align="right">79.291</td>
+</tr>
+<tr>
+<td>Java 25</td>
+<td align="right">57.129</td>
+<td align="right">162.601</td>
+<td align="right">123.954</td>
+</tr>
+</tbody></table>
+</div><p><code>source</code> is a frozen <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/source.txt" target="_blank" rel="noopener noreferrer">snapshot<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> of three test modules joined with
+LF (73,210 bytes, 1,560 distinct tokens). <code>repeated</code> exercises updates on 8 keys
+in 7,077,888 bytes. <code>distinct</code> emits 100,000 rows from 2,255,560 bytes. The
+last Sakust series ranged from 21.580 to 32.842 ms. See <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/word_count.py" target="_blank" rel="noopener noreferrer">word_count.py<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+for the exact generators and <a href="https://github.com/hristoforzxc/Sakust/tree/main/benchmarks/words/" target="_blank" rel="noopener noreferrer">words/<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> for the peer programs. C uses a
+custom hash table and platform UTF-8 validation; Rust uses its standard map.
+Sakust fuses one common counter loop. These are choices of implementation;
+the table cannot isolate type system, VM or language overhead.</p>
+<p>From the project root, with the corresponding compilers on PATH:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>py -3.12 benchmarks/word_count.py --runs 8 --warmups 2 --output benchmarks/local-words.json
+py -3.12 benchmarks/stream_memory.py --output benchmarks/local-memory.json
+py -3.12 benchmarks/text_scan.py --output benchmarks/local-scan.json
+py -3.12 benchmarks/profile_words.py --output benchmarks/local-phases.json
+py -3.12 benchmarks/verify.py
+</code></pre></figure>
+<p>The ten-way run needs Windows, MSVC, .NET Framework csc, Rust, Go, Node,
+Bun and a JDK. <code>--go</code> and <code>--bun</code> accept executable paths. Check the participant
+list: the runner omits optional tools it cannot find. The Windows phase profiler
+instruments temporary C, prints the table twice and verifies both copies; its
+operation replays are separate experiments, not summands of the end-to-end time.
+<code>verify.py</code> checks the committed reports without running the peer compilers.
+It recomputes statistics (allowing 0.001 ms for rounding), corpus and reference
+hashes, the release input source hashes and the memory harness fingerprints.
+It cannot reconstruct historical binaries or prove historical wall times.</p>
+<h2 id="compute-workloads" tabindex="-1">Compute workloads</h2>
+<p><a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/sakust-0.2.0-release-2026-12-23.json" target="_blank" rel="noopener noreferrer">Raw release report<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> · <a href="https://github.com/hristoforzxc/Sakust/tree/main/benchmarks/workloads/" target="_blank" rel="noopener noreferrer">Workloads<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.
+Reported values below are medians in ms. The last column is the Sakust build
+time, measured twice, separate from 8 executions after 2 warmups.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Program</th>
+<th align="right">Sakust</th>
+<th align="right">CPython</th>
+<th align="right">Rust release</th>
+<th align="right">Rust checked</th>
+<th align="right">Sakust build</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>sum_loop</td>
+<td align="right">15.329</td>
+<td align="right">5079.633</td>
+<td align="right">15.363</td>
+<td align="right">36.963</td>
+<td align="right">470.630</td>
+</tr>
+<tr>
+<td>function_calls</td>
+<td align="right">27.045</td>
+<td align="right">3100.434</td>
+<td align="right">15.141</td>
+<td align="right">14.892</td>
+<td align="right">459.427</td>
+</tr>
+<tr>
+<td>branching</td>
+<td align="right">15.015</td>
+<td align="right">3522.594</td>
+<td align="right">26.974</td>
+<td align="right">31.638</td>
+<td align="right">468.519</td>
+</tr>
+<tr>
+<td>array_sum</td>
+<td align="right">17.521</td>
+<td align="right">68.150</td>
+<td align="right">17.319</td>
+<td align="right">17.326</td>
+<td align="right">487.058</td>
+</tr>
+<tr>
+<td>string_bytes</td>
+<td align="right">18.514</td>
+<td align="right">460.088</td>
+<td align="right">15.361</td>
+<td align="right">15.204</td>
+<td align="right">479.222</td>
+</tr>
+</tbody></table>
+</div><p><code>sum_loop</code> and <code>branching</code> have constant inputs. Sakust recognizes these
+specific loops and folds their results; other compilers can also simplify
+them. The release series allows Rust to inline <code>increment</code>, unlike earlier
+experiments with <code>#[inline(never)]</code>. Compare launch-to-exit costs here, not
+instructions per loop iteration. Python&#39;s array example uses <code>list(range())</code>
+and <code>sum</code>; Rust uses <code>Vec</code> and <code>iter().sum()</code>; Sakust reserves then appends.
+This suite measures two different costs:</p>
+<ul>
+<li><strong>runtime</strong> — wall-clock time of an already-built program, including process
+startup and output validation;</li>
+<li><strong>build</strong> — wall-clock time to compile the source into an executable. Python
+has no comparable native build step, so its build value is <code>n/a</code>.</li>
+</ul>
+<p>The workloads are deliberately deterministic: integer accumulation, function
+calls, integer branching, a heap-backed integer collection, and scanning UTF-8
+string bytes. Every implementation must produce the same exact output before
+its timing samples are accepted.</p>
+<h2 id="run" tabindex="-1">Run</h2>
+<p>From <code>Sakust</code>:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>py -3.12 .\benchmarks\run_benchmarks.py --runs 8 --warmups 2 --build-runs 2 --output .\benchmarks\results.json
+</code></pre></figure>
+<p>For a fast focused run:</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>py -3.12 .\benchmarks\run_benchmarks.py `
+    --workload sum_loop `
+    --runs 3 `
+    --warmups 1 `
+    --build-runs 1
+</code></pre></figure>
+<p>The runner finds a stable <code>rustc.exe</code> directly under <code>%USERPROFILE%\.rustup</code>
+before trying PATH. This avoids accidentally selecting a broken rustup default
+toolchain. It records the selected compiler version, CPU, OS, sample counts,
+medians, standard deviations, raw sample times, executable sizes, and all
+workload results in the optional JSON report. Runtime samples are interleaved
+in rotating implementation order so one implementation is not always measured
+after the same neighboring process.</p>
+<h2 id="interpretation" tabindex="-1">Interpretation</h2>
+<p>Use the median rather than the fastest sample. Runtime and build speed are
+different dimensions, and executable size is reported separately. <code>Rust release</code>
+uses <code>-C overflow-checks=off</code>; <code>Rust checked</code> uses <code>-C overflow-checks=on</code>.
+Reports with the raw-sample fields use schema 2. A claim that Sakust is faster
+than another language is valid only for the measured workload, compiler
+settings, arithmetic mode, and machine recorded in the report.</p>
+<h2 id="workload-parity-criteria" tabindex="-1">Workload parity criteria</h2>
+<p>A workload is eligible for cross-language timing only when all of these checks
+hold:</p>
+<ol>
+<li>Sakust, Python, and Rust have checked-in implementations of the same
+deterministic input and algorithm, with any language-specific differences
+(such as checked versus unchecked Rust arithmetic) stated in the report or
+implementation name.</li>
+<li>Compare the same input values and observable semantics. For <code>string_bytes</code>,
+the shared input is <code>Sakust café</code>, encoded as
+UTF-8; the timed loop reads each byte by a zero-based byte index and sums its
+unsigned value. This is byte indexing, not Unicode code-point indexing.</li>
+<li>The compute runner checks successful exit and exact stdout text (with
+universal newline conversion) against one registered
+expected result before accepting each warmup or timed sample.</li>
+<li>The suite includes at least one workload for each claimed comparison area:
+arithmetic and loops, function calls, branching, arrays, and strings. The
+current names and outputs are the workload registry in
+<code>run_benchmarks.py</code>; adding a new feature to Sakust does not count as
+benchmark parity until equivalent implementations for all three languages
+and a passing runner check are present.</li>
+</ol>
+<p>These criteria establish parity only for the listed workloads. They do not
+establish complete language-feature parity, general-purpose language
+superiority, or a universal speed ranking. Report per-workload medians, raw
+samples, spread, build time, and executable size; keep runtime, build time, and
+binary size as separate dimensions. Do not infer a suite-wide winner from a
+subset of arithmetic-heavy results.</p>
+<h2 id="json-lines-ordered-selection" tabindex="-1">JSON Lines: ordered selection</h2>
+<p>Each command reads 16,384 LF-delimited UTF-8 documents from a redirected file,
+parses each document, selects <code>/payload/value</code> and prints the selected string
+as JSON on its own line. The generator constructs the expected output from
+the original labels, including Unicode, quotes and escaped line breaks. It
+checks every byte, empty stderr and exit status after every run. <code>small</code>
+contains 784,692 bytes. <code>wide</code> adds 24 sensor objects per row (13,503,409
+bytes total), with the same expected output. All records are valid. This
+comparison does not test how peers treat duplicate names or malformed input.</p>
+<p><strong>Median milliseconds</strong>, Windows x64, 12 logical CPUs, 2 warmups followed by
+12 runs in rotating order. Timing includes process launch, reading, parsing,
+formatting and output capture. It excludes building and comparing the bytes.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Implementation</th>
+<th align="right">small</th>
+<th align="right">wide</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Sakust, 1 worker</td>
+<td align="right">37.491</td>
+<td align="right">210.167</td>
+</tr>
+<tr>
+<td>Sakust, 4 workers</td>
+<td align="right">25.140</td>
+<td align="right">114.694</td>
+</tr>
+<tr>
+<td>Rust, 1 thread</td>
+<td align="right">18.178</td>
+<td align="right">163.435</td>
+</tr>
+<tr>
+<td>Rust, 4 Rayon threads</td>
+<td align="right">11.682</td>
+<td align="right">83.186</td>
+</tr>
+<tr>
+<td>CPython 3.12.7</td>
+<td align="right">75.874</td>
+<td align="right">224.099</td>
+</tr>
+<tr>
+<td>Node 22.23.4</td>
+<td align="right">64.702</td>
+<td align="right">182.821</td>
+</tr>
+</tbody></table>
+</div><p><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/jsonl_get.sak" target="_blank" rel="noopener noreferrer">Sakust<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> splits batches into contiguous ranges and
+starts workers for each batch. <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/jsonl/src/main.rs" target="_blank" rel="noopener noreferrer">Rust<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> uses <code>serde_json</code>
+and a persistent Rayon pool for the threaded case. Both use batches of 512
+on these inputs. <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/jsonl/select_rows.py" target="_blank" rel="noopener noreferrer">Python<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> reads one line at a time;
+<a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/jsonl/select_rows.mjs" target="_blank" rel="noopener noreferrer">Node<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> batches output. Both use a fixed field access.
+The table compares these particular commands, including their I/O choices.</p>
+<p>The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/jsonl-before-2026-12-23.json" target="_blank" rel="noopener noreferrer">first run<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> used compiler <code>184804e</code>.
+The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/jsonl-release-2026-12-23.json" target="_blank" rel="noopener noreferrer">second<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> locks the Windows input stream
+once per record and scans up to eight direct JSON object members before
+building an index. For four workers, <code>wide</code> fell from 332.151 to 116.629 ms
+(−64.9%). That change includes both optimizations. Compare 212.348 with
+116.629 to measure parallel speedup in the second run (1.82×).</p>
+<p>The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/jsonl-fs-2026-12-23.json" target="_blank" rel="noopener noreferrer">third run<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> added per-stream CR handling.
+The table uses the <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/jsonl-threads-2026-12-23.json" target="_blank" rel="noopener noreferrer">fourth run<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>, after the
+compiler started using the same thread launcher for array transforms and HTTP
+handlers. Four workers ran 1.49× and 1.83× as fast as one. These ratios compare
+worker counts within one run. This measures <code>jsonl_get</code> on redirected stdin,
+not HTTP latency or the cost of replacing a file with <code>jsonl_file</code>.</p>
+<p>Reproduce with Python, Node, the native C toolchain, Rust and Cargo installed.
+Fetch the pinned crates once, then the runner builds offline. <code>verify.py</code>
+only needs Python to check the published reports, source and input digests,
+generated C and statistics.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>cargo fetch --locked --manifest-path benchmarks/jsonl/Cargo.toml
+python benchmarks/jsonl_bench.py --runs 12 --warmups 2 --output benchmarks/local-jsonl.json
+python benchmarks/verify.py
+</code></pre></figure>
+<h2 id="memory-and-historical-comparisons" tabindex="-1">Memory and historical comparisons</h2>
+<p><a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/stream_memory.py" target="_blank" rel="noopener noreferrer">stream_memory.py<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> prepends a test-only allocator to the C of
+<code>tail_lines 3</code>. It checks the last three records on every run. After 10,000,
+100,000 and 500,000 discarded records, all five runs per size peaked at 524,393
+requested bytes and ended with zero tracked bytes <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/stream-release-2026-12-23.json" target="_blank" rel="noopener noreferrer">in the release<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.
+The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/stream-parallel-2026-12-23.json" target="_blank" rel="noopener noreferrer">rerun after introducing per-thread heaps<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+and the runs with <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/stream-lines-2026-12-23.json" target="_blank" rel="noopener noreferrer">one lock per line<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> and
+<a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/stream-fs-2026-12-23.json" target="_blank" rel="noopener noreferrer">per-stream cursors<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> gave the same peak and final
+counts in all 15 runs each. This tests the serial
+<code>tail_lines</code> program; it does not measure memory use across multiple workers.
+At 500,000 records the <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/stream-before-2026-12-23.json" target="_blank" rel="noopener noreferrer">pre-GC run<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> peaked at
+64,500,581 bytes. This meter excludes stack space, CRT internals, allocator
+overhead and OS pages. Do not label it RSS.</p>
+<p>The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/words-before-2026-12-23.json" target="_blank" rel="noopener noreferrer">early<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>, <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/words-after-2026-12-23.json" target="_blank" rel="noopener noreferrer">table/print<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>,
+<a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/words-gc-2026-12-23.json" target="_blank" rel="noopener noreferrer">GC<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> and <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/words-final-2026-12-23.json" target="_blank" rel="noopener noreferrer">pre-binary-I/O<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+reports have the same corpus fingerprints. The <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/words-fusion-ab-2026-12-23.json" target="_blank" rel="noopener noreferrer">paired fusion experiment<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+uses different executables and 24 runs per variant. Separate <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/text-scan-before.json" target="_blank" rel="noopener noreferrer">before<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+and <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/text-scan-after.json" target="_blank" rel="noopener noreferrer">after<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> scans use dynamic input to expose repeated
+length scans. Historical snapshots predate the first commit; their file names
+use local dates, while <code>generated_at_utc</code>, when present, is UTC.</p>
+</article>
+    <div class="source"><a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/README.md" target="_blank" rel="noopener noreferrer">Исходник на GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></div>
+    </main>
+    <aside class="toc"><strong>На странице</strong><nav aria-label="На странице"><a href="#csv-column-selection">CSV column selection</a><a href="#http-latency">HTTP latency</a><a href="#stable-csv-sorting">Stable CSV sorting</a><a href="#ordered-payout-reconciliation">Ordered payout reconciliation</a><a href="#payment-fees">Payment fees</a><a href="#binary-file-replacement">Binary file replacement</a><a href="#stock-snapshots">Stock snapshots</a><a href="#csv-totals-repeated-and-distinct-groups">CSV totals: repeated and distinct groups</a><a href="#csv-to-sqlite-cost-of-preparing-the-same-upsert-per-row">CSV to SQLite: cost of preparing the same UPSERT per row</a><a href="#word-count-ten-implementations">Word count: ten implementations</a><a href="#compute-workloads">Compute workloads</a><a href="#run">Run</a><a href="#interpretation">Interpretation</a><a href="#workload-parity-criteria">Workload parity criteria</a><a href="#json-lines-ordered-selection">JSON Lines: ordered selection</a><a href="#memory-and-historical-comparisons">Memory and historical comparisons</a></nav>
+    </aside></div>
+<footer class="footer"><div class="wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><span>Версия 0.2.0</span><nav aria-label="Материалы"><a href="course.html">Контрольные работы</a><a href="comparison.html">Сравнение языков</a><a href="benchmarks.html">Измерения</a><a href="https://github.com/hristoforzxc/Sakust" rel="noopener noreferrer" target="_blank">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></div></footer>
+<dialog id="navigation" aria-label="Навигация"><div class="dialog-top"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><button data-close aria-label="Закрыть меню"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<nav aria-label="Мобильное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a><a href="course.html">Контрольные работы</a><a href="https://github.com/hristoforzxc/Sakust">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></dialog>
+<dialog id="search" aria-label="Поиск по курсу"><div class="dialog-top"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><input id="query" aria-label="Поисковый запрос" maxlength="200" type="search" autocomplete="off" placeholder="Тема, термин или код" autofocus><button data-close aria-label="Закрыть поиск"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<div id="result-status" role="status"></div><nav id="results" aria-label="Результаты поиска"></nav></dialog>
+<div id="notice" role="status"></div><noscript><p class="wrap">Включи JavaScript для поиска, проверки ответов и сохранения прогресса. Все главы и исходники доступны по ссылкам.</p></noscript>
+</body></html>

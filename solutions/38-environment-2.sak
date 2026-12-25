@@ -1,0 +1,30 @@
+import std.env;
+import std.result;
+
+func workers() -> Result<Int, String> {
+    let setting = std.env.get("SHOP_WORKERS");
+    if !setting.ok {
+        return ::Err("SHOP_WORKERS: " + setting.error);
+    }
+    if !setting.found {
+        return ::Ok(4);
+    }
+    let parsed = try_parse_int(setting.value);
+    if !parsed.ok || parsed.value < 1 || parsed.value > 64 {
+        return ::Err("SHOP_WORKERS: expected 1..64");
+    }
+    return ::Ok(parsed.value);
+}
+
+func main() -> Int {
+    match workers() {
+        Ok(n) {
+            print(n);
+            return 0;
+        }
+        Err(reason) {
+            eprint(reason);
+            return 2;
+        }
+    }
+}

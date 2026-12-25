@@ -1,0 +1,23 @@
+import std.json;
+
+func compatible(line: String) -> Bool {
+    let doc = std.json.parse(line);
+    if !doc.ok || std.json.kind(doc.value) != "object" { return false; }
+    let version = std.json.get(doc.value, "version");
+    if !version.ok { return true; }
+    return std.json.kind(version.value) == "number" && std.json.text(version.value) == "1";
+}
+
+func test_compatibility() {
+    assert(compatible("{}"), "old envelope");
+    assert(compatible("{\"version\":1}"), "explicit v1");
+    for s in ["[]", "{", "{\"version\":null}", "{\"version\":\"1\"}",
+              "{\"version\":1.0}", "{\"version\":2}"] {
+        assert(!compatible(s), "unexpected version: " + s);
+    }
+}
+
+func main() {
+    print(compatible("{\"id\":\"a\"}"));
+    print(compatible("{\"id\":\"a\",\"version\":2}"));
+}

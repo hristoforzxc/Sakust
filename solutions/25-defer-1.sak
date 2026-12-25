@@ -1,0 +1,18 @@
+func mark(n: Int) -> Int {
+    print("arg " + str(n));
+    return n;
+}
+
+func send(a: Int, b: Int) {
+    print("send " + str(a) + ":" + str(b));
+}
+
+func work() -> Int {
+    var n = 7;
+    defer print("close");
+    defer send(mark(n), mark(n + 1));
+    n = 10;
+    return mark(n);
+}
+
+func main() { print("result " + str(work())); }

@@ -1,0 +1,26 @@
+func after_group(ids: Array<String>, start: Int) -> Int {
+    assert(start >= 0 && start < len(ids), "expected a row");
+    var i = start + 1;
+    while true {
+        if i == len(ids) || ids[i] != ids[start] {
+            return i;
+        }
+        i = i + 1;
+    }
+}
+
+func test_edges() {
+    assert(after_group(["a"], 0) == 1, "one row");
+    assert(after_group(["a", "a"], 0) == 2, "final group");
+    assert(after_group(["007", "7"], 0) == 1, "distinct keys");
+}
+
+func main() {
+    let ids = ["007", "007", "2", "7"];
+    var start = 0;
+    while start < len(ids) {
+        let stop = after_group(ids, start);
+        print(ids[start] + ": [" + str(start) + ", " + str(stop) + ")");
+        start = stop;
+    }
+}

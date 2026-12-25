@@ -1,0 +1,29 @@
+import std.http;
+import std.json;
+import std.url;
+
+func main() -> Int {
+    let item = "чай + кофе";
+    let url = arg_at(0) + "/stock?item=" + std.url.encode_component(item);
+    let r = std.http.get(url, 4096, 3000);
+    if !r.ok { eprint(r.error); return 1; }
+    if r.status != 200 { eprint("HTTP " + str(r.status)); return 1; }
+    let text = try_decode_utf8(r.body);
+    if !text.ok { eprint(text.error); return 1; }
+    let doc = std.json.parse(text.value);
+    if !doc.ok { eprint("JSON byte " + str(doc.offset) + ": " + doc.error); return 1; }
+    let name = std.json.get(doc.value, "item");
+    if !name.ok || std.json.kind(name.value) != "string" || std.json.text(name.value) != item {
+        eprint("unexpected item");
+        return 1;
+    }
+    let field = std.json.get(doc.value, "stock");
+    if !field.ok || std.json.kind(field.value) != "number" {
+        eprint("expected numeric stock");
+        return 1;
+    }
+    let stock = try_parse_int(std.json.text(field.value));
+    if !stock.ok || stock.value < 0 { eprint("invalid stock"); return 1; }
+    print(item + ": " + str(stock.value));
+    return 0;
+}

@@ -1,0 +1,27 @@
+import std.server;
+
+struct Section { prefix: String; max_bytes: Int; }
+
+func label(r: std.server.Request, section: Section) -> std.server.Reply {
+    if r.method != "GET" || std.server.path(r) != "/label" {
+        return std.server.reply_text(404, "not found");
+    }
+    let name = std.server.param(r, "name");
+    if !name.ok || len(name.value) == 0 || len(name.value) > section.max_bytes {
+        return std.server.reply_text(400, "bad name");
+    }
+    return std.server.reply_text(200, section.prefix + name.value);
+}
+
+func main() {
+    let section = Section {prefix: "A-7: ", max_bytes: 6};
+    let s = std.server.listen(0);
+    assert(s.ok, s.error);
+    defer std.server.close(s);
+    print("http://127.0.0.1:" + str(s.port));
+    flush_stdout();
+    let report = parallel_serve(s, 2, 0, 3000, 3, section, label);
+    assert(report.ok, report.error);
+    assert(report.accepted == 3 && report.replied == 3, "responses");
+    assert(report.rejected == 0 && report.failed == 0, "transport");
+}

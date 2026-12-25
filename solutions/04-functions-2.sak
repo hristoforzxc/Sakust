@@ -1,0 +1,12 @@
+func describe(raw: String) -> String {
+    let n = try_parse_int(trim(raw));
+    if !n.ok { return "не число"; }
+    if n.value < 0 { return "отрицательное"; }
+    return "принято: " + str(n.value);
+}
+
+func main() {
+    print(describe(" 0 "));
+    print(describe("-4"));
+    print(describe("7кг"));
+}

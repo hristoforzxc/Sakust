@@ -1,0 +1,25 @@
+import std.http;
+import std.json;
+import std.url;
+
+func event(id: String, item: String, delta: Int) -> String {
+    return "{\"id\":" + std.json.quote(id) + ",\"item\":" + std.json.quote(item)
+        + ",\"delta\":" + str(delta) + "}";
+}
+
+func show(r: std.http.Response) {
+    assert(r.ok, r.error);
+    print(str(r.status) + " " + decode_utf8(r.body));
+}
+
+func main() {
+    let base = arg_at(0);
+    let item = "чай + кофе";
+    let delivery = event("d1", item, 7);
+    let sale = event("s1", item, -2);
+    for body in [delivery, sale, sale, event("s1", item, -3)] {
+        show(std.http.post_json(base + "/events", body, 4096, 4000));
+    }
+    let path = "/stock?item=" + std.url.encode_component(item);
+    show(std.http.get(base + path, 4096, 4000));
+}

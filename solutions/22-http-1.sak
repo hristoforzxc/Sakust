@@ -1,0 +1,13 @@
+import std.url;
+
+func main() {
+    let part = std.url.encode_component("a+b c");
+    print(part);
+    let decoded = std.url.decode_component(part);
+    assert(decoded.ok, decoded.error);
+    print(decoded.value);
+    let url = std.url.parse_http(arg_at(0) + "/stock?item=" + std.url.encode_component("чай + кофе"));
+    assert(url.ok, url.error);
+    print(url.target);
+    print(std.url.decode_component("%FF").ok);
+}

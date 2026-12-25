@@ -1,0 +1,39 @@
+struct Request {
+    status: Int;
+    ms: Int;
+}
+
+func successful(row: Request) -> Bool {
+    return row.status >= 200 && row.status < 300;
+}
+
+func duration(row: Request) -> Int {
+    return row.ms;
+}
+
+func log_row(row: Request) {
+    print(row.ms);
+}
+
+func add(total: Int, ms: Int) -> Int {
+    return total + ms;
+}
+
+func main() {
+    let rows = [
+        Request { status: 200, ms: 40 },
+        Request { status: 503, ms: 1 },
+        Request { status: 201, ms: 300 },
+        Request { status: 204, ms: 10 },
+        Request { status: 404, ms: 2 },
+        Request { status: 200, ms: 40 }
+    ];
+    let selected = array_filter(rows, successful);
+    let times = array_map(selected, duration);
+    let total = array_fold(times, 0, add);
+    print(str(len(selected)) + "/" + str(len(rows)));
+    for ms in times {
+        print(ms);
+    }
+    print(total);
+}

@@ -1,0 +1,28 @@
+import std.http;
+import std.sort;
+
+struct Order { url: String; id: String; }
+
+func buy(order: Order) -> Int {
+    let body = "{\"id\":\"" + order.id + "\",\"item\":\"tea\",\"delta\":-1}";
+    let r = std.http.post_json(order.url, body, 1024, 5000);
+    if !r.ok { return 0; }
+    return r.status;
+}
+
+func main() {
+    let url = arg_at(0) + "/events";
+    let incoming = "{\"id\":\"in\",\"item\":\"tea\",\"delta\":2}";
+    let start = std.http.post_json(url, incoming, 1024, 5000);
+    assert(std.http.success(start), "delivery");
+    let same = Order {url: url, id: "s1"};
+    let retry = parallel_map([same, same, same], 3, buy);
+    for status in retry { print(status); }
+    let left = Order {url: url, id: "left"};
+    let right = Order {url: url, id: "right"};
+    let sales = parallel_map([left, right], 2, buy);
+    for status in std.sort.sorted(sales) { print(status); }
+    let final = std.http.get(arg_at(0) + "/stock?item=tea", 1024, 5000);
+    assert(std.http.success(final), "stock");
+    print(decode_utf8(final.body));
+}

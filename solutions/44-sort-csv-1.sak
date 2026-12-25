@@ -1,0 +1,58 @@
+import std.result;
+
+func column_index(header: Array<String>, target: String) -> Result<Int, String> {
+    var seen: Map<String, Bool> = {};
+    var found = -1;
+    for i, name in header {
+        if name == "" {
+            return ::Err("empty column name");
+        }
+        if has(seen, name) {
+            return ::Err("duplicate column name");
+        }
+        seen[name] = true;
+        if name == target {
+            found = i;
+        }
+    }
+    if found < 0 {
+        return ::Err("column not found");
+    }
+    return ::Ok(found);
+}
+
+func expect_error(res: Result<Int, String>, wanted: String) {
+    match res {
+        Ok(i) {
+            assert(false, "expected error, got " + str(i));
+        }
+        Err(e) {
+            assert(e == wanted, e);
+        }
+    }
+}
+
+func test_header_rules() {
+    match column_index(["seq", "id", "note"], "id") {
+        Ok(i) {
+            assert(i == 1, "found");
+        }
+        Err(e) {
+            assert(false, e);
+        }
+    }
+    expect_error(column_index(["id", "note"], "ID"), "column not found");
+    expect_error(column_index(["id", ""], "id"), "empty column name");
+    expect_error(column_index(["id", "x", "x"], "id"), "duplicate column name");
+}
+
+func main() {
+    match column_index(["seq", "id", "note"], "id") {
+        Err(e) {
+            eprint(e);
+        }
+        Ok(i) {
+            print("column " + str(i));
+        }
+    }
+}

@@ -1,0 +1,24 @@
+import std.binary;
+
+func locate(b: Bytes) -> Int {
+    var pos = 0;
+    while pos < len(b) {
+        if len(b) - pos < 8 { return -1; }
+        let tag = slice(b, pos, pos + 4);
+        let n = std.binary.u32le(b, pos + 4);
+        pos = pos + 8;
+        let padded = n + n % 2;
+        if padded > len(b) - pos { return -1; }
+        if tag == encode_utf8("data") { return pos; }
+        pos = pos + padded;
+    }
+    return -1;
+}
+
+func main() {
+    let junk = encode_utf8("JUNK") + bytes_from([3,0,0,0, 65,66,67,0]);
+    let data = encode_utf8("data") + bytes_from([2,0,0,0, 0,128]);
+    print(locate(junk + data));
+    print(locate(junk + slice(data, 0, 9)));
+    print(locate(slice(junk, 0, 11)));
+}

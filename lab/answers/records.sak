@@ -1,0 +1,30 @@
+import std.csv;
+import std.json;
+
+func reject(record: Int, reason: String) -> Int {
+    eprint("Запись " + str(record) + ". " + reason);
+    return 1;
+}
+
+func main() -> Int {
+    let rows = std.csv.parse(read_stdin());
+    if !rows.ok {
+        return reject(rows.record, "Проверьте кавычки CSV.");
+    }
+    var titles: Array<String> = [];
+    for i, fields in rows.value {
+        if len(fields) != 3 {
+            return reject(i + 1, "Нужны три поля.");
+        }
+        if fields[0] == "" {
+            return reject(i + 1, "Укажите номер.");
+        }
+        if fields[2] == "да" {
+            push(titles, std.json.quote(fields[1]));
+        } else if fields[2] != "нет" {
+            return reject(i + 1, "В третьем поле укажите да или нет.");
+        }
+    }
+    print("[" + join(titles, ",") + "]");
+    return 0;
+}

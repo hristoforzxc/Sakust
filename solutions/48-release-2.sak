@@ -1,0 +1,33 @@
+import order_release;
+import std.result;
+
+func check(id: String) -> Result<Int, String> {
+    let index = order_release.layout(["buyer", "note", "qty", "id", "sku"])?;
+    let source = ["Carol", "", "1", "010", "cocoa"];
+    let candidate = ["cocoa", id, "1", ""];
+    return order_release.verify(index, source, candidate, 5);
+}
+
+func test_preserve_id() {
+    match check("10") {
+        Ok(total) {
+            assert(false, "accepted a different order");
+        }
+        Err(reason) {
+            assert(reason == "id mismatch", reason);
+        }
+    }
+}
+
+func main() {
+    for id in ["10", "010"] {
+        match check(id) {
+            Err(reason) {
+                print(id + " -> " + reason);
+            }
+            Ok(total) {
+                print(id + " -> units=" + str(total));
+            }
+        }
+    }
+}

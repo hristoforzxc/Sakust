@@ -1,0 +1,22 @@
+import std.option;
+import std.result;
+
+func discount(row: Array<String>) -> Result<Option<Int>, String> {
+    match std.option.at(row, 1) {
+        None { return ::Ok(::None); }
+        Some(text) {
+            let n = std.result.integer(text)?;
+            if n < 0 || n > 100 { return ::Err("вне 0..100"); }
+            return ::Ok(::Some(n));
+        }
+    }
+}
+
+func main() {
+    for row in [["a"], ["b", "0"], ["c", ""], ["d", "12.5"], ["e", "101"], ["f", "100"]] {
+        match discount(row) {
+            Err(problem) { print(row[0] + ": " + problem); }
+            Ok(rate) { print(row[0] + ": " + str(std.option.unwrap_or(rate, 7)) + "%"); }
+        }
+    }
+}

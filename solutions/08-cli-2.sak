@@ -1,0 +1,9 @@
+func main() -> Int {
+    while true {
+        let line = try_read_line_limit(4);
+        if !line.ok { eprint(line.error); return 1; }
+        if line.done { break; }
+        print("[" + line.value + "]");
+    }
+    return 0;
+}

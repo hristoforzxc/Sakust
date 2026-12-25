@@ -1,0 +1,17 @@
+import std.search;
+import std.utf8;
+
+func main() {
+    let row = "чай=12";
+    let pos = std.search.find(row, "=");
+    if pos < 0 {
+        eprint("missing separator");
+        return;
+    }
+    let name = slice(row, 0, pos);
+    print(pos);
+    print(std.utf8.count(name));
+    print(slice(row, pos + 1, len(row)));
+    print(std.search.contains(row, "Чай"));
+    print(std.search.find(row, "."));
+}

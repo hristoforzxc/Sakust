@@ -1,0 +1,91 @@
+import std.csv_stream;
+import std.fs;
+import std.json;
+import std.result;
+
+func expected_rows(text: String) -> std.result.Result<Int, String> {
+    let doc = std.json.parse(text);
+    if !doc.ok || std.json.kind(doc.value) != "object" {
+        return ::Err("invalid summary");
+    }
+    let rows = std.json.get(doc.value, "rows");
+    let columns = std.json.get(doc.value, "columns");
+    if !rows.ok || !columns.ok || std.json.kind(rows.value) != "number" ||
+        std.json.kind(columns.value) != "number" || std.json.text(columns.value) != "4" {
+        return ::Err("invalid summary");
+    }
+    let count = try_parse_int(std.json.text(rows.value));
+    if !count.ok || count.value < 0 {
+        return ::Err("invalid summary");
+    }
+    return ::Ok(count.value);
+}
+
+func inspect(input: std.csv_stream.Reader, expected: Int) -> std.result.Result<Int, String> {
+    var fields: Array<String> = [];
+    let head = std.csv_stream.next(input, fields, 65536);
+    if !head.ok || head.done || len(fields) != 4 || fields[0] != "sku" || fields[1] != "id" ||
+        fields[2] != "qty" || fields[3] != "note" {
+        return ::Err("invalid report header");
+    }
+    var units = 0;
+    while true {
+        let row = std.csv_stream.next(input, fields, 65536);
+        if !row.ok {
+            return ::Err(row.error);
+        }
+        if row.done {
+            if row.record - 1 != expected {
+                return ::Err("row count mismatch");
+            }
+            return ::Ok(units);
+        }
+        if len(fields) != 4 || fields[0] == "" || fields[1] == "" {
+            return ::Err("invalid order");
+        }
+        let qty = try_parse_int(fields[2]);
+        if !qty.ok || qty.value <= 0 {
+            return ::Err("invalid quantity");
+        }
+        if qty.value > 9223372036854775807 - units {
+            return ::Err("unit count overflow");
+        }
+        units = units + qty.value;
+    }
+}
+
+func audit(path: String) -> std.result.Result<String, String> {
+    let line = try_read_line_limit(256);
+    if !line.ok || line.done || !try_read_line_limit(0).done {
+        return ::Err("invalid summary");
+    }
+    let rows = expected_rows(line.value)?;
+    let file = std.fs.open(path);
+    if !file.ok {
+        return ::Err(file.error);
+    }
+    let result = inspect(std.csv_stream.from_file(file.value), rows);
+    let closed = std.fs.close(file.value);
+    let units = result?;
+    if !closed.ok {
+        return ::Err(closed.error);
+    }
+    return ::Ok("orders=" + str(rows) + " units=" + str(units));
+}
+
+func main() -> Int {
+    if arg_count() != 1 {
+        eprint("usage: audit REPORT");
+        return 2;
+    }
+    match audit(arg_at(0)) {
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+        Ok(message) {
+            print(message);
+            return 0;
+        }
+    }
+}

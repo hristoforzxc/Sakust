@@ -1,0 +1,19 @@
+func prefix(line: String) -> String {
+    if len(line) < 4 { return ""; }
+    for i in 0..4 {
+        let b = byte_at(line, i);
+        if b < 48 || b > 57 { return ""; }
+    }
+    return copy_text(slice(line, 0, 4));
+}
+
+func main() {
+    var counts: Map<String, Int> = {};
+    for line in ["0123tea", "0123coffee", "0ё", "9999milk"] {
+        let key = prefix(line);
+        if key == "" { continue; }
+        counts[key] = get_or(counts, key, 0) + 1;
+    }
+    print(len(counts));
+    print(counts["0123"]);
+}

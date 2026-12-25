@@ -1,0 +1,17 @@
+import std.utf8;
+
+func label(s: String) -> String {
+    var end = 0;
+    for i in 0..3 {
+        if end == len(s) { return s; }
+        end = std.utf8.next_offset(s, end);
+    }
+    if end == len(s) { return s; }
+    return slice(s, 0, end) + "…";
+}
+
+func main() {
+    print(label("🐈чай"));
+    print(label("чай"));
+    print("[" + label("") + "]");
+}

@@ -1,0 +1,21 @@
+import std.dir;
+import std.json;
+
+func label(kind: std.dir.Kind) -> String {
+    match kind {
+        File { return "file"; }
+        Directory { return "dir"; }
+        Link { return "link"; }
+        Other { return "other"; }
+    }
+}
+
+func main() -> Int {
+    if arg_count() != 1 { eprint("usage: list DIRECTORY"); return 2; }
+    let batch = std.dir.list(arg_at(0), 4);
+    if !batch.ok { eprint(batch.error); return 1; }
+    for entry in batch.entries {
+        print(label(entry.kind) + " " + std.json.quote(entry.name));
+    }
+    return 0;
+}

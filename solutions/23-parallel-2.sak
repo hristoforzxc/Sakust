@@ -1,0 +1,23 @@
+struct Receipt { shop: String; items: String; }
+struct Totals { shop: String; counts: Map<String, Int>; }
+
+func count(r: Receipt) -> Totals {
+    var local: Map<String, Int> = {};
+    for name in words(r.items) {
+        local[name] = get_or(local, name, 0) + 1;
+    }
+    return Totals { shop: trim(r.shop), counts: local };
+}
+
+func main() {
+    let receipts = [Receipt { shop: " west ", items: "чай кофе чай" },
+                    Receipt { shop: "east", items: "кофе чай" }];
+    var all: Map<String, Int> = {};
+    for part in parallel_map(receipts, 2, count) {
+        print(part.shop + ": " + str(get_or(part.counts, "чай", 0)));
+        for name, n in part.counts {
+            all[name] = get_or(all, name, 0) + n;
+        }
+    }
+    for name, n in all { print(name + " = " + str(n)); }
+}

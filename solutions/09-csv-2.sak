@@ -1,0 +1,27 @@
+import std.csv;
+
+func main() -> Int {
+    let input = try_read_stdin();
+    if !input.ok { eprint(input.error); return 1; }
+    var fields: Array<String> = [];
+    let head = std.csv.read_row(input.value, 0, fields);
+    if !head.ok || len(fields) != 2 || fields[0] != "group" || fields[1] != "amount" {
+        eprint("bad header"); return 1;
+    }
+    var pos = head.next;
+    var count = 0;
+    var total = 0;
+    while pos < len(input.value) {
+        let row = std.csv.read_row(input.value, pos, fields);
+        if !row.ok || len(fields) != 2 { eprint("bad row at byte " + str(pos)); return 1; }
+        let amount = try_parse_int(trim(fields[1]));
+        if !amount.ok || amount.value < -1000 || amount.value > 1000 || count == 1000000 {
+            eprint("out of contract at byte " + str(pos)); return 1;
+        }
+        total = total + amount.value;
+        count = count + 1;
+        pos = row.next;
+    }
+    print(total);
+    return 0;
+}

@@ -1,0 +1,42 @@
+import std.json;
+
+func invalid() -> Int {
+    eprint("invalid summary");
+    return 1;
+}
+
+func main() -> Int {
+    let doc = std.json.parse(read_stdin());
+    if !doc.ok {
+        return invalid();
+    }
+    let ok = std.json.get(doc.value, "ok");
+    let p95 = std.json.get(doc.value, "p95_ms");
+    if !ok.ok || !p95.ok || std.json.kind(ok.value) != "number" {
+        return invalid();
+    }
+    let n = try_parse_int(std.json.text(ok.value));
+    if !n.ok || n.value < 0 {
+        return invalid();
+    }
+    if n.value == 0 {
+        if std.json.kind(p95.value) != "null" {
+            return invalid();
+        }
+        print("no samples");
+        return 0;
+    }
+    if std.json.kind(p95.value) != "number" {
+        return invalid();
+    }
+    let ms = try_parse_int(std.json.text(p95.value));
+    if !ms.ok || ms.value < 0 || ms.value > 60000 {
+        return invalid();
+    }
+    if ms.value > 200 {
+        print("over budget: " + str(ms.value) + " ms");
+    } else {
+        print("within budget");
+    }
+    return 0;
+}

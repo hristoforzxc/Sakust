@@ -1,0 +1,21 @@
+func digit(prefix: Int, next: Int) -> Int {
+    return prefix * 10 + next;
+}
+
+func twice<T: Number>(x: T) -> T {
+    return x + x;
+}
+
+func test_direction() {
+    assert(array_fold([2, 0, 4], 0, digit) == 204, "wrong order");
+    assert(array_fold([], 17, digit) == 17, "lost seed");
+    assert(array_map([1.25, 2.0], twice)[0] == 2.5, "wrong type");
+}
+
+func main() {
+    let digits = [2, 0, 4];
+    print(array_fold(digits, 0, digit));
+    print(array_fold(digits, 1, digit));
+    print(array_fold([], 17, digit));
+    print(array_fold(array_map(digits, twice), 0, digit));
+}

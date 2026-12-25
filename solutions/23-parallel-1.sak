@@ -1,0 +1,22 @@
+func label(box: Int) -> String {
+    return "box-" + str(box);
+}
+
+func main() {
+    let boxes = [70, 11, 30, 2, 11];
+    let labels = parallel_map(boxes, 2, label);
+    print(join(labels, ", "));
+}
+
+func test_positions() {
+    let none: Array<Int> = [];
+    assert(len(parallel_map(none, 2, label)) == 0, "empty batch");
+    let boxes = [70, 11, 30, 2, 11];
+    for n in [1, 2, 64] {
+        let actual = parallel_map(boxes, n, label);
+        assert(len(actual) == len(boxes), "lost a label");
+        for i in 0..len(boxes) {
+            assert(actual[i] == label(boxes[i]), "wrong position");
+        }
+    }
+}

@@ -1,0 +1,14 @@
+func can_ship(stock: String, request: String) -> Bool {
+    let have = try_parse_int(stock);
+    let need = try_parse_int(request);
+    return have.ok && need.ok && need.value > 0 && need.value <= have.value;
+}
+
+func test_bounds() {
+    assert(can_ship("3", "3"), "exact stock");
+    assert(!can_ship("3", "4"), "overdraft");
+    assert(!can_ship("3", "3x"), "malformed request");
+    assert(!can_ship("3", "0"), "empty shipment");
+}
+
+func main() { print(can_ship("3", "3")); }

@@ -1,0 +1,24 @@
+import std.server;
+
+func handle(r: std.server.Request) -> std.server.Reply {
+    let path = std.server.path(r);
+    if r.method == "GET" && path == "/health" {
+        return std.server.reply_text(200, "ready");
+    }
+    if r.method == "POST" && path == "/size" {
+        return std.server.reply_text(200, str(len(r.body)));
+    }
+    return std.server.reply_text(404, "not found");
+}
+
+func main() -> Int {
+    let s = std.server.listen(0);
+    if !s.ok { eprint(s.error); return 1; }
+    defer std.server.close(s);
+    print("http://127.0.0.1:" + str(s.port));
+    flush_stdout();
+    let result = parallel_serve(s, 2, 64, 5000, 2, handle);
+    if !result.ok { eprint(result.error); return 1; }
+    if result.replied != 2 { eprint("missing reply"); return 1; }
+    return 0;
+}

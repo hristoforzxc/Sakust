@@ -1,0 +1,31 @@
+import std.json;
+import std.result;
+
+func read_rows(text: String) -> std.result.Result<Int, String> {
+    let doc = std.json.parse(text);
+    if !doc.ok || std.json.kind(doc.value) != "object" {
+        return ::Err("expected summary object");
+    }
+    let field = std.json.get(doc.value, "rows");
+    if !field.ok || std.json.kind(field.value) != "number" {
+        return ::Err("expected numeric rows");
+    }
+    let parsed = try_parse_int(std.json.text(field.value));
+    if !parsed.ok || parsed.value < 0 {
+        return ::Err("expected nonnegative integer rows");
+    }
+    return ::Ok(parsed.value);
+}
+
+func main() -> Int {
+    match read_rows(read_stdin()) {
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+        Ok(rows) {
+            print("sorted " + str(rows) + " rows");
+            return 0;
+        }
+    }
+}

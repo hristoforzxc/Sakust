@@ -1,0 +1,39 @@
+import std.json;
+import std.money;
+import std.result;
+
+func read_amount(doc: std.json.Value, key: String) -> std.result.Result<std.money.Amount, String> {
+    let item = std.json.get(doc, key);
+    if !item.ok || std.json.kind(item.value) != "string" {
+        return ::Err("expected money strings");
+    }
+    return std.money.parse(std.json.text(item.value));
+}
+
+func verify(text: String) -> std.result.Result<String, String> {
+    let doc = std.json.parse(text);
+    if !doc.ok {
+        return ::Err("invalid JSON");
+    }
+    let amount = read_amount(doc.value, "amount")?;
+    let fee = read_amount(doc.value, "fee")?;
+    let net = read_amount(doc.value, "net")?;
+    let total = std.money.add(fee, net)?;
+    if total.cents != amount.cents {
+        return ::Err("totals disagree");
+    }
+    return ::Ok("pay " + std.money.format(net));
+}
+
+func main() -> Int {
+    match verify(read_stdin()) {
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+        Ok(message) {
+            print(message);
+            return 0;
+        }
+    }
+}

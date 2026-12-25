@@ -1,0 +1,20 @@
+import std.json;
+
+func validate(s: String) -> String {
+    let doc = std.json.parse(s);
+    if !doc.ok { return "syntax"; }
+    let field = std.json.get(doc.value, "delta");
+    if !field.ok { return "missing"; }
+    if std.json.kind(field.value) != "number" { return "type"; }
+    let n = try_parse_int(std.json.text(field.value));
+    if !n.ok { return "not Int"; }
+    if n.value == 0 { return "zero"; }
+    return "ok";
+}
+
+func main() {
+    for s in ["{", "{}", "{\"delta\":\"1\"}", "{\"delta\":1e0}",
+              "{\"delta\":0}", "{\"delta\":-3}"] {
+        print(std.json.quote(validate(s)));
+    }
+}

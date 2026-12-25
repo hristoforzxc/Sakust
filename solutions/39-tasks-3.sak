@@ -1,0 +1,30 @@
+import std.result;
+import std.task;
+
+func quantity(raw: String) -> Result<Int, String> {
+    let n = std.result.integer(raw)?;
+    if n < 0 {
+        return ::Err("negative stock");
+    }
+    return ::Ok(n);
+}
+
+func check(raw: String) -> Result<Int, String> {
+    let job = task_start(raw, quantity)?;
+    defer std.task.discard(job);
+    let n = std.task.join(job)??;
+    return ::Ok(n);
+}
+
+func main() {
+    for raw in ["0", "-1", "2.5", "7"] {
+        match check(raw) {
+            Ok(n) {
+                print(n);
+            }
+            Err(reason) {
+                print(reason);
+            }
+        }
+    }
+}

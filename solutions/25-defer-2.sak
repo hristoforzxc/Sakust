@@ -1,0 +1,13 @@
+func main() {
+    defer print("batch closed");
+    for n in 1..5 {
+        defer print("end " + str(n));
+        if n == 2 {
+            defer print("skip");
+            continue;
+        }
+        if n == 3 { break; }
+        print("accepted " + str(n));
+    }
+    print("after loop");
+}

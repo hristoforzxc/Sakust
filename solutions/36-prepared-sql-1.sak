@@ -1,0 +1,30 @@
+import std.sqlite;
+
+func main() {
+    let opened = std.sqlite.open_temporary();
+    assert(opened.ok, opened.error);
+    let db = opened.value;
+    defer std.sqlite.close(db);
+    let schema = "CREATE TABLE sales(id TEXT PRIMARY KEY, cents INTEGER NOT NULL)";
+    let created = std.sqlite.exec(db, schema, []);
+    assert(created.ok, created.error);
+
+    let prepared = std.sqlite.prepare_exec(db, "INSERT INTO sales VALUES(?1,?2)");
+    assert(prepared.ok, prepared.error);
+    let insert = prepared.value;
+    let a = std.sqlite.text("007");
+    let b = std.sqlite.text("008");
+    let first = std.sqlite.execute(insert, [a, std.sqlite.integer(120)]);
+    assert(first.ok, first.error);
+    print(std.sqlite.execute(insert, [b]).code);
+    print(std.sqlite.execute(insert, [a, std.sqlite.integer(900)]).code);
+    let last = std.sqlite.execute(insert, [b, std.sqlite.integer(35)]);
+    assert(last.ok, last.error);
+
+    let alias = insert;
+    assert(std.sqlite.finalize(alias).ok, "cannot finalize");
+    print(std.sqlite.execute(insert, [b, std.sqlite.integer(5)]).code);
+    let rows = std.sqlite.query(db, "SELECT id,cents FROM sales ORDER BY id", [], 2);
+    assert(rows.ok, rows.error);
+    for row in rows.rows { print(row[0].text + ": " + str(row[1].i)); }
+}

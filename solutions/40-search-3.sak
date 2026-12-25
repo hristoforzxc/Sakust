@@ -1,0 +1,27 @@
+import std.result;
+import std.rewrite;
+
+func main() -> Int {
+    if arg_count() != 2 {
+        eprint("usage: crlf FILE MAX_BYTES");
+        return 2;
+    }
+    let path = arg_at(0);
+    let limit = try_parse_int(arg_at(1));
+    if !limit.ok || limit.value < 0 {
+        eprint("expected a nonnegative limit");
+        return 2;
+    }
+    let old = bytes_from([13, 10]);
+    let new = bytes_from([10]);
+    match std.rewrite.file(path, path, old, new, limit.value) {
+        Ok(count) {
+            print(count);
+            return 0;
+        }
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+    }
+}

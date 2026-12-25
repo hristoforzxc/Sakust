@@ -1,0 +1,28 @@
+func main() -> Int {
+    let tokens = words(read_stdin());
+    if len(tokens) == 0 {
+        eprint("Укажите минимальную частоту.");
+        return 1;
+    }
+    let minimum = try_parse_int(tokens[0]);
+    if !minimum.ok || minimum.value <= 0 {
+        eprint("Минимальная частота должна быть положительным целым числом.");
+        return 1;
+    }
+    var counts: Map<String, Int> = {};
+    for i in 1..len(tokens) {
+        let word = tokens[i];
+        counts[word] = get_or(counts, word, 0) + 1;
+    }
+    var selected: Array<String> = [];
+    for word, count in counts {
+        if count >= minimum.value {
+            push(selected, word + " " + str(count));
+        }
+    }
+    print(len(selected));
+    for line in selected {
+        print(line);
+    }
+    return 0;
+}

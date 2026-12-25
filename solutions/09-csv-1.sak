@@ -1,0 +1,11 @@
+import std.csv;
+
+func main() {
+    let s = "item,note\r\n\"Чай, 100 г\",\"полка 1\nряд 2\"\r\n";
+    let table = std.csv.parse(s);
+    assert(table.ok, table.error);
+    print(len(table.value));
+    print(table.value[1][0]);
+    print(replace(table.value[1][1], "\n", " / "));
+    print(std.csv.row(["чай, 100 г", "он сказал \"да\""]));
+}

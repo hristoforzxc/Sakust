@@ -1,0 +1,36 @@
+import std.json;
+
+func version(packages: std.json.Value, name: String) -> String {
+    let pkg = std.json.get(packages, name);
+    if !pkg.ok { return ""; }
+    let v = std.json.get(pkg.value, "version");
+    if !v.ok || std.json.kind(v.value) != "string" { return ""; }
+    return std.json.text(v.value);
+}
+
+func problem(report: String) -> String {
+    let doc = std.json.parse(report);
+    if !doc.ok { return "bad JSON"; }
+    let root = std.json.get(doc.value, "root");
+    if !root.ok || std.json.text(root.value) != "inventory_api" { return "wrong application"; }
+    let packages = std.json.get(doc.value, "packages");
+    if !packages.ok { return "no packages"; }
+    for name in ["inventory_api", "ledger", "ledger_db"] {
+        if version(packages.value, name) != "0.2.0" { return "check " + name; }
+    }
+    return "";
+}
+
+func test_other_delivery() {
+    assert(problem("{") == "bad JSON", "incomplete input");
+    assert(problem("{\"root\":\"ledger_db\"}") == "wrong application", "library only");
+    let partial = "{\"root\":\"inventory_api\",\"packages\":{\"inventory_api\":{\"version\":\"0.2.0\"}}}";
+    assert(problem(partial) == "check ledger", "missing dependency");
+}
+
+func main() -> Int {
+    let error = problem(read_stdin());
+    if error != "" { eprint(error); return 1; }
+    print("inventory_api 0.2.0: ledger 0.2.0, ledger_db 0.2.0");
+    return 0;
+}

@@ -1,0 +1,40 @@
+import std.fs;
+
+func convert(r: std.fs.Reader, w: std.fs.Writer) -> String {
+    var i = 0;
+    while true {
+        let row = std.fs.line(r, 32);
+        if !row.ok { return row.error; }
+        if row.done { break; }
+        i = i + 1;
+        let n = try_parse_int(row.value);
+        if !n.ok || n.value < 0 { return "bad quantity at " + str(i); }
+        let written = std.fs.text(w, str(i) + ":" + str(n.value) + "\n");
+        if !written.ok { return written.error; }
+    }
+    return "";
+}
+
+func publish(source: String, dest: String) -> String {
+    let out = std.fs.stage(dest);
+    if !out.ok { return out.error; }
+    defer std.fs.discard(out.value);
+    let input = std.fs.open(source);
+    if !input.ok { return input.error; }
+    let error = convert(input.value, out.value);
+    let closed = std.fs.close(input.value);
+    if error != "" { return error; }
+    if !closed.ok { return closed.error; }
+    return std.fs.commit(out.value).error;
+}
+
+func main() {
+    write_text("report.txt", "yesterday\n");
+    write_text("counts.txt", "3\n5\n-2");
+    print(publish("counts.txt", "report.txt"));
+    write_stdout(read_text("report.txt"));
+    write_text("counts.txt", "3\n5\n0");
+    let error = publish("counts.txt", "report.txt");
+    assert(error == "", error);
+    write_stdout(read_text("report.txt"));
+}

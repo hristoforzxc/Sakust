@@ -1,0 +1,31 @@
+import std.server;
+
+func handle(r: std.server.Request) -> std.server.Status {
+    if r.method == "GET" && std.server.path(r) == "/health" {
+        return std.server.text(r, 200, "ready", 2000);
+    }
+    return std.server.text(r, 404, "not found", 2000);
+}
+
+func main() -> Int {
+    let s = std.server.listen(0);
+    if !s.ok { eprint(s.error); return 1; }
+    print("http://127.0.0.1:" + str(s.port));
+    flush_stdout();
+    var answered = 0;
+    while answered < 2 {
+        let r = std.server.receive(s, 0, 5000);
+        if r.idle { continue; }
+        if !r.ok {
+            eprint(r.error);
+            if r.status != 0 { continue; }
+            break;
+        }
+        let sent = handle(r);
+        if !sent.ok { eprint(sent.error); break; }
+        answered = answered + 1;
+    }
+    let closed = std.server.close(s);
+    if !closed.ok || answered != 2 { return 1; }
+    return 0;
+}

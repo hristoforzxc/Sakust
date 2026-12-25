@@ -1,0 +1,31 @@
+import std.json;
+import std.server;
+
+func label(r: std.server.Request) -> std.server.Status {
+    if r.method != "GET" || std.server.path(r) != "/label" {
+        return std.server.json(r, 404, "{\"error\":\"not found\"}", 2000);
+    }
+    let item = std.server.param(r, "item");
+    if !item.ok || len(item.value) == 0 || len(item.value) > 256 {
+        return std.server.json(r, 400, "{\"error\":\"invalid item\"}", 2000);
+    }
+    let body = "{\"item\":" + std.json.quote(item.value) + "}";
+    return std.server.json(r, 200, body, 2000);
+}
+
+func main() {
+    let s = std.server.listen(0);
+    assert(s.ok, s.error);
+    print("http://127.0.0.1:" + str(s.port));
+    flush_stdout();
+    var count = 0;
+    while count < 4 {
+        let r = std.server.receive(s, 0, 5000);
+        if r.idle { continue; }
+        assert(r.ok, r.error);
+        let sent = label(r);
+        assert(sent.ok, sent.error);
+        count = count + 1;
+    }
+    assert(std.server.close(s).ok, "close");
+}

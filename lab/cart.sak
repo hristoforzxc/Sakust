@@ -1,0 +1,18 @@
+func main() -> Int {
+    let fields = words(read_stdin());
+    if len(fields) != 2 {
+        eprint("Введите количество и цену через пробел.");
+        return 1;
+    }
+    let count = try_parse_int(fields[0]);
+    let price = try_parse_int(fields[1]);
+    if !count.ok || !price.ok || count.value < 0 || price.value < 0
+        || count.value > 1000000 || price.value > 1000000 {
+        eprint("Нужны два целых числа от 0 до 1000000.");
+        return 1;
+    }
+    let free = count.value / 4;
+    let paid = count.value - free;
+    print(paid * price.value);
+    return 0;
+}

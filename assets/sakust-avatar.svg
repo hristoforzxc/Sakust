@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Sakust logo">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="44%" r="66%">
+      <stop offset="0%" stop-color="#234854"/>
+      <stop offset="60%" stop-color="#173038"/>
+      <stop offset="100%" stop-color="#0f2026"/>
+    </radialGradient>
+    <linearGradient id="topRibbon" x1="126" y1="112" x2="366" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a5eddb"/>
+      <stop offset="52%" stop-color="#35b79b"/>
+      <stop offset="100%" stop-color="#007968"/>
+    </linearGradient>
+    <linearGradient id="botRibbon" x1="386" y1="400" x2="146" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a5eddb"/>
+      <stop offset="52%" stop-color="#20a48b"/>
+      <stop offset="100%" stop-color="#00685a"/>
+    </linearGradient>
+    <linearGradient id="tipMint" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e3fbf4"/>
+      <stop offset="100%" stop-color="#9be8ce"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="224" y1="224" x2="288" y2="288" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffe18f"/>
+      <stop offset="48%" stop-color="#f5a153"/>
+      <stop offset="100%" stop-color="#dc7c2d"/>
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="76" y1="76" x2="436" y2="436" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#94e4c3" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#00685a" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#f6b98b" stop-opacity="0.20"/>
+    </linearGradient>
+    <filter id="softShadow" x="-16%" y="-16%" width="132%" height="132%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#061114" flood-opacity="0.48"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#bgGlow)"/>
+  <circle cx="256" cy="256" r="206" fill="none" stroke="url(#ringGrad)" stroke-width="2.5"/>
+
+  <g filter="url(#softShadow)">
+    <!-- Upper chevron ribbon (top edge y=108..154, 45-deg cut tip right edge x=336..382 -> slope +1) -->
+    <path d="M 336 108
+             L 196 108
+             L 124 180
+             L 124 222
+             L 196 266
+             L 222 224
+             L 174 195
+             L 174 191
+             L 215 154
+             L 336 154
+             Z"
+          fill="url(#topRibbon)"/>
+    <!-- Crisp flush chamfered facet: exact match to (336,108)-(336,154) and 45-deg tip -->
+    <polygon points="336,108 382,108 336,154" fill="url(#tipMint)"/>
+
+    <!-- Lower chevron ribbon: exact 180-deg rotation of upper ribbon around (256, 256) -->
+    <path d="M 176 404
+             L 316 404
+             L 388 332
+             L 388 290
+             L 316 246
+             L 290 288
+             L 338 317
+             L 338 321
+             L 297 358
+             L 176 358
+             Z"
+          fill="url(#botRibbon)"/>
+    <polygon points="176,404 130,404 176,358" fill="url(#tipMint)"/>
+
+    <!-- Signature warm amber diamond centered at (256, 256) with clean separation -->
+    <polygon points="256,216 296,256 256,296 216,256" fill="url(#spark)" stroke="#163038" stroke-width="6" stroke-linejoin="miter"/>
+    <polygon points="256,227 285,256 256,256" fill="#fff5d6" opacity="0.48"/>
+  </g>
+</svg>

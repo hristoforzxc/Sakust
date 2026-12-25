@@ -1,0 +1,35 @@
+import std.csv;
+import std.result;
+
+func pick(fields: Array<String>, indices: Array<Int>) -> Result<Array<String>, String> {
+    if !array_all(indices, i => i >= 0 && i < len(fields)) {
+        return ::Err("column outside row");
+    }
+    return ::Ok(array_map(indices, i => fields[i]));
+}
+
+func test_outside_row() {
+    for index in [-1, 2] {
+        match pick(["007", "tea"], [1, index]) {
+            Ok(values) {
+                assert(false, "accepted invalid index");
+            }
+            Err(reason) {
+                assert(reason == "column outside row", reason);
+            }
+        }
+    }
+}
+
+func main() {
+    let fields = ["007", "Alice", "tea,green", "2", "box \"B\""];
+    match pick(fields, [2, 0, 3, 4]) {
+        Err(reason) {
+            eprint(reason);
+        }
+        Ok(selected) {
+            print(std.csv.row(selected));
+            print(fields[0]);
+        }
+    }
+}

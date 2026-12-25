@@ -1,0 +1,14 @@
+pub func trips(boxes: Int, capacity: Int) -> Int {
+    assert(boxes >= 0 && capacity > 0, "invalid shipment");
+    let full = boxes / capacity;
+    if boxes % capacity > 0 { return full + 1; }
+    return full;
+}
+
+func test_exact() { assert(trips(6, 3) == 2, "extra trip"); }
+func test_partial() { assert(trips(7, 3) == 3, "lost box"); }
+func test_maximum() {
+    assert(trips(9223372036854775807, 2) == 4611686018427387904, "overflow");
+}
+
+func main() { print(trips(7, 3)); }

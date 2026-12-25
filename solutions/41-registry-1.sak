@@ -1,0 +1,37 @@
+import std.json;
+
+func main() -> Int {
+    let doc = std.json.parse(read_stdin());
+    if !doc.ok || std.json.kind(doc.value) != "array" {
+        eprint("expected array");
+        return 1;
+    }
+    var size = 0;
+    for row in std.json.elements(doc.value) {
+        let name = std.json.get(row, "name");
+        let version = std.json.get(row, "version");
+        let count = std.json.get(row, "bytes");
+        if std.json.kind(name.value) != "string" || std.json.kind(version.value) != "string" || std.json.kind(count.value) != "number" {
+            eprint("bad row");
+            return 1;
+        }
+        let n = try_parse_int(std.json.text(count.value));
+        if !n.ok || n.value < 1 || n.value > 67108864 {
+            eprint("bad size");
+            return 1;
+        }
+        if std.json.text(name.value) == "ledger" && std.json.text(version.value) == "0.2.0" {
+            if size != 0 {
+                eprint("duplicate release");
+                return 1;
+            }
+            size = n.value;
+        }
+    }
+    if size == 0 {
+        eprint("release missing");
+        return 1;
+    }
+    print(size);
+    return 0;
+}

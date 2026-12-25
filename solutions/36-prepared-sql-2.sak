@@ -1,0 +1,54 @@
+import std.sqlite;
+
+struct Sale { id: String; cents: Int; }
+
+func cancel_pending(db: std.sqlite.Database) {
+    if std.sqlite.in_transaction(db) {
+        let stopped = std.sqlite.rollback(db);
+        assert(stopped.ok, stopped.error);
+    }
+}
+
+func batch(db: std.sqlite.Database, insert: std.sqlite.Statement, rows: Array<Sale>) -> String {
+    let begin = std.sqlite.begin(db);
+    if !begin.ok { return begin.error; }
+    defer cancel_pending(db);
+    var number = 0;
+    for sale in rows {
+        number = number + 1;
+        let params = [std.sqlite.text(sale.id), std.sqlite.integer(sale.cents)];
+        let saved = std.sqlite.execute(insert, params);
+        if !saved.ok { return "sale " + str(number) + ": SQLite " + str(saved.code); }
+    }
+    let end = std.sqlite.commit(db);
+    if !end.ok { return end.error; }
+    return "accepted";
+}
+
+func inspect(db: std.sqlite.Database) {
+    assert(!std.sqlite.in_transaction(db), "still inside transaction");
+    let rows = std.sqlite.query(db, "SELECT id,cents FROM sales ORDER BY id", [], 3);
+    assert(rows.ok, rows.error);
+    print("rows: " + str(len(rows.rows)));
+    for row in rows.rows { print(row[0].text + ": " + str(row[1].i)); }
+}
+
+func main() {
+    let opened = std.sqlite.open_temporary();
+    assert(opened.ok, opened.error);
+    let db = opened.value;
+    defer std.sqlite.close(db);
+    let schema = "CREATE TABLE sales(id TEXT PRIMARY KEY, cents INTEGER NOT NULL)";
+    let created = std.sqlite.exec(db, schema, []);
+    assert(created.ok, created.error);
+    let cmd = std.sqlite.prepare_exec(db, "INSERT INTO sales VALUES(?,?)");
+    assert(cmd.ok, cmd.error);
+    defer std.sqlite.finalize(cmd.value);
+    var sales = [Sale { id: "007", cents: 120 }, Sale { id: "008", cents: 35 },
+                 Sale { id: "007", cents: -10 }];
+    print(batch(db, cmd.value, sales));
+    inspect(db);
+    sales[2] = Sale { id: "009", cents: -10 };
+    print(batch(db, cmd.value, sales));
+    inspect(db);
+}

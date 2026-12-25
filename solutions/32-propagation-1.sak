@@ -1,0 +1,26 @@
+import std.result;
+
+func field(name: String, text: String, low: Int, high: Int) -> Result<Int, String> {
+    match std.result.integer(text) {
+        Err(why) { return ::Err(name + ": " + why); }
+        Ok(n) {
+            if n < low || n > high { return ::Err(name + ": outside limits"); }
+            return ::Ok(n);
+        }
+    }
+}
+
+func label(price: String, units: String) -> Result<String, String> {
+    let p = field("price", price, 0, 1000000)?;
+    let n = field("units", units, 1, 10000)?;
+    return ::Ok(str(p * n) + " kop");
+}
+
+func main() {
+    for pair in [["125", "4"], ["0", "3"], ["X", "Y"], ["7", "0"]] {
+        match label(pair[0], pair[1]) {
+            Ok(text) { print(text); }
+            Err(why) { print(why); }
+        }
+    }
+}

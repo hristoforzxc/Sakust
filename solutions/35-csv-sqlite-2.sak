@@ -1,0 +1,48 @@
+import std.sqlite;
+import std.csv;
+
+func add(db: std.sqlite.Database, seq: Int, name: String, delta: Int) {
+    let sql = "INSERT INTO totals VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET amount=amount+excluded.amount";
+    let params = [std.sqlite.integer(seq), std.sqlite.text(name), std.sqlite.integer(delta)];
+    let result = std.sqlite.exec(db, sql, params);
+    assert(result.ok, result.error);
+}
+
+func read_groups(db: std.sqlite.Database, size: Int) -> Array<String> {
+    assert(size > 0, "empty page");
+    let sql = "SELECT seq,name,amount FROM totals WHERE seq>? ORDER BY seq LIMIT ?";
+    var after = 0;
+    var lines: Array<String> = [];
+    while true {
+        let params = [std.sqlite.integer(after), std.sqlite.integer(size)];
+        let page = std.sqlite.query(db, sql, params, size);
+        assert(page.ok, page.error);
+        if len(page.rows) == 0 { break; }
+        for row in page.rows {
+            assert(row[0].i > after, "repeated or unordered group");
+            after = row[0].i;
+            push(lines, std.csv.row([row[1].text, str(row[2].i)]));
+        }
+    }
+    return lines;
+}
+
+func main() {
+    let opened = std.sqlite.open_temporary();
+    assert(opened.ok, opened.error);
+    let db = opened.value;
+    defer std.sqlite.close(db);
+    let schema = "CREATE TABLE totals(seq INTEGER PRIMARY KEY, name TEXT UNIQUE, amount CHECK(typeof(amount)='integer'))";
+    let created = std.sqlite.exec(db, schema, []);
+    assert(created.ok, created.error);
+    add(db, 2, "007", 120);
+    add(db, 3, "7", 1);
+    add(db, 4, "007", -35);
+    add(db, 5, "hall,2", 50);
+    add(db, 6, "7", -1);
+    let expected = join(read_groups(db, 2), "\n");
+    for size in [1, 32] {
+        assert(join(read_groups(db, size), "\n") == expected, "page size changed the report");
+    }
+    print(expected);
+}

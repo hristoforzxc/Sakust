@@ -1,0 +1,18 @@
+import std.sqlite;
+
+func main() {
+    let opened = std.sqlite.open(":memory:");
+    assert(opened.ok, opened.error);
+    let db = opened.value;
+    let schema = std.sqlite.exec(db, "CREATE TABLE stock(item TEXT PRIMARY KEY, n INTEGER NOT NULL)", []);
+    assert(schema.ok, schema.error);
+    let name = std.sqlite.text("O'Brien ?");
+    let put = std.sqlite.exec(db, "INSERT INTO stock VALUES(?, ?)", [name, std.sqlite.integer(7)]);
+    assert(put.ok, put.error);
+    let result = std.sqlite.query(db, "SELECT item, n FROM stock WHERE item=?", [name], 1);
+    assert(result.ok && len(result.rows) == 1, result.error);
+    assert(std.sqlite.close(db).ok, "close failed");
+    let row = result.rows[0];
+    assert(row[0].kind == "text" && row[1].kind == "integer", "unexpected columns");
+    print(row[0].text + ": " + str(row[1].i));
+}

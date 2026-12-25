@@ -1,0 +1,34 @@
+import std.result;
+import std.task;
+
+func twice(n: Int) -> Int {
+    return n * 2;
+}
+
+func run() -> Result<Int, String> {
+    let job = task_start(21, twice)?;
+    defer std.task.discard(job);
+    let copy = job;
+    print("main");
+    let answer = std.task.join(job)?;
+    match std.task.join(copy) {
+        Ok(value) {
+            return ::Err("unexpected second result");
+        }
+        Err(reason) {
+            print(reason);
+        }
+    }
+    return ::Ok(answer);
+}
+
+func main() {
+    match run() {
+        Ok(n) {
+            print(n);
+        }
+        Err(reason) {
+            eprint(reason);
+        }
+    }
+}

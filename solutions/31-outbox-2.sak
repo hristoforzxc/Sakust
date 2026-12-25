@@ -1,0 +1,22 @@
+import std.time;
+
+func next_timeout(remaining: Int, pause: Int) -> Int {
+    if remaining <= pause { return 0; }
+    return min(2000, remaining - pause);
+}
+
+func test_too_late() {
+    assert(next_timeout(49, 50) == 0, "cannot afford the pause");
+    assert(next_timeout(50, 50) == 0, "no time left for a request");
+    assert(next_timeout(51, 50) == 1, "one millisecond left");
+}
+
+func main() {
+    print(next_timeout(250 - 170, 50));
+    print(next_timeout(10000, 50));
+    let deadline = std.time.after_ms(15);
+    let start = std.time.monotonic_ms();
+    std.time.sleep_ms(20);
+    print(std.time.monotonic_ms() - start >= 20);
+    print(std.time.remaining_ms(deadline));
+}

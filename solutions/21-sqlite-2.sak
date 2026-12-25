@@ -1,0 +1,23 @@
+import std.sqlite;
+
+func amount(db: std.sqlite.Database) -> Int {
+    let r = std.sqlite.query(db, "SELECT n FROM stock WHERE id=1", [], 1);
+    assert(r.ok && len(r.rows) == 1 && r.rows[0][0].kind == "integer", "missing amount");
+    return r.rows[0][0].i;
+}
+
+func main() {
+    let opened = std.sqlite.open(":memory:");
+    assert(opened.ok, opened.error);
+    let db = opened.value;
+    assert(std.sqlite.exec(db, "CREATE TABLE stock(id INTEGER PRIMARY KEY, n INTEGER)", []).ok, "schema");
+    assert(std.sqlite.exec(db, "INSERT INTO stock VALUES(1, 7)", []).ok, "initial");
+    assert(std.sqlite.begin(db).ok, "begin");
+    assert(std.sqlite.exec(db, "UPDATE stock SET n=n-2 WHERE id=1", []).ok, "update");
+    let duplicate = std.sqlite.exec(db, "INSERT INTO stock VALUES(1, 99)", []);
+    assert(!duplicate.ok && duplicate.code == 19, "expected a constraint violation");
+    print(amount(db));
+    assert(std.sqlite.rollback(db).ok, "rollback");
+    print(amount(db));
+    assert(std.sqlite.close(db).ok, "close");
+}

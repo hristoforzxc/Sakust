@@ -1,0 +1,24 @@
+import std.datetime;
+
+func normalize(input: String) -> String {
+    let stamp = std.datetime.parse_rfc3339(input);
+    if !stamp.ok { return stamp.error; }
+    let utc = std.datetime.format_utc(stamp.value);
+    if !utc.ok { return utc.error; }
+    return utc.value;
+}
+
+func test_epoch() {
+    let epoch = std.datetime.parse_rfc3339("1970-01-01T01:00:00+01:00");
+    assert(epoch.ok && epoch.value == 0, "offset at the epoch");
+    let before = std.datetime.parse_rfc3339("1970-01-01T00:59:59.999+01:00");
+    assert(before.ok && before.value == -1, "last millisecond of 1969");
+    assert(!std.datetime.parse_rfc3339("2100-02-29T12:00:00Z").ok, "2100 is a common year");
+}
+
+func main() {
+    print(normalize("2024-03-01T00:15:00.5+03:00"));
+    print(normalize("1969-12-31T18:59:59.999-05:00"));
+    print(normalize("1900-02-29T00:00:00Z"));
+    print(normalize("2000-02-29T00:00:00Z"));
+}

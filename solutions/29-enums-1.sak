@@ -1,0 +1,28 @@
+enum Reading {
+    Missing;
+    Value(Int);
+    Invalid(String);
+}
+
+func read(rows: Map<String, String>, name: String) -> Reading {
+    if !has(rows, name) { return Reading::Missing; }
+    let raw = rows[name];
+    let parsed = try_parse_int(raw);
+    if !parsed.ok || parsed.value < 0 { return Reading::Invalid(raw); }
+    return Reading::Value(parsed.value);
+}
+
+func describe(r: Reading) -> String {
+    match r {
+        Value(n) { return str(n); }
+        Invalid(raw) { return "проверь число: " + raw; }
+        Missing { return "нет карточки"; }
+    }
+}
+
+func main() {
+    let rows = {"чай": "0", "какао": "O"};
+    for name in ["чай", "кофе", "какао"] {
+        print(name + ": " + describe(read(rows, name)));
+    }
+}

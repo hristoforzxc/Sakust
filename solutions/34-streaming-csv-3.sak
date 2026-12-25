@@ -1,0 +1,29 @@
+import std.csv;
+import std.csv_stream;
+
+func main() -> Int {
+    let input = std.csv_stream.stdin();
+    var row: Array<String> = [];
+    var sums: Map<String, Int> = {};
+    while true {
+        let r = std.csv_stream.next(input, row, 16777216);
+        if !r.ok { eprint("record " + str(r.record) + ": " + r.error); return 1; }
+        if r.done {
+            if r.record == 0 { eprint("missing header"); return 1; }
+            break;
+        }
+        if len(row) != 2 { eprint("record " + str(r.record) + ": expected two fields"); return 1; }
+        if r.record == 1 {
+            if row[0] != "group" || row[1] != "amount" { eprint("wrong header"); return 1; }
+            continue;
+        }
+        let n = try_parse_int(trim(row[1]));
+        if !n.ok { eprint("record " + str(r.record) + ": " + n.error); return 1; }
+        let key = row[0];
+        if has(sums, key) { sums[key] = sums[key] + n.value; }
+        else { sums[copy_text(key)] = n.value; }
+    }
+    print("group,amount");
+    for name, total in sums { print(std.csv.row([name, str(total)])); }
+    return 0;
+}

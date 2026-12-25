@@ -1,0 +1,26 @@
+import std.json;
+
+func select_value(line: String) -> IoResult {
+    let doc = std.json.parse(line);
+    if !doc.ok {
+        return IoResult { ok: false, value: "", error: "JSON byte " + str(doc.offset) };
+    }
+    let field = std.json.get(doc.value, "value");
+    if !field.ok {
+        return IoResult { ok: false, value: "", error: "missing value" };
+    }
+    return IoResult { ok: true, value: std.json.stringify(field.value), error: "" };
+}
+
+func main() -> Int {
+    let rows = parallel_map(lines(read_stdin()), 2, select_value);
+    for i in 0..len(rows) {
+        let row = rows[i];
+        if !row.ok {
+            eprint("line " + str(i + 1) + ": " + row.error);
+            return 1;
+        }
+        print(row.value);
+    }
+    return 0;
+}

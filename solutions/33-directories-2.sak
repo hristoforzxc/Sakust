@@ -1,0 +1,49 @@
+import std.dir;
+import std.fs;
+import std.json;
+import std.result;
+import std.utf8;
+
+func rows(folder: String, entry: std.dir.Entry) -> std.result.Result<Int, String> {
+    let source = std.dir.child(folder, entry);
+    let prefix = std.json.quote(entry.name) + ": ";
+    let input = std.fs.open(source);
+    if !input.ok { return ::Err(prefix + input.error); }
+    defer std.fs.close(input.value);
+    var n = 0;
+    while true {
+        let line = std.fs.line(input.value, 65536);
+        let where = prefix + "line " + str(n + 1) + ": ";
+        if !line.ok { return ::Err(where + line.error); }
+        if line.done { break; }
+        n = n + 1;
+        let doc = std.json.parse(line.value);
+        if !doc.ok { return ::Err(where + doc.error); }
+        let field = std.json.get(doc.value, "value");
+        if !field.ok { return ::Err(where + "missing value"); }
+    }
+    return ::Ok(n);
+}
+
+func check(folder: String) -> std.result.Result<Int, String> {
+    let batch = std.dir.list(folder, 65536);
+    if !batch.ok { return ::Err(batch.error); }
+    var files = 0;
+    var total = 0;
+    for entry in batch.entries {
+        if !std.dir.is_file(entry) { continue; }
+        if !std.utf8.ends_with(entry.name, ".jsonl") { continue; }
+        files = files + 1;
+        total = total + rows(folder, entry)?;
+    }
+    if files == 0 { return ::Err("no .jsonl files"); }
+    return ::Ok(total);
+}
+
+func main() -> Int {
+    if arg_count() != 1 { eprint("usage: check DIRECTORY"); return 2; }
+    match check(arg_at(0)) {
+        Ok(n) { print(n); return 0; }
+        Err(reason) { eprint(reason); return 1; }
+    }
+}

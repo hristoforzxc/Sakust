@@ -1,0 +1,36 @@
+import std.sqlite;
+
+func rollback_pending(db: std.sqlite.Database) {
+    if std.sqlite.in_transaction(db) {
+        let s = std.sqlite.rollback(db);
+        if !s.ok { eprint(s.error); }
+    }
+}
+
+func sale(db: std.sqlite.Database, count: Int, confirmed: Bool) -> String {
+    let begin = std.sqlite.begin(db);
+    if !begin.ok { return begin.error; }
+    defer rollback_pending(db);
+    let row = std.sqlite.exec(db, "INSERT INTO sales VALUES(1, ?)", [std.sqlite.integer(count)]);
+    if !row.ok { return row.error; }
+    if !confirmed { return "cancelled"; }
+    return std.sqlite.commit(db).error;
+}
+
+func main() {
+    let a = std.sqlite.open(arg_at(0));
+    assert(a.ok, a.error);
+    defer std.sqlite.close(a.value);
+    let schema = std.sqlite.exec(a.value, "CREATE TABLE sales(id INTEGER PRIMARY KEY, n INTEGER)", []);
+    assert(schema.ok, schema.error);
+    let b = std.sqlite.open_timeout(arg_at(0), 0);
+    assert(b.ok, b.error);
+    defer std.sqlite.close(b.value);
+    print(sale(a.value, 9, false));
+    assert(!std.sqlite.in_transaction(a.value), "first cashier still writing");
+    let issue = sale(b.value, 2, true);
+    assert(issue == "", issue);
+    let result = std.sqlite.query(a.value, "SELECT n FROM sales WHERE id=1", [], 1);
+    assert(result.ok && len(result.rows) == 1, result.error);
+    print(result.rows[0][0].i);
+}

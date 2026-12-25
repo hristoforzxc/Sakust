@@ -1,0 +1,36 @@
+import std.csv_stream;
+import std.fs;
+import std.result;
+
+func count_rows(input: std.csv_stream.Reader) -> std.result.Result<Int, String> {
+    var fields: Array<String> = [];
+    var r = std.csv_stream.next(input, fields, 65536);
+    while !r.done {
+        if !r.ok { return ::Err("record " + str(r.record) + ": " + r.error); }
+        if len(fields) != 3 {
+            return ::Err("record " + str(r.record) + ": expected 3 fields, got " + str(len(fields)));
+        }
+        if r.record == 1 && (fields[0] != "id" || fields[1] != "note" || fields[2] != "amount") {
+            return ::Err("wrong column names");
+        }
+        r = std.csv_stream.next(input, fields, 65536);
+    }
+    if r.record == 0 { return ::Err("missing header"); }
+    return ::Ok(r.record - 1);
+}
+
+func main() -> Int {
+    if arg_count() != 1 { eprint("usage: check FILE"); return 2; }
+    let opened = std.fs.open(arg_at(0));
+    if !opened.ok { eprint(opened.error); return 1; }
+    let result = count_rows(std.csv_stream.from_file(opened.value));
+    let closed = std.fs.close(opened.value);
+    match result {
+        Err(reason) { eprint(reason); return 1; }
+        Ok(n) {
+            if !closed.ok { eprint(closed.error); return 1; }
+            print(n);
+            return 0;
+        }
+    }
+}

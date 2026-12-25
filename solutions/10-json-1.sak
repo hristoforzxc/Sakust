@@ -1,0 +1,13 @@
+import std.json;
+
+func main() {
+    let doc = std.json.parse("{\"a/b\":[1.50,null],\"~1\":true}");
+    assert(doc.ok, doc.error);
+    let hit = std.json.pointer(doc.value, "/a~1b/0");
+    assert(hit.ok, hit.error);
+    print(std.json.kind(hit.value));
+    print(std.json.text(hit.value));
+    print(std.json.kind(std.json.pointer(doc.value, "/a~1b/1").value));
+    print(std.json.get(doc.value, "other").ok);
+    print(std.json.stringify(std.json.pointer(doc.value, "/~01").value));
+}

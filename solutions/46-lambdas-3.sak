@@ -1,0 +1,19 @@
+func log_item(label: String) -> Bool {
+    print(label);
+    return true;
+}
+
+func main() {
+    var shift = "A";
+    var items = ["tea"];
+    var positions = [0];
+    {
+        defer array_all(positions, i => log_item(shift + "/" + items[i]));
+        shift = "B";
+        items[0] = "coffee";
+        push(items, "milk");
+        push(positions, 1);
+        print("inside");
+    }
+    print(shift);
+}

@@ -1,0 +1,14 @@
+func frequencies(s: String) -> Map<String, Int> {
+    var counts: Map<String, Int> = {};
+    for token in words(s) {
+        counts[token] = get_or(counts, token, 0) + 1;
+    }
+    return counts;
+}
+
+func main() {
+    let counts = frequencies("чай\tЧай чай\nчай, ");
+    for token, n in counts { print(token + ": " + str(n)); }
+    print(get_or(counts, "вода", 0));
+    print(len(counts));
+}

@@ -1,0 +1,14 @@
+import std.queue;
+
+func main() -> Int {
+    let q = std.queue.empty<String>();
+    while true {
+        let r = try_read_line_limit(1024);
+        if !r.ok { eprint(r.error); return 1; }
+        if r.done { break; }
+        if std.queue.size(q) == 2 { std.queue.take(q); }
+        std.queue.add(q, r.value);
+    }
+    while std.queue.size(q) > 0 { print("[" + std.queue.take(q) + "]"); }
+    return 0;
+}

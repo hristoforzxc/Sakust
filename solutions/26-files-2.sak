@@ -1,0 +1,21 @@
+import std.fs;
+import std.binary;
+
+func main() {
+    let payload = bytes_from([0, 255, 10, 13, 128]);
+    write_bytes("capture.bin", encode_utf8("pcm\r\n") + payload);
+    let f = std.fs.open("capture.bin");
+    assert(f.ok, f.error);
+    defer std.fs.close(f.value);
+    let tag = std.fs.line(f.value, 3);
+    assert(tag.ok && !tag.done && tag.value == "pcm", "expected pcm");
+    var total = 0;
+    while true {
+        let part = std.fs.read(f.value, 2);
+        assert(part.ok, part.error);
+        if part.done { break; }
+        print(std.binary.hex(part.value));
+        total = total + len(part.value);
+    }
+    print(total);
+}

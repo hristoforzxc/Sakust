@@ -1,0 +1,13 @@
+import std.csv;
+import std.json;
+
+func main() {
+    var fields: Array<String> = [];
+    let body = "007,\"shelf 1\r\nrow 2\",1.00";
+    let parsed = std.csv.read_record(body, fields);
+    assert(parsed.ok && parsed.next == len(body), "incomplete record");
+    for field in fields { print(std.json.quote(field)); }
+    let extra = std.csv.read_record(body + "\n008,null,", fields);
+    assert(!extra.ok && extra.next == len(body), "accepted two records");
+    print(len(fields));
+}

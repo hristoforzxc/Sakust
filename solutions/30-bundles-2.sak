@@ -1,0 +1,15 @@
+import series;
+
+func pair(a: Float, b: Float) -> series.Summary {
+    return series.add(series.first(a), b);
+}
+
+func test_one_zero() {
+    let s = pair(0.0, 18.0);
+    assert(s.count == 2 && s.mean == 9.0, "zero is an observation");
+}
+
+func main() {
+    let s = pair(12.0, 18.0);
+    print("n=" + str(s.count) + " mean_ms=" + float_text(s.mean));
+}

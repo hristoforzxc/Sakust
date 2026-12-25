@@ -1,0 +1,41 @@
+import std.csv_stream;
+import std.result;
+
+func count_issues() -> Result<Int, String> {
+    let input = std.csv_stream.stdin();
+    var f: Array<String> = [];
+    let header = std.csv_stream.next(input, f, 65664);
+    if !header.ok || len(f) != 4 || f[0] != "id" || f[1] != "expected" || f[2] != "actual" || f[3] != "status" {
+        return ::Err("invalid report header");
+    }
+    var n = 0;
+    while true {
+        let row = std.csv_stream.next(input, f, 65664);
+        if !row.ok {
+            return ::Err(row.error);
+        }
+        if row.done {
+            return ::Ok(n);
+        }
+        if len(f) != 4 || f[0] == "" {
+            return ::Err("invalid report row");
+        }
+        if f[3] != "missing" && f[3] != "unexpected" && f[3] != "different" {
+            return ::Err("unknown status");
+        }
+        n = n + 1;
+    }
+}
+
+func main() -> Int {
+    match count_issues() {
+        Err(e) {
+            eprint(e);
+            return 1;
+        }
+        Ok(count) {
+            print(str(count) + " issues");
+            return 0;
+        }
+    }
+}
