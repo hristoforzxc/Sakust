@@ -40,6 +40,10 @@ function render([id, file, title], position) {
     };
     renderer.link = function (token) {
         const text = this.parser.parseInline(token.tokens);
+        const editor = 'https://hristoforzxc.github.io/Sakust/play.html';
+        if (token.href.startsWith(editor + '#sample-') && existsSync(resolve(root, 'academy/play.html'))) {
+            return '<a href="academy/play.html' + escape(token.href.slice(editor.length)) + '">' + text + '</a>';
+        }
         if (/^https?:\/\//.test(token.href)) {
             return `<a href="${escape(token.href)}" target="_blank" rel="noopener noreferrer" title="Внешний сайт">${text} ↗</a>`;
         }

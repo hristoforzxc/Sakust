@@ -12,6 +12,8 @@ export const tracks = [
 ];
 export const esc = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const paths = {
+    play: 'M6 4.5 20 12 6 19.5Z', stop: 'M5 5h14v14H5z', format: 'M3 5h18M9 10h11M9 15h9M3 20h18M3 10l3 2.5L3 15',
+    folder: 'M2 6V4h8l2 3h10v13H2V6ZM2 10h20', reset: 'M3 4v6h6M3.5 10a9 9 0 1 1 .5 6',
     search: 'M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z',
     arrow: 'M3 12h17m-7-7 7 7-7 7', back: 'M21 12H4m7 7-7-7 7-7', down: 'M12 3v17M5 13l7 7 7-7',
     external: 'M6 18 18 6M7 6h11v11', more: 'M6 9l6 6 6-6', next: 'M9 6l6 6-6 6',
@@ -42,7 +44,7 @@ export function layout(data, page, title, body) {
     const {version, chapters, lab, diagnostics} = data;
     const exerciseIds = [...tasks.map(([n]) => 'task-' + chapters[n - 1].num), ...diagnostics.map(d => d.id)];
     const navLink = (href, text) => `<a href="${href}"${page === href.split('#')[0] ? ' aria-current="page"' : ''}>${text}</a>`;
-    const navigation = navLink('index.html#course', 'Курс') + navLink('practice.html', 'Практика') + (lab ? navLink('lab.html', 'Тренажёр') : '') + navLink('reference.html', 'Справочник');
+    const navigation = navLink('index.html#course', 'Курс') + navLink('practice.html', 'Практика') + (lab ? navLink('lab.html', 'Тренажёр') : '') + (data.play ? navLink('play.html', 'Редактор') : '') + navLink('reference.html', 'Справочник');
     return `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · ${page === 'index.html' ? 'Курс программирования' : 'Sakust'}</title>
@@ -50,8 +52,9 @@ export function layout(data, page, title, body) {
 <meta name="theme-color" content="#0b1721"><link rel="icon" href="assets/sakust-avatar.svg" type="image/svg+xml">
 <script>try{if(localStorage.getItem('sakust:theme')==='light')document.documentElement.dataset.theme='light'}catch{}</script>
 <link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
-${page === 'lab.html' ? '<link rel="stylesheet" href="lab/lab.css"><script defer src="lab/lab.js"></script>' : ''}</head>
-<body data-chapters="${chapters.length}" data-exercises="${exerciseIds.join(' ')}">
+${page === 'lab.html' ? '<link rel="stylesheet" href="lab/lab.css"><script defer src="lab/lab.js"></script>' : ''}
+${page === 'play.html' ? '<link rel="stylesheet" href="play/editor.css"><script defer src="play/editor.js"></script>' : ''}</head>
+<body${data.play ? ' class="with-play"' : ''} data-chapters="${chapters.length}" data-exercises="${exerciseIds.join(' ')}">
 <a class="skip button" href="#main">К содержанию</a>
 <header class="header"><div class="bar wrap">${brand}
 <nav class="navigation" aria-label="Основное меню">${navigation}</nav>
@@ -68,12 +71,15 @@ ${body}
 <div id="notice" role="status"></div><noscript><p class="wrap">Включи JavaScript для поиска, проверки ответов и сохранения прогресса. Все главы и исходники доступны по ссылкам.</p></noscript>
 </body></html>`;
 }
-export function home({chapters, groups, solutions, version, lab}) {
+export function home({chapters, groups, solutions, version, lab, play}) {
+    const start = play
+        ? `<a href="play.html#sample-${chapters[0].examples[0].name}">Открой первую программу</a> в браузере без установки. Замени 7 на 8 и нажми «Запустить».`
+        : 'Начни с первой программы в терминале.';
     return `<main id="main" tabindex="-1" class="wrap home">
     <section class="hero"><div class="hero-copy">
     <div class="eyebrow"><span class="pixel"></span>Практический курс <span class="version">v${version}</span></div>
     <h1>Sakust <span>с нуля</span></h1>
-    <p>Начни с первой программы в терминале. Собери складской сервис с базой данных, HTTP и защитой от повторных списаний.</p>
+    <p>${start} Собери складской сервис с базой данных, HTTP и защитой от повторных списаний.</p>
     <div class="actions"><a class="button" id="resume" href="${chapters[0].href}"><span>Начать обучение</span> ${icon('arrow')}</a>${lab ? `<a href="lab.html" class="text-link">${icon('terminal')} Тренажёр</a>` : `<a href="#course" class="text-link">Все главы ${icon('down')}</a>`}</div>
     <p class="counts">${icon('book')} <a href="#course">${chapterCount(chapters.length)}</a> <i></i> ${icon('braces')} <a href="practice.html#library">${solutionsCount(solutions.size)}</a> <i></i> <a href="#projects">2 проекта</a></p>
     </div><img class="hero-art" src="workshop.png" width="364" height="248" alt="" fetchpriority="high"></section>
@@ -150,6 +156,7 @@ const tasks = [
     [48, 1, 2, 'Потерянный заказ', 'Какой номер записи вернёт второй вызов first_change в main?', 'Заголовок занимает запись 1, два совпавших заказа занимают записи 2 и 3. На месте третьего заказа файл уже закончился.', '4'],
     [49, 2, 1, 'Порядок подстановки', 'Какую строку ты увидишь первой?', 'Ещё при создании line программа вызывает read_count слева направо. Первое сообщение появится до печати собранной строки.', 'Считали чай'],
     [50, 1, 6, 'Ноль в кавычках', 'Для строки ввода {&quot;stock&quot;:&quot;0&quot;} запиши обе колонки с пробелами и чертой.', 'При разборе текста слева получается число 0. Справа stringify сохраняет исходный тип поля и добавляет кавычки.', '0 | "0"'],
+    [51, 1, 3, 'Нулевой лимит', 'Какую строку напечатает программа для запроса <code>{&quot;limit&quot;:0}</code>?', 'У поля limit есть целое значение 0. Ветка Present сохраняет его. Только отсутствие ключа оставляет прежний лимит, а null снимает ограничение.', 'set 0'],
 ];
 function repairExercise(task, chapters, highlight, open) {
     const {id, chapter, example, line, left, broken, right, message, choices, answer, title, prompt, reason} = task;
@@ -167,7 +174,7 @@ function repairExercise(task, chapters, highlight, open) {
         <p class="reason" hidden>${esc(reason)}</p>
         <a href="${c.href}#example-${example}">Пример ${example} в главе ${c.num} ${icon('arrow')}</a></div></details>`;
 }
-export function practice({chapters, solutions, lab, diagnostics, projects, events}, highlight) {
+export function practice({play, playable, chapters, solutions, lab, diagnostics, projects, events}, highlight) {
     const exercises = tasks.map(([chapter, index, line, name, prompt, reason, expected], i) => {
         const c = chapters[chapter - 1], sample = c.examples[index - 1];
         const answer = sample.expected.split('\n')[line - 1];
@@ -184,11 +191,11 @@ export function practice({chapters, solutions, lab, diagnostics, projects, event
         <a href="${c.href}#example-${index}">Разбор в главе ${c.num} ${icon('arrow')}</a></div></details>`;
     });
     const library = chapters.map(c => `<details class="files" id="library-${c.num}"><summary><span class="num">${c.num}</span>${esc(c.title)} ${icon('more')}</summary><ul>
-    ${c.examples.map(({name, label},i) => `<li><a href="${c.href}#example-${i+1}">${i+1}. ${esc(label.replace(/^\d+\.\s*/, ''))}</a><a href="solutions/${name}" download data-source="${esc(solutions.get(name))}">${esc(name)} ${icon('download')}</a></li>`).join('')}</ul></details>`).join('');
+    ${c.examples.map(({name, label},i) => `<li><a href="${c.href}#example-${i+1}">${i+1}. ${esc(label.replace(/^\d+\.\s*/, ''))}</a>${playable[name] ? `<a class="open-editor" aria-label="Открыть ${name} в редакторе" href="play.html#sample-${name}">${icon('play')} В редактор</a>` : ''}<a href="solutions/${name}" download data-source="${esc(solutions.get(name))}">${esc(name)} ${icon('download')}</a></li>`).join('')}</ul></details>`).join('');
     return `<main id="main" tabindex="-1" class="practice wrap">
     <div class="eyebrow"><span class="pixel"></span>Практикум</div><h1>Проверь себя</h1>
     <nav class="jump" aria-label="Разделы практикума"><a href="#exercises">Предскажи вывод</a><a href="#diagnostics">Исправь ошибку</a><a href="coding.html#пять-заданий-с-проверкой-своего-кода">Напиши код</a><a href="#project">Касса и сервис</a><a href="#release">Выпуск отчёта</a><a href="#library">Все решения</a>${lab ? `<a href="lab.html">Тренажёр ${icon('arrow')}</a>` : ''}</nav>
-    <section id="exercises"><h2>Предскажи вывод</h2>${lab ? `<p>Хочешь менять входные данные? Открой тренажёр и попробуй <a href="lab.html#cart">расчёт покупки</a>, <a href="lab.html#words">подсчёт слов</a>, <a href="lab.html#records">разбор CSV</a> или <a href="lab.html#threshold">поиск превышений</a>.</p>` : ''}<p>Прочитай программу и введи одну строку. Браузер сравнит её с ожидаемым выводом из главы. Для запуска своего кода <a href="${chapters[0].href}">установи компилятор</a>.</p>
+    <section id="exercises"><h2>Предскажи вывод</h2>${lab ? `<p>Хочешь менять входные данные? Открой тренажёр и попробуй <a href="lab.html#cart">расчёт покупки</a>, <a href="lab.html#words">подсчёт слов</a>, <a href="lab.html#records">разбор CSV</a> или <a href="lab.html#threshold">поиск превышений</a>.</p>` : ''}<p>Прочитай программу и введи одну строку. Браузер сравнит её с ожидаемым выводом из главы. Для запуска своего кода ${play ? '<a href="play.html">открой редактор</a> или ' : ''}<a href="${chapters[0].href}">установи компилятор</a>.</p>
     <p class="exercise-progress" id="exercise-progress" role="status">Решено 0 из ${exercises.length}</p>${exercises.join('')}</section>
     <section id="diagnostics"><h2>Исправь ошибку</h2>
     <p>Прочитай сообщение компилятора и выбери замену для выделенного фрагмента. При ошибке появится подсказка. После верного ответа ты увидишь объяснение.</p>
@@ -210,7 +217,7 @@ export function practice({chapters, solutions, lab, diagnostics, projects, event
     <p>Изменение <code>delta</code> при старом номере даёт конфликт и HTTP 409. В копии базы с пятью пачками новая продажа трёх пачек под другим номером добавляет третье событие и оставляет две пачки.</p>
     <p>Для защиты проекта объясни, почему совпадения итогового остатка недостаточно. Предложи две разные истории с одинаковым итогом и покажи, как твоя проверка различит их.</p></details></section>
     ${releaseProject(chapters, lab, projects)}
-    <section id="library"><h2>Все решения</h2><p>В курсе ${solutionsCount(solutions.size)}. Перейди к разбору для входных данных и команд запуска или скачай файл <code>.sak</code>. Примеры с импортом <code>order_release</code> запускай в проекте с манифестом из <a href="${chapters[47].href}">главы 48</a>.</p>
+    <section id="library"><h2>Все решения</h2><p>В курсе ${solutionsCount(solutions.size)}.${play ? ` В браузере можно запустить ${solutionsCount(Object.keys(playable).length)}.` : ''} Перейди к разбору для входных данных и команд запуска или скачай файл <code>.sak</code>. Примеры с импортом <code>order_release</code> запускай в проекте с манифестом из <a href="${chapters[47].href}">главы 48</a>.</p>
     <label class="filter"><span>Найти решение</span><input type="search" id="filter" placeholder="Название главы, файла или темы"></label>
     <p id="filter-status" role="status"></p>${library}</section></main>`;
 }

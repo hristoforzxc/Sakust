@@ -15,6 +15,8 @@ from check_course import chapters, examples
 GENERATED = {'index.html', 'practice.html', 'coding.html', 'lab.html', 'course.html', 'compiler.html', 'comparison.html',
              'reference.html', 'benchmarks.html', 'checkout.html', 'release.html', 'search.js', 'lab/lab.js', '.nojekyll'}
 STATIC = ('app.js', 'style.css', 'workshop.png', 'lab/lab.css', 'projects/checkout.md', 'projects/release.md')
+PLAY_GENERATED = {'play.html', 'play/frontend.js', 'play/clang.js', 'play/editor.js', 'play/editor-NOTICES.txt'}
+PLAY_STATIC = ('play/editor.css', 'play/clang-NOTICES.txt', 'play/frontend-NOTICES.txt')
 ASSETS = ('assets/sakust-avatar.svg', 'assets/sakust-social-preview.png')
 
 
@@ -30,7 +32,12 @@ def inventory(site, solutions):
     for folder in ('lab', 'lab/answers'):
         sources.update({folder + '/' + p.name: p for p in (ROOT / 'site' / folder).glob('*.sak')})
     sources.update({'solutions/' + name: solutions / name for name in programs})
+    has_editor = (site / 'play.html').is_file()
+    if has_editor:
+        sources.update({name: ROOT / 'site' / name for name in PLAY_STATIC})
     names = GENERATED | {p.stem + '.html' for p in pages} | sources.keys()
+    if has_editor:
+        names |= PLAY_GENERATED
     actual = {p.relative_to(site).as_posix() for p in site.rglob('*') if p.is_file()}
     actual -= {'.sakust-site', 'lab/fragment.html'}
     if names != actual:
@@ -40,6 +47,8 @@ def inventory(site, solutions):
         path = site / name
         if not path.resolve(strict=True).is_relative_to(root) or path.is_symlink():
             raise ValueError('Asset outside the generated course: ' + name)
+        if name in PLAY_GENERATED and not path.stat().st_size:
+            raise ValueError('Empty editor asset: ' + name)
         if name in sources and path.read_bytes() != sources[name].read_bytes():
             raise ValueError('Changed course asset: ' + name)
         if name.startswith('solutions/') and path.read_bytes() != programs[path.name]:

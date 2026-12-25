@@ -1,8 +1,11 @@
-// Only the bundled Sakust commands use this subset of WASI Preview 1.
+// The lab and the editor run Sakust commands with this subset of WASI Preview 1.
 // There are no preopened directories, environment variables, network or clock.
 'use strict';
 self.onmessage = async ({data}) => {
-    const {binary, input, maxOutput} = data;
+    const {binary, input, maxOutput, args = []} = data;
+    const encoder = new TextEncoder();
+    const argv = ['lab', ...args].map(value => encoder.encode(value + '\0'));
+    const argBytes = argv.reduce((n, arg) => n + arg.length, 0);
     const streams = [input, new Uint8Array(maxOutput), new Uint8Array(maxOutput)];
     const positions = [0, 0, 0];
     const exit = {}, overflow = {};
@@ -33,13 +36,18 @@ self.onmessage = async ({data}) => {
     }
     const wasi = {
         args_sizes_get(argc, size) {
-            view().setUint32(argc, 1, true);
-            view().setUint32(size, 4, true);
+            view().setUint32(argc, argv.length, true);
+            view().setUint32(size, argBytes, true);
             return 0;
         },
-        args_get(argv, buf) {
-            view().setUint32(argv, buf, true);
-            new Uint8Array(memory.buffer, buf, 4).set([108, 97, 98, 0]); // "lab\0"
+        args_get(ptr, buf) {
+            const mem = view();
+            for (const arg of argv) {
+                mem.setUint32(ptr, buf, true);
+                new Uint8Array(memory.buffer, buf, arg.length).set(arg);
+                ptr += 4;
+                buf += arg.length;
+            }
             return 0;
         },
         fd_fdstat_get(fd, ptr) {

@@ -32,6 +32,9 @@
     updateTheme();
 
     // One document keeps progress updates atomic, including imports from another device.
+    // An older offline edition rejects unknown chapter and task IDs on load.
+    // Keep its copy intact and migrate to this catalogue only once.
+    const progressKey = 'progress:' + count;
     const chapters = all('[data-chapter]');
     const exercises = all('.exercise');
     const known = new Set(Array.from({length: count}, (_, i) => String(i + 1).padStart(2, '0')));
@@ -55,7 +58,16 @@
     }
     function restore() {
         let data;
-        try { data = parseProgress(get('progress')); } catch { data = {chapters: [], exercises: [], last: null}; }
+        try {
+            const current = get(progressKey);
+            let text = current;
+            // The first numbered catalogue contained 51 chapters. Older editions
+            // only wrote the unnumbered key, including the 50-chapter edition.
+            for (let n = count - 1; text === null && n >= 51; --n) text = get('progress:' + n);
+            text ??= get('progress');
+            data = parseProgress(text);
+            if (current === null) save(progressKey, text);
+        } catch { data = {chapters: [], exercises: [], last: null}; }
         done = new Set(data.chapters);
         solved = new Set(data.exercises);
         last = data.last;
@@ -86,10 +98,10 @@
     if (complete) {
         const num = complete.dataset.number;
         last = num;
-        save('progress', JSON.stringify(snapshot()));
+        save(progressKey, JSON.stringify(snapshot()));
         complete.onclick = () => {
             if (done.has(num)) done.delete(num); else done.add(num);
-            save('progress', JSON.stringify(snapshot()));
+            save(progressKey, JSON.stringify(snapshot()));
             refreshProgress();
         };
     }
@@ -102,7 +114,9 @@
         updateExercises();
     }
     window.addEventListener('pageshow', e => { if (e.persisted) reload(); });
-    window.addEventListener('storage', reload);
+    window.addEventListener('storage', event => {
+        if (event.key === null || event.key === 'sakust:' + progressKey || event.key === 'sakust:theme') reload();
+    });
     if ($('#storage-hint') && location.protocol === 'file:') {
         $('#storage-hint').textContent = 'При открытии с диска браузер может хранить прогресс отдельно для каждой страницы. Для общего прогресса открой курс на сайте или запусти локальный сервер.';
     }
@@ -143,7 +157,7 @@
                 exercises: [...new Set([...solved, ...imported.exercises])].sort(),
                 last: imported.last ?? last,
             };
-            try { localStorage.setItem('sakust:progress', JSON.stringify(merged)); }
+            try { localStorage.setItem('sakust:' + progressKey, JSON.stringify(merged)); }
             catch { return feedback('Браузер не разрешил сохранить файл. Отметки не изменились.', true); }
             restore();
             refreshProgress();
@@ -321,6 +335,7 @@
     function openAnchor() {
         let id;
         try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
+        if (!id) return;
         const el = document.getElementById(id);
         if (el instanceof HTMLDetailsElement) {
             el.open = true;
@@ -348,7 +363,7 @@
     }
     function solve(entry) {
         solved.add(entry.id);
-        save('progress', JSON.stringify(snapshot()));
+        save(progressKey, JSON.stringify(snapshot()));
         updateExercises();
     }
     updateExercises();

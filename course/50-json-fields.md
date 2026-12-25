@@ -592,4 +592,4 @@ $LASTEXITCODE
 
 **Для самостоятельной работы.** В `decision.sak` добавь тест, который передаёт `{"pending":0,"confirmed":1,"issues":1,"first_id":"null"}` и проверяет именно вариант `Check` с номером `"null"`. Затем замени строку на `null`. Программа должна вернуть `Err("expected nonempty first_id")`. Прогони `python -m sakust test "$dir/decision.sak"`. Если оба входа дают один ответ, проверь, не потерял ли ты вид значения раньше вызова `std.json.kind`.
 
-[Глава 49](49-interpolation.md) · [Оглавление](README.md) · [Справочник](../docs/reference.ru.md#stdjson_field)
+[Глава 49](49-interpolation.md) · [Оглавление](README.md) · [Глава 51. Частичное обновление по JSON](51-json-patch.md) · [Справочник](../docs/reference.ru.md#stdjson_field)

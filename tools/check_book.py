@@ -16,8 +16,11 @@ def check_files(page, root):
         if link.startswith('#'):
             assert unquote(link[1:]) in ids, link
         elif not link.startswith(('https://', 'http://')):
-            target = (root / unquote(link)).resolve()
+            path, _, fragment = link.partition('#')
+            target = (root / unquote(path)).resolve()
             assert target.is_relative_to(root) and target.exists(), link
+            if fragment:
+                assert f'id="{unquote(fragment)}"' in target.read_text('utf-8'), link
 
     articles = page.locator('article').evaluate_all('''nodes => nodes.map(a => ({
         doc: a.querySelector('.meta a').getAttribute('href'),
@@ -149,7 +152,8 @@ def check_reader(page, root):
     assert latency.path().read_bytes() == (root / 'solutions' / latency.suggested_filename).read_bytes()
 
     for chapter, filename in [(46, '46-lambdas-3.sak'), (47, '47-selection-2.sak'), (48, '48-release-2.sak'),
-                              (49, '49-interpolation-3.sak'), (50, '50-json-fields-5.sak')]:
+                              (49, '49-interpolation-3.sak'), (50, '50-json-fields-5.sak'),
+                              (51, '51-json-patch-3.sak')]:
         page.locator(f'#ch{chapter - 1} [rel=next]').click()
         expect(page.locator('article:visible')).to_have_id(f'ch{chapter}')
         with page.expect_download() as event:

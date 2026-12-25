@@ -60,6 +60,8 @@ def content(page, root, url, chapters, lab):
     pages = {*docs, 'index.html', 'practice.html'}
     if lab:
         pages.add('lab.html')
+    if (root / 'play.html').is_file():
+        pages.add('play.html')
     assert pages == {f.name for f in root.glob('*.html')}, 'Missing or stale HTML'
     ids, links, solutions = {}, [], set()
     total = 0
@@ -211,7 +213,7 @@ def search(page, url):
 
 def repairs(page, url, chapters):
     tasks = build_exercises()
-    assert {task['id'] for task in tasks} >= {'fix-29', 'fix-32', 'fix-39', 'fix-46', 'fix-47', 'fix-49', 'fix-50'}
+    assert {task['id'] for task in tasks} >= {'fix-29', 'fix-32', 'fix-39', 'fix-46', 'fix-47', 'fix-49', 'fix-50', 'fix-51'}
     total = len(tasks)
     fit(page, 320)
     page.locator('.jump a[href="#diagnostics"]').press('Enter')
@@ -281,7 +283,7 @@ def practice(page, url, chapters):
     fit(page, 390)
     exercises = page.locator('#exercises .exercise')
     count = exercises.count()
-    assert count >= 17
+    assert count >= 18
     page.locator('#answer-01').fill('7 + 5')
     page.locator('#answer-01').press('Enter')
     expect(page.locator('#answer-01')).to_have_attribute('aria-invalid', 'true')
@@ -317,6 +319,30 @@ def practice(page, url, chapters):
     print(f'PASS {count} practice questions, saved answers and source library')
 
 
+def editions(page, url, chapters):
+    # A v0.2 tab can still write the old key after chapter 51 was added.
+    # Use one origin and replay that write without depending on a historical checkout.
+    page.goto(url + 'index.html')
+    legacy = dict(format='sakust-progress', version=1, chapters=['01'], exercises=['task-01'], last='02')
+    page.evaluate("old => localStorage.setItem('sakust:progress', JSON.stringify(old))", legacy)
+    page.reload()
+    expect(page.locator('[data-progress]')).to_have_text(f'1 из {len(chapters)}')
+    expect(page.locator('#resume')).to_have_text('Продолжить · 02')
+    page.goto(url + chapters[-1].stem + '.html')
+    page.locator('#complete').click()
+    assert page.evaluate("JSON.parse(localStorage.getItem('sakust:progress'))") == legacy
+    stale = {**legacy, 'chapters': [], 'exercises': [], 'last': '03'}
+    page.evaluate("old => localStorage.setItem('sakust:progress', JSON.stringify(old))", stale)
+    page.goto(url + 'index.html#transfer')
+    expect(page.locator('[data-progress]')).to_have_text(f'2 из {len(chapters)}')
+    with page.expect_download() as event:
+        page.locator('#export').click()
+    latest = chapters[-1].name[:2]
+    assert json.loads(event.value.path().read_bytes()) == {**legacy, 'chapters': ['01', latest], 'last': latest}
+    event.value.delete()
+    print('PASS progress upgrade, older offline copy and re-export')
+
+
 def transfer(page, url, chapters):
     page.goto(url + 'index.html#transfer')
     fit(page, 320)
@@ -326,7 +352,7 @@ def transfer(page, url, chapters):
     download = event.value
     assert download.suggested_filename == 'sakust-progress.json'
     exported = json.loads(download.path().read_bytes())
-    assert exported['chapters'] == ['01'] and {'task-48', 'task-49', 'task-50'} <= set(exported['exercises'])
+    assert exported['chapters'] == ['01'] and {'task-48', 'task-49', 'task-50', 'task-51'} <= set(exported['exercises'])
     total = len(EXERCISES)
     assert {key for key in exported['exercises'] if key.startswith('fix-')} == {f'fix-{e.chapter:02}' for e in EXERCISES}
     assert exported['last'] == chapters[-1].name[:2]
@@ -337,7 +363,9 @@ def transfer(page, url, chapters):
         other.locator('#complete').click()
         other.goto(url + 'index.html#transfer')
         expect(other.locator('[data-progress]')).to_have_text(f'1 из {len(chapters)}')
-        original = other.evaluate("localStorage.getItem('sakust:progress')")
+        key = f'sakust:progress:{len(chapters)}'
+        original = other.evaluate('key => localStorage.getItem(key)', key)
+        assert json.loads(original)['chapters'] == ['02']
         bad = [b'broken', b'\xff', b'null', b'{"version":1}', b' ' * 17000,
                json.dumps(exported).replace('{', '{"version":1,', 1).encode()]
         for change in [{'format': 'other'}, {'version': 2}, {'chapters': ['01', '01']},
@@ -349,7 +377,7 @@ def transfer(page, url, chapters):
             other.locator('#progress-file').set_input_files({
                 'name': 'invalid.json', 'mimeType': 'application/json', 'buffer': payload})
             expect(status).to_have_text(re.compile('не изменились|без изменений'))
-            assert other.evaluate("localStorage.getItem('sakust:progress')") == original
+            assert other.evaluate('key => localStorage.getItem(key)', key) == original
         previous = {**exported, 'exercises': ['task-01'], 'last': '03'}
         other.locator('#progress-file').set_input_files({
             'name': 'previous.json', 'mimeType': 'application/json', 'buffer': json.dumps(previous).encode()})
@@ -416,7 +444,7 @@ def coding(page, root, url):
     for path, source in copies:
         assert source.encode() == (root / path).read_bytes(), path
     download_source(page, root, page.locator('#library-48 a[download]').last, '48-release-2.sak')
-    for filename in ['49-interpolation-3.sak', '50-json-fields-5.sak']:
+    for filename in ['49-interpolation-3.sak', '50-json-fields-5.sak', '51-json-patch-3.sak']:
         page.goto(url + 'practice.html#library-' + filename[:2])
         download_source(page, root, page.locator(f'#library-{filename[:2]} a[download]').last, filename)
     page.locator('.jump a[href^="coding.html"]').click()
@@ -506,6 +534,8 @@ def run(browser, root, url, lab, *, offline=False):
     chapters = sorted((ROOT / 'course').glob('[0-9][0-9]-*.md'))
     if not offline:
         content(page, root, url, chapters, lab)
+        page.evaluate('localStorage.clear()')
+        editions(page, url, chapters)
         page.evaluate('localStorage.clear()')
         reader(page, root, url, chapters)
         practice(page, url, chapters)

@@ -49,7 +49,7 @@ python -m unittest discover -s tests
 python tools/check_course.py
 python benchmarks/verify.py
 python -m pip wheel . --no-deps -w dist
-python tools/check_wheel.py dist/sakust-0.2.0-py3-none-any.whl
+python tools/check_wheel.py dist/sakust-0.3.0-py3-none-any.whl
 python -m sakust build examples/ledger -o build/ledger.exe
 Get-Content examples/ledger/events.jsonl | .\build\ledger.exe
 ```

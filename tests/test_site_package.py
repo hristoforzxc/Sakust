@@ -68,6 +68,31 @@ class CoursePackaging(unittest.TestCase):
             for name in archive.namelist():
                 self.assertEqual(archive.read(name), (copy / name).read_bytes())
 
+    def test_editor_assets_are_optional_and_must_be_complete(self):
+        (self.site / 'play').mkdir()
+        for name in MODULE['PLAY_GENERATED']:
+            (self.site / name).write_bytes(b'generated')
+        for name in MODULE['PLAY_STATIC']:
+            (self.site / name).write_bytes((ROOT / 'site' / name).read_bytes())
+        with redirect_stdout(StringIO()):
+            package(self.site, self.checked, self.zip)
+        with ZipFile(self.zip) as archive:
+            self.assertIsNone(archive.testzip())
+            for name in MODULE['PLAY_GENERATED'] | set(MODULE['PLAY_STATIC']):
+                self.assertEqual(archive.read(name), (self.site / name).read_bytes())
+        self.zip.unlink()
+        clang = self.site / 'play/clang.js'
+        clang.write_bytes(b'')
+        with self.assertRaisesRegex(ValueError, 'Empty editor asset'):
+            package(self.site, self.checked, self.zip)
+        clang.unlink()
+        with self.assertRaisesRegex(ValueError, 'play/clang.js'):
+            package(self.site, self.checked, self.zip)
+        (self.site / 'play.html').unlink()
+        with self.assertRaisesRegex(ValueError, 'play/frontend.js'):
+            package(self.site, self.checked, self.zip)
+        self.assertFalse(self.zip.exists())
+
     def test_rejects_both_changed_and_missing_verified_examples(self):
         lesson, reference = self.site / 'solutions' / self.name, self.checked / self.name
         lesson.write_bytes(b'wrong program')

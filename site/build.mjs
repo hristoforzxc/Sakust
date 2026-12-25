@@ -11,12 +11,15 @@ const site = dirname(fileURLToPath(import.meta.url));
 const root = resolve(site, '..');
 const requireBook = createRequire(new URL('../tools/book/package.json', import.meta.url));
 const { marked, Renderer } = await import(pathToFileURL(requireBook.resolve('marked')));
-if (!process.argv[2] || process.argv[2].startsWith('--') || process.argv.length > 4 || (process.argv[3] && process.argv[3] !== '--skip-lab')) {
-    throw Error('Usage: node site/build.mjs OUTPUT_DIRECTORY [--skip-lab]');
+if (!process.argv[2] || process.argv[2].startsWith('--') || process.argv.length > 4 || (process.argv[3] && !['--skip-lab', '--play'].includes(process.argv[3]))) {
+    throw Error('Usage: node site/build.mjs OUTPUT_DIRECTORY [--skip-lab | --play]');
 }
-const lab = process.argv[3] !== '--skip-lab';
+const lab = process.argv[3] !== '--skip-lab', play = process.argv[3] === '--play';
 const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const dest = resolve(process.argv[2]);
+if (!play && ['play', 'play.html'].some(path => existsSync(resolve(dest, path)))) {
+    throw Error('Use a separate directory to avoid mixing a --play build with a lightweight course');
+}
 if (!lab && existsSync(resolve(dest, 'lab.html'))) {
     throw Error('Use a separate directory for --skip-lab so the previous trainer is not included');
 }
@@ -58,7 +61,9 @@ const diagnostics = JSON.parse(execFileSync(python, ['-B', 'site/diagnostics.py'
 const projects = new Map(resources.filter(r => r.file.startsWith('site/projects/'))
     .map(r => [r.href, {file: r.file.slice(5), source: read(r.file)}]));
 const events = read('examples/ledger/events.jsonl').trim().split('\n');
-const data = { chapters, groups, resources, version, solutions, lab, diagnostics, projects, events };
+const {playable = {}, exercises = {}} = play
+    ? JSON.parse(execFileSync(python, ['-B', 'site/play/examples.py'], {cwd: root, encoding: 'utf8'})) : {};
+const data = { chapters, groups, resources, version, solutions, lab, diagnostics, projects, events, play, playable, exercises };
 const anchor = text => text.toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, '').replaceAll(' ', '-');
 const highlight = text => renderCode(text, esc, 'tok-');
 function localTarget(file, path) {
@@ -93,7 +98,8 @@ function render(page) {
         const published = 'https://hristoforzxc.github.io/Sakust/';
         if (url.startsWith(published)) {
             const local = url.slice(published.length) || 'index.html';
-            if (local === 'lab.html' && !lab) return text;
+            const page = local.split('#')[0];
+            if ((page === 'lab.html' && !lab) || (page === 'play.html' && !play)) return text;
             return `<a href="${esc(local)}">${text}</a>`;
         }
         if (!/^https?:\/\//.test(url)) {
@@ -126,7 +132,8 @@ function render(page) {
             id = `id="example-${examples.length + 1}" tabindex="-1"`;
             examples.push({name, label: headings.at(-1)?.label || title, code: text});
             solutions.set(name, text + '\n');
-            download = `<a href="solutions/${name}" download title="Скачать ${name}" aria-label="Скачать ${name}">${icon('download')}</a>`;
+            const edit = playable[name] ? `<a class="open-editor" href="play.html#sample-${name}" title="В редактор" aria-label="Открыть ${name} в редакторе">${icon('play')}<b>В редактор</b></a>` : '';
+            download = edit + `<a href="solutions/${name}" download title="Скачать ${name}" aria-label="Скачать ${name}">${icon('download')}</a>`;
         }
         return `<figure ${id} class="block${lang === 'text' ? ' output' : ''}"><figcaption><span>${name}</span>
             ${download}<button type="button" data-copy title="Копировать код" aria-label="Копировать ${name}">${icon('copy')}</button></figcaption>
@@ -180,7 +187,12 @@ if (lab) {
     execFileSync(python, ['site/lab/build.py', dest], { cwd: root, stdio: 'inherit' });
     const fragment = readFileSync(resolve(dest, 'lab/fragment.html'), 'utf8')
         .replace(/<code data-lab-source="(\w+\.sak)"><\/code>/g, (_, file) =>
-            `<code>${highlight(readFileSync(resolve(dest, 'lab', file), 'utf8'))}</code>`);
+            `<code>${highlight(readFileSync(resolve(dest, 'lab', file), 'utf8'))}</code>`)
+        .replace(/<!-- play-link:(\w+) -->/g, (_, id) => play
+            ? `<a class="lab-lesson open-editor" href="play.html#sample-${id}">${icon('play')} Открыть код в редакторе</a> · ` : '')
+        .replace('<!-- play-guide -->', play
+            ? 'Под программой выбери «Открыть код в редакторе». Раскрой задание, измени программу и нажми «Запустить тесты». '
+            : 'В тренажёре ты меняешь только входные данные. ');
     outputs.set('lab.html', layout(data, 'lab.html', 'Тренажёр', fragment));
     search.push(['lab.html', 'Тренажёр', '', 'Запусти программу и проверь прогноз в браузере.']);
     for (const [, id, title, body] of fragment.matchAll(/<section id="([a-z]+)"[^>]*>\s*<h2[^>]*>(.*?)<\/h2>([\s\S]*?)<\/section>/g)) {
@@ -188,8 +200,18 @@ if (lab) {
     }
     for (const f of ['lab.js', 'lab.css']) labFiles.push('lab/' + f);
 }
+let editorFiles = [];
+if (play) {
+    const {exampleList, bundleEditor, editorPage, playFiles} = await import('./play/page.mjs');
+    const samples = exampleList(data, read);
+    await bundleEditor(root, dest, python, read, samples);
+    outputs.set('play.html', layout(data, 'play.html', 'Редактор', editorPage(version, samples)));
+    staticFiles.push('play/editor.css');
+    editorFiles = playFiles;
+    search.push(['play.html', 'Редактор', 'Запустить свой код', 'Sakust в браузере, проверка, форматирование и WebAssembly']);
+}
 images.add('assets/sakust-avatar.svg');
-const files = new Set([...staticFiles, ...labFiles, ...practiceFiles, ...images, ...outputs.keys(), ...[...solutions.keys()].map(n => 'solutions/' + n)]);
+const files = new Set([...staticFiles, ...editorFiles, ...labFiles, ...practiceFiles, ...images, ...outputs.keys(), ...[...solutions.keys()].map(n => 'solutions/' + n)]);
 const anchors = new Map();
 for (const [path, html] of outputs) {
     const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
