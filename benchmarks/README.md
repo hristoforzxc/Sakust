@@ -2,6 +2,35 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## HTTP latency
+
+```bash
+python benchmarks/latency.py
+python benchmarks/latency.py --output latency-local.json
+python benchmarks/verify.py
+```
+
+The [driver](latency.py) runs [Sakust array operations](../examples/latency_report.sak),
+a generated single-loop variant of the same batch function and a
+[streaming Python histogram](latency_peer.py). Each reads CSV, validates
+every row, counts HTTP 2xx responses and computes nearest-rank p50 and p95.
+An independent full sort checks the exact JSON. A final `500,60001` must
+fail with the correct record number and empty stdout even though it is a
+non-2xx response. The Python peer covers these fixtures; the CLI also
+limits record bytes and accepts only signed decimal integers.
+
+| Requests | Sakust arrays | Sakust loop | CPython 3.12.7 | C heap peak, arrays / loop |
+|---:|---:|---:|---:|---:|
+| 257 | 4.511 ms | 4.965 ms | 55.372 ms | 524,490 / 524,490 bytes |
+| 262,147 | 87.654 ms | 77.851 ms | 200.512 ms | 970,249 / 969,494 bytes |
+
+[Nine samples](latency-2026-12-26.json) per command after two warmups, rotating
+the order, Windows 10 x64, Ryzen 5 5600X, MSVC 14.44.35207. Medians include
+startup and I/O. On the larger input the single loop avoided intermediate
+arrays and finished 9.803 ms sooner by median. Separate metered builds
+reported zero live bytes on both success and late rejection. Counts exclude
+stacks, libraries and OS caches. [Lesson](../course/45-arrays.md).
+
 ## Stable CSV sorting
 
 ```bash

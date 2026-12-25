@@ -24,6 +24,7 @@ Use [streaming search and replacement](course/40-search.md) for binary files, in
 Find a [published package](registry/index.json) and [build it offline](course/41-registry.md) after one download.
 Calculate [fees and refunds](course/42-money.md) with checked integer hundredths and half-even rounding.
 Compare [bank transfers and payouts](course/43-reconcile.md) even when the grand totals agree.
+Compute [exact HTTP latency percentiles](course/45-arrays.md) from bounded batches of requests.
 Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
 and `return ::Ok(value);` when the signature already specifies the result type.
 
@@ -45,7 +46,7 @@ Open a successful [Actions run](https://github.com/hristoforzxc/Sakust/actions/w
 and download **sakust-0.2.0-windows-x64** under Artifacts. Sign in to GitHub
 to download it. Extract the whole ZIP. Open `index.html` for the searchable
 Russian course and [START.ru.txt](tools/book/START.ru.txt) for the commands.
-The sixteen Windows programs in `bin` run without a compiler. `install` contains
+The seventeen Windows programs in `bin` run without a compiler. `install` contains
 the CLI wheel and VS Code extension. Use `src` as the working directory for
 the lessons. `solutions` contains the tested examples. `COMMIT` identifies
 the source revision and `SHA256SUMS` covers every other file except itself.
@@ -65,7 +66,7 @@ py -3.12 tools/check_book.py dist/windows-x64
 ```
 
 The builder extracts `dist/windows-x64.zip` into a temporary directory,
-checks the files byte for byte and runs the sixteen extracted programs there.
+checks the files byte for byte and runs the seventeen extracted programs there.
 The Windows job also compares the downloaded Actions artifact with its input.
 
 ## Build requirements
@@ -1236,6 +1237,40 @@ reserved; programs cannot declare another type with that name. The existing
 `read_text` and `write_text` functions use the same implementation and turn a
 failed result into a runtime diagnostic.
 
+## Sequential array processing
+
+```sakust
+func positive(x: Int) -> Bool { return x > 0; }
+func twice(x: Int) -> Int { return x * 2; }
+func add(a: Int, x: Int) -> Int { return a + x; }
+
+func main() {
+    let xs = array_filter([5, -2, 1, 5], positive);
+    print(array_fold(array_map(xs, twice), 0, add));
+}
+```
+
+This prints `22`. `array_filter` keeps the elements selected by a `Bool`
+predicate. `array_map` returns one value per element. Both create new arrays
+in input order, sharing any nested collections. `array_fold(xs, seed, step)`
+calls `step(state, element)` from left to right and returns the final state
+or the seed for an empty array. All three are eager. Pass a declared function
+name, including imported and inferred generic functions. The compiler reserves
+these three built-in names. Calls run on the current thread, including on WASI.
+
+The [latency report](examples/latency_report.sak) limits the intermediate
+arrays to 256 records, counts all requests and measures only 2xx responses.
+
+```powershell
+python -m sakust build examples/latency_report.sak -o build/latency_report.exe
+@('status,ms','200,10','503,2','204,300') | .\build\latency_report.exe -
+```
+
+Output: `{"requests":3,"ok":2,"p50_ms":10,"p95_ms":300}`. Each percentile is
+the smallest observation covering at least that percentage of successful
+requests. Both are `null` if there are no successes. Invalid records abort
+the entire report. [Compare with a loop and Python](benchmarks/README.md#http-latency).
+
 ## Parallel array processing
 
 ```sakust
@@ -1330,6 +1365,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [examples/generics.sak](examples/generics.sak) — reverse an array and read its
   first element with a fallback, for both `Int` and `String`.
 - [word_count](examples/word_count.sak) and [csv_totals](examples/csv_totals.sak) — exact token counts and quoted CSV fields.
+- [latency_report](examples/latency_report.sak) — `[INPUT|-]`. Read `status,ms` CSV and print JSON counts, p50 and p95.
 - [csv_to_jsonl](examples/csv_to_jsonl.sak) — `INPUT.csv|- OUTPUT.jsonl`. Convert a header and records into one JSON object per line.
 - [csv_totals_db](examples/csv_totals_db.sak) — `INPUT.csv|- OUTPUT.csv`. Aggregate signed amounts with a private temporary SQLite database.
 - [settle_csv](examples/settle_csv.sak) — `INPUT|- OUTPUT BPS`. Calculate each fee, then publish the detailed CSV and print JSON totals.

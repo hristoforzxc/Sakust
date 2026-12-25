@@ -144,6 +144,11 @@ def check(wheel: Path) -> None:
                 ordered.read_bytes() != b'id,note\n007,"a\nb"\n007,second\n2,last\n'):
             raise ValueError('installed std.csv_sort failed to preserve previous output on error')
         print('PASS installed std.csv_sort stability, BOM handling and rollback')
+        shutil.copyfile(ROOT / 'examples/latency_report.sak', cwd / 'latency.sak')
+        requests = b'status,ms\n' + b'200,40\n201,220\n503,0\n' * 257
+        if run('run', 'latency.sak', data=requests) != b'{"requests":771,"ok":514,"p50_ms":40,"p95_ms":220}\n':
+            raise ValueError('installed array operations changed HTTP latency ranks')
+        print('PASS installed array_filter, array_map and array_fold across batches')
         rows = (cwd / 'metrics/records.jsonl').read_bytes()
         expected = (b'{"group":"east","count":1,"min":-2,"max":-2,"mean":-2}\n'
                     b'{"group":"west","count":2,"min":8.75,"max":13.25,"mean":11}\n')

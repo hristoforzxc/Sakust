@@ -12,7 +12,7 @@ import venv
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from check_course import (ROOT, audit_lesson, check, check_payouts, check_rewrite, check_settlement,
-                          check_sort_csv, examples, require)
+                          check_sort_csv, check_latency, examples, require)
 
 
 PROGRAMS = {
@@ -20,7 +20,7 @@ PROGRAMS = {
     'csv_totals': 'csv_totals.sak', 'csv_to_jsonl': 'csv_to_jsonl.sak', 'json_get': 'json_get.sak',
     'csv_totals_db': 'csv_totals_db.sak', 'stock_diff': 'stock_diff.sak',
     'replace_file': 'replace_file.sak', 'settle_csv': 'settle_csv.sak', 'reconcile_csv': 'reconcile_csv.sak',
-    'sort_csv': 'sort_csv.sak',
+    'sort_csv': 'sort_csv.sak', 'latency_report': 'latency_report.sak',
     'till': 'outbox', 'ledger': 'ledger', 'import': 'ledger_db', 'api': 'inventory_api',
 }
 PACKAGES = ('series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox')
@@ -96,9 +96,11 @@ def smoke(kit):
     check_payouts(bin_dir / 'settle_csv.exe', bin_dir / 'reconcile_csv.exe', case)
     [case] = [e[3] for e in examples(kit / 'src/course/44-sort-csv.md') if 'sort_csv' in e[3]]
     check_sort_csv(bin_dir / 'sort_csv.exe', bin_dir / 'reconcile_csv.exe', case)
+    [case] = [e[3] for e in examples(kit / 'src/course/45-arrays.md') if 'latency' in e[3]]
+    check_latency(bin_dir / 'latency_report.exe', case)
     [(name, _, expected, options)] = [e for e in examples(kit / 'src/course/32-propagation.md') if 'audit' in e[3]]
     audit_lesson(bin_dir / 'lost.exe', name, expected, options['audit'], prebuilt=True)
-    print('PASS sixteen unpacked Windows programs, including stable CSV sorting and payout reconciliation')
+    print('PASS seventeen unpacked Windows programs, including exact percentiles and payout reconciliation')
 
 
 def compile_kit(kit, env_dir, wheel, vsix, solutions):

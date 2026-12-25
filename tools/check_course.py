@@ -70,7 +70,7 @@ def examples(page):
         require(set(options) <= {'stdin', 'args', 'code', 'error', 'adapter', 'http', 'server', 'inventory', 'overlap',
                                  'reject', 'inspection', 'library', 'reconcile', 'audit', 'directory', 'csv_file',
                                  'csv_groups', 'batch_rollback', 'fmt', 'env', 'rewrite', 'catalog', 'pin', 'settlement',
-                                 'payouts', 'sort_csv'},
+                                 'payouts', 'sort_csv', 'latency'},
                 f'{label}: bad options')
         if 'pin' in options:
             pins = re.findall(r"^\$pin = '([a-f0-9]{64})'$", doc, re.M)
@@ -80,8 +80,11 @@ def examples(page):
                     set(options['env']) <= {'SHOP_LABEL', 'SHOP_WORKERS'}, f'{label}: expected one shop setting')
         require(sum(key in options for key in ('http', 'server', 'inventory', 'overlap', 'reconcile', 'audit',
                                                'directory', 'csv_file', 'csv_groups', 'batch_rollback', 'fmt', 'env',
-                                                'rewrite', 'catalog', 'settlement', 'payouts', 'sort_csv')) <= 1,
+                                               'rewrite', 'catalog', 'settlement', 'payouts', 'sort_csv', 'latency')) <= 1,
                 f'{label}: multiple peers')
+        if 'latency' in options:
+            [options['requests']] = [b[2].encode() for b in blocks if b[1] == 'csv']
+            [options['summary']] = [b[2].encode() for b in blocks if b[1] == 'json']
         if 'sort_csv' in options:
             options['files'] = [b[2].encode() for b in blocks if b[1] == 'csv']
             require(len(options['files']) == 4, f'{label}: expected paid, bank, sorted bank and issues')
@@ -246,6 +249,17 @@ def csv_lesson(exe, label, want, options):
 
 
 def run_lesson(exe, label, want, options):
+    if 'latency' in options:
+        tool = exe.parent / 'latency.exe'
+        cli('build', 'examples/latency_report.sak', '-o', tool)
+        summary = check_latency(tool, options)
+        check(exe, label, want, summary)
+        check(exe, label, b'no samples\n', b'{"ok":0,"p95_ms":null}')
+        check(exe, label, b'within budget\n', b'{"ok":1,"p95_ms":200}')
+        for bad in (b'{}', b'{"ok":0,"p95_ms":0}', b'{"ok":1,"p95_ms":null}', b'{"ok":2,"p95_ms":"1"}'):
+            check(exe, label, b'', bad, code=1, error='invalid summary')
+        print(f'PASS {label}: exact ranks, missing data, threshold and rejected reports', flush=True)
+        return
     if 'sort_csv' in options:
         sorter = exe.parent / 'sort.exe'
         compare = exe.parent / 'compare.exe'
@@ -520,6 +534,18 @@ def check_settlement(exe, data, report, rate):
     return actual
 
 
+def check_latency(exe, options):
+    data = options['requests']
+    path = exe.parent / 'requests.csv'
+    path.write_bytes(data)
+    summary = check(exe, 'latency percentiles', options['summary'], args=[path])
+    check(exe, 'latency rejected row', b'', data + b'500,60001\n', ['-'], 1, 'record 8: expected ms 0..60000')
+    check(exe, 'no successful responses', b'{"requests":1,"ok":0,"p50_ms":null,"p95_ms":null}\n',
+          b'status,ms\n500,35')
+    require(path.read_bytes() == data, 'latency report changed the input')
+    return summary
+
+
 def check_sort_csv(sorter, compare, options, *, reader=None, want=None):
     paid_raw, bank_raw, bank_sorted, expected_issues = options['files']
     folder = sorter.parent
@@ -595,6 +621,8 @@ def labs(base):
     check(changes, 'task report', fixture('stock/changes.jsonl'), args=[old, new])
     check(changes, 'no changes', b'', args=[new, new])
     check_rewrite(build('replace_file.sak'))
+    check(build('latency_report.sak'), 'nearest rank at 20', b'{"requests":20,"ok":20,"p50_ms":0,"p95_ms":0}\n',
+          b'status,ms\n' + b'200,0\n' * 19 + b'200,60000')
     check(build('settle_csv.sak'), 'full refund', b'{"rows":1,"amount":"-1.20","fee":"-0.02","net":"-1.18"}\n',
           b'id,amount\na,-1.2', ['-', base / 'refund.csv', '125'])
     (base / 'bank.csv').write_bytes(b'id,net\na,-1.10\na,-0.08')
@@ -685,7 +713,7 @@ def labs(base):
         overlap(api, '/select?path=/a~1b/0', '{"a/b":[1.50]}', '1.50', '/health', '{"ok":true}')
     for package in ['series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox']:
         cli('test', 'examples/' + package)
-    print('PASS 24 command-line programs, 6 package suites')
+    print('PASS 25 command-line programs, 6 package suites')
 
 
 def links(pages):

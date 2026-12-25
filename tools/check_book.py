@@ -124,6 +124,13 @@ def check_reader(page, root):
     summary = event.value
     assert summary.suggested_filename == '44-sort-csv-2.sak'
     assert summary.path().read_bytes() == (root / 'solutions' / summary.suggested_filename).read_bytes()
+    page.locator('#ch44 [rel=next]').click()
+    expect(page.locator('article:visible')).to_have_id('ch45')
+    with page.expect_download() as event:
+        page.locator('#ch45 a[download]').last.click()
+    latency = event.value
+    assert latency.suggested_filename == '45-arrays-3.sak'
+    assert latency.path().read_bytes() == (root / 'solutions' / latency.suggested_filename).read_bytes()
 
     search = page.locator('#query')
     for width in [1366, 320]:
