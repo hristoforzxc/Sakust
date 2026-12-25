@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from .parser import Parser
 from .project import Project, ProjectError, module_identifier
 from .source import CompileError, SourceFile
 from .stdlib import NATIVE_MODULES, WASI_MODULES
+from .tokens import Token
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,13 +137,53 @@ def check_package_sources(path: Path) -> Compilation:
     return compilation
 
 
-def check_document(path: Path, buffers: dict[Path, bytes], locals_index: LocalBindings) -> CheckedProgram:
-    program, require_main = load_document(path, buffers)
+class ImportTokenCache:
+    """One editor workspace. Reuse only immutable tokens for identical source text."""
+
+    MAX_FILES = 256
+    MAX_TOKENS = 65_536
+    MAX_CHARS = 1_048_576
+
+    def __init__(self):
+        self._entries: OrderedDict[str, tuple[str, tuple[Token, ...]]] = OrderedDict()
+        self._tokens = self._chars = 0
+
+    def _discard(self, path: str) -> None:
+        text, tokens = self._entries.pop(path)
+        self._tokens -= len(tokens)
+        self._chars -= len(path) + len(text)
+
+    def tokenize(self, source: SourceFile) -> list[Token]:
+        path, text = source.path, source.text
+        previous = self._entries.get(path)
+        if previous is not None:
+            if previous[0] == text:
+                self._entries.move_to_end(path)
+                # The parser replaces >= when closing a generic type before an assignment.
+                return list(previous[1])
+            self._discard(path)
+
+        tokens = Lexer(source).tokenize()
+        chars = len(path) + len(text)
+        if len(tokens) <= self.MAX_TOKENS and chars <= self.MAX_CHARS:
+            while (len(self._entries) >= self.MAX_FILES or self._tokens + len(tokens) > self.MAX_TOKENS
+                   or self._chars + chars > self.MAX_CHARS):
+                self._discard(next(iter(self._entries)))
+            self._entries[path] = text, tuple(tokens)
+            self._tokens += len(tokens)
+            self._chars += chars
+        return tokens
+
+
+def check_document(path: Path, buffers: dict[Path, bytes], locals_index: LocalBindings, *,
+                   import_cache: ImportTokenCache | None = None) -> CheckedProgram:
+    program, require_main = load_document(path, buffers, import_cache=import_cache)
     checker = TypeChecker(program.modules[0].source, locals_index=locals_index)
     return checker.check(program, require_main=require_main)
 
 
-def load_document(path: Path, buffers: dict[Path, bytes]) -> tuple[Program, bool]:
+def load_document(path: Path, buffers: dict[Path, bytes], *,
+                  import_cache: ImportTokenCache | None = None) -> tuple[Program, bool]:
     """Check one editor root, preserving the namespace of a package or std module.
 
     Verify the snapshot on disk *before* consulting editor buffers. No uncommitted
@@ -169,11 +211,12 @@ def load_document(path: Path, buffers: dict[Path, bytes]) -> tuple[Program, bool
     else:
         root = path
         source = _decode_source(path, buffers[path])
-    return _load_program(root, source, project, buffers), project is not None
+    return _load_program(root, source, project, buffers, import_cache=import_cache), project is not None
 
 
 def _load_program(root_path: Path, root_source: SourceFile, project: Project | None,
-                  buffers: dict[Path, bytes], *, owner: tuple[str, ...] = ()) -> Program:
+                  buffers: dict[Path, bytes], *, owner: tuple[str, ...] = (),
+                  import_cache: ImportTokenCache | None = None) -> Program:
     root_module = Parser(root_source, Lexer(root_source).tokenize()).parse_program().modules[0]
     modules = [root_module]
     modules_by_path = {root_module.module_path: root_module}
@@ -213,7 +256,7 @@ def _load_program(root_path: Path, root_source: SourceFile, project: Project | N
 
             imported_module = Parser(
                 imported_source,
-                Lexer(imported_source).tokenize(),
+                import_cache.tokenize(imported_source) if import_cache else Lexer(imported_source).tokenize(),
                 module_import.module_path,
             ).parse_program().modules[0]
             modules_by_path[imported_module.module_path] = imported_module

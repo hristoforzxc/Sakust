@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import ast
 from .checker import ARRAY_OPERATIONS, BUILTIN_NAMES, CheckedProgram, LocalBindings, TypeChecker
-from .compiler import check_document, load_document
+from .compiler import ImportTokenCache, check_document, load_document
 from .lexer import Lexer
 from .native import NativeCompilerError
 from .parser import Parser
@@ -167,7 +167,8 @@ class Index:
         matches = (s for s in self.symbols[path] if s.span.start <= offset < s.span.end)
         return min(matches, key=lambda s: s.span.end - s.span.start, default=None)
 
-    def rename(self, path: Path, span: Span, name: str, buffers: dict[Path, bytes]) -> list[Span]:
+    def rename(self, path: Path, span: Span, name: str, buffers: dict[Path, bytes], *,
+               import_cache: ImportTokenCache | None = None) -> list[Span]:
         if not (name.isascii() and name.isidentifier()) or name in Lexer._KEYWORDS:
             raise RenameError('Expected a non-reserved Sakust identifier')
         before = self.bindings[path]
@@ -190,7 +191,8 @@ class Index:
         # of *every* use, including references to the old owner of the new name.
         bindings = {}
         try:
-            checked = check_document(path, {**buffers, path: ''.join(fragments).encode()}, bindings)
+            checked = check_document(path, {**buffers, path: ''.join(fragments).encode()}, bindings,
+                                     import_cache=import_cache)
         except CHECK_ERRORS as error:
             raise RenameError(str(error)) from error
         module = next(m for m in checked.program.modules if m.module_path == self.files[path].module_path)
@@ -395,7 +397,7 @@ def _probe_tails(path, prefix, start, tokens, rest):
     yield expression + ' {}' + closing  # Match arm, condition or loop header.
 
 
-def _probe(path, text, start, tokens, buffers):
+def _probe(path, text, start, tokens, buffers, import_cache):
     # Replace just the word under the caret. Prefer the whole document for
     # forward declarations. At EOF, finish a simple expression and its blocks.
     end = start
@@ -405,7 +407,7 @@ def _probe(path, text, start, tokens, buffers):
     prefix = text[:start] + marker
     for tail in _probe_tails(path, prefix, start, tokens, text[end:]):
         try:
-            program, _ = load_document(path, {**buffers, path: (prefix + tail).encode()})
+            program, _ = load_document(path, {**buffers, path: (prefix + tail).encode()}, import_cache=import_cache)
             checker = _CompletionChecker(program, path, Span(start, len(prefix)))
             checker.check(program, require_main=False)
         except _AtCursor:
@@ -415,7 +417,8 @@ def _probe(path, text, start, tokens, buffers):
     return [], False
 
 
-def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path, bytes], index: Index | None):
+def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path, bytes], index: Index | None,
+                *, import_cache: ImportTokenCache | None = None):
     """A trailing dot is a parse error. Recover imports from tokens up to the cursor,
     then let the actual project loader check visibility on a temporary root.
     """
@@ -435,9 +438,9 @@ def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path,
     if tokens and tokens[-1].kind == 'IDENTIFIER' and tokens[-1].span.end == offset:
         start = tokens.pop().span.start
     if tokens and tokens[-1].kind == 'DOUBLE_COLON':
-        return _probe(path, source.text, start, tokens, buffers)[0]
+        return _probe(path, source.text, start, tokens, buffers, import_cache)[0]
     if not tokens or tokens[-1].kind != 'DOT':
-        result, members_only = _probe(path, source.text, start, tokens, buffers)
+        result, members_only = _probe(path, source.text, start, tokens, buffers, import_cache)
         if members_only:
             return result
         if not result and index:
@@ -456,7 +459,7 @@ def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path,
         return list(_items(index.modules[owner], True))
     # In incomplete documents, ask the checker whether this is a local value
     # before falling back to the import recovered from the prefix.
-    result, members_only = _probe(path, source.text, start, tokens, buffers)
+    result, members_only = _probe(path, source.text, start, tokens, buffers, import_cache)
     if members_only or not owner:
         return result
     for i, token in enumerate(tokens[:cursor]):
@@ -467,7 +470,7 @@ def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path,
                 ''.join(t.text for t in tokens[i+1:end]) == '.'.join(owner)):
             text = f'import {".".join(owner)}; func main() {{}}'
             try:
-                checked = check_document(path, {**buffers, path: text.encode()}, {})
+                checked = check_document(path, {**buffers, path: text.encode()}, {}, import_cache=import_cache)
             except CHECK_ERRORS:
                 return []
             for module in checked.program.modules:

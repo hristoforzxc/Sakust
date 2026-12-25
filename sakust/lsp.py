@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from . import __version__, ast
-from .compiler import check_document
+from .compiler import ImportTokenCache, check_document
 from .editor import Index, Location, RenameError, completions, declarations, field_name, signature
 from .lexer import Lexer
 from .native import NativeCompilerError
@@ -93,6 +93,7 @@ class Workspace:
         self.open: dict[Path, Document] = {}
         self.indexes: dict[Path, Index] = {}
         self.published = {}
+        self.import_cache = ImportTokenCache()
 
     def _uri(self, path):
         return self.open[path].uri if path in self.open else path.as_uri()
@@ -143,7 +144,7 @@ class Workspace:
             self.indexes.pop(root, None)
             try:
                 bindings = {}
-                checked = check_document(root, buffers, bindings)
+                checked = check_document(root, buffers, bindings, import_cache=self.import_cache)
                 self.indexes[root] = Index(checked, bindings)
                 continue
             except CompileError as error:
@@ -229,7 +230,7 @@ class Workspace:
             return [{'range': region, 'newText': formatted}]
         offset = text.offset(params['position'])
         if event == 'textDocument/completion':
-            return completions(path, text.source, offset, self.buffers(), index)
+            return completions(path, text.source, offset, self.buffers(), index, import_cache=self.import_cache)
         symbol = index.lookup(path, offset) if index else None
         if event in ('textDocument/prepareRename', 'textDocument/rename'):
             local = symbol and symbol.span in index.bindings[path]
@@ -238,7 +239,7 @@ class Workspace:
             if not local:
                 raise RenameError('Select a local variable, parameter, loop or match binding in a checked document')
             name = params['newName']
-            spans = index.rename(path, symbol.span, name, self.buffers())
+            spans = index.rename(path, symbol.span, name, self.buffers(), import_cache=self.import_cache)
             edits = [{'range': text.range(s), 'newText': name} for s in spans]
             doc = self.open[path]
             if self.versioned_edits:
