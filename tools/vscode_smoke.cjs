@@ -132,6 +132,26 @@ async function exercise() {
     assert.equal(renamed.get(uri).length, 2);
     assert.ok(await vscode.workspace.applyEdit(renamed));
     assert.equal(doc.lineAt(2).text, lambda.replaceAll('item', 'duration'));
+    const context = [
+        'import std.result;',
+        'func main() {',
+        '    let total: Result<Int, String> = array_fold([3], ::Ok(0), (s, n) => ::Ok(n));',
+        '    let xs: Array<String> = array_filter(array_map([1], n => n + 2), x => true);',
+        '}',
+    ];
+    const badResult = waitForDiagnostics(uri, errors => errors.some(d => d.message.includes('expected String, found Int')));
+    const previous = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+    assert.ok(await editor.edit(change => change.replace(previous, context.join('\n'))));
+    const [body] = await badResult;
+    assert.equal(doc.getText(body.range), 'n + 2');
+    const corrected = waitForDiagnostics(uri, errors => errors.length === 0);
+    assert.ok(await editor.edit(change => change.replace(body.range, 'str(n + 2)')));
+    await corrected;
+    for (const offset of [context[2].indexOf('Ok'), context[2].lastIndexOf('Ok')]) {
+        const seed = await execute('vscode.executeCompletionItemProvider', uri, new vscode.Position(2, offset), ':');
+        assert.ok(seed.items.some(c => c.label === 'Ok' && c.detail?.includes('::Ok(Int)')));
+        assert.ok(seed.items.some(c => c.label === 'Err' && c.detail?.includes('::Err(String)')));
+    }
     const unformatted = 'func main(){print("ёж😀");}';
     const buffer = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
     assert.ok(await editor.edit(change => change.replace(buffer, unformatted)));
@@ -149,8 +169,8 @@ async function exercise() {
     assert.ok(doc.isDirty);
     await execute('workbench.action.files.revert');
     return {ok: true, editor: vscode.version, client: extension.packageJSON.version, references: refs.length,
-            definition: 'helper.sak, Found, Result::Err, lambda parameter and capture', diagnostic: [diagnostic.message, incomplete.message, mismatch.message],
-            completion: 'echo, value: Int, missing arm, Found(Int), ::Ok(Array<T>), ::Err(String)',
+            definition: 'helper.sak, Found, Result::Err, lambda parameter and capture', diagnostic: [diagnostic.message, incomplete.message, mismatch.message, body.message],
+            completion: 'echo, value: Int, missing arm, Found(Int), ::Ok(Array<T>), ::Err(String), fold seed and step',
             rename: 'reading, quantity, duration', formatting: 'unsaved Unicode document, stable second pass'};
 }
 

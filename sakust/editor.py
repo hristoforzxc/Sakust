@@ -213,9 +213,12 @@ class _CompletionChecker(TypeChecker):
         self.document = next(m for m in program.modules if Path(m.source.path).resolve() == path)
         self.cursor = cursor
         self.items = []
-        self.in_arm = False
+        self.members_only = False
 
     def _members(self, owner, *, variants, exclude=()):
+        # A known receiver can have no visible fields. In that case an
+        # identically named import must not supply unrelated suggestions.
+        self.members_only = True
         layout = self.layouts.get(owner)
         if not layout or layout.is_enum != variants:
             return
@@ -234,11 +237,20 @@ class _CompletionChecker(TypeChecker):
 
     def _check_match(self, statement):
         if self.current_source is self.document.source and any(a.name_span == self.cursor for a in statement.arms):
-            self.in_arm = True
             handled = {a.name for a in statement.arms if a.name_span != self.cursor}
             self._members(self._check_expression(statement.value), variants=True, exclude=handled)
             raise _AtCursor
         return super()._check_match(statement)
+
+    def _check_array_operation(self, call, expected):
+        # While typing a filter input or fold seed, the callback may not exist
+        # yet. Pad only the speculative call so the normal checker can reach
+        # the cursor before checking the remaining arguments.
+        if self.current_source is self.document.source and call.span.start <= self.cursor.start < call.span.end:
+            arity = 3 if call.name == 'array_fold' else 2
+            while len(call.arguments) < arity:
+                call.arguments.append(ast.NameExpr(self.cursor, '__completion'))
+        return super()._check_array_operation(call, expected)
 
     def _check_expression(self, expression, expected=None):
         if (self.current_source is not self.document.source or
@@ -266,15 +278,20 @@ def _probe(path, text, start, tokens, buffers):
     prefix = text[:start] + marker
     stack = []
     closers = {'(': ')', '[': ']', '{': '}'}
-    for t in tokens:
+    for i, t in enumerate(tokens):
         if t.text in closers:
-            stack.append(closers[t.text])
-        elif stack and stack[-1] == t.text:
+            stack.append((closers[t.text], t.text == '{'))
+        elif stack and stack[-1][0] == t.text:
             stack.pop()
+        elif (t.kind == 'COLON' and stack and stack[-1][1] and i >= 2 and
+              tokens[i-2].kind not in ('LET', 'VAR')):
+            # A field or Map entry makes this brace part of the expression.
+            # Close the literal before the semicolon, unlike a statement block.
+            stack[-1] = ('}', False)
     suffix = ''
-    while stack and stack[-1] != '}':
-        suffix += stack.pop()
-    closing = ''.join(reversed(stack))
+    while stack and not stack[-1][1]:
+        suffix += stack.pop()[0]
+    closing = ''.join(c for c, _ in reversed(stack))
     tails = [text[end:], suffix + ';' + closing]
     if tokens and tokens[-1].kind in ('LEFT_BRACE', 'RIGHT_BRACE'):
         # An unfinished arm needs a block, not a statement terminator. Keep
@@ -286,7 +303,7 @@ def _probe(path, text, start, tokens, buffers):
             checker = _CompletionChecker(program, path, Span(start, len(prefix)))
             checker.check(program, require_main=False)
         except _AtCursor:
-            return checker.items, checker.in_arm
+            return checker.items, checker.members_only
         except CHECK_ERRORS:
             continue
     return [], False
@@ -310,8 +327,8 @@ def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path,
     if tokens and tokens[-1].kind == 'DOUBLE_COLON':
         return _probe(path, source.text, start, tokens, buffers)[0]
     if not tokens or tokens[-1].kind != 'DOT':
-        result, in_arm = _probe(path, source.text, start, tokens, buffers)
-        if in_arm:
+        result, members_only = _probe(path, source.text, start, tokens, buffers)
+        if members_only:
             return result
         if not result and index:
             result.extend(_items(index.files[path], False))
@@ -324,20 +341,26 @@ def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path,
         cursor -= 2
         parts.append(tokens[cursor].text)
     owner = tuple(reversed(parts))
-    if owner and index and owner in {i.module_path for i in index.files[path].imports}:
+    if (owner and index and tokens[cursor].span not in index.bindings[path] and
+            owner in {i.module_path for i in index.files[path].imports}):
         return list(_items(index.modules[owner], True))
+    # In incomplete documents, ask the checker whether this is a local value
+    # before falling back to the import recovered from the prefix.
+    result, members_only = _probe(path, source.text, start, tokens, buffers)
+    if members_only or not owner:
+        return result
     for i, token in enumerate(tokens[:cursor]):
         if token.kind != 'IMPORT':
             continue
         end = i + 2 * len(owner)
-        if owner and end < cursor and tokens[end].kind == 'SEMICOLON' and (
+        if end < cursor and tokens[end].kind == 'SEMICOLON' and (
                 ''.join(t.text for t in tokens[i+1:end]) == '.'.join(owner)):
             text = f'import {".".join(owner)}; func main() {{}}'
             try:
-                result = check_document(path, {**buffers, path: text.encode()}, {})
+                checked = check_document(path, {**buffers, path: text.encode()}, {})
             except CHECK_ERRORS:
                 return []
-            for module in result.program.modules:
+            for module in checked.program.modules:
                 if module.module_path == owner:
                     return list(_items(module, True))
-    return _probe(path, source.text, start, tokens, buffers)[0]
+    return result

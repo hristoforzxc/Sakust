@@ -445,6 +445,53 @@ class LanguageServerTests(unittest.TestCase):
         self.assertIn('indices', labels)
         self.assertNotIn('before', labels)
 
+    def test_lambda_field_completion_respects_shadowed_imports_and_qualified_calls(self):
+        p = self.path
+        (self.root / 'ops.sak').write_text('pub func twice(n: Int) -> Int { return n*2; }', 'utf-8')
+        prefix = ('import ops; struct Row { id: Int; } func main() { '
+                  'let ids = array_map([Row { id: 2 }], ops => ops.')
+        text = prefix + 'id + ops.twice(1)); }'
+        scalar = 'import ops; func main() { let ids = array_map([1], ops => ops.'
+        module = 'import ops; func main() { let ids = array_map([1], ops.'
+        replies, reports = self.exchange(START + opened(p, text) + query('completion', 1, p, 0, len(prefix)) +
+            query('completion', 2, p, 0, text.index('twice')) +
+            changed(p, prefix) + query('completion', 3, p, 0, len(prefix)) +
+            changed(p, scalar, 3) + query('completion', 4, p, 0, len(scalar)) +
+            changed(p, module, 4) + query('completion', 5, p, 0, len(module)) + STOP)
+        self.assertFalse(reports[0]['diagnostics'], reports)
+        self.assertEqual([[c['label'] for c in replies[i]['result']] for i in range(1, 6)],
+                         [['id'], ['twice'], ['id'], [], ['twice']])
+
+    def test_contextual_completion_closes_unfinished_map_and_struct_literals_before_statement(self):
+        p = self.path
+        a = 'import std.result; func main() { let xs: Map<String, Result<Int, String>> = {"a": ::'
+        b = ('import std.result; struct Box { data: Map<String, Array<Result<Int, String>>>; } '
+             'func main() { let xs = array_map([1], n => Box { data: {"a": array_map([n], x => ::')
+        replies, _ = self.exchange(START + opened(p, a) + query('completion', 1, p, 0, len(a)) +
+            changed(p, b) + query('completion', 2, p, 0, len(b)) + STOP)
+        for i in (1, 2):
+            self.assertEqual({c['detail'] for c in replies[i]['result']},
+                             {'std.result.Result<Int, String>::Ok(Int)', 'std.result.Result<Int, String>::Err(String)'})
+
+    def test_fold_and_filter_completion_keep_generic_context_before_the_callback_is_typed(self):
+        p = self.path
+        prefix = 'import std.result; func wrap<T>(x: T) -> '
+        seed = prefix + 'Result<T, String> { return array_fold([x], ::'
+        fold = seed + 'Ok(x), (acc, n) => ::'
+        item = prefix + 'Array<Result<T, String>> { return array_filter(array_map([x], n => ::'
+        text = item + 'Ok(n)), r => true); } func main() { wrap(1); wrap("s"); }'
+        replies, reports = self.exchange(START + opened(p, text) + query('completion', 1, p, 0, len(item)) +
+            query('hover', 2, p, 0, len(item)) +
+            changed(p, seed) + query('completion', 3, p, 0, len(seed)) +
+            changed(p, fold, 3) + query('completion', 4, p, 0, len(fold)) +
+            changed(p, item, 4) + query('completion', 5, p, 0, len(item)) + STOP)
+        self.assertFalse(reports[0]['diagnostics'], reports)
+        self.assertIn('Result<T, String>::Ok(T)', replies[2]['result']['contents']['value'])
+        for i in (1, 3, 4, 5):
+            with self.subTest(request=i):
+                self.assertEqual({c['detail'] for c in replies[i]['result']},
+                                 {'std.result.Result<T, String>::Ok(T)', 'std.result.Result<T, String>::Err(String)'})
+
     def test_field_completion_uses_concrete_type_inside_unfinished_expression(self):
         p = self.path
         prefix = ('struct Pair<T> { first: T; rest: Array<T>; }\n'
