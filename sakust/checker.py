@@ -1030,32 +1030,40 @@ class TypeChecker:
             form = 'array, initial value, function name' if fold else 'array, function name'
             self._fail(call.name_span, f'{call.name} expects {arity} arguments: {form} or lambda')
         items, reference = call.arguments[0], call.arguments[-1]
-        source = self._check_expression(items)
+        # Filtering preserves the element type. Mapping can change it, and a
+        # fold's result describes its accumulator, never its input elements.
+        output_element = self._array_element_type(expected)
+        source_hint = expected if call.name == 'array_filter' and output_element is not None else None
+        source = self._check_expression(items, source_hint)
         element = self._array_element_type(source)
         if element is None:
             self._fail(items.span, f'{call.name} requires an Array')
         args, types = [items], [element]
         if fold:
             seed = call.arguments[1]
-            initial = self._check_expression(seed)
+            initial = self._check_expression(seed, expected)
             if initial == 'Unit':
                 self._fail(seed.span, 'array_fold initial value cannot be Unit')
             args.insert(0, seed)
             types.insert(0, initial)
         if isinstance(reference, ast.LambdaExpr):
-            hint = initial if fold else self._array_element_type(expected) if call.name == 'array_map' else 'Bool'
+            hint = initial if fold else output_element if call.name == 'array_map' else 'Bool'
             result = self._check_lambda(call, reference, types, hint)
+            result_span = reference.body.span
         else:
             call.array_callback, result = self._resolve_callback(call, args, types)
+            result_span = reference.span
         if fold:
-            self._require_same_type(reference.span, initial, result)
+            self._require_same_type(result_span, initial, result)
             call.inferred_type = initial
         elif call.name in ('array_filter', 'array_any', 'array_all'):
-            self._require_same_type(reference.span, 'Bool', result)
+            self._require_same_type(result_span, 'Bool', result)
             call.inferred_type = source if call.name == 'array_filter' else 'Bool'
         else:
             if result == 'Unit':
-                self._fail(reference.span, 'array_map callback cannot return Unit')
+                self._fail(result_span, 'array_map callback cannot return Unit')
+            if output_element is not None:
+                self._require_same_type(result_span, output_element, result)
             call.inferred_type = f'Array<{result}>'
         return call.inferred_type
 

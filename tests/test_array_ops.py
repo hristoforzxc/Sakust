@@ -126,6 +126,61 @@ class ArrayOperations(unittest.TestCase):
         ''', stress=True)
         self.assertEqual(p.stdout, b'21\n0.75\nfalse\ntrue\n5\n')
 
+    def test_expected_types_reach_filter_input_and_fold_seed(self):
+        p = self.run_program('''
+            import std.result;
+            func nonempty(s: String) -> Bool { return len(s) > 0; }
+            func keep(m: Map<String, Int>, n: Int) -> Map<String, Int> { m[str(n)] = n; return m; }
+            func last() -> Result<Int, String> {
+                return array_fold([1, 2], ::Ok(0), (a, n) => ::Ok(n));
+            }
+            func show(xs: Array<String>) { print(len(xs)); }
+            func main() {
+                let xs: Array<String> = array_filter([], s => len(s) > 0);
+                print(len(xs));
+                show(array_filter([], nonempty));
+                let empty: Map<String, Int> = array_fold([1], {}, (m, n) => m);
+                let by_id: Map<String, Int> = array_fold([7], {}, keep);
+                print(len(empty)); print(by_id["7"]);
+                let nested: Array<Result<Int, String>> =
+                    array_filter(array_map([8], n => ::Ok(n)), x => true);
+                match nested[0] { Ok(n) { print(n); } Err(e) { eprint(e); } }
+                match last() { Ok(n) { print(n); } Err(e) { eprint(e); } }
+                var labels: Array<String> = ["a"];
+                labels = array_fold([1], [], (a, n) => [str(n)]);
+                print(labels[0]);
+            }
+        ''', stress=True)
+        self.assertEqual(p.stdout, b'0\n0\n0\n7\n8\n2\n1\n')
+
+    def test_array_hints_do_not_coerce_or_leak_into_other_arguments(self):
+        for code, reason in [
+            ('let xs: Array<String> = array_filter([1], n => n > 0);', 'expected Array<String>, found Array<Int>'),
+            ('let xs: Array<String> = array_map([], n => str(n + 1));', None),
+            ('let xs: Array<String> = array_fold([], ["x"], (a, n) => [str(n + 1)]);', None),
+            ('let xs: Array<String> = array_fold([1], [2], (a, n) => a);', 'expected Array<String>, found Array<Int>'),
+            ('let x = array_fold([1], {}, (a, n) => a);', 'empty Map requires'),
+            ('let x = array_fold([1], ::Ok(0), (a, n) => a);', 'cannot infer the enum type'),
+        ]:
+            with self.subTest(code=code):
+                source = 'import std.result; func main() { ' + code + ' }'
+                if reason is None:
+                    self.compile(source)
+                else:
+                    with self.assertRaisesRegex(CompileError, reason):
+                        self.compile(source)
+
+    def test_lambda_result_diagnostic_points_to_the_body(self):
+        for code, text in [
+            ('let xs: Array<String> = array_filter(array_map([1], n => n + 2), x => true);', 'n + 2'),
+            ('array_any([1], n => str(n));', 'str(n)'),
+            ('array_fold([1], 0, (sum, n) => sum > n);', 'sum > n'),
+        ]:
+            with self.subTest(code=code), self.assertRaisesRegex(CompileError, 'type mismatch') as error:
+                self.compile('func main() { ' + code + ' }')
+            exc = error.exception
+            self.assertEqual(exc.source.text[exc.span.start:exc.span.end], text)
+
     def test_defer_snapshots_values_and_shares_collections_through_propagation(self):
         p = self.run_program('''
             import std.result;
