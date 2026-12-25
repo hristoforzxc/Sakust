@@ -139,11 +139,16 @@ def csv_reports():
         generated = {k: sha256(csv_sqlite.benchmark_c(p).encode()).hexdigest()
                      for k, p in csv_sqlite.variants(Path(d)).items()}
     csv_series('sqlite', original)
-    csv_series('sqlite-task', generated)
+    # cddea86 still emitted all of std.utf8, before starts_with was added.
+    csv_series('sqlite-task', {
+        'exec': '59ccc33151aeb825dae2311abafa533f890bc31250be2cd0921cd6ffe2a0cb2f',
+        'prepared': '900d6dd43e10241cbc118771a333b00ecfd60a8017990eb1fea042684004096e',
+    })
+    csv_series('sqlite-utf8', generated, date='2026-12-25')
 
 
-def csv_series(stage, generated):
-    doc = load(f'csv-{stage}-{DATE}.json')
+def csv_series(stage, generated, date=DATE):
+    doc = load(f'csv-{stage}-{date}.json')
     require((doc['runs'], doc['warmups'], doc['rows']) == (9, 2, 65536), 'CSV run settings')
     require(doc['sources'] == hashes(csv_sqlite.SOURCES), 'CSV benchmark sources')
     require(generated == doc['emitted_c_sha256'], 'CSV compiled variants')

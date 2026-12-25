@@ -1,5 +1,7 @@
+import os
 from pathlib import Path
 import random
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -8,25 +10,45 @@ from sakust.compiler import build_executable, compile_source_file
 
 
 class UnicodeTests(unittest.TestCase):
-    def test_suffix_comparison_can_begin_inside_a_scalar(self):
+    def check_affixes(self, target):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            source = root / 'suffix.sak'
-            source.write_text('''
+            source = root / 'affixes.sak'
+            source.write_text(r'''
                 import std.utf8;
                 func main() {
-                    for text in ["", "x", "🐈xxx", "чай", "ещё чай", "чай.jsonl", "ЧАЙ"] {
-                        for suffix in ["", "чай", "й", ".jsonl", "🐈xxx"] {
-                            print(std.utf8.ends_with(text, suffix));
+                    let cases = split(read_stdin(), "\n");
+                    for text in cases {
+                        for part in cases {
+                            print(std.utf8.starts_with(text, part));
+                            print(std.utf8.ends_with(text, part));
                         }
                     }
                 }
             ''', encoding='utf-8')
-            exe = build_executable(compile_source_file(source), root / 'suffix.exe')
-            want = ''.join(str(text.endswith(s)).lower() + '\n'
-                           for text in ['', 'x', '🐈xxx', 'чай', 'ещё чай', 'чай.jsonl', 'ЧАЙ']
-                           for s in ['', 'чай', 'й', '.jsonl', '🐈xxx'])
-            self.assertEqual(subprocess.check_output([exe], timeout=10), want.encode())
+            if target == 'wasm32-wasi':
+                wasm = build_executable(compile_source_file(source), root / 'affixes.wasm', target)
+                command = ['node', '--no-warnings', Path(__file__).with_name('wasi.cjs'), wasm]
+            else:
+                command = [build_executable(compile_source_file(source), root / 'affixes.exe')]
+            cases = ['', '0', '0x', 'a', 'A', '🐈', '🐈xxx', 'xxx🐈', 'чай', 'чайник', 'Чай',
+                     'é', 'e', 'e\u0301', 'file:', 'file:x', 'file🐈', 'склад.db', '中文',
+                     'x', 'ещё чай', 'чай.jsonl', 'ЧАЙ', 'й', '.jsonl']
+            want = ''.join(str(match).lower() + '\n' for text in cases for part in cases
+                           for match in (text.startswith(part), text.endswith(part)))
+            got = subprocess.check_output(command, cwd=root, input='\n'.join(cases).encode(), timeout=10)
+            self.assertEqual(got, want.encode())
+            invalid = subprocess.run(command, cwd=root, input=b'file:\0data', capture_output=True, timeout=10)
+            self.assertEqual((invalid.returncode, invalid.stdout), (70, b''))
+            self.assertIn(b'NUL', invalid.stderr)
+
+    def test_prefix_and_suffix_match_exact_bytes_across_scalar_boundaries(self):
+        self.check_affixes('native')
+
+    @unittest.skipUnless(shutil.which(os.environ.get('SAKUST_ZIG', 'zig')) and shutil.which('node'),
+                         'requires Zig and Node.js')
+    def test_wasi_prefix_and_suffix(self):
+        self.check_affixes('wasm32-wasi')
 
     def test_scalar_offsets_and_substrings_preserve_utf8(self):
         with tempfile.TemporaryDirectory() as temp:

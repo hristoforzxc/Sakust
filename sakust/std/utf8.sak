@@ -33,7 +33,12 @@ pub func count(s: String) -> Int {
     return n;
 }
 
-// On a mismatch the candidate offset can fall inside a multibyte scalar.
+// Compare bytes because a mismatched prefix or suffix can cut through a scalar.
+pub func starts_with(s: String, prefix: String) -> Bool {
+    let size = len(prefix);
+    return size <= len(s) && slice(encode_utf8(s), 0, size) == encode_utf8(prefix);
+}
+
 pub func ends_with(s: String, suffix: String) -> Bool {
     let start = len(s) - len(suffix);
     return start >= 0 && slice(encode_utf8(s), start, len(s)) == encode_utf8(suffix);

@@ -210,7 +210,7 @@
 | [std.binary](../sakust/std/binary.sak) | `u16le`, `u16be`, `u32le`, `u32be` принимают `Bytes` и смещение, возвращают беззнаковое значение в `Int`. `hex(b)` выдаёт текст строчными буквами. |
 | [std.search](../sakust/std/search.sak) | `find`, `contains`, `byte` и поиск по частям через `compile`, `start`, `feed`. [Смещения и границы](#stdsearch). |
 | [std.rewrite](../sakust/std/rewrite.sak) | `file` заменяет байты во всём файле с ограничением размера результата. [Практикум](../course/40-search.md). |
-| [std.utf8](../sakust/std/utf8.sak) | `count(s)` считает кодовые точки. `code_at(s,pos)` и `next_offset(s,pos)` принимают байтовую позицию начала точки. `substring(s,a,b)` берёт `[a,b)` по номерам кодовых точек. `ends_with(s,suffix)` сравнивает точные байты с учётом регистра. Пустое окончание подходит любой строке. Нормализации и сегментации графем нет. |
+| [std.utf8](../sakust/std/utf8.sak) | `count(s)` считает кодовые точки. `code_at(s,pos)` и `next_offset(s,pos)` принимают байтовую позицию начала точки. `substring(s,a,b)` берёт `[a,b)` по номерам кодовых точек. `starts_with(s,prefix)` и `ends_with(s,suffix)` проверяют начало и конец строки по точным байтам UTF-8 с учётом регистра. Пустой префикс или суффикс подходит любой строке. Нормализации и сегментации графем нет. |
 | [std.sqlite](../sakust/std/sqlite.sak) | Локальные базы SQLite на `native`. Открытие, параметры, выборки и транзакции описаны ниже. [Практикум](../course/21-sqlite.md). |
 | [std.url](../sakust/std/url.sak) | Кодирует отдельные значения и разбирает адреса HTTP и HTTPS. Работает на всех целях, включая WASI. |
 | [std.http](../sakust/std/http.sak) | Синхронные GET и POST на `native`. [Практикум с локальным сервером](../course/22-http.md). |

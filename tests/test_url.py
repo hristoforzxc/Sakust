@@ -66,10 +66,14 @@ class UrlTests(unittest.TestCase):
                          'requires Zig and Node.js')
     def test_wasi_needs_no_system_network_library(self):
         wasm = build_executable(compile_source_file(self.src), self.root / 'url.wasm', 'wasm32-wasi')
-        self.check_codec(['node', '--no-warnings', Path(__file__).with_name('wasi.cjs'), wasm])
+        command = ['node', '--no-warnings', Path(__file__).with_name('wasi.cjs'), wasm]
+        self.check_codec(command)
+        self.check_http(command)
 
     def test_authority_and_origin_form_are_unambiguous(self):
-        exe = build_executable(compile_source_file(self.src), self.root / 'url.exe')
+        self.check_http([build_executable(compile_source_file(self.src), self.root / 'url.exe')])
+
+    def check_http(self, command):
         inputs = ['http://localhost', 'https://www.example.org?x=1', 'http://127.0.0.1:65535/a%20b?x=1&x=2',
                   'https://a-b.test:0443//v1', 'https://xn--e1afmkfd.xn--p1ai/']
         expected = ['http:localhost:80:/', 'https:www.example.org:443:/?x=1',
@@ -77,7 +81,8 @@ class UrlTests(unittest.TestCase):
                     'https:xn--e1afmkfd.xn--p1ai:443:/']
         invalid = ['https://a..b', 'https://-start', 'http://end-', 'http://.test', 'http://a:999999999999999999999',
                    'http://a:1:2', 'http://a/?x=%%', 'http://a/\t', 'https://a' + 'b' * 63, 'http://a/' + 'x' * 8192,
-                   'http://ч.рф/', 'я', 'ab🙂cd', 'http://host/%e']
+                   'http://ч.рф/', 'я', 'ab🙂cd', 'http://host/%e', '', 'http:/', 'https:/',
+                   'HTTP://host', 'xhttp://host']
         data = '\n'.join(inputs + invalid).encode()
-        got = subprocess.check_output([exe, 'parse'], input=data, timeout=15)
+        got = subprocess.check_output([*command, 'parse'], input=data, cwd=self.root, timeout=15)
         self.assertEqual(got.decode().splitlines(), expected + ['error'] * len(invalid))

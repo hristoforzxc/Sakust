@@ -1,3 +1,5 @@
+import std.utf8;
+
 // Percent encoding is defined over bytes. This is not HTML form encoding:
 // a literal plus sign does not stand for a space.
 func digit(b: Int) -> Bool { return b >= 48 && b <= 57; }
@@ -105,12 +107,14 @@ func target_char(b: Int) -> Bool {
 pub func parse_http(s: String) -> HttpUrl {
     if len(s) > 8192 { return invalid("longer than 8192 bytes"); }
     for b in s { if b < 33 || b > 126 { return invalid("expected printable ASCII without spaces"); } }
-    var i = 7;
+    let http = "http://";
+    let https = "https://";
+    var i = len(http);
     var port = 80;
-    if len(s) >= 8 && slice(s, 0, 8) == "https://" {
-        i = 8;
+    if std.utf8.starts_with(s, https) {
+        i = len(https);
         port = 443;
-    } else if len(s) < 7 || slice(s, 0, 7) != "http://" {
+    } else if !std.utf8.starts_with(s, http) {
         return invalid("expected http:// or https://");
     }
     let scheme = slice(s, 0, i - 3);

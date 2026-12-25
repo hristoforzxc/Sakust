@@ -265,7 +265,11 @@ and verify the same output on each input. The timed C embeds logical module
 paths in assertion messages so its hash survives checkout relocation.
 The Python peer only covers this input format. The SQLite versions
 in the two runtimes can differ. The second command checks the [published
-samples](csv-sqlite-2026-12-23.json), the [repeat after the file registry change](csv-sqlite-task-2026-12-23.json), source files, generated C and corpora.
+samples](csv-sqlite-2026-12-23.json), the [repeat after the file registry change](csv-sqlite-task-2026-12-23.json),
+the [repeat after extending std.utf8](csv-sqlite-utf8-2026-12-25.json), source files, generated C and corpora.
+The last run measures the same two variants with the updated standard library. Both
+still prepare 65,556 vs 21 statements for repeated keys and 67,588 vs 2,053 for
+distinct keys. Elapsed times from different runs reflect host load as well as code changes.
 [Medians and limitations](../docs/comparison.ru.md#время-импорта-csv-в-sqlite).
 
 ## Word count: ten implementations
