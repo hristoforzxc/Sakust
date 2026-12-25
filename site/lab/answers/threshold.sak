@@ -1,0 +1,29 @@
+import std.result;
+
+func main() -> Int {
+    let tokens = words(read_stdin());
+    if len(tokens) == 0 {
+        eprint("Введите порог и, по желанию, замеры.");
+        return 1;
+    }
+    let parsed = array_map(tokens, std.result.integer);
+    match std.result.collect(parsed) {
+        Err(reason) {
+            eprint("Порог и замеры должны быть целыми числами.");
+            return 1;
+        }
+        Ok(data) {
+            let limit = data[0];
+            var times: Array<Int> = [];
+            for i in 1..len(data) {
+                push(times, data[i]);
+            }
+            let slow = array_filter(times, ms => ms >= limit);
+            let labels = array_map(slow, ms => str(ms));
+            print("[" + join(labels, ",") + "]");
+            print(array_any(times, ms => ms >= limit));
+            print(array_all(times, ms => ms >= limit));
+            return 0;
+        }
+    }
+}

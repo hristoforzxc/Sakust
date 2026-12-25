@@ -1,0 +1,22 @@
+import std.csv;
+import std.json;
+
+func main() -> Int {
+    let rows = std.csv.parse(read_stdin());
+    if !rows.ok {
+        eprint("Ошибка CSV в записи " + str(rows.record)
+                + ". Проверьте кавычки.");
+        return 1;
+    }
+    var titles: Array<String> = [];
+    for i, fields in rows.value {
+        if len(fields) != 2 {
+            eprint("В записи " + str(i + 1)
+                    + " нужны два поля через запятую.");
+            return 1;
+        }
+        push(titles, std.json.quote(fields[1]));
+    }
+    print("[" + join(titles, ",") + "]");
+    return 0;
+}

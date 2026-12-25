@@ -1,0 +1,533 @@
+"""Check the generated course under a Pages-style URL prefix and over file://."""
+
+import argparse
+import json
+from contextlib import contextmanager
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import re
+from threading import Thread
+from urllib.parse import unquote, urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+from diagnostics import build_exercises
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PREFIX = '/Sakust/'
+FENCE = re.compile(r'^```\S*\n(.*?)^```[ \t]*$', re.S | re.M)
+
+
+@contextmanager
+def serve(root):
+    class Handler(SimpleHTTPRequestHandler):
+        def translate_path(self, path):
+            url = unquote(urlsplit(path).path)
+            if url.startswith(PREFIX):
+                target = (root / url[len(PREFIX):]).resolve()
+                if target.is_relative_to(root):
+                    return str(target)
+            return str(root / 'not-found')
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f'http://127.0.0.1:{server.server_port}{PREFIX}'
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def fit(page, width, height=874):
+    page.set_viewport_size({'width': width, 'height': height})
+    actual = page.evaluate('document.documentElement.scrollWidth')
+    assert actual == width, (page.url, width, actual)
+
+
+def content(page, root, url, chapters, lab):
+    docs = {path.with_suffix('.html').name: path for path in chapters}
+    docs.update({
+        'course.html': ROOT / 'course/README.md', 'reference.html': ROOT / 'docs/reference.ru.md',
+        'compiler.html': ROOT / 'README.md', 'comparison.html': ROOT / 'docs/comparison.ru.md',
+        'benchmarks.html': ROOT / 'benchmarks/README.md', 'coding.html': ROOT / 'site/lab/README.md',
+        'checkout.html': ROOT / 'site/projects/checkout.md', 'release.html': ROOT / 'site/projects/release.md',
+    })
+    pages = {*docs, 'index.html', 'practice.html'}
+    if lab:
+        pages.add('lab.html')
+    assert pages == {f.name for f in root.glob('*.html')}, 'Missing or stale HTML'
+    ids, links, solutions = {}, [], set()
+    total = 0
+    for name in sorted(pages):
+        page.goto(url + name)
+        state = page.evaluate('''() => ({
+            ids: [...document.querySelectorAll('[id]')].map(el => el.id),
+            links: [...document.querySelectorAll('[href],[src]')].map(el => el.getAttribute('href') ?? el.getAttribute('src')),
+            code: [...document.querySelectorAll('article figure')].map(el => [
+                el.querySelector('pre code').textContent, el.querySelector('a[download]')?.getAttribute('href')]),
+            images: [...document.images].every(img => img.complete && img.naturalWidth > 0),
+            main: document.querySelectorAll('main').length, title: document.title,
+            labels: [...document.querySelectorAll('button, a')].every(el => el.textContent.trim() || el.getAttribute('aria-label')),
+        })''')
+        ids[name] = set(state['ids'])
+        assert state['images'] and len(ids[name]) == len(state['ids']), name
+        assert state['main'] == 1 and state['title'] and state['labels'], name
+        links.extend((name, href) for href in state['links'])
+        if name in docs:
+            expected = FENCE.findall(docs[name].read_text('utf-8'))
+            assert expected == [code for code, _ in state['code']], f'Changed code blocks in {name}'
+            total += len(expected)
+            for code, href in state['code']:
+                if href:
+                    assert (root / href).read_bytes() == code.encode(), (name, href)
+                    solutions.add(href)
+        fit(page, 320)
+        fit(page, 1366)
+    for name, href in links:
+        parsed = urlsplit(href)
+        if parsed.scheme in {'https', 'http'}:
+            continue
+        target = unquote(parsed.path) or name
+        assert not parsed.scheme and (root / target).resolve().is_relative_to(root), (name, href)
+        assert (root / target).is_file(), (name, href)
+        if parsed.fragment:
+            assert unquote(parsed.fragment) in ids[target], (name, href)
+    assert solutions == {p.relative_to(root).as_posix() for p in (root / 'solutions').glob('*.sak')}
+    print(f'PASS {len(pages)} pages, {len(links)} links, {total} verbatim blocks, {len(solutions)} downloads')
+
+
+def reader(page, root, url, chapters):
+    page.goto(url + 'index.html')
+    assert page.evaluate('typeof window.sakustSearch') == 'undefined'
+    for width in [320, 360, 390, 414, 720, 721, 768, 864, 865, 912, 1024, 1041, 1184, 1366, 1920]:
+        fit(page, width)
+        assert page.locator('#find').evaluate('el => el.scrollHeight <= el.clientHeight'), width
+        for target in ['.hero h1', '.actions .button', '.counts']:
+            assert page.locator(target).evaluate('el => el.scrollWidth <= el.clientWidth + 1'), (width, target)
+    page.keyboard.press('Tab')
+    expect(page.locator('.skip')).to_be_focused()
+    assert page.locator('.skip').evaluate("el => getComputedStyle(el).outlineStyle !== 'none'")
+    page.keyboard.press('Enter')
+    expect(page.locator('main')).to_be_focused()
+    page.locator('#theme').click()
+    fit(page, 320)
+    page.reload()
+    expect(page.locator('html')).to_have_attribute('data-theme', 'light')
+    fit(page, 1366)
+    page.locator('#theme').click()
+    page.locator('#resume').click()
+    expect(page).to_have_url(url + '01-start.html')
+    expect(page.locator('#complete')).to_have_attribute('aria-pressed', 'false')
+    page.locator('#complete').click()
+    page.reload()
+    expect(page.locator('#complete')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#complete').click()
+    expect(page.locator('[data-progress]')).to_have_text(f'0 из {len(chapters)}')
+    page.locator('#complete').click()
+    page.locator('.header .brand').click()
+    expect(page.locator('#resume')).to_have_text('Продолжить · 02')
+    expect(page.locator('[data-progress]')).to_have_text(f'1 из {len(chapters)}')
+    page.locator('#resume').click()
+    expect(page).to_have_url(url + '02-values.html')
+    page.locator('a[rel=prev]').click()
+    first = page.locator('#example-1')
+    with page.expect_download() as downloaded:
+        first.locator('a[download]').click()
+    download = downloaded.value
+    assert download.suggested_filename == '01-start-1.sak'
+    assert download.path().read_bytes() == (root / 'solutions' / download.suggested_filename).read_bytes()
+    first.locator('[data-copy]').click()
+    expect(page.locator('#notice')).to_have_text(re.compile('Скопировано|Текст выделен'))
+    first_title = page.locator('.toc nav a').first
+    first_title.click()
+    expect(page.locator('article h2').first).to_be_focused()
+    assert page.locator('article h2').first.bounding_box()['y'] >= page.locator('.header').bounding_box()['height']
+    page.go_back()
+    page.goto(url + '45-arrays.html')
+    for chapter in chapters[45:]:
+        page.locator('a[rel=next]').click()
+        expect(page).to_have_url(url + chapter.with_suffix('.html').name)
+        expect(page.locator('#complete')).to_have_attribute('data-number', chapter.name[:2])
+    page.locator('a[rel=next]').click()
+    expect(page).to_have_url(url + 'practice.html#release')
+    page.locator('#release summary').click()
+    expect(page.locator('#release .review')).to_contain_text('побайтно')
+    page.locator('#release a[href="48-release.html"]').click()
+    expect(page.locator('article')).to_contain_text('order_release')
+    page.goto(url + 'index.html')
+    page.locator('.counts a[href="#projects"]').click()
+    page.locator('#projects a[href="practice.html#project"]').click()
+    page.locator('#project .review summary').click()
+    expect(page.locator('#project .review')).to_have_attribute('open', '')
+    print('PASS theme, chapter progress, continue, copy, download, chapter navigation and capstone')
+
+
+def search(page, url):
+    page.goto(url + 'index.html')
+    page.keyboard.press('Control+k')
+    query, results = page.locator('#query'), page.locator('#results a')
+    expect(query).to_be_focused()
+    expect(results.first).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(page.locator('#find')).to_be_focused()
+    page.keyboard.press('Control+k')
+    expect(query).to_be_focused()
+    query.fill('__no_result_ЗЯ_28736__')
+    expect(results).to_have_count(0)
+    expect(page.locator('#result-status')).to_contain_text('Совпадений нет')
+    query.fill('зАдЕрЖки http')
+    expect(results.first).to_have_attribute('href', '45-arrays.html')
+    page.keyboard.press('ArrowDown')
+    expect(results.first).to_be_focused()
+    page.keyboard.press('ArrowUp')
+    expect(query).to_be_focused()
+    page.keyboard.press('Enter')
+    expect(page).to_have_url(url + '45-arrays.html')
+    page.locator('#find').click()
+    query.fill('array_fold')
+    expect(results.first.locator('mark').first).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(page.locator('#search')).not_to_be_visible()
+    fit(page, 320)
+    page.locator('#menu').click()
+    page.locator('#navigation a[href="practice.html"]').click()
+    expect(page).to_have_url(url + 'practice.html')
+    page.locator('#find').click()
+    query.fill('std.csv')
+    expect(results.first).to_be_visible()
+    fit(page, 320)
+    page.locator('#search [data-close]').click()
+    page.goto(url + '01-start.html')
+    page.locator('.mini-toc summary').click()
+    page.locator('.mini-toc a').first.click()
+    expect(page.locator('article h2').first).to_be_focused()
+    print('PASS search, keyboard, mobile navigation and section anchors')
+
+
+def repairs(page, url, chapters):
+    tasks = build_exercises()
+    assert len(tasks) == 5
+    fit(page, 320)
+    page.locator('.jump a[href="#diagnostics"]').press('Enter')
+    expect(page).to_have_url(url + 'practice.html#diagnostics')
+    expect(page.locator('#diagnostics .exercise')).to_have_count(len(tasks))
+    counter = page.locator('#diagnostic-progress')
+    expect(counter).to_have_text('Решено 0 из 5')
+    for i, item in enumerate(tasks):
+        card = page.locator('#' + item['id'])
+        if i:
+            card.locator('summary').press('Enter')
+        expect(card.locator('.reason')).to_be_hidden()
+        assert card.locator('mark').text_content() == item['broken']
+        assert card.locator('pre code').text_content() == item['left'] + item['broken'] + item['right']
+        assert card.locator('.diagnosis code').text_content() == item['message']
+        buttons = card.locator('fieldset button')
+        assert buttons.all_text_contents() == [code for code, _ in item['choices']]
+        card.locator('summary').focus()
+        page.keyboard.press('Tab')
+        expect(buttons.first).to_be_focused()
+        for j, (_, hint) in enumerate(item['choices']):
+            if j == item['answer']:
+                continue
+            button = buttons.nth(j)
+            button.press('Enter')
+            expect(button).to_be_focused()
+            assert button.evaluate("el => getComputedStyle(el).outlineStyle !== 'none'")
+            expect(card.locator('.feedback')).to_contain_text(hint)
+            expect(card.locator('.reason')).to_be_hidden()
+            expect(counter).to_have_text(f'Решено {i} из 5')
+            fit(page, 320)
+        button = buttons.nth(item['answer'])
+        button.press('Space')
+        expect(button).to_be_focused()
+        expect(card.locator('.feedback')).to_contain_text('Верно')
+        expect(card.locator('.reason')).to_be_visible()
+        expect(card.locator('.reason')).to_have_text(item['reason'])
+        expect(counter).to_have_text(f'Решено {i+1} из 5')
+        assert card.evaluate('''el => [...el.querySelectorAll('pre, .diagnosis, fieldset, button')]
+            .every(node => node.scrollWidth <= node.clientWidth + 1)'''), item['id']
+        assert card.locator('summary .num').evaluate(
+            'el => el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1'), item['id']
+        fit(page, 320)
+        example = f"#example-{item['example']}"
+        card.locator('a').press('Enter')
+        expect(page).to_have_url(url + chapters[item['chapter'] - 1].stem + '.html' + example)
+        expect(page.locator(example)).to_be_focused()
+        expect(page.locator(example)).to_be_in_viewport()
+        assert item['choices'][item['answer']][0] in page.locator(example + ' code').text_content()
+        page.goto(url + 'practice.html#diagnostics')
+    page.reload()
+    expect(page.locator('.diagnostic.done')).to_have_count(5)
+    expect(counter).to_have_text('Решено 5 из 5')
+    page.keyboard.press('Control+k')
+    page.locator('#query').fill(tasks[-1]['title'])
+    target = 'practice.html#' + tasks[-1]['id']
+    expect(page.locator('#results a').first).to_have_attribute('href', target)
+    page.keyboard.press('Enter')
+    expect(page).to_have_url(url + target)
+    expect(card.locator('.reason')).to_be_visible()
+    expect(card.locator('button.correct')).to_have_count(1)
+    print('PASS 5 compiler diagnostics, 15 choices, keyboard, 320px, saved explanations and example anchors')
+
+
+def practice(page, url, chapters):
+    page.goto(url + 'practice.html')
+    fit(page, 390)
+    exercises = page.locator('#exercises .exercise')
+    count = exercises.count()
+    assert count >= 15
+    page.locator('#answer-01').fill('7 + 5')
+    page.locator('#answer-01').press('Enter')
+    expect(page.locator('#answer-01')).to_have_attribute('aria-invalid', 'true')
+    expect(page.locator('#exercise-progress')).to_have_text(f'Решено 0 из {count}')
+    for i in range(count):
+        task = exercises.nth(i)
+        if i:
+            task.locator(':scope > summary').click()
+        answer = task.locator('.explain code').text_content()
+        if i == 0:
+            assert answer == '12'
+        field = task.locator('input')
+        field.fill(answer)
+        field.press('Enter')
+        expect(field).to_have_attribute('aria-invalid', 'false')
+        expect(task.locator('.feedback')).to_contain_text('Верно')
+        fit(page, 320)
+    page.reload()
+    expect(page.locator('#exercise-progress')).to_have_text(f'Решено {count} из {count}')
+    repairs(page, url, chapters)
+    expect(page.locator('#exercise-progress')).to_have_text(f'Решено {count} из {count}')
+    page.locator('#filter').fill('__none_47123__')
+    expect(page.locator('#filter-status')).to_contain_text('Ничего не найдено')
+    name = chapters[-1].stem + '-1.sak'
+    page.locator('#filter').fill(name)
+    expect(page.locator('.files:visible li:visible')).to_have_count(1)
+    expect(page.locator('.files:visible [download]:visible')).to_have_text(name)
+    page.locator('.files:visible a:visible').first.click()
+    expect(page).to_have_url(url + chapters[-1].stem + '.html#example-1')
+    fit(page, 1440)
+    page.locator('.toc .to-library').click()
+    expect(page.locator('#library-' + chapters[-1].stem[:2])).to_have_attribute('open', '')
+    print(f'PASS {count} practice questions, saved answers and source library')
+
+
+def transfer(page, url, chapters):
+    page.goto(url + 'index.html#transfer')
+    fit(page, 320)
+    page.locator('#export').focus()
+    with page.expect_download() as event:
+        page.keyboard.press('Enter')
+    download = event.value
+    assert download.suggested_filename == 'sakust-progress.json'
+    exported = json.loads(download.path().read_bytes())
+    assert exported['chapters'] == ['01'] and 'task-48' in exported['exercises']
+    assert len([key for key in exported['exercises'] if key.startswith('fix-')]) == 5
+    assert exported['last'] == chapters[-1].name[:2]
+    device = page.context.browser.new_context(viewport={'width': 320, 'height': 744})
+    try:
+        other = device.new_page()
+        other.goto(url + '02-values.html')
+        other.locator('#complete').click()
+        other.goto(url + 'index.html#transfer')
+        expect(other.locator('[data-progress]')).to_have_text(f'1 из {len(chapters)}')
+        original = other.evaluate("localStorage.getItem('sakust:progress')")
+        bad = [b'broken', b'\xff', b'null', b'{"version":1}', b' ' * 17000,
+               json.dumps(exported).replace('{', '{"version":1,', 1).encode()]
+        for change in [{'format': 'other'}, {'version': 2}, {'chapters': ['01', '01']},
+                       {'chapters': [1]}, {'exercises': ['task-99']}, {'last': '00'}, {'extra': True}]:
+            bad.append(json.dumps({**exported, **change}).encode())
+        status = other.locator('#transfer-status')
+        for payload in bad:
+            other.evaluate("document.querySelector('#transfer-status').textContent = ''")
+            other.locator('#progress-file').set_input_files({
+                'name': 'invalid.json', 'mimeType': 'application/json', 'buffer': payload})
+            expect(status).to_have_text(re.compile('не изменились|без изменений'))
+            assert other.evaluate("localStorage.getItem('sakust:progress')") == original
+        previous = {**exported, 'exercises': ['task-01'], 'last': '03'}
+        other.locator('#progress-file').set_input_files({
+            'name': 'previous.json', 'mimeType': 'application/json', 'buffer': json.dumps(previous).encode()})
+        expect(status).to_contain_text('решено задач — 1.')
+        expect(other.locator('#resume')).to_have_text('Продолжить · 03')
+        for _ in range(2):
+            other.evaluate("document.querySelector('#transfer-status').textContent = ''")
+            with other.expect_file_chooser() as chooser:
+                other.locator('#import').click()
+            chooser.value.set_files({'name': download.suggested_filename, 'mimeType': 'application/json',
+                                     'buffer': download.path().read_bytes()})
+            expect(status).to_contain_text('Прогресс объединён')
+            expect(other.locator('[data-progress]')).to_have_text(f'2 из {len(chapters)}')
+        other.reload()
+        fit(other, 320)
+        expect(other.locator('#resume')).to_have_text('Продолжить · ' + exported['last'])
+        other.goto(url + 'practice.html')
+        expect(other.locator('.exercise.done')).to_have_count(len(exported['exercises']))
+        expect(other.locator('#diagnostic-progress')).to_have_text('Решено 5 из 5')
+        expect(other.locator('.diagnostic').first.locator('.reason')).to_be_visible()
+    finally:
+        device.close()
+    print(f'PASS progress transfer to a separate browser context, merge, repeated import and {len(bad)} invalid files')
+
+
+def download_source(page, root, link, filename):
+    original = page.url
+    path = root / link.get_attribute('href')
+    with page.expect_download() as event:
+        link.click()
+    file = event.value
+    assert file.suggested_filename == filename, (file.suggested_filename, filename)
+    assert file.path().read_bytes() == path.read_bytes(), filename
+    assert page.url == original, (original, page.url)
+
+
+def projects(page, root, url):
+    events = (ROOT / 'examples/ledger/events.jsonl').read_text('utf-8').splitlines()
+    for section, name in [('project', 'checkout'), ('release', 'release')]:
+        page.goto(url + 'practice.html#' + section)
+        task = page.locator('#' + section)
+        if section == 'project':
+            assert task.locator('pre code').text_content().splitlines() == [events[0], events[2]]
+        source = 'projects/' + name + '.md'
+        assert (root / source).read_bytes() == (ROOT / 'site' / source).read_bytes()
+        download_source(page, root, task.locator('a[download]'), name + '.md')
+        task.locator(f'a[href="{name}.html"]').click()
+        expect(page.locator('article h1')).to_contain_text('протокол сдачи')
+        expect(page.locator('article table')).to_have_count(4)
+        fit(page, 320)
+        download_source(page, root, page.locator('.worksheet a[download]'), name + '.md')
+        page.locator('.worksheet a').first.click()
+        expect(page).to_have_url(url + 'practice.html#' + section)
+    print('PASS both project worksheets, downloads, local instructions and checkout data')
+
+
+def coding(page, root, url):
+    page.goto(url + '01-start.html')
+    download_source(page, root, page.locator('#example-1 a[download]'), '01-start-1.sak')
+    page.goto(url + 'practice.html#library-48')
+    library = page.locator('.files a[download]')
+    copies = library.evaluate_all("links => links.map(a => [a.getAttribute('href'), a.dataset.source])")
+    assert {path for path, _ in copies} == {'solutions/' + p.name for p in (root / 'solutions').glob('*.sak')}
+    for path, source in copies:
+        assert source.encode() == (root / path).read_bytes(), path
+    download_source(page, root, page.locator('#library-48 a[download]').last, '48-release-2.sak')
+    page.locator('.jump a[href^="coding.html"]').click()
+    expect(page.locator('article h1')).to_contain_text('Тренажёр Sakust')
+    expect(page.locator('article')).to_contain_text('python tools/check_practice.py --show cart')
+    files = page.locator('article a[download]')
+    assert files.count() == 10
+    for link in files.all():
+        relative = link.get_attribute('href')
+        assert (root / relative).read_bytes() == (ROOT / 'site' / relative).read_bytes()
+        prefix = 'answer_' if '/answers/' in relative else 'my_'
+        assert link.get_attribute('download') == prefix + Path(relative).name
+        download_source(page, root, link, prefix + Path(relative).name)
+    fit(page, 320)
+    print('PASS local coding instructions, five starter files and five reference solutions')
+
+
+def trainer(page, root, url):
+    page.goto(url + 'index.html')
+    fit(page, 320)
+    page.keyboard.press('Control+k')
+    page.locator('#query').fill('Можно ли отгружать заказы?')
+    expect(page.locator('#results a').first).to_have_attribute('href', 'lab.html#release')
+    page.keyboard.press('Escape')
+    page.locator('.actions a[href="lab.html"]').click()
+    expect(page.locator('#cart')).to_be_visible()
+    for name in ['cart', 'words', 'records', 'threshold', 'release']:
+        page.goto(url + 'practice.html')
+        page.locator(f'main a[href="lab.html#{name}"]').click()
+        active = page.locator('#' + name)
+        expect(active).to_be_visible()
+        expect(page.locator('#lab-filename')).to_have_text(f'my_{name}.sak')
+        expect(page.locator('#lab-command')).to_have_text(f'python -m sakust run my_{name}.sak')
+        assert page.locator('#lab-practice').text_content().splitlines() == [
+            f'python tools/check_practice.py --show {name}', f'python tools/check_practice.py {name} my_{name}.sak']
+        assert active.locator('pre code').text_content() == (root / 'lab' / f'{name}.sak').read_text('utf-8')
+        download_source(page, root, active.locator('a[download]'), f'my_{name}.sak')
+        fit(page, 320)
+        fit(page, 1440)
+    submit = page.locator('.lab-console [type=submit]')
+    submit.focus()
+    page.keyboard.press('Enter')
+    expect(page.locator('#lab-output')).to_have_text('{"rows":3,"units":6}')
+    expect(submit).to_be_focused()
+    # The shared console moves in the DOM at the mobile breakpoint. Wait for
+    # each move so the assertion cannot pass before the media query fires.
+    stdin, answer = page.locator('#lab-input'), page.locator('#lab-answer')
+    for control in (submit, stdin, answer):
+        if control is stdin:
+            stdin.fill('SKU-1,2,SKU-1,2\nSKU-2,3,SKU-2,3')
+            answer.fill('{"rows":2,"units":5}')
+        control.focus()
+        if control is not submit:
+            control.evaluate('el => el.setSelectionRange(1, 4)')
+        for width, parent in [(320, '#release'), (1440, '.lab-grid')]:
+            fit(page, width)
+            expect(page.locator(parent + ' > .lab-console')).to_be_visible()
+            expect(control).to_be_focused()
+            if control is not submit:
+                expect(stdin).to_have_value('SKU-1,2,SKU-1,2\nSKU-2,3,SKU-2,3')
+                expect(answer).to_have_value('{"rows":2,"units":5}')
+                assert control.evaluate('el => [el.selectionStart, el.selectionEnd]') == [1, 4]
+    page.locator('.lab-nav a[href="#cart"]').click()
+    # A fragment navigation schedules hashchange after the click. Only type once
+    # the cart has replaced the previous exercise in the shared console.
+    expect(page.locator('#cart')).to_be_visible()
+    expect(page.locator('#lab-input')).to_have_value('7 120')
+    page.locator('#lab-input').fill('8 12')
+    page.locator('#lab-answer').fill('72')
+    submit.focus()
+    page.keyboard.press('Enter')
+    expect(page.locator('#lab-output')).to_have_text('72')
+    expect(submit).to_be_focused()
+    expect(page.locator('#lab-status')).to_have_attribute('data-kind', 'ok')
+    print('PASS trainer links, matching highlighted programs and WASI execution with keyboard focus')
+
+
+def run(browser, root, url, lab, *, offline=False):
+    context = browser.new_context(viewport={'width': 1366, 'height': 900})
+    errors = []
+    page = context.new_page()
+    page.set_default_timeout(7000)
+    page.on('pageerror', lambda exc: errors.append(str(exc)))
+    page.on('request', lambda req: errors.append(req.url) if not req.url.startswith((url, 'blob:')) else None)
+    page.on('response', lambda res: errors.append(f'{res.status} {res.url}') if res.status >= 400 else None)
+    page.on('console', lambda msg: errors.append(msg.text) if msg.type == 'error' else None)
+    chapters = sorted((ROOT / 'course').glob('[0-9][0-9]-*.md'))
+    if not offline:
+        content(page, root, url, chapters, lab)
+        page.evaluate('localStorage.clear()')
+        reader(page, root, url, chapters)
+        practice(page, url, chapters)
+        transfer(page, url, chapters)
+    else:
+        page.goto(url + 'practice.html')
+        repairs(page, url, chapters)
+    projects(page, root, url)
+    coding(page, root, url)
+    search(page, url)
+    if lab:
+        trainer(page, root, url)
+    context.close()
+    assert not errors, errors
+    print('PASS', 'file://' if offline else PREFIX, 'without external requests or browser errors')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--skip-lab', action='store_true', help='Test a build made with --skip-lab')
+    opts = parser.parse_args()
+    dest = opts.output.resolve()
+    with sync_playwright() as playwright, serve(dest) as base:
+        chrome = playwright.chromium.launch(channel='chrome', headless=True)
+        try:
+            run(chrome, dest, base, not opts.skip_lab)
+            run(chrome, dest, dest.as_uri() + '/', not opts.skip_lab, offline=True)
+        finally:
+            chrome.close()

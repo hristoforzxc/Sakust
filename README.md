@@ -2,7 +2,7 @@
 
 # Sakust 0.2.0
 
-**[Начать с нуля: курс на русском](course/README.md)** · [VS Code](course/27-editor.md) · [Справочник](docs/reference.ru.md) · [Сравнение с 50 языками](docs/comparison.ru.md) · [Измерения](benchmarks/README.md)
+**[Открыть учебный сайт](https://hristoforzxc.github.io/Sakust/)** · [Курс в GitHub](course/README.md) · [VS Code](course/27-editor.md) · [Справочник](docs/reference.ru.md) · [Сравнение с 50 языками](docs/comparison.ru.md) · [Измерения](benchmarks/README.md)
 
 Sakust is a statically typed language for CLI tools and local services. Its Python
 compiler checks `.sak` source, specializes generic functions and types, and
@@ -25,6 +25,8 @@ Find a [published package](registry/index.json) and [build it offline](course/41
 Calculate [fees and refunds](course/42-money.md) with checked integer hundredths and half-even rounding.
 Compare [bank transfers and payouts](course/43-reconcile.md) even when the grand totals agree.
 Compute [exact HTTP latency percentiles](course/45-arrays.md) from bounded batches of requests.
+Select [CSV columns by name](course/47-selection.md) and [verify each order](course/48-release.md)
+against the original before replacing a warehouse report.
 Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
 and `return ::Ok(value);` when the signature already specifies the result type.
 
@@ -40,13 +42,35 @@ func main() {
 
 Output: `tea: 2`, then `coffee: 1`. A map iterates in first insertion order.
 
+## Learn Sakust in Russian
+
+The [course](course/README.md) takes you from the first terminal command to a
+warehouse service, incident recovery and a verified release. The [interactive
+edition](https://hristoforzxc.github.io/Sakust/) includes 48 chapters, 120 downloadable examples,
+15 output questions and five compiler diagnostics to repair. Open `lab.html`
+to run five precompiled Sakust programs in a WebAssembly worker. Edit the input
+and compare your prediction with the actual output, even offline. See the
+[build instructions](site/README.md) for the standalone site. Use the two
+project worksheets to demonstrate [recovery after a lost receipt](site/projects/checkout.md)
+and [acceptance and rollback of a warehouse report](site/projects/release.md).
+
+To change a program, follow [the five coding exercises](site/lab/README.md).
+Run `python tools/check_practice.py --list` at the repository root, then
+`python tools/check_practice.py --show cart`. Save your solution as `my_cart.sak`
+and run `python tools/check_practice.py cart my_cart.sak`. The checker compiles
+and executes your file locally. Use code you trust. Across the five exercises
+there are 50 checks for correct answers, boundary cases and error handling.
+
 ## Windows x64 kit with the offline course
 
 Open a successful [Actions run](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml)
 and download **sakust-0.2.0-windows-x64** under Artifacts. Sign in to GitHub
 to download it. Extract the whole ZIP. Open `index.html` for the searchable
 Russian course and [START.ru.txt](tools/book/START.ru.txt) for the commands.
-The seventeen Windows programs in `bin` run without a compiler. `install` contains
+Open `academy/index.html` for the interactive course and WebAssembly lab.
+For the course alone, download the **sakust-academy** artifact and unpack the
+inner ZIP before opening `index.html`.
+The nineteen Windows programs in `bin` run without a compiler. `install` contains
 the CLI wheel and VS Code extension. Use `src` as the working directory for
 the lessons. `solutions` contains the tested examples. `COMMIT` identifies
 the source revision and `SHA256SUMS` covers every other file except itself.
@@ -61,12 +85,20 @@ py -3.12 -m pip wheel . --no-deps -w dist
 npm.cmd --prefix editors/vscode ci --ignore-scripts
 npm.cmd --prefix editors/vscode run package
 npm.cmd --prefix tools/book ci --ignore-scripts
-py -3.12 tools/windows_kit.py build dist/windows-x64 dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix build/solutions
+py -3.12 -m pip install ziglang==0.14.1 playwright==1.65.0
+$env:SAKUST_ZIG = py -3.12 -c "from pathlib import Path; import ziglang; print(Path(ziglang.__file__).parent / 'zig.exe')"
+$env:PYTHON = py -3.12 -c "import sys; print(sys.executable)"
+node site/build.mjs build/academy
+py -3.12 site/package.py build/academy build/solutions dist/sakust-academy.zip
+py -3.12 tools/windows_kit.py build dist/windows-x64 dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix build/solutions --academy build/academy
 py -3.12 tools/check_book.py dist/windows-x64
+py -3.12 site/check.py dist/windows-x64/academy
 ```
 
+To build just the offline reader and native tools, omit the Zig and site steps
+and the `--academy build/academy` option. Keep Playwright for the reader check.
 The builder extracts `dist/windows-x64.zip` into a temporary directory,
-checks the files byte for byte and runs the seventeen extracted programs there.
+checks the files byte for byte and runs the nineteen extracted programs there.
 The Windows job also compares the downloaded Actions artifact with its input.
 
 ## Build requirements
@@ -276,7 +308,7 @@ matches gives status 1. Dependency tests run in their own package.
 
 With Sakust installed, these commands work outside the checkout. Pick a new
 output directory. The default [public catalog](registry/index.json) on GitHub
-includes `series`, `metrics`, `ledger`, `ledger_db`, `inventory_api` and `outbox`.
+includes `series`, `metrics`, `ledger`, `ledger_db`, `inventory_api`, `outbox` and `order_release`.
 
 ```powershell
 python -m sakust search metrics
@@ -333,7 +365,7 @@ into place. Repacking preserves the archive bytes even at a different path.
 
 The bundle carries Sakust sources. Supply the compiler, input files, database
 and any C adapters separately. The [CI artifact](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml)
-includes six `.sakpkg` examples in `dist/`, the offline `registry/`, the wheel, VSIX and `SHA256SUMS`.
+includes seven `.sakpkg` examples in `dist/`, the offline `registry/`, the wheel, VSIX and `SHA256SUMS`.
 See [chapter 30](course/30-bundles.md) for standalone libraries and a worked
 example of checking a delivery before using it.
 
@@ -1237,6 +1269,53 @@ reserved; programs cannot declare another type with that name. The existing
 `read_text` and `write_text` functions use the same implementation and turn a
 failed result into a runtime diagnostic.
 
+## Select and verify a shipping report
+
+```powershell
+New-Item -ItemType Directory -Force -Path build | Out-Null
+python -m sakust build examples/select_csv.sak -o build/select_csv.exe
+python -m sakust build examples/order_release -o build/order_release.exe
+@('id,buyer,sku,qty,note','007,Alice,"tea,green",2,box','7,Bob,coffee,3,') | Set-Content -Encoding ascii build/orders.csv
+.\build\select_csv.exe build/orders.csv build/candidate.csv sku id qty note
+if ($LASTEXITCODE -ne 0) { throw 'selection failed' }
+.\build\order_release.exe build/orders.csv build/candidate.csv build/shipping.csv
+if ($LASTEXITCODE -ne 0) { throw 'validation failed' }
+Get-Content -Encoding UTF8 build/shipping.csv
+```
+
+Selection prints `{"rows":2,"columns":4}`. Release checks the decoded fields in
+order, including the spelling of IDs and quantities, then prints `{"rows":2,"units":5}`.
+Changing `007` to `7` in the candidate preserves the totals but fails verification.
+A failure leaves the previous shipping report in place. Keep input files stable
+throughout the run and use a single writer for the destination. The CLI checks
+whether source and output arguments are identical strings. It cannot detect
+all aliases of a filesystem path. See the [CLI tests](tests/test_order_release.py)
+and the [selection benchmark](benchmarks/README.md#csv-column-selection).
+
+On Linux, this example also checks the exit status, empty stdout and unchanged
+file after introducing a mismatched ID. Expect `record 2: id mismatch` on stderr.
+
+```sh
+(
+  set -eu
+  mkdir -p build
+  d=$(mktemp -d 'build/shipping.XXXXXX')
+  python3 -m sakust build examples/select_csv.sak -o "$d/select_csv"
+  python3 -m sakust build examples/order_release -o "$d/order_release"
+  printf '%s\n' 'id,buyer,sku,qty,note' '007,Alice,"tea,green",2,box' '7,Bob,coffee,3,' > "$d/orders.csv"
+  "$d/select_csv" "$d/orders.csv" "$d/candidate.csv" sku id qty note
+  "$d/order_release" "$d/orders.csv" "$d/candidate.csv" "$d/shipping.csv"
+  cat "$d/shipping.csv"
+  cp "$d/shipping.csv" "$d/approved.csv"
+  sed 's/,007,/,7,/' "$d/candidate.csv" > "$d/changed.csv"
+  code=0
+  "$d/order_release" "$d/orders.csv" "$d/changed.csv" "$d/shipping.csv" > "$d/reply" || code=$?
+  [ "$code" -eq 1 ] && [ ! -s "$d/reply" ] || exit 1
+  cmp "$d/approved.csv" "$d/shipping.csv"
+  printf 'Verified %s/shipping.csv\n' "$d"
+)
+```
+
 ## Sequential array processing
 
 ```sakust
@@ -1254,9 +1333,28 @@ This prints `22`. `array_filter` keeps the elements selected by a `Bool`
 predicate. `array_map` returns one value per element. Both create new arrays
 in input order, sharing any nested collections. `array_fold(xs, seed, step)`
 calls `step(state, element)` from left to right and returns the final state
-or the seed for an empty array. All three are eager. Pass a declared function
-name, including imported and inferred generic functions. The compiler reserves
-these three built-in names. Calls run on the current thread, including on WASI.
+or the seed for an empty array. All three are eager. Each accepts a named
+function, including imported and inferred generic functions, or a single
+expression with [inferred parameters and local captures](course/46-lambdas.md).
+
+```sakust
+func main() {
+    let limit = 200;
+    let times = [40, 300, 200, 220];
+    let slow = array_filter(times, ms => ms > limit);
+    print(array_fold(slow, 0, (sum, ms) => sum + (ms - limit)));
+    print(array_any(times, ms => ms > limit));
+    print(array_all(times, ms => ms <= limit));
+}
+```
+
+This prints `120`, `true` and `false`. `array_any` stops at the first match and
+returns `false` for an empty array. `array_all` stops at the first failure and
+returns `true` for an empty array. All five operations run on the current
+thread, including on WASI. The compiler emits a loop and captures values once
+at the call or `defer` registration. Collections still share their storage.
+Lambdas only appear as the last argument of these five built-ins. Use a named
+worker for `parallel_map` and a named function or loop to propagate errors with `?`.
 
 The [latency report](examples/latency_report.sak) limits the intermediate
 arrays to 256 records, counts all requests and measures only 2xx responses.
@@ -1365,6 +1463,8 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [examples/generics.sak](examples/generics.sak) — reverse an array and read its
   first element with a fallback, for both `Int` and `String`.
 - [word_count](examples/word_count.sak) and [csv_totals](examples/csv_totals.sak) — exact token counts and quoted CSV fields.
+- [select_csv](examples/select_csv.sak) — `INPUT|- OUTPUT COLUMN [COLUMN ...]`. Stream a projection in the requested order.
+- [order_release](examples/order_release/src/main.sak) — `SOURCE CANDIDATE OUTPUT`. Check each decoded order before publishing it.
 - [latency_report](examples/latency_report.sak) — `[INPUT|-]`. Read `status,ms` CSV and print JSON counts, p50 and p95.
 - [csv_to_jsonl](examples/csv_to_jsonl.sak) — `INPUT.csv|- OUTPUT.jsonl`. Convert a header and records into one JSON object per line.
 - [csv_totals_db](examples/csv_totals_db.sak) — `INPUT.csv|- OUTPUT.csv`. Aggregate signed amounts with a private temporary SQLite database.

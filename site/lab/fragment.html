@@ -1,0 +1,112 @@
+<main class="lab wrap" id="main" tabindex="-1">
+    <div class="eyebrow"><span class="pixel"></span>Тренажёр <span class="version">WebAssembly</span></div>
+    <h1>Что выведет программа?</h1>
+    <p class="lab-intro">Измени входные данные и запиши свой прогноз. Браузер запустит готовую программу Sakust и сравнит вывод с твоим ответом. Всё работает без сети.</p>
+    <nav class="lab-nav" aria-label="Задачи тренажёра">
+        <a href="#cart"><span aria-hidden="true">01</span>Скидка</a>
+        <a href="#words"><span aria-hidden="true">02</span>Словарь</a>
+        <a href="#records"><span aria-hidden="true">03</span>CSV в JSON</a>
+        <a href="#threshold"><span aria-hidden="true">04</span>Замыкание</a>
+        <a href="#release"><span aria-hidden="true">05</span>Отгрузка</a>
+    </nav>
+    <div class="lab-grid">
+        <div class="lab-problems">
+            <section id="cart" aria-labelledby="cart-title" data-practice="Сделай бесплатной каждую пятую книгу.">
+                <h2 id="cart-title">Каждая четвёртая книга в подарок</h2>
+                <p>Магазин отдаёт одну книгу бесплатно за каждые четыре в корзине. Сколько рублей заплатит покупатель?</p>
+                <p class="lab-format">Введи количество книг и цену одной книги через пробел. Нужны целые числа от 0 до 1 000 000.</p>
+                <div class="lab-samples" role="group" aria-label="Примеры входных данных" hidden>
+                    <button type="button" data-stdin="7 120">7 книг</button>
+                    <button type="button" data-stdin="8 120">8 книг</button>
+                    <button type="button" data-stdin="0 350">Пустая корзина</button>
+                </div>
+                <details class="lab-hint"><summary>Подсказка</summary><p>При делении двух целых чисел дробная часть отбрасывается. Сначала найди число полных четвёрок, затем вычти по книге за каждую.</p></details>
+                <figure class="block"><figcaption><span>cart.sak</span><button type="button" data-copy aria-label="Копировать cart.sak">Копировать</button><a href="lab/cart.sak" download="my_cart.sak" aria-label="Скачать my_cart.sak">Скачать</a></figcaption>
+                    <pre tabindex="0"><code data-lab-source="cart.sak"></code></pre></figure>
+                <a class="lab-lesson" href="02-values.html">Глава 02 · Значения и вычисления</a>
+            </section>
+            <section id="words" aria-labelledby="words-title" data-practice="Оставь только слова, которые встречаются не реже заданного числа раз.">
+                <h2 id="words-title">Сколько раз встретилось слово?</h2>
+                <p>Первая строка показывает число разных слов. Дальше идут сами слова в порядке первого появления. После каждого слова через пробел стоит число его появлений в тексте.</p>
+                <p class="lab-format">Введи текст. Слова разделяются пробелами, табуляцией и переводами строк. Регистр и знаки препинания сохраняются.</p>
+                <div class="lab-samples" role="group" aria-label="Примеры входных данных" hidden>
+                    <button type="button" data-stdin="липа дуб липа">Деревья</button>
+                    <button type="button" data-stdin="Дом дом&#10;дом! Дом">Регистр</button>
+                    <button type="button" data-stdin="">Пустой текст</button>
+                </div>
+                <details class="lab-hint"><summary>Подсказка</summary><p>Каждому слову соответствует один ключ в словаре. При первом появлении <code>get_or</code> возвращает ноль. Счётчик увеличивается на единицу при каждом появлении слова.</p></details>
+                <figure class="block"><figcaption><span>words.sak</span><button type="button" data-copy aria-label="Копировать words.sak">Копировать</button><a href="lab/words.sak" download="my_words.sak" aria-label="Скачать my_words.sak">Скачать</a></figcaption>
+                    <pre tabindex="0"><code data-lab-source="words.sak"></code></pre></figure>
+                <a class="lab-lesson" href="06-collections.html">Глава 06 · Коллекции</a>
+            </section>
+            <section id="records" aria-labelledby="records-title" data-practice="Добавь в CSV поле «да» или «нет» и выведи названия для записей с ответом «да».">
+                <h2 id="records-title">Список книг из таблицы</h2>
+                <p>Программа берёт названия из второго столбца CSV и печатает массив JSON в одну строку. Между элементами стоит запятая без пробелов.</p>
+                <p class="lab-format">Введи по одной записи на строку без заголовка. Сначала идёт код книги, затем запятая и название. Поле с запятой заключи в двойные кавычки.</p>
+                <div class="lab-samples" role="group" aria-label="Примеры входных данных" hidden>
+                    <button type="button" data-stdin="1,Солярис&#10;2,Дюна">Две книги</button>
+                    <button type="button" data-stdin="1,&quot;Земля, море&quot;&#10;2,&quot;Порт &quot;&quot;Мир&quot;&quot;&quot;">Кавычки</button>
+                    <button type="button" data-stdin="1,Солярис&#10;2,Дюна,1965">Лишнее поле</button>
+                </div>
+                <details class="lab-hint"><summary>Подсказка</summary><p>В CSV пара кавычек внутри поля обозначает одну кавычку. При переводе в JSON функция <code>std.json.quote</code> добавляет перед ней обратную косую черту. Если запись содержит лишнее поле, исправь её и запусти программу снова.</p></details>
+                <figure class="block"><figcaption><span>records.sak</span><button type="button" data-copy aria-label="Копировать records.sak">Копировать</button><a href="lab/records.sak" download="my_records.sak" aria-label="Скачать my_records.sak">Скачать</a></figcaption>
+                    <pre tabindex="0"><code data-lab-source="records.sak"></code></pre></figure>
+                <a class="lab-lesson" href="09-csv.html">Глава 09 · CSV</a> · <a class="lab-lesson" href="10-json.html">Глава 10 · JSON</a>
+            </section>
+            <section id="threshold" aria-labelledby="threshold-title" data-practice="Включи в выборку замеры, равные порогу, и согласуй с этим обе проверки.">
+                <h2 id="threshold-title">Какие ответы задержались?</h2>
+                <p>В первой строке выведи замеры строго выше порога в квадратных скобках, через запятую без пробелов. Во второй укажи, превышен ли порог хотя бы раз. В третьей — превышен ли он каждый раз. Для двух последних строк используй <code>true</code> или <code>false</code>.</p>
+                <p class="lab-format">Введи целые числа через пробел. Первое задаёт порог в миллисекундах, остальные обозначают время каждого ответа.</p>
+                <div class="lab-samples" role="group" aria-label="Примеры входных данных" hidden>
+                    <button type="button" data-stdin="200 40 300 200 220 40">Пять ответов</button>
+                    <button type="button" data-stdin="50 51 51 60">Повторы</button>
+                    <button type="button" data-stdin="100">Без замеров</button>
+                </div>
+                <details class="lab-hint"><summary>Подсказка</summary><p>Лямбда <code>ms =&gt; ms &gt; limit</code> захватывает значение <code>limit</code> из внешней области. <code>array_any</code> ищет первое совпадение, а <code>array_all</code> ищет первый контрпример. Что они найдут в пустом массиве?</p></details>
+                <figure class="block"><figcaption><span>threshold.sak</span><button type="button" data-copy aria-label="Копировать threshold.sak">Копировать</button><a href="lab/threshold.sak" download="my_threshold.sak" aria-label="Скачать my_threshold.sak">Скачать</a></figcaption>
+                    <pre tabindex="0"><code data-lab-source="threshold.sak"></code></pre></figure>
+                <a class="lab-lesson" href="46-lambdas.html">Глава 46 · Захват порога и остановка обхода</a>
+            </section>
+            <section id="release" aria-labelledby="release-title" data-practice="Найди повторный номер заказа и укажи, в каких двух записях он встретился.">
+                <h2 id="release-title">Можно ли отгружать заказы?</h2>
+                <p>Сверь исходные заказы с выгрузкой. В каждой строке CSV четыре поля через запятую — номер, количество, копия номера и копия количества. Заголовка нет. Первая запись имеет номер 1.</p>
+                <p class="lab-format">Для верных данных предскажи одну строку JSON с полями <code>rows</code> и <code>units</code> без пробелов. При ошибке найди первую неверную запись, исправь вход и повтори запуск.</p>
+                <div class="lab-samples" role="group" aria-label="Примеры входных данных" hidden>
+                    <button type="button" data-stdin="007,2,007,2&#10;7,3,7,3&#10;010,1,010,1">Три заказа</button>
+                    <button type="button" data-stdin="007,2,007,2&#10;7,3,7,3&#10;010,1,10,1">Пропал ноль</button>
+                    <button type="button" data-stdin="A,9223372036854775807,A,9223372036854775807&#10;B,1,B,1">Переполнение</button>
+                </div>
+                <details class="lab-hint"><summary>Подсказка</summary><p>Сравни поля как строки. Даже запись количества должна совпасть точно. Если пара совпала, прибавь положительное количество один раз. До сложения проверь, хватит ли места в <code>Int</code>. В главе 48 к этой проверке добавятся два отдельных файла и замена отчёта.</p></details>
+                <figure class="block"><figcaption><span>release.sak</span><button type="button" data-copy aria-label="Копировать release.sak">Копировать</button><a href="lab/release.sak" download="my_release.sak" aria-label="Скачать my_release.sak">Скачать</a></figcaption>
+                    <pre tabindex="0"><code data-lab-source="release.sak"></code></pre></figure>
+                <a class="lab-lesson" href="48-release.html">Глава 48 · Проверка заказов перед отгрузкой</a>
+            </section>
+        </div>
+        <form class="lab-console" autocomplete="off" hidden>
+            <div class="lab-row"><label for="lab-input">Входные данные</label><span id="lab-size"></span></div>
+            <textarea id="lab-input" rows="3" maxlength="32768" spellcheck="false" autocapitalize="off" aria-describedby="lab-size"></textarea>
+            <div class="lab-row"><label for="lab-answer">Твой прогноз</label><span>Необязательно</span></div>
+            <textarea id="lab-answer" rows="3" spellcheck="false" autocapitalize="off" maxlength="32768" aria-describedby="lab-rule" placeholder="Запиши ожидаемый вывод"></textarea>
+            <p id="lab-rule">Оставь поле пустым для запуска без проверки. Пробелы и регистр важны. Последний перенос строки можно опустить.</p>
+            <div class="lab-actions">
+                <button class="button" type="submit"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path fill="currentColor" d="M3 1.5 14 8 3 14.5Z"/></svg><span>Запустить</span></button>
+                <button type="reset">Сбросить</button>
+            </div>
+            <div class="lab-row"><strong id="lab-result-label">Результат</strong><span id="lab-exit"></span></div>
+            <p id="lab-status" role="status" aria-atomic="true">Здесь появится вывод программы.</p>
+            <pre id="lab-output" aria-labelledby="lab-result-label" tabindex="0" hidden></pre>
+            <div class="lab-reason" hidden><strong>Разбор</strong><p id="lab-explanation"></p></div>
+        </form>
+    </div>
+    <details class="lab-guide"><summary>Как изменить программу и проверить своё решение?</summary>
+        <p>В браузере ты меняешь только входные данные. Чтобы отредактировать код, <a href="01-start.html">подготовь компилятор</a> и сохрани копию в корень проекта под именем <code id="lab-filename">my_cart.sak</code>. Открой копию в редакторе, внеси правки и сохрани файл. Если выбрал другое имя, замени его и в командах. Выполни в терминале из этой папки команду запуска.</p>
+        <pre><code id="lab-command">python -m sakust run my_cart.sak</code></pre>
+        <p>Введи данные, нажми Enter и заверши ввод. В Windows нажми Ctrl+Z и Enter, в Linux — Ctrl+D. Команда <code>run</code> заново собирает программу на твоём компьютере.</p>
+        <p>Здесь выполняются пять готовых сборок WASI Preview 1. Пределы одного запуска составляют 8 КиБ входа, 32 КиБ вывода, 32 МиБ памяти WebAssembly и 3 секунды.</p>
+        <p><strong>Самостоятельная практика.</strong> <span id="lab-practice-task">Сделай бесплатной каждую пятую книгу.</span></p>
+        <p>В корне репозитория или в папке <code>src</code> комплекта Windows запусти первую команду, чтобы увидеть условие и примеры. Измени скачанный файл и проверь его второй командой.</p>
+        <pre><code id="lab-practice">python tools/check_practice.py --show cart
+python tools/check_practice.py cart my_cart.sak</code></pre>
+        <p><a href="coding.html#пять-заданий-с-проверкой-своего-кода">Все пять заданий, разбор проверок и готовые решения</a></p>
+    </details>
+</main>
