@@ -462,6 +462,18 @@ def coding(page, root, url):
     print('PASS local coding instructions, five starter files and five reference solutions')
 
 
+def delay_next_guest(page):
+    """Delay a real WASI job past its runtime budget, before the guest starts."""
+    page.evaluate("""() => {
+        const send = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (data, ...args) {
+            if (!data?.binary) return send.call(this, data, ...args);
+            Worker.prototype.postMessage = send;
+            setTimeout(() => send.call(this, data, ...args), 3300);
+        };
+    }""")
+
+
 def trainer(page, root, url):
     page.goto(url + 'index.html')
     fit(page, 320)
@@ -514,9 +526,10 @@ def trainer(page, root, url):
     expect(page.locator('#lab-input')).to_have_value('7 120')
     page.locator('#lab-input').fill('8 12')
     page.locator('#lab-answer').fill('72')
+    delay_next_guest(page)
     submit.focus()
     page.keyboard.press('Enter')
-    expect(page.locator('#lab-output')).to_have_text('72')
+    expect(page.locator('#lab-output')).to_have_text('72', timeout=25000)
     expect(submit).to_be_focused()
     expect(page.locator('#lab-status')).to_have_attribute('data-kind', 'ok')
     print('PASS trainer links, matching highlighted programs and WASI execution with keyboard focus')

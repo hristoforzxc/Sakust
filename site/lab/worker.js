@@ -72,6 +72,8 @@ self.onmessage = async ({data}) => {
         const wasm = Uint8Array.from(atob(binary), ch => ch.charCodeAt(0));
         const {instance} = await WebAssembly.instantiate(wasm, {wasi_snapshot_preview1: wasi});
         memory = instance.exports.memory;
+        // The host budgets guest execution separately from Worker startup and WASM compilation.
+        if (data.notifyStart) self.postMessage({started: true});
         instance.exports._start();
     } catch (error) {
         if (error !== exit) {

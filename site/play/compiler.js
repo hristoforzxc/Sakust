@@ -1,7 +1,7 @@
 // The compilers are reusable. Programs always run in a fresh, disposable worker.
 const scripts = new Map();
 const compilationTimeout = 60000;
-const runtimeTimeout = 3000;
+const startupTimeout = 15000, runtimeTimeout = 3000;
 
 function loadScript(file) {
     if (scripts.has(file)) return scripts.get(file);
@@ -104,6 +104,7 @@ export function execute(binary, input, args, signal) {
     catch (error) { URL.revokeObjectURL(url); throw error; }
     return new Promise((resolve, reject) => {
         function finish(data, error) {
+            worker.onmessage = worker.onmessageerror = worker.onerror = null;
             worker.terminate();
             // WebKit may still be reading the blob after new Worker() returns.
             URL.revokeObjectURL(url);
@@ -113,11 +114,15 @@ export function execute(binary, input, args, signal) {
             else resolve(data);
         }
         const abort = () => finish(null, signal.reason);
-        const timer = setTimeout(() => finish({error: 'timeout'}), runtimeTimeout);
-        worker.onmessage = ({data}) => finish(data);
+        let timer = setTimeout(() => finish({error: 'startup'}), startupTimeout);
+        worker.onmessage = ({data}) => {
+            if (!data.started) return finish(data);
+            clearTimeout(timer);
+            timer = setTimeout(() => finish({error: 'timeout'}), runtimeTimeout);
+        };
         worker.onmessageerror = worker.onerror = () => finish({error: 'wasm'});
         signal.addEventListener('abort', abort, {once: true});
-        try { worker.postMessage({binary, input, args, maxOutput: 32768}); }
+        try { worker.postMessage({binary, input, args, maxOutput: 32768, notifyStart: true}); }
         catch (error) { finish(null, error); }
     });
 }

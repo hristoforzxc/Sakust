@@ -9,7 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'site'), str(ROOT), str(ROOT / 'tools')]
-from check import fit, serve
+from check import delay_next_guest, fit, serve
 from check_course import chapters, examples
 from check_practice import EXERCISES, expectation, quoted
 from examples import playable
@@ -584,6 +584,7 @@ def session(browser, root, base, fixtures):
             expect_run(page, BOOKS)
         if chromium or not offline:
             assert requests.count('play/frontend.js') == requests.count('play/clang.js') == 1, requests
+        delay_next_guest(page)
         expect_run(page, BOOKS)
         expect(page.locator('#play-stats')).to_contain_text('Повторный запуск')
         print('PASS', 'file://' if offline else 'HTTP', 'lazy compilation, repeated execution', flush=True)

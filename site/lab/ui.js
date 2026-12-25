@@ -10,7 +10,7 @@ const status = form.querySelector('#lab-status');
 const result = form.querySelector('#lab-output');
 const exit = form.querySelector('#lab-exit');
 const explanation = form.querySelector('#lab-explanation');
-const maxInput = 8192, maxOutput = 32768, timeout = 3000;
+const maxInput = 8192, maxOutput = 32768, startupTimeout = 15000, runtimeTimeout = 3000;
 const encoder = new TextEncoder();
 const drafts = new Map();
 let task, current;
@@ -100,6 +100,8 @@ function selectTask() {
 
 function finish({error, code, stdout, stderr}) {
     cancel();
+    if (error === 'startup') return report('Браузер не успел подготовить WebAssembly за 15 секунд. Повтори запуск.', 'error');
+    if (error === 'timeout') return report('Выполнение заняло больше 3 секунд. Попробуй уменьшить ввод.', 'error');
     if (error === 'output') return report('Вывод превысил 32 КиБ. Сократи входные данные.', 'error');
     if (error) return report('Не удалось запустить WebAssembly. Проверь поддержку WebAssembly и Web Workers в браузере.', 'error');
     const reason = explain(task.id, input.value, stdout, stderr);
@@ -130,18 +132,20 @@ function run(event) {
         url = URL.createObjectURL(new Blob([workerSource], {type: 'text/javascript'}));
         const worker = new Worker(url);
         current = {worker, url};
-        current.timer = setTimeout(() => {
+        const fail = error => { if (current?.worker === worker) finish({error}); };
+        current.timer = setTimeout(() => fail('startup'), startupTimeout);
+        worker.onmessage = ({data}) => {
             if (current?.worker !== worker) return;
-            cancel();
-            report('Выполнение заняло больше 3 секунд. Попробуй уменьшить ввод.', 'error');
-        }, timeout);
-        worker.onmessage = ({data}) => { if (current?.worker === worker) finish(data); };
-        worker.onerror = () => { if (current?.worker === worker) finish({error: 'worker'}); };
+            if (!data.started) return finish(data);
+            clearTimeout(current.timer);
+            current.timer = setTimeout(() => fail('timeout'), runtimeTimeout);
+        };
+        worker.onmessageerror = worker.onerror = () => fail('worker');
         // Keep keyboard focus on the button. The current check above blocks duplicate runs.
         submit.setAttribute('aria-disabled', 'true');
         form.setAttribute('aria-busy', 'true');
         report('Выполняется ' + task.id + '.sak…');
-        worker.postMessage({binary: programs[task.id], input: bytes, maxOutput}, [bytes.buffer]);
+        worker.postMessage({binary: programs[task.id], input: bytes, maxOutput, notifyStart: true}, [bytes.buffer]);
     } catch {
         if (!current && url) URL.revokeObjectURL(url);
         finish({error: 'worker'});
