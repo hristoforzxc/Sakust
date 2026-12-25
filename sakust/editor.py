@@ -284,22 +284,22 @@ class _CompletionChecker(TypeChecker):
         # parameter types and visibility without specializing every suggestion.
         for function in module.functions:
             target.name = function.name
-            layouts = self.layouts
+            old_size = len(self.layouts)
             try:
                 _, result = self._match_call(target, types, {})
                 if result == 'Unit' or (expected is not None and result != expected):
                     continue
                 if function.type_parameters:
-                    # Recursive layouts are cached before nested fields are
-                    # checked. A rejected candidate must not prime the next one.
-                    self.layouts = layouts.copy()
                     self._ensure_type(result, reference.name_span)
                 if call.name == 'task_start':
                     self._check_transfer(call.name, reference, result, returning=True)
             except CompileError:
                 continue
             finally:
-                self.layouts = layouts
+                # _ensure_type only appends missing layouts, including before a
+                # nested field can fail. Discard new entries in LIFO order.
+                while len(self.layouts) > old_size:
+                    self.layouts.popitem()
             self.items.append({'label': function.name, 'kind': 3, 'detail': signature(function)})
         raise _AtCursor
 
