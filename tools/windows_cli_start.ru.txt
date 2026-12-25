@@ -1,0 +1,38 @@
+Sakust для Windows x64
+
+Распакуй весь ZIP в отдельную папку и оставь runtime рядом с sakust.exe.
+Открой PowerShell в этой папке. Для проверки версии и справки выполни
+
+    .\sakust.exe --version
+    .\sakust.exe --help
+
+Чтобы создать проект рядом с этой папкой и проверить его, выполни
+
+    .\sakust.exe init ..\hello
+    .\sakust.exe check ..\hello
+    .\sakust.exe fmt --check ..\hello
+
+Выбери свободное имя вместо hello, если такая папка уже есть. Открой
+..\hello\src\main.sak в текстовом редакторе. Команда fmt без --check
+записывает изменения. Проверка, форматирование, emit-c и языковой сервер
+работают без установки Python и Visual Studio.
+
+В VS Code установи расширение Sakust из файла VSIX. В пользовательской настройке
+sakust.serverPath укажи полный путь к sakust.exe без аргументов и перезагрузи
+окно. Расширение само передаст команду lsp. Внутри вызова функции сочетание
+Ctrl+Shift+Пробел показывает параметры.
+
+Для run, build и test на Windows установи Visual Studio Build Tools с компонентом
+«Разработка классических приложений на C++», инструментами x64 и Windows SDK.
+Затем выполни .\sakust.exe run ..\hello. Запускай программы из источников,
+которым доверяешь.
+
+В комплект входит CPython 3.14.11 для Windows x64. Все поставляемые файлы
+CPython сохранены без изменений. Из исходного архива исключены python.exe,
+pythonw.exe и python.cat. В папку runtime добавлен пакет Sakust.
+
+Лицензии CPython и его компонентов приведены в runtime\LICENSE.txt.
+Использование и распространение Microsoft Distributable Code в этой поставке
+требуют согласия с условиями раздела «Additional Conditions for this Windows
+binary build». Сохраняй уведомления и передавай эти условия получателям.
+Они относятся к Microsoft Distributable Code и не меняют лицензию Python.

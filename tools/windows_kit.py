@@ -14,6 +14,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from check_course import (ROOT, audit_lesson, check, check_audit_summary, check_payouts, check_rewrite, check_settlement,
                           check_sort_csv, check_latency, check_selection, check_report_path, examples, require)
+from check_windows_cli import smoke as smoke_cli
+from windows_cli import extract_cli, local_files as local_cli_files
 
 
 PROGRAMS = {
@@ -23,7 +25,7 @@ PROGRAMS = {
     'replace_file': 'replace_file.sak', 'settle_csv': 'settle_csv.sak', 'reconcile_csv': 'reconcile_csv.sak',
     'sort_csv': 'sort_csv.sak', 'latency_report': 'latency_report.sak',
     'select_csv': 'select_csv.sak', 'order_release': 'order_release', 'audit_summary': 'audit_summary.sak',
-    'report_path': 'report_path.sak',
+    'report_path': 'report_path.sak', 'profile_patch': 'profile_patch.sak',
     'till': 'outbox', 'ledger': 'ledger', 'import': 'ledger_db', 'api': 'inventory_api',
 }
 PACKAGES = ('series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox', 'order_release')
@@ -107,6 +109,13 @@ def smoke(kit):
     audit_lesson(bin_dir / 'lost.exe', name, expected, options['audit'], prebuilt=True)
     check_audit_summary(bin_dir / 'audit_summary.exe', options['audit'])
     check_report_path(bin_dir / 'report_path.exe')
+    patch = bin_dir / 'profile_patch.exe'
+    check(patch, 'kit omitted field', b'{"action":"keep"}\n', b'{}')
+    check(patch, 'kit clear profile', b'{"action":"clear_profile"}\n', b'{"profile":null}')
+    check(patch, 'kit clear nickname', b'{"action":"clear_nickname"}\n', b'{"profile":{"nickname":null}}')
+    check(patch, 'kit set nickname', b'{"action":"set_nickname","value":"Tea"}\n', b'{"profile":{"nickname":"Tea"}}')
+    check(patch, 'kit invalid nickname', b'', b'{"profile":{"nickname":7}}', code=1,
+          error='field "nickname": expected string, got number')
     print('PASS', len(PROGRAMS) + 1, 'unpacked Windows programs including checked order publication')
 
 
@@ -137,13 +146,17 @@ def compile_kit(kit, env_dir, wheel, vsix, solutions):
     for name, project in PROGRAMS.items():
         run('sakust', 'build', src / 'examples' / project, '-o', kit / 'bin' / (name + '.exe'))
     run('sakust', 'build', kit / 'solutions/32-propagation-5.sak', '-o', kit / 'bin/lost.exe')
+    for program in (kit / 'bin').glob('*.exe'):
+        data = program.read_bytes()
+        for encoding in ('utf-8', 'utf-16-le'):
+            require(kit.parent.name.encode(encoding) not in data, f'build path embedded in {program.name}')
     for project in PACKAGES:
         package = kit / 'packages' / (project + '.sakpkg')
         run('sakust', 'pack', src / 'examples' / project, '-o', package)
         run('sakust', 'inspect', package, '--sha256', sha256(package.read_bytes()).hexdigest())
 
 
-def build(dest, wheel, vsix, solutions, academy=None):
+def build(dest, wheel, vsix, solutions, academy=None, cli=None):
     require(os.name == 'nt', 'build on Windows x64 with the MSVC x64 tools')
     archive = dest.with_name(dest.name + '.zip')
     require(not dest.exists() and not archive.exists(), 'use a new destination')
@@ -157,6 +170,9 @@ def build(dest, wheel, vsix, solutions, academy=None):
             tree.extractall(kit / 'src')
         (kit / 'COMMIT').write_bytes((ref + '\n').encode())
         shutil.copyfile(kit / 'src/tools/book/START.ru.txt', kit / 'START.ru.txt')
+        if cli is not None:
+            expected, version = local_cli_files(wheel, work)
+            extract_cli(cli, kit / 'cli', expected)
         if academy is not None:
             subprocess.run([sys.executable, ROOT / 'site/package.py', academy, solutions,
                             kit / 'academy', '--directory'], cwd=ROOT, check=True, timeout=60)
@@ -170,6 +186,8 @@ def build(dest, wheel, vsix, solutions, academy=None):
             with ZipFile(zipped) as saved:
                 saved.extractall(tmp)
             compare(kit, Path(tmp))
+            if cli is not None:
+                smoke_cli(Path(tmp) / 'cli', version, native=True)
             smoke(Path(tmp))
         kit.rename(dest)
         zipped.rename(archive)
@@ -185,12 +203,14 @@ if __name__ == '__main__':
     make.add_argument('vsix', type=Path)
     make.add_argument('solutions', type=Path, help='output of check_course.py --export')
     make.add_argument('--academy', type=Path, help='include the interactive site built by site/build.mjs')
+    make.add_argument('--cli', type=Path, help='include the portable ZIP built by tools/windows_cli.py')
     verify = actions.add_parser('compare')
     verify.add_argument('original', type=Path)
     verify.add_argument('download', type=Path)
     args = parser.parse_args()
     if args.command == 'build':
         build(args.destination.resolve(), args.wheel.resolve(), args.vsix.resolve(), args.solutions.resolve(),
-              args.academy.resolve(strict=True) if args.academy else None)
+              args.academy.resolve(strict=True) if args.academy else None,
+              args.cli.resolve(strict=True) if args.cli else None)
     else:
         compare(args.original.resolve(), args.download.resolve())
