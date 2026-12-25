@@ -5,6 +5,24 @@ Sakust 0.2.0 · Windows x64
 введи std.dir и нажми Enter. Escape вернёт оглавление. На узком экране список
 открывается кнопкой «Главы». Значок ↗ у ссылки означает внешний сайт.
 
+В комплекте с практикумом открой academy/index.html или выбери «Практикум
+и тренажёр» над списком глав в книге. В «Тренажёре» меняй входные данные,
+пиши прогноз и запускай готовые программы без подключения к интернету.
+Для работы с собственным кодом подготовь инструменты по главе 1. Из каталога
+src выполни следующие команды в PowerShell. Они создадут рабочую копию
+примера, только если такого файла ещё нет.
+
+  python tools/check_practice.py --show cart
+  if (-not (Test-Path -LiteralPath .\my_cart.sak)) {
+      Copy-Item -LiteralPath .\site\lab\cart.sak -Destination .\my_cart.sak
+  }
+  python tools/check_practice.py cart my_cart.sak
+
+Первый запуск на исходном примере покажет 360 вместо 480. Сделай бесплатной
+каждую пятую книгу, сохрани my_cart.sak в UTF-8 и повтори последнюю команду.
+Она запускает программу на твоём компьютере. Остальные задания можно увидеть
+командой python tools/check_practice.py --list.
+
 В книге нажми на имя файла над программой, чтобы сохранить решение. Все решения
 также лежат в solutions. Например, 33-directories-2.sak — вторая программа из
 главы 33. Данные, аргументы, зависимости и ожидаемый вывод описаны рядом с кодом.
@@ -251,3 +269,32 @@ True означает, что прежний файл сохранился.
 Второй: {"requests":1,"ok":0,"p50_ms":null,"p95_ms":null}
 В третьем запуске последняя запись выходит за границу 60 000 мс. Ожидай
 record 8: expected ms 0..60000 и код 1. Частичного отчёта не будет.
+
+14. Подготовь и проверь выгрузку склада (главы 46–48)
+
+  $source = [IO.Path]::GetTempFileName()
+  $candidate = [IO.Path]::GetTempFileName()
+  $report = [IO.Path]::GetTempFileName()
+  @('id,buyer,sku,qty,note','007,Alice,"tea,green",2,box','7,Bob,coffee,3,') | Set-Content -Encoding ascii $source
+  .\bin\select_csv.exe $source $candidate sku id qty note
+  if ($LASTEXITCODE -ne 0) { throw 'selection failed' }
+  .\bin\order_release.exe $source $candidate $report
+  if ($LASTEXITCODE -ne 0) { throw 'validation failed' }
+  Get-Content -Encoding UTF8 $report
+  $hash = (Get-FileHash -LiteralPath $report).Hash
+  $changed = [IO.File]::ReadAllText($candidate).Replace(',007,', ',7,')
+  [IO.File]::WriteAllText($candidate, $changed)
+  .\bin\order_release.exe $source $candidate $report
+  if ($LASTEXITCODE -ne 1) { throw 'missing failure' }
+  if ((Get-FileHash -LiteralPath $report).Hash -ne $hash) { throw 'report changed' }
+  .\bin\select_csv.exe $source $candidate sku id qty note
+  if ($LASTEXITCODE -ne 0) { throw 'selection failed' }
+  .\bin\order_release.exe $source $candidate $report
+  if ($LASTEXITCODE -ne 0) { throw 'validation failed' }
+  if ((Get-FileHash -LiteralPath $report).Hash -ne $hash) { throw 'replay changed report' }
+  Remove-Item -LiteralPath $source,$candidate,$report
+
+Первая команда напечатает {"rows":2,"columns":4}, вторая выдаст
+{"rows":2,"units":5}. После подмены номера ожидай record 2: id mismatch.
+В рабочем отчёте сохраняется 007. Последние две команды повторяют выборку
+и проверку. Если всё прошло успешно, хеш отчёта совпадёт с первоначальным.

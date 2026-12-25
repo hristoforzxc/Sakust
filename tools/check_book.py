@@ -55,6 +55,22 @@ def check_reader(page, root):
     page.goto((root / 'index.html').as_uri())
     check_files(page, root)
     expect(page.locator('article:visible')).to_have_id('intro')
+    academy = page.locator('nav a[href="academy/index.html"]')
+    if (root / 'academy').exists():
+        expect(academy).to_have_count(1)
+        practice = page.context.new_page()
+        try:
+            practice.goto((root / 'academy/index.html').as_uri())
+            expect(practice.locator('h1')).to_contain_text('Sakust')
+            practice.locator('main a[href="lab.html"]').first.click()
+            expect(practice.locator('#lab-input')).to_be_visible()
+            practice.locator('.lab-console button[type=submit]').press('Enter')
+            expect(practice.locator('#lab-output')).to_contain_text('720')
+        finally:
+            practice.close()
+        print('PASS offline academy and cart command in the Windows kit')
+    else:
+        expect(academy).to_have_count(0)
     page.keyboard.press('Tab')
     expect(page.locator('.skip')).to_be_focused()
     page.keyboard.press('Enter')
@@ -132,6 +148,15 @@ def check_reader(page, root):
     assert latency.suggested_filename == '45-arrays-3.sak'
     assert latency.path().read_bytes() == (root / 'solutions' / latency.suggested_filename).read_bytes()
 
+    for chapter, filename in [(46, '46-lambdas-3.sak'), (47, '47-selection-2.sak'), (48, '48-release-2.sak')]:
+        page.locator(f'#ch{chapter - 1} [rel=next]').click()
+        expect(page.locator('article:visible')).to_have_id(f'ch{chapter}')
+        with page.expect_download() as event:
+            page.locator(f'#ch{chapter} a[download]').last.click()
+        lesson = event.value
+        assert lesson.suggested_filename == filename
+        assert lesson.path().read_bytes() == (root / 'solutions' / filename).read_bytes()
+
     search = page.locator('#query')
     for width in [1366, 320]:
         page.set_viewport_size({'width': width, 'height': 740})
@@ -177,6 +202,10 @@ if __name__ == '__main__':
     with sync_playwright() as api:
         browser = api.chromium.launch(channel='chrome', headless=True)
         try:
-            check_reader(browser.new_page(offline=True), parser.parse_args().kit.resolve())
+            context = browser.new_context(offline=True)
+            try:
+                check_reader(context.new_page(), parser.parse_args().kit.resolve())
+            finally:
+                context.close()
         finally:
             browser.close()

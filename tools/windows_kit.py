@@ -7,12 +7,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import venv
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from check_course import (ROOT, audit_lesson, check, check_payouts, check_rewrite, check_settlement,
-                          check_sort_csv, check_latency, examples, require)
+                          check_sort_csv, check_latency, check_selection, examples, require)
 
 
 PROGRAMS = {
@@ -21,9 +22,10 @@ PROGRAMS = {
     'csv_totals_db': 'csv_totals_db.sak', 'stock_diff': 'stock_diff.sak',
     'replace_file': 'replace_file.sak', 'settle_csv': 'settle_csv.sak', 'reconcile_csv': 'reconcile_csv.sak',
     'sort_csv': 'sort_csv.sak', 'latency_report': 'latency_report.sak',
+    'select_csv': 'select_csv.sak', 'order_release': 'order_release',
     'till': 'outbox', 'ledger': 'ledger', 'import': 'ledger_db', 'api': 'inventory_api',
 }
-PACKAGES = ('series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox')
+PACKAGES = ('series', 'metrics', 'ledger', 'ledger_db', 'inventory_api', 'outbox', 'order_release')
 
 
 def git(*args):
@@ -98,9 +100,11 @@ def smoke(kit):
     check_sort_csv(bin_dir / 'sort_csv.exe', bin_dir / 'reconcile_csv.exe', case)
     [case] = [e[3] for e in examples(kit / 'src/course/45-arrays.md') if 'latency' in e[3]]
     check_latency(bin_dir / 'latency_report.exe', case)
+    [case] = [e[3] for e in examples(kit / 'src/course/47-selection.md') if 'selection' in e[3]]
+    check_selection(bin_dir / 'select_csv.exe', case, release=bin_dir / 'order_release.exe')
     [(name, _, expected, options)] = [e for e in examples(kit / 'src/course/32-propagation.md') if 'audit' in e[3]]
     audit_lesson(bin_dir / 'lost.exe', name, expected, options['audit'], prebuilt=True)
-    print('PASS seventeen unpacked Windows programs, including exact percentiles and payout reconciliation')
+    print('PASS', len(PROGRAMS) + 1, 'unpacked Windows programs including checked order publication')
 
 
 def compile_kit(kit, env_dir, wheel, vsix, solutions):
@@ -136,7 +140,7 @@ def compile_kit(kit, env_dir, wheel, vsix, solutions):
         run('sakust', 'inspect', package, '--sha256', sha256(package.read_bytes()).hexdigest())
 
 
-def build(dest, wheel, vsix, solutions):
+def build(dest, wheel, vsix, solutions, academy=None):
     require(os.name == 'nt', 'build on Windows x64 with the MSVC x64 tools')
     archive = dest.with_name(dest.name + '.zip')
     require(not dest.exists() and not archive.exists(), 'use a new destination')
@@ -150,6 +154,9 @@ def build(dest, wheel, vsix, solutions):
             tree.extractall(kit / 'src')
         (kit / 'COMMIT').write_bytes((ref + '\n').encode())
         shutil.copyfile(kit / 'src/tools/book/START.ru.txt', kit / 'START.ru.txt')
+        if academy is not None:
+            subprocess.run([sys.executable, ROOT / 'site/package.py', academy, solutions,
+                            kit / 'academy', '--directory'], cwd=ROOT, check=True, timeout=60)
         compile_kit(kit, work / 'env', wheel, vsix, solutions)
         (kit / 'SHA256SUMS').write_bytes(manifest(kit))
         zipped = work / 'kit.zip'
@@ -174,11 +181,13 @@ if __name__ == '__main__':
     make.add_argument('wheel', type=Path)
     make.add_argument('vsix', type=Path)
     make.add_argument('solutions', type=Path, help='output of check_course.py --export')
+    make.add_argument('--academy', type=Path, help='include the interactive site built by site/build.mjs')
     verify = actions.add_parser('compare')
     verify.add_argument('original', type=Path)
     verify.add_argument('download', type=Path)
     args = parser.parse_args()
     if args.command == 'build':
-        build(args.destination.resolve(), args.wheel.resolve(), args.vsix.resolve(), args.solutions.resolve())
+        build(args.destination.resolve(), args.wheel.resolve(), args.vsix.resolve(), args.solutions.resolve(),
+              args.academy.resolve(strict=True) if args.academy else None)
     else:
         compare(args.original.resolve(), args.download.resolve())

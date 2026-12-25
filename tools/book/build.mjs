@@ -101,6 +101,8 @@ for (const ref of references) if (!anchors.has(ref)) throw Error(`Unknown headin
 if (solutions.size !== readdirSync(resolve(root, 'solutions')).filter(n => n.endsWith('.sak')).length) {
     throw Error('Unlinked solution files');
 }
+const academy = existsSync(resolve(root, 'academy/index.html'))
+    ? '<a href="academy/index.html">Практикум и тренажёр →</a>' : '';
 const nav = pages.map(([id, , title], i) => {
     const section = i === 1 ? 'Курс' : id === 'reference' ? 'Материалы' : '';
     const number = id.startsWith('ch') ? `<span>${id.slice(2)}</span>` : '';
@@ -115,7 +117,7 @@ writeFileSync(resolve(root, 'index.html'), `<!doctype html>
 <button id="menu" aria-controls="side" aria-expanded="false">Главы</button>
 <input id="query" type="search" aria-label="Поиск по книге" placeholder="Поиск по книге" autocomplete="off">
 <span class="stats">Глав: ${chapters.length} · Решений: ${solutions.size}</span></header>
-<aside id="side"><nav aria-label="Разделы книги">${nav}</nav><div id="hits" hidden></div><p role="status" id="count"></p></aside>
+<aside id="side"><nav aria-label="Разделы книги">${academy}${nav}</nav><div id="hits" hidden></div><p role="status" id="count"></p></aside>
 <main id="content" tabindex="-1">${articles}</main>
 <script>${asset('reader.js')}</script></body></html>`);
 console.log(`PASS offline book: ${pages.length} pages, ${solutions.size} checked solutions, ${references.size} internal destinations`);
