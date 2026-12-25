@@ -129,8 +129,9 @@ class Index:
                         args = ', '.join(a.inferred_type or 'func' for a in node.arguments)
                         detail = f'{node.name}({args}) -> {node.inferred_type}'.replace('$', '')
                         yield Symbol(node.name_span, detail, None)
-                    if node.parallel_worker:
-                        yield self._function(node.arguments[-1].name_span, node.parallel_worker)
+                    callback = node.parallel_worker or node.array_callback
+                    if callback:
+                        yield self._function(node.arguments[-1].name_span, callback)
                 elif isinstance(node, ast.VariantExpr):
                     enum = self.structs[node.inferred_type.partition('<')[0]]
                     yield Symbol(node.type_span, 'enum ' + node.inferred_type.replace('$', ''), self._location(enum))

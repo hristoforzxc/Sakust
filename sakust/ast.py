@@ -168,6 +168,7 @@ class CallExpr(Expr):
     resolved_module_path: tuple[str, ...] | None = field(default=None, init=False, repr=False)
     resolved_name: str | None = field(default=None, init=False, repr=False)
     parallel_worker: tuple[tuple[str, ...], str] | None = field(default=None, init=False, repr=False)
+    array_callback: tuple[tuple[str, ...], str] | None = field(default=None, init=False, repr=False)
 
 
 @dataclass(slots=True)

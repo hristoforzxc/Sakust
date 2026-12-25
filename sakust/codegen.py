@@ -1445,8 +1445,47 @@ class CEmitter:
 
     @staticmethod
     def _value_arguments(call: ast.CallExpr) -> list[ast.Expr]:
-        # The last operand of a parallel operation names a static function.
-        return call.arguments[:-1] if call.parallel_worker is not None else call.arguments
+        # A static callback is resolved at compile time, including in defer.
+        return call.arguments[:-1] if call.parallel_worker or call.array_callback else call.arguments
+
+    def _emit_array_operation(self, call: ast.CallExpr, values: list[str]) -> str:
+        key = call.array_callback
+        element = self.checked.signatures[key].parameters[-1]
+        source = values[0]
+        end = self._temporary("Int", f"sk_array_len({source})")
+        fold = call.name == 'array_fold'
+        if fold:
+            result = self._temporary(call.inferred_type, values[1])
+        else:
+            output = call.inferred_type[6:-1]
+            make = f"sk_array_make(sizeof({self._c_type(output)}), {self._tracer(output)}, 0)"
+            result = self._temporary(call.inferred_type, make)
+            if call.name == 'array_map':
+                self._line(f"sk_array_reserve({result}, {end});")
+        # Re-read each slot through the checked array API: a callback may
+        # reallocate the input through an alias, or drop its last reference to
+        # the current item. Keep the copy live until the callback has returned.
+        outer = self.root
+        index = self._new_temp_name()
+        self._line(f"for (int64_t {index} = 0; {index} < {end}; ++{index}) {{")
+        self.indent += 1
+        item = self._temporary(element, '{0}')
+        self._line(f"sk_array_get({source}, {index}, &{item}, sizeof({item}));")
+        args = [result, item] if fold else [item]
+        if key in self.collectors:
+            args.insert(0, self._root_argument())
+        invoke = f"{self._function_symbol(*key)}({', '.join(args)})"
+        if fold:
+            self._line(f"{result} = {invoke};")
+        elif call.name == 'array_filter':
+            self._line(f"if ({invoke}) sk_array_push({result}, &{item}, sizeof({item}));")
+        else:
+            value = self._temporary(output, invoke)
+            self._line(f"sk_array_push({result}, &{value}, sizeof({value}));")
+        self.root = outer
+        self.indent -= 1
+        self._line("}")
+        return result
 
     def _task_result(self, result: str, result_type: str, operation: str) -> None:
         # Both operations write Ok in place, or return a static error string.
@@ -1457,6 +1496,8 @@ class CEmitter:
         self._line(f'if ({error}.length) {result}.sk_data.sk_f_Err = {error};')
 
     def _call_with_values(self, call: ast.CallExpr, values: list[str]) -> str:
+        if call.array_callback is not None:
+            return self._emit_array_operation(call, values)
         if call.parallel_worker is not None:
             key = call.parallel_worker
             if call.name == 'parallel_serve':

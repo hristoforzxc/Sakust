@@ -72,9 +72,10 @@ BUILTIN_SIGNATURES = {
     "sqrt": ("Float", ("Float",)),
 }
 ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear"))
+ARRAY_OPERATIONS = frozenset(("array_map", "array_filter", "array_fold"))
 MAP_BUILTIN_NAMES = frozenset(("has", "get_or"))
 BUILTIN_NAMES = frozenset(("print", "str", "parallel_map", "parallel_serve", "task_start", *BUILTIN_SIGNATURES,
-                           *ARRAY_BUILTIN_NAMES, *MAP_BUILTIN_NAMES))
+                           *ARRAY_BUILTIN_NAMES, *ARRAY_OPERATIONS, *MAP_BUILTIN_NAMES))
 
 # Stdin has a shared cursor. Workers return values to the caller for ordered
 # output; only the caller can write files, print or start another batch.
@@ -781,6 +782,8 @@ class TypeChecker:
             return field.resolved_type
 
         if isinstance(expression, ast.CallExpr):
+            if not expression.module_path and expression.name in ARRAY_OPERATIONS:
+                return self._check_array_operation(expression)
             if not expression.module_path and expression.name == 'task_start':
                 return self._check_task_start(expression)
             if not expression.module_path and expression.name == 'parallel_map':
@@ -993,7 +996,40 @@ class TypeChecker:
             if name in self.layouts:
                 pending.extend(field.resolved_type for field in self.layouts[name].fields)
 
-    def _resolve_worker(self, call: ast.CallExpr, args: list[ast.Expr], types: list[str]) -> str:
+    def _check_array_operation(self, call: ast.CallExpr) -> str:
+        fold = call.name == 'array_fold'
+        arity = 3 if fold else 2
+        if call.type_arguments or len(call.arguments) != arity:
+            form = 'array, initial value, function name' if fold else 'array, function name'
+            self._fail(call.name_span, f'{call.name} expects {arity} arguments: {form}')
+        items, reference = call.arguments[0], call.arguments[-1]
+        source = self._check_expression(items)
+        element = self._array_element_type(source)
+        if element is None:
+            self._fail(items.span, f'{call.name} requires an Array')
+        args, types = [items], [element]
+        if fold:
+            seed = call.arguments[1]
+            initial = self._check_expression(seed)
+            if initial == 'Unit':
+                self._fail(seed.span, 'array_fold initial value cannot be Unit')
+            args.insert(0, seed)
+            types.insert(0, initial)
+        key, result = self._resolve_callback(call, args, types)
+        call.array_callback = key
+        if fold:
+            self._require_same_type(reference.span, initial, result)
+            call.inferred_type = initial
+        elif call.name == 'array_filter':
+            self._require_same_type(reference.span, 'Bool', result)
+            call.inferred_type = source
+        else:
+            if result == 'Unit':
+                self._fail(reference.span, 'array_map callback cannot return Unit')
+            call.inferred_type = f'Array<{result}>'
+        return call.inferred_type
+
+    def _resolve_callback(self, call: ast.CallExpr, args: list[ast.Expr], types: list[str]) -> tuple[FunctionKey, str]:
         # A bare name in this position denotes a static call, not a captured
         # variable. Apply the normal module, privacy and generic call rules.
         reference = call.arguments[-1]
@@ -1005,9 +1041,13 @@ class TypeChecker:
         if not isinstance(head, ast.NameExpr):
             self._fail(reference.span, f'{call.name} requires a function name, without parentheses')
         parts.append(head.name)
-        worker = ast.CallExpr(reference.span, parts[0], args, reference.name_span, tuple(reversed(parts[1:])))
-        result = self._resolve_call(worker, types, {})
-        key = worker.resolved_module_path, worker.resolved_name
+        target = ast.CallExpr(reference.span, parts[0], args, reference.name_span, tuple(reversed(parts[1:])))
+        result = self._resolve_call(target, types, {})
+        return (target.resolved_module_path, target.resolved_name), result
+
+    def _resolve_worker(self, call: ast.CallExpr, args: list[ast.Expr], types: list[str]) -> str:
+        reference = call.arguments[-1]
+        key, result = self._resolve_callback(call, args, types)
         call.parallel_worker = key
         self.worker_checks.setdefault((call.name, key), (self.current_source, reference.span))
         if self.current_template is None:
@@ -1042,6 +1082,8 @@ class TypeChecker:
                         continue
                     if node.parallel_worker is not None:
                         self._fail(span, f'nested {node.name} in a {operation} worker is not supported', source)
+                    if node.array_callback is not None:
+                        pending.append(node.array_callback)
                     if node.resolved_name is not None:
                         pending.append((node.resolved_module_path, node.resolved_name))
                     elif node.name in SERIAL_BUILTINS:

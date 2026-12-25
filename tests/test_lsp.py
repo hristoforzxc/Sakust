@@ -215,6 +215,22 @@ class LanguageServerTests(unittest.TestCase):
         _, reports = self.exchange(START + opened(p, source) + STOP)
         self.assertIn('sakust lock', reports[0]['diagnostics'][0]['message'])
 
+    def test_array_callback_definition_hover_and_completion(self):
+        p = self.path
+        (self.root / 'ops.sak').write_text('pub func twice(x: Int) -> Int { return x*2; }', 'utf-8')
+        line = 'func main() { let ys = array_map([1], ops.twice); }'
+        src = 'import ops;\n' + line
+        replies, reports = self.exchange(START + opened(p, src) +
+            query('hover', 1, p, 1, line.index('array_map')) +
+            query('definition', 2, p, 1, line.index('twice')) +
+            query('hover', 3, p, 1, line.index('twice')) +
+            query('completion', 4, p, 1, line.index('array_map')) + STOP)
+        self.assertFalse(any(r['diagnostics'] for r in reports), reports)
+        self.assertIn('array_map(Array<Int>, func) -> Array<Int>', replies[1]['result']['contents']['value'])
+        self.assertEqual(replies[2]['result']['uri'], (self.root / 'ops.sak').as_uri())
+        self.assertIn('twice(x: Int)', replies[3]['result']['contents']['value'])
+        self.assertTrue({'array_map', 'array_filter', 'array_fold'} <= {v['label'] for v in replies[4]['result']})
+
     def test_indexed_loop_hover_and_rename_keep_the_source_binding(self):
         p = self.path
         line = '    for pos, item in item { print(pos); print(item); }'
