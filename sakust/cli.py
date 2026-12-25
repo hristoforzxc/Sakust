@@ -18,7 +18,7 @@ NESTING_ERROR = 'input exceeds the compiler nesting limit'
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sakust",
-        description="Compile Sakust 0.2 programs into native executables.",
+        description="Compile Sakust programs into native executables.",
         epilog="Use 'sakust --version' to print the compiler version.",
     )
     parser.add_argument("--version", action="version", version=f"sakust {__version__}")
@@ -97,9 +97,7 @@ def _check_json(source: Path) -> int:
     try:
         compile_source_file(source, check_library=True)
     except CompileError as error:
-        diagnostics.append({'path': error.source.path, 'message': error.message,
-                            'start': error.source.location(error.span.start),
-                            'end': error.source.location(error.span.end)})
+        diagnostics.append(error.diagnostic())
     except (NativeCompilerError, ProjectError, OSError, RecursionError) as error:
         message = NESTING_ERROR if isinstance(error, RecursionError) else str(error)
         diagnostics.append({'path': str(source), 'message': message, 'start': None, 'end': None})

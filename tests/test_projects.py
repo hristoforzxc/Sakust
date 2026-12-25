@@ -61,6 +61,15 @@ class ProjectTests(unittest.TestCase):
         self.cli('check', self.base / 'util')
         self.assertIn(b'library', self.cli('run', self.base / 'util', code=1).stderr)
 
+    def test_new_projects_already_pass_format_check(self):
+        for name, entry, options in [('app', 'main.sak', ()), ('helpers', 'lib.sak', ('--lib',))]:
+            with self.subTest(entry=entry):
+                folder = self.base / name
+                self.cli('init', folder, *options)
+                source = folder / 'src' / entry
+                self.assertEqual(self.cli('fmt', '--check', folder).stdout, b'')
+                self.assertEqual(self.cli('fmt', '--stdout', source).stdout, source.read_bytes())
+
     def test_no_overwrite_on_init_or_invalid_package_name(self):
         (self.app / 'src').mkdir(parents=True)
         source = self.app / 'src/main.sak'

@@ -44,7 +44,8 @@ def _source_paths(target):
     return [target]
 
 
-def _format(data, path):
+def format_bytes(data: bytes, path: Path) -> bytes:
+    """Format one UTF-8 file, preserving its BOM and consistent CRLF line endings."""
     src = _decode_source(path, data)
     try:
         formatted = format_source(src)
@@ -79,7 +80,7 @@ def _replace(path, original, data, info):
 def run_format(target, *, check, stdout):
     if target == '-':
         data = sys.stdin.buffer.read()
-        formatted = _format(data, Path('<stdin>'))
+        formatted = format_bytes(data, Path('<stdin>'))
         if check:
             return int(data != formatted)
         sys.stdout.buffer.write(formatted)
@@ -95,7 +96,7 @@ def run_format(target, *, check, stdout):
         if _link(info) or not stat.S_ISREG(info.st_mode):
             raise ProjectError(f'{path}: expected a regular source file')
         data = path.read_bytes()
-        formatted = _format(data, path)
+        formatted = format_bytes(data, path)
         if stdout:
             sys.stdout.buffer.write(formatted)
         elif formatted != data:

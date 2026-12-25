@@ -164,6 +164,161 @@ class LanguageServerTests(unittest.TestCase):
         self.assertEqual([len(r['diagnostics']) for r in reports], [0, 1, 0])
         self.assertIn('may finish without returning Int', reports[1]['diagnostics'][0]['message'])
 
+    def signature_cases(self, cases, extra=b''):
+        data = START + extra
+        for i, (source, *_) in enumerate(cases, 1):
+            left, right = source.split('§')
+            line = left.count('\n')
+            column = len(left.split('\n')[-1].encode('utf-16-le')) // 2
+            data += opened(self.path, left + right) if i == 1 else changed(self.path, left + right, i)
+            data += query('signatureHelp', i, self.path, line, column)
+        replies, _ = self.exchange(data + STOP)
+        self.assertEqual(replies[0]['result']['capabilities']['signatureHelpProvider'],
+                         {'triggerCharacters': ['(', ','], 'retriggerCharacters': [')']})
+        for i, (source, label, active) in enumerate(cases, 1):
+            with self.subTest(source=source):
+                result = replies[i]['result']
+                if label is None:
+                    self.assertIsNone(result)
+                    continue
+                self.assertIsNotNone(result)
+                sig = result['signatures'][result['activeSignature']]
+                self.assertEqual(sig['label'], label)
+                self.assertEqual(result.get('activeParameter'), active)
+                if active is not None:
+                    self.assertIn(sig['parameters'][active]['label'], label)
+
+    def test_signature_nested_calls_generics_and_interpolation(self):
+        replace = 'replace(text: String, old: String, new: String) -> String'
+        pair = 'pair<T, U>(x: T, y: U) -> T'
+        definition = 'func pair<T,U>(x:T,y:U)->T{return x;} '
+        self.signature_cases([
+            ('func main(){replace(§', replace, 0),
+            ('func main(){replace("x", /* , */ §"y", "z");}', replace, 1),
+            ('func main(){replace(join(["x,", "y"], §","), "a", "b");}',
+             'join(items: Array<String>, separator: String) -> String', 1),
+            ('func main(){replace(join(["x,", "y"], ",")§, "a", "b");}', replace, 0),
+            ('func main(){replace(f"{{a,}} {max(1, 2)}", "a", §', replace, 2),
+            ('func main(){\r\n print(f"ёж😀 {f"{max(1, §', 'max(a: Int, b: Int) -> Int', 1),
+            ('func main(){array_fold([1,2], 0, (n, §x) => n+x);}',
+             'array_fold(items: Array<T>, initial: U, step: (U, T) => U) -> U', 2),
+            (definition + 'func main(){pair({"x":1,"y":2}, §', pair, 1),
+            (definition + 'func main(){pair(1<2, §3>(2));}', 'pair<Bool, Bool>(x: Bool, y: Bool) -> Bool', 1),
+            ('func main(){pair(1, §2);} ' + definition, 'pair<Int, Int>(x: Int, y: Int) -> Int', 1),
+            ('func main(){pair<Int,Map<String, Int>>(1, §} ' + definition,
+             'pair<Int, Map<String, Int>>(x: Int, y: Map<String, Int>) -> Int', 1),
+            (definition + 'func main(){replace(pair<String, §Int>("x", 2), "x", "y");}', replace, 0),
+            (definition + 'func main(){pair(pair<Array<Int>,Map<String,Int>>([1], {"x":1}), §', pair, 1),
+            ('func main(){slice(bytes_from([1,2]), §0, 1);}', 'slice(value: Bytes, start: Int, end: Int) -> Bytes', 1),
+            ('func main(){slice(encode_utf8("ab"), §', 'slice(value: Bytes, start: Int, end: Int) -> Bytes', 1),
+            ('func main(){byte_at(slice(bytes_from([1,2]), 0, 1), §', 'byte_at(value: Bytes, index: Int) -> Int', 1),
+            ('func main(){byte_at(decode_utf8(bytes_from([1])), §', 'byte_at(value: String, index: Int) -> Int', 1),
+            ('func main(){arg_count(§);}', 'arg_count() -> Int', None),
+        ])
+
+    def test_signature_incomplete_overloads_use_the_type_in_scope(self):
+        binary = 'slice(value: Bytes, start: Int, end: Int) -> Bytes'
+        string = 'slice(value: String, start: Int, end: Int) -> String'
+        byte = 'byte_at(value: Bytes, index: Int) -> Int'
+        self.signature_cases([
+            ('func main(){let data=encode_utf8("🐘"); slice(data, §', binary, 1),
+            ('func take(data:Bytes){byte_at(data, §', byte, 1),
+            ('func take(data:Bytes){if true { let data="x"; slice(data, 0, §', string, 2),
+            ('func take(data:Bytes){{ let data="x"; } slice(data, §', binary, 1),
+            ('struct Blob { raw: Bytes; } func get(b:Blob){byte_at(b.raw, §', byte, 1),
+            ('func main(){let xs=[encode_utf8("hi")]; array_map(xs, x => byte_at(x, §', byte, 1),
+            ('import blob; func main(){byte_at(blob.read(), §', byte, 1),
+            ('func main(){slice(missing, §', 'slice(value: String | Bytes, start: Int, end: Int) -> String | Bytes', 1),
+            ('func main(){byte_at(§', 'byte_at(value: String | Bytes, index: Int) -> Int', 0),
+        ], opened(self.root / 'blob.sak', 'pub func read()->Bytes { return encode_utf8("hi"); }'))
+
+    def test_signature_without_an_index_can_read_a_complete_first_argument(self):
+        from sakust.signature_help import signature_help
+        from sakust.source import SourceFile
+
+        text = 'func main(){let data=encode_utf8("🐘"); slice(data, 0, 1);}'
+        source = SourceFile(str(self.path), text)
+        for cursor in (text.index('slice(') + 6, text.index(', 0') + 1):
+            result = signature_help(self.path, source, cursor, {self.path: text.encode()}, None)
+            self.assertEqual(result['signatures'][result['activeSignature']]['label'],
+                             'slice(value: Bytes, start: Int, end: Int) -> Bytes')
+
+    def test_signature_during_unfinished_type_and_lambda_lists(self):
+        replace = 'replace(text: String, old: String, new: String) -> String'
+        pair = 'func pair<T,U>(x:T,y:U)->T{return x;} '
+        fold = 'array_fold(items: Array<T>, initial: U, step: (U, T) => U) -> U'
+        self.signature_cases([
+            (pair + 'func main(){replace(pair<Int, §', replace, 0),
+            (pair + 'func main(){replace(pair<T, §', replace, 0),
+            (pair + 'func main(){replace(pair<Map<String, §>);}', replace, 0),
+            ('func main(){replace("a", pair<String, §);} ' + pair, replace, 1),
+            ('func main(){array_fold([1], 0, (sum, item§', fold, 2),
+            ('func main(){array_fold([1], 0, (sum, item)§', fold, 2),
+            ('func main(){array_fold([1], 0, (sum, item) => max(item, §', 'max(a: Int, b: Int) -> Int', 1),
+            # A valid comparison followed by an argument separator must keep its meaning.
+            ('func main(){let x=1; let y=2; assert(x<y, §"oops");}',
+             'assert(condition: Bool, message: String) -> Unit', 1),
+            (pair + 'func main(){let pair=1; let t=2; assert(pair<t, §"oops");',
+             'assert(condition: Bool, message: String) -> Unit', 1),
+            (pair + 'func main(){let pair=1; let t=2; let msg="oops"; assert(pair<t, §msg);',
+             'assert(condition: Bool, message: String) -> Unit', 1),
+        ])
+
+    def test_signature_ignores_unrelated_bodies_and_recovers_declarations(self):
+        label = 'use(x: Int) -> Unit'
+        self.signature_cases([
+            ('func broken(){let bad = ;} func main(){use(§);} func use(x:Int){}', label, 0),
+            ('func main(){use(§);} func use(x:Int){let bad = ;}', label, 0),
+            ('func main(){use(§\nextern func use(x:Int);', label, 0),
+            ('func main(){use(§\nenum State { Empty; } func use(x:State){}', 'use(x: State) -> Unit', 0),
+            ('func use(x:Int){} func main(){let enum=1; let extern=2; use(§', label, 0),
+        ])
+
+    def test_signature_help_uses_unsaved_public_imports_and_real_declared_types(self):
+        module = self.root / 'ops.sak'
+        module.write_text('pub func len(stale: Bool) {}', encoding='utf-8')
+        lib = ('struct Secret { key: Int; } pub struct Box<T> { value: T; } '
+               'pub func len<T:Number>(n:T, factor:T)->T{return n*factor;} '
+               'pub func read(b: Box<Int>)->Int{return b.value;} '
+               'func hidden() {} pub func blocked(xs: Array<Secret>) {}')
+        prefix = 'import ops; func main(){'
+        self.signature_cases([
+            (prefix + 'ops.len(1, §', 'ops.len<T: Number>(n: T, factor: T) -> T', 1),
+            (prefix + 'ops.len<Float>(1.0, §', 'ops.len<Float>(n: Float, factor: Float) -> Float', 1),
+            (prefix + 'ops.read(§', 'ops.read(b: ops.Box<Int>) -> Int', 0),
+            (prefix + 'len(§', 'len(value: String | Bytes | Array<T> | Map<K, V>) -> Int', 0),
+            (prefix + 'ops.hidden(§', None, None), (prefix + 'ops.blocked(§', None, None),
+            (prefix + 'ops.abs(§', None, None), ('func main(){ops.len(§', None, None),
+            ('import std.result; import std.task; func main(){std.task.join(§',
+             'std.task.join<T>(job: std.task.Task<T>) -> std.result.Result<T, String>', 0),
+        ], opened(module, lib))
+
+    def test_signature_no_call_in_literals_comments_declarations_or_after_close(self):
+        self.signature_cases([(source, None, None) for source in [
+            'func main(§', 'func max<T>(x: T, §', 'func main(){max(1,2)§;}', 'func main(){(§',
+            'func main(){max(1, /* max(§ */ 2);}', 'func main(){print("max(§");}',
+            'func main(){max(1, // foo(§', 'func main(){print(f"{{max(§}}");}',
+            'func main(){print(f"{§{x}}");}', 'func main(){unknown(§', 'func main(){print(unknown(§',
+        ]])
+
+    def test_signature_help_covers_every_builtin_and_the_two_server_arities(self):
+        from sakust.checker import BUILTIN_NAMES
+        data = START + opened(self.path, '')
+        for i, name in enumerate(sorted(BUILTIN_NAMES), 2):
+            text = 'func main(){' + name + '('
+            data += changed(self.path, text, i) + query('signatureHelp', name, self.path, 0, len(text))
+        text = 'func main(){parallel_serve(server, 2, 1024, 100, 3, ctx, '
+        replies, _ = self.exchange(data + changed(self.path, text, 500) +
+                                   query('signatureHelp', 1, self.path, 0, len(text)) + STOP)
+        for name in BUILTIN_NAMES:
+            with self.subTest(name=name):
+                result = replies[name]['result']
+                for sig in result['signatures']:
+                    self.assertTrue(sig['label'].startswith(name + '('))
+                    for param in sig['parameters']:
+                        self.assertIn(param['label'], sig['label'])
+        self.assertEqual((replies[1]['result']['activeSignature'], replies[1]['result']['activeParameter']), (1, 6))
+
     def test_format_unsaved_text_with_type_errors_and_skip_broken_syntax(self):
         self.path.write_bytes(b'func main() {}\n')
         source = 'func main(){missing("😀");}'
@@ -179,6 +334,48 @@ class LanguageServerTests(unittest.TestCase):
         self.assertEqual(replies[3]['result'], [])
         self.assertIn('missing', reports[0]['diagnostics'][0]['message'])
         self.assertEqual(self.path.read_bytes(), b'func main() {}\n')
+
+    def test_bom_counts_once_in_first_line_navigation_rename_and_call_positions(self):
+        p = self.path
+        first = '\ufefffunc main() { print("🐘"); let count = 1; max(count, 2);'
+        second = '    print(count); }'
+        # Each index already includes the BOM. The emoji needs one extra UTF-16 unit.
+        decl, use, comma = first.index('count') + 1, first.rindex('count') + 1, first.index(',') + 1
+        replies, reports = self.exchange(START + opened(p, first + '\r\n' + second) +
+            query('prepareRename', 1, p, 0, use) + query('rename', 2, p, 0, use, newName='amount') +
+            query('signatureHelp', 3, p, 0, comma) + query('signatureHelp', 4, p, 0, comma + 1) +
+            message('textDocument/documentSymbol', 5, textDocument={'uri': p.as_uri()}) + STOP)
+        self.assertFalse(any(r['diagnostics'] for r in reports), reports)
+        self.assertEqual(replies[1]['result'], region(0, use, use + 5))
+        self.assertEqual(replies[2]['result']['changes'][p.as_uri()], [
+            {'range': region(line, start, start + 5), 'newText': 'amount'}
+            for line, start in [(0, decl), (0, use), (1, second.index('count'))]])
+        self.assertEqual([replies[i]['result']['activeParameter'] for i in (3, 4)], [0, 1])
+        self.assertEqual(replies[5]['result'][0]['selectionRange'], region(0, 6, 10))
+
+    def test_bom_in_open_import_survives_rechecks_and_quick_fixes(self):
+        main, lib = self.path, self.root / 'lib.sak'
+        body = '\ufeff/*🐘*/ pub func show() { print(1); }'
+        caller = '\ufeffimport lib; func main() { lib.show(); }'
+        pos, target, typo = caller.index('show'), body.index('show') + 1, body.index('print') + 1
+        request = message('textDocument/codeAction', 3, textDocument={'uri': lib.as_uri()},
+                          range=region(0, typo, typo), context={'diagnostics': []})
+        replies, reports = self.exchange(START + opened(lib, body) + opened(main, caller) +
+            query('definition', 1, main, 0, pos) +
+            query('references', 2, main, 0, pos, context={'includeDeclaration': True}) +
+            changed(lib, body.replace('print', 'prnit')) + request + changed(lib, body, 3) + STOP)
+        declaration = {'uri': lib.as_uri(), 'range': region(0, target, target + 4)}
+        self.assertEqual(replies[1]['result'], declaration)
+        reference = {'uri': main.as_uri(), 'range': region(0, pos, pos + 4)}
+        self.assertCountEqual(replies[2]['result'], [declaration, reference])
+        diagnostics = [d for r in reports for d in r['diagnostics']]
+        self.assertTrue(diagnostics)
+        expected = region(0, typo, typo + 5)
+        self.assertTrue(all(d['range'] == expected for d in diagnostics))
+        action, = replies[3]['result']
+        self.assertEqual(action['diagnostics'], diagnostics)
+        self.assertEqual(action['edit']['changes'][lib.as_uri()], [{'range': expected, 'newText': 'print'}])
+        self.assertEqual(reports[-1]['diagnostics'], [])
 
     def test_formatting_keeps_document_bom_crlf_and_utf16_end(self):
         source = '\ufefffunc main(){\r\nprint("😀");}'

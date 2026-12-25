@@ -143,7 +143,7 @@ func main() -> Int {
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("sakust 0.2.0", result.stdout)
+        self.assertIn("sakust 0.3.0", result.stdout)
 
     def test_missing_source_file_returns_a_clear_error(self):
         result = invoke_cli("check", "does-not-exist.sak")

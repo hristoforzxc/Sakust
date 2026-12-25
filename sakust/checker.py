@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from collections.abc import Iterable
 from copy import copy, deepcopy
 from dataclasses import dataclass
 from enum import Flag, auto
@@ -85,6 +86,34 @@ SERIAL_BUILTINS = frozenset({
     'try_read_stdin_bytes', 'try_read_line', 'try_read_line_limit',
 })
 FunctionKey = tuple[tuple[str, ...], str]
+
+
+def _one_edit(a: str, b: str) -> bool:
+    """One insertion, deletion, replacement or adjacent transposition."""
+    if abs(len(a) - len(b)) > 1 or a == b:
+        return False
+    if len(a) > len(b):
+        a, b = b, a
+    i = 0
+    while i < len(a) and a[i] == b[i]:
+        i += 1
+    if len(a) < len(b):
+        return a[i:] == b[i + 1:]
+    return (a[i + 1:] == b[i + 1:] or
+            (a[i:i + 2] == b[i:i + 2][::-1] and a[i + 2:] == b[i + 2:]))
+
+
+def _name_hint(name: str, choices: Iterable[str]) -> tuple[str, str] | None:
+    # A typo should have one clear correction, independent of declaration order.
+    if len(name) < 3:
+        return None
+    best = None
+    for choice in choices:
+        if choice != best and len(choice) >= 3 and _one_edit(name, choice):
+            if best is not None:
+                return None
+            best = choice
+    return (name, best) if best else None
 
 
 def _type_parts(type_name: str) -> tuple[str, tuple[str, ...]]:
@@ -179,7 +208,8 @@ class TypeChecker:
         self.return_type = "Unit"
         self.loop_depth = 0
 
-    def check(self, program: ast.Program, *, require_main: bool = True) -> CheckedProgram:
+    def _check_declarations(self, program: ast.Program) -> None:
+        """Resolve the shared declaration environment before checking any function bodies."""
         self.signatures = {}
         self.type_bindings = {}
         self.type_flows.clear()
@@ -327,6 +357,9 @@ class TypeChecker:
 
         self.current_source = root_module.source
         self.current_module_path = ()
+
+    def check(self, program: ast.Program, *, require_main: bool = True) -> CheckedProgram:
+        self._check_declarations(program)
         main = self.signatures.get(((), "main"))
         if main is None and require_main:
             self._fail(self._eof_span(), "program must declare 'func main()'")
@@ -551,9 +584,23 @@ class TypeChecker:
             self._fail(span, f'{operation} requires an enum, found {self._display_type(type_name)}')
         return {v.name: (index, v) for index, v in enumerate(layout.fields)}
 
-    def _variant(self, type_name: str, variants, name: str, span: Span) -> tuple[int, ast.StructField]:
+    def _member_names(self, owner: str, span: Span, exclude=()):
+        # Check the declared type, just as for a real access. A type argument
+        # provided by the caller may be opaque to the generic function.
+        for field in self.structs[_type_parts(owner)[0]].fields:
+            if field.name in exclude:
+                continue
+            try:
+                self._check_visible_leaves(field.resolved_type, span)
+            except CompileError:
+                continue
+            yield field.name
+
+    def _variant(self, type_name: str, variants, name: str, span: Span, arms=()) -> tuple[int, ast.StructField]:
         if name not in variants:
-            self._fail(span, f"unknown variant '{name}' on enum '{self._display_type(type_name)}'")
+            choices = self._member_names(type_name, span, {arm.name for arm in arms})
+            self._fail(span, f"unknown variant '{name}' on enum '{self._display_type(type_name)}'",
+                       hint=_name_hint(name, choices))
         tag, variant = variants[name]
         # As for fields, only names written in the declaration have to be
         # visible here. T may stand for an opaque type supplied by a caller.
@@ -570,7 +617,7 @@ class TypeChecker:
             if arm.name in seen:
                 self._fail(arm.name_span, f"duplicate match arm '{arm.name}'")
             seen.add(arm.name)
-            arm.tag, variant = self._variant(subject, variants, arm.name, arm.name_span)
+            arm.tag, variant = self._variant(subject, variants, arm.name, arm.name_span, statement.arms)
             arm.payload_type = variant.resolved_type
             self.scopes.append({})
             try:
@@ -597,7 +644,7 @@ class TypeChecker:
 
     def _variant_owner(self, expression: ast.VariantExpr, expected: str | None) -> str:
         if expression.type_name is not None:
-            return self._require_known_type(expression.type_name, expression.type_span)
+            return self._require_known_type(expression.type_name, expression.type_span, constructor=True)
         if expected is None:
             self._fail(expression.type_span, f"cannot infer the enum type for '::{expression.name}'; "
                        'specify the enum type or add a type annotation')
@@ -666,7 +713,7 @@ class TypeChecker:
 
         if isinstance(expression, ast.StringExpr):
             if "\0" in expression.value:
-                self._fail(expression.span, "String literals cannot contain NUL characters in Sakust 0.2")
+                self._fail(expression.span, "String literals cannot contain NUL characters")
             expression.inferred_type = "String"
             return "String"
 
@@ -723,19 +770,23 @@ class TypeChecker:
             return subject
 
         if isinstance(expression, ast.StructExpr):
-            resolved_type = self._require_known_type(expression.type_name, expression.name_span)
+            resolved_type = self._require_known_type(expression.type_name, expression.name_span,
+                                                     constructor=True)
             struct = self.layouts.get(resolved_type)
             if struct is None:
                 self._fail(expression.name_span, "a struct literal requires a concrete struct type")
             if struct.is_enum:
                 self._fail(expression.name_span, f"enum '{struct.name}' requires a variant constructor using '::'")
             supplied: dict[str, ast.Expr] = {}
-            for field_name, value in expression.fields:
+            for index, (field_name, value) in enumerate(expression.fields):
                 if field_name in supplied:
                     self._fail(value.span, f"field '{field_name}' is initialized more than once")
                 field = next((item for item in struct.fields if item.name == field_name), None)
                 if field is None:
-                    self._fail(value.span, f"unknown field '{field_name}' on struct '{struct.name}'")
+                    span = expression.field_spans[index]
+                    choices = self._member_names(resolved_type, span, {key for key, _ in expression.fields})
+                    self._fail(span, f"unknown field '{field_name}' on struct '{struct.name}'",
+                               hint=_name_hint(field_name, choices))
                 value_type = self._check_expression(value, field.resolved_type)
                 self._require_same_type(value.span, field.resolved_type, value_type)
                 supplied[field_name] = value
@@ -790,7 +841,9 @@ class TypeChecker:
                 self._fail(expression.name_span, f"use match to inspect enum '{struct.name}'")
             field = next((item for item in struct.fields if item.name == expression.name), None)
             if field is None:
-                self._fail(expression.name_span, f"unknown field '{expression.name}' on struct '{struct.name}'")
+                choices = self._member_names(target_type, expression.name_span)
+                self._fail(expression.name_span, f"unknown field '{expression.name}' on struct '{struct.name}'",
+                           hint=_name_hint(expression.name, choices))
             # A type argument supplied by the caller may be opaque to the
             # generic function. Check only names exposed by the declaration.
             declaration = self.structs[_type_parts(target_type)[0]]
@@ -815,7 +868,8 @@ class TypeChecker:
             bindings: dict[str, str] = {}
             if expression.type_arguments:
                 if not signature or not signature.declaration.type_parameters:
-                    self._fail(expression.name_span, f"'{expression.name}' is not generic")
+                    hint = None if signature else _name_hint(expression.name, self._call_names(expression, False))
+                    self._fail(expression.name_span, f"'{expression.name}' is not generic", hint=hint)
                 names = signature.declaration.type_parameters
                 if len(names) != len(expression.type_arguments):
                     noun = "argument" if len(names) == 1 else "arguments"
@@ -899,8 +953,48 @@ class TypeChecker:
             return None
         return self.signatures.get((expression.module_path or self.current_module_path, expression.name))
 
+    def _call_names(self, expression: ast.CallExpr, callback: bool):
+        target = expression.module_path or self.current_module_path
+        if expression.module_path and target not in self.imports[self.current_module_path]:
+            return
+        if not expression.module_path and not callback and not expression.type_arguments:
+            arity = len(expression.arguments)
+            for name, (_, parameters) in BUILTIN_SIGNATURES.items():
+                if len(parameters) == arity:
+                    yield name
+            if arity == 1:
+                yield from ('print', 'str', 'pop', 'clear')
+            elif arity == 2:
+                yield from ('push', 'reserve', 'has', 'array_map', 'array_filter', 'array_any', 'array_all')
+                if {('std', 'task'), ('std', 'result')} <= self.imports[target]:
+                    yield 'task_start'
+            elif arity == 3:
+                yield from ('get_or', 'parallel_map', 'array_fold')
+            elif arity in (6, 7) and ('std', 'server') in self.imports[target]:
+                yield 'parallel_serve'
+        # Walk source declarations, excluding generated generic specializations.
+        for function in self.modules[target].functions:
+            if not expression.module_path and function.name in BUILTIN_NAMES:
+                continue
+            if callback and function.resolved_return_type == 'Unit':
+                continue
+            if len(expression.arguments) != len(function.parameters):
+                continue
+            if expression.type_arguments and len(expression.type_arguments) != len(function.type_parameters):
+                continue
+            if target != self.current_module_path:
+                if not function.is_public:
+                    continue
+                signature = self.signatures[target, function.name]
+                try:
+                    for kind in (*signature.parameters, signature.return_type):
+                        self._check_visible_leaves(kind, expression.name_span)
+                except CompileError:
+                    continue
+            yield function.name
+
     def _match_call(self, expression: ast.CallExpr, argument_types: list[str],
-                    bindings: dict[str, str]) -> tuple[FunctionSignature, str]:
+                    bindings: dict[str, str], *, callback: bool = False) -> tuple[FunctionSignature, str]:
         """Check a signature without instantiating generic code or recording type flows."""
         target_module_path = expression.module_path or self.current_module_path
         signature = self._call_signature(expression)
@@ -911,7 +1005,8 @@ class TypeChecker:
             if not expression.module_path and (target_module_path, expression.name) in self.signatures:
                 self._fail(expression.name_span, f"built-in '{expression.name}' cannot be passed as a named callback")
             qualified_name = ".".join((*target_module_path, expression.name))
-            self._fail(expression.name_span, f"unknown function '{qualified_name}'")
+            hint = _name_hint(expression.name, self._call_names(expression, callback))
+            self._fail(expression.name_span, f"unknown function '{qualified_name}'", hint=hint)
         if target_module_path != self.current_module_path and not signature.declaration.is_public:
             self._fail(
                 signature.declaration.name_span or signature.declaration.span,
@@ -938,8 +1033,9 @@ class TypeChecker:
                 self._fail(expression.name_span, f"{found} does not satisfy {constraint} for '{name}'")
         return signature, self._substitute(signature.return_type, bindings)
 
-    def _resolve_call(self, expression: ast.CallExpr, argument_types: list[str], bindings: dict[str, str]) -> str:
-        signature, return_type = self._match_call(expression, argument_types, bindings)
+    def _resolve_call(self, expression: ast.CallExpr, argument_types: list[str], bindings: dict[str, str],
+                      *, callback: bool = False) -> str:
+        signature, return_type = self._match_call(expression, argument_types, bindings, callback=callback)
         expression.resolved_module_path = expression.module_path or self.current_module_path
         expression.resolved_name = expression.name
         if signature.declaration.type_parameters:
@@ -1111,7 +1207,7 @@ class TypeChecker:
 
     def _resolve_callback(self, call: ast.CallExpr, args: list[ast.Expr], types: list[str]) -> tuple[FunctionKey, str]:
         target = self._callback_target(call, args)
-        result = self._resolve_call(target, types, {})
+        result = self._resolve_call(target, types, {}, callback=True)
         return (target.resolved_module_path, target.resolved_name), result
 
     def _resolve_worker(self, call: ast.CallExpr, args: list[ast.Expr], types: list[str]) -> str:
@@ -1310,7 +1406,8 @@ class TypeChecker:
                         captures[name] = value
                 self._record_local(span, variable)
                 return variable
-        self._fail(span, f"unknown variable '{name}'")
+        choices = (key for scope in reversed(self.scopes) for key in scope)
+        self._fail(span, f"unknown variable '{name}'", hint=_name_hint(name, choices))
 
     def _require_same_type(self, span: Span, expected: str, actual: str) -> None:
         if expected != actual:
@@ -1408,13 +1505,15 @@ class TypeChecker:
             self.layouts[current] = layout
             pending.extend(field.resolved_type for field in layout.fields)
 
-    def _require_known_type(self, type_name: str, span: Span) -> str:
-        resolved = self._resolve_type(type_name, span)
+    def _require_known_type(self, type_name: str, span: Span, *, constructor: bool = False) -> str:
+        resolved = self._resolve_type(type_name, span, constructor=constructor)
         self._ensure_type(resolved, span)
         return resolved
 
-    def _resolve_type(self, type_name: str, span: Span) -> str:
+    def _resolve_type(self, type_name: str, span: Span, *, constructor: bool = False) -> str:
         base, raw_args = _type_parts(type_name)
+        # Only the constructor's own name already has an exact span. Its type
+        # arguments, like annotations, are indexed separately by the parser.
         args = tuple(self._resolve_type(part, span) for part in raw_args)
         if base == "Map":
             self._validate_map_types(*args, span)
@@ -1426,7 +1525,7 @@ class TypeChecker:
                 self._fail(span, f"'{base}' does not accept type arguments")
             return self.type_bindings.get(base, base)
         else:
-            base = self._resolve_struct_name(base, span)
+            base = self._resolve_struct_name(base, span, constructor=constructor)
             count = len(self.structs[base].type_parameters)
             if len(args) != count:
                 noun = "argument" if count == 1 else "arguments"
@@ -1435,7 +1534,14 @@ class TypeChecker:
                 self._fail(span, f"{self.structs[base].kind} type arguments cannot be Unit")
         return _applied_type(base, args)
 
-    def _resolve_struct_name(self, type_name: str, span: Span) -> str:
+    def _type_name_span(self, type_name: str, span: Span) -> Span:
+        module = self.modules[self.current_module_path]
+        for name, token in module.type_names:
+            if token.start >= span.start and name == type_name:
+                return token
+        return span
+
+    def _resolve_struct_name(self, type_name: str, span: Span, *, constructor: bool) -> str:
         if "." in type_name:
             struct = self.structs.get(type_name)
             module_path = tuple(type_name.split(".")[:-1])
@@ -1447,7 +1553,15 @@ class TypeChecker:
                 ):
                     module_name = ".".join(module_path)
                     self._fail(span, f"module '{module_name}' is not imported")
-                self._fail(span, f"unknown type '{type_name}'")
+                hint = None
+                if module_path in self.imports[self.current_module_path] or module_path == self.current_module_path:
+                    member = type_name.rsplit('.', 1)[1]
+                    choices = (s.name for s in self.modules[module_path].structs
+                               if s.is_public or module_path == self.current_module_path)
+                    hint = _name_hint(member, choices)
+                    if hint and not constructor:
+                        span = self._type_name_span(type_name, span)
+                self._fail(span, f"unknown type '{type_name}'", hint=hint)
             self._check_type_visibility(struct, span)
             return type_name
 
@@ -1531,8 +1645,16 @@ class TypeChecker:
                 visit(type_name)
         return ordered
 
-    def _fail(self, span: Span, message: str, source: SourceFile | None = None) -> None:
-        raise CompileError(source or self.current_source, span, message)
+    def _fail(self, span: Span, message: str, source: SourceFile | None = None, *,
+              hint: tuple[str, str] | None = None) -> None:
+        source = source or self.current_source
+        # Offer a single edit only if this span covers exactly the misspelled identifier.
+        # Some synthetic calls and types are checked at a wider declaration span.
+        replacement = None
+        if hint and source.text[span.start:span.end] == hint[0]:
+            replacement = hint[1]
+            message += f" (did you mean '{replacement}'?)"
+        raise CompileError(source, span, message, replacement=replacement)
 
     def _eof_span(self) -> Span:
         return Span(len(self.source.text), len(self.source.text))

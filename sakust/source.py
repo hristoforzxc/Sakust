@@ -25,11 +25,19 @@ class Span:
 
 
 class CompileError(Exception):
-    def __init__(self, source: SourceFile, span: Span, message: str):
+    def __init__(self, source: SourceFile, span: Span, message: str, *, replacement: str | None = None):
         super().__init__(message)
         self.source = source
         self.span = span
         self.message = message
+        self.replacement = replacement
+
+    def diagnostic(self) -> dict:
+        item = {'path': self.source.path, 'message': self.message,
+                'start': self.source.location(self.span.start), 'end': self.source.location(self.span.end)}
+        if self.replacement is not None:
+            item['replacement'] = self.replacement
+        return item
 
     def format(self) -> str:
         line, column = self.source.location(self.span.start)

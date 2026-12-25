@@ -44,8 +44,8 @@ def init_package(directory: Path, library: bool) -> Path:
     if source.parent.is_symlink():
         raise ProjectError(f'{source.parent} is a symbolic link')
     source.parent.mkdir(parents=True, exist_ok=True)
-    body = ('pub func identity<T>(value: T) -> T { return value; }\n' if library else
-            f'func main() {{ print("Hello, {name}!"); }}\n')
+    body = ('pub func identity<T>(value: T) -> T {\n    return value;\n}\n' if library else
+            f'func main() {{\n    print("Hello, {name}!");\n}}\n')
     with manifest.open('x', encoding='utf-8', newline='\n') as file:
         file.write(f'[package]\nname = "{name}"\nversion = "0.1.0"\n\n[dependencies]\n')
     try:

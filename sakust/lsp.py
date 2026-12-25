@@ -18,6 +18,7 @@ from .lexer import Lexer
 from .native import NativeCompilerError
 from .parser import Parser
 from .project import ProjectError
+from .signature_help import signature_help
 from .source import CompileError, SourceFile, Span
 
 
@@ -41,8 +42,11 @@ def file_path(uri: str) -> Path:
 class Text:
     """The compiler indexes Unicode code points after newline normalization."""
 
-    def __init__(self, source: SourceFile):
+    def __init__(self, source: SourceFile, *, bom: bool = False):
         self.source = source
+        # Only count a BOM sent as part of the editor buffer. The compiler
+        # strips it, so every first-line range and cursor needs the same shift.
+        self.bom = bom
         self.lines = [0]
         self.lines.extend(m.end() for m in re.finditer('\n', source.text))
         self.extra = []
@@ -54,6 +58,8 @@ class Text:
         line = bisect_right(self.lines, offset) - 1
         start = self.lines[line]
         extra = bisect_left(self.extra, offset) - bisect_left(self.extra, start)
+        if line == 0 and self.bom:
+            extra += 1
         return {'line': line, 'character': offset - start + extra}
 
     def offset(self, pos):
@@ -62,6 +68,8 @@ class Text:
             raise ValueError('invalid position')
         if line >= len(self.lines):
             return len(self.source.text)
+        if line == 0 and self.bom:
+            column = max(0, column - 1)
         start = self.lines[line]
         end = self.lines[line + 1] - 1 if line + 1 < len(self.lines) else len(self.source.text)
         if not self.extra:
@@ -83,7 +91,6 @@ class Document:
     version: int
     text: Text
     data: bytes
-    bom: bool
     crlf: bool
     mixed_eol: bool
 
@@ -96,6 +103,7 @@ class Workspace:
         self.open: dict[Path, Document] = {}
         self.indexes: dict[Path, Index] = {}
         self.published = {}
+        self.corrections: dict[Path, list[tuple[dict, str]]] = {}
         self.import_cache = ImportTokenCache()
         self._positions = lru_cache(maxsize=8)(Text)
 
@@ -134,8 +142,8 @@ class Workspace:
             crlf = '\r\n' in content and '\r' not in remainder and '\n' not in remainder
             mixed_eol = not crlf and '\r' in content
             content = content.removeprefix('\ufeff').replace('\r\n', '\n').replace('\r', '\n')
-            self.open[path] = Document(doc['uri'], version, Text(SourceFile(str(path), content)), content.encode(),
-                                       bom, crlf, mixed_eol)
+            text = Text(SourceFile(str(path), content), bom=bom)
+            self.open[path] = Document(doc['uri'], version, text, content.encode(), crlf, mixed_eol)
         self.refresh(path)
 
     def _text(self, path, source):
@@ -146,6 +154,7 @@ class Workspace:
 
     def refresh(self, changed):
         self._positions.cache_clear()
+        self.corrections.clear()
         buffers = self.buffers()
         reports = {p: [] for p in self.open}
         for root in self.open:
@@ -153,6 +162,7 @@ class Workspace:
             if previous and changed is not None and changed not in previous.files:
                 continue
             self.indexes.pop(root, None)
+            replacement = None
             try:
                 bindings = {}
                 # Share resolved paths only with this snapshot. Symlinks can change on any event.
@@ -167,12 +177,17 @@ class Workspace:
                     path, region = root, self.open[root].text.range(Span(0, 0))
                 else:
                     region = self._text(path, error.source).range(error.span)
+                    doc = self.open.get(path)
+                    if doc and doc.text.source.text == error.source.text:
+                        replacement = error.replacement
                 detail = error.message
             except (OSError, ProjectError, NativeCompilerError, RecursionError) as error:
                 path, region, detail = root, self.open[root].text.range(Span(0, 0)), str(error)
             diagnostic = {'range': region, 'severity': 1, 'source': 'sakust', 'message': detail}
             if diagnostic not in reports.setdefault(path, []):
                 reports[path].append(diagnostic)
+                if replacement is not None:
+                    self.corrections.setdefault(path, []).append((diagnostic, replacement))
 
         current = {}
         for path, diagnostics in reports.items():
@@ -217,11 +232,54 @@ class Workspace:
             items.append(item)
         return items
 
+    def _edits(self, doc, edits):
+        if self.versioned_edits:
+            target = {'uri': doc.uri, 'version': doc.version}
+            return {'documentChanges': [{'textDocument': target, 'edits': edits}]}
+        return {'changes': {doc.uri: edits}}
+
+    def _quick_fixes(self, path, params):
+        # Use only the current compiler snapshot. A client may send stale diagnostics
+        # or a subset of them, and a call from the keyboard may send none at all.
+        only = params['context'].get('only')
+        if only is not None and 'quickfix' not in only and '' not in only:
+            return []
+
+        def position(point):
+            line, column = point['line'], point['character']
+            if type(line) is not int or type(column) is not int or min(line, column) < 0:
+                raise ValueError('invalid code action range')
+            return line, column
+
+        start, end = (position(params['range'][key]) for key in ('start', 'end'))
+        if end < start:
+            raise ValueError('invalid code action range')
+        # An open module may be checked as both a root and an import. Its
+        # qualification can differ, but one token needs just one action.
+        candidates = {}
+        for diagnostic, replacement in self.corrections.get(path, ()):
+            region = diagnostic['range']
+            left, right = position(region['start']), position(region['end'])
+            if not (left <= start <= right if start == end else left < end and right > start):
+                continue
+            candidates.setdefault((left, right), {}).setdefault(replacement, []).append(diagnostic)
+        actions = []
+        for choices in candidates.values():
+            if len(choices) != 1:
+                continue
+            (replacement, diagnostics), = choices.items()
+            edit = {'range': diagnostics[0]['range'], 'newText': replacement}
+            actions.append({'title': f"Change to '{replacement}'", 'kind': 'quickfix', 'isPreferred': True,
+                            'diagnostics': diagnostics, 'edit': self._edits(self.open[path], [edit])})
+        return actions
+
     def query(self, event, params):
         path = file_path(params['textDocument']['uri'])
         if path not in self.open:
             return None
         index = self.indexes.get(path)
+        if event == 'textDocument/codeAction':
+            return self._quick_fixes(path, params)
         if event == 'textDocument/documentSymbol':
             return self._outline(path, index)
         doc = self.open[path]
@@ -235,14 +293,12 @@ class Workspace:
             if formatted == text.source.text and not doc.mixed_eol:
                 return []
             region = text.range(Span(0, len(text.source.text)))
-            if doc.bom:
-                region['start']['character'] = 1
-                if region['end']['line'] == 0:
-                    region['end']['character'] += 1
             if doc.crlf:
                 formatted = formatted.replace('\n', '\r\n')
             return [{'range': region, 'newText': formatted}]
         offset = text.offset(params['position'])
+        if event == 'textDocument/signatureHelp':
+            return signature_help(path, text.source, offset, self.buffers(), index, import_cache=self.import_cache)
         if event == 'textDocument/completion':
             return completions(path, text.source, offset, self.buffers(), index, import_cache=self.import_cache)
         symbol = index.lookup(path, offset) if index else None
@@ -256,10 +312,7 @@ class Workspace:
             spans = index.rename(path, symbol.span, name, self.buffers(), import_cache=self.import_cache)
             edits = [{'range': text.range(s), 'newText': name} for s in spans]
             doc = self.open[path]
-            if self.versioned_edits:
-                target = {'uri': doc.uri, 'version': doc.version}
-                return {'documentChanges': [{'textDocument': target, 'edits': edits}]}
-            return {'changes': {doc.uri: edits}}
+            return self._edits(doc, edits)
         if not symbol:
             return None
         if event == 'textDocument/hover':
@@ -288,13 +341,15 @@ CAPABILITIES = {
     'positionEncoding': 'utf-16', 'textDocumentSync': {'openClose': True, 'change': 1, 'save': True},
     'definitionProvider': True, 'hoverProvider': True, 'referencesProvider': True,
     'renameProvider': {'prepareProvider': True},
-    'documentFormattingProvider': True,
+    'documentFormattingProvider': True, 'codeActionProvider': {'codeActionKinds': ['quickfix']},
+    'signatureHelpProvider': {'triggerCharacters': ['(', ','], 'retriggerCharacters': [')']},
     'documentSymbolProvider': True, 'completionProvider': {'triggerCharacters': ['.', ':']},
 }
 EVENTS = {'textDocument/didOpen', 'textDocument/didChange', 'textDocument/didSave',
           'textDocument/didClose', 'workspace/didChangeWatchedFiles'}
 QUERIES = {'textDocument/' + name for name in (
-    'hover', 'definition', 'references', 'documentSymbol', 'completion', 'prepareRename', 'rename', 'formatting')}
+    'hover', 'definition', 'references', 'documentSymbol', 'completion', 'signatureHelp', 'prepareRename', 'rename',
+    'formatting', 'codeAction')}
 
 
 def read_frame(stream):

@@ -47,6 +47,17 @@ async function exercise() {
     const valid = waitForDiagnostics(uri, errors => errors.length === 0);
     assert.ok(await editor.edit(change => change.replace(diagnostic.range, 'echo')));
     await valid;
+    const misspelled = waitForDiagnostics(uri, errors => errors.some(d => d.message.includes("did you mean 'echo'")));
+    assert.ok(await editor.edit(change => change.replace(new vscode.Range(pos, pos.translate(0, 4)), 'ehco')));
+    const [typo] = await misspelled;
+    const actions = await execute('vscode.executeCodeActionProvider', uri, typo.range, 'quickfix');
+    const fix = actions.find(action => action.title === "Change to 'echo'");
+    assert.ok(fix?.edit, 'missing Sakust spelling fix');
+    assert.equal(fix.edit.get(uri).length, 1);
+    const spellingCorrected = waitForDiagnostics(uri, errors => errors.length === 0);
+    assert.ok(await vscode.workspace.applyEdit(fix.edit));
+    await spellingCorrected;
+    assert.equal(doc.getText(typo.range), 'echo');
     assert.ok(await editor.edit(change => change.delete(new vscode.Range(pos, doc.lineAt(2).range.end))));
     const list = await execute('vscode.executeCompletionItemProvider', uri, pos, '.');
     assert.ok(list.items.some(item => item.label === 'echo'));
@@ -62,6 +73,17 @@ async function exercise() {
     assert.equal(edit.get(uri).length, 2);
     assert.ok(await vscode.workspace.applyEdit(edit));
     assert.equal(doc.lineAt(2).text, '    let reading = try_parse_int("5"); print(f"ёж😀 {{value}} {f"{reading.value}"}");');
+    const nested = '    print(f"🐘 {replace(helper.echo<String>("one"), ';
+    assert.ok(await editor.edit(change => change.replace(doc.lineAt(2).range, nested)));
+    const tip = (column, trigger) => execute('vscode.executeSignatureHelpProvider', uri,
+        new vscode.Position(2, column), trigger);
+    const inner = await tip(nested.indexOf('("one"') + 1, '(');
+    assert.equal(inner.signatures[inner.activeSignature].label, 'helper.echo<String>(x: String) -> String');
+    const outer = await tip(nested.length, ',');
+    assert.equal(outer.activeParameter, 1);
+    const outerInfo = outer.signatures[outer.activeSignature];
+    assert.equal(outerInfo.label, 'replace(text: String, old: String, new: String) -> String');
+    assert.equal(outerInfo.parameters[outer.activeParameter].label, 'old: String');
     const partial = '    print(f"🐘 {helper.Row<Array<Int>> { tag: "x", ';
     assert.ok(await editor.edit(change => change.replace(doc.lineAt(2).range, partial)));
     const keys = await execute('vscode.executeCompletionItemProvider', uri, doc.lineAt(2).range.end);
@@ -181,9 +203,10 @@ async function exercise() {
     assert.equal(secondPass?.length ?? 0, 0);
     assert.ok(doc.isDirty);
     await execute('workbench.action.files.revert');
-    return {ok: true, editor: vscode.version, client: extension.packageJSON.version, references: refs.length,
+    return {ok: true, quickFix: fix.title, editor: vscode.version, client: extension.packageJSON.version, references: refs.length,
             definition: 'helper.sak, nested interpolation, Found, Result::Err, lambda parameter and capture', diagnostic: [diagnostic.message, incomplete.message, mismatch.message, body.message],
             completion: 'echo, value: Int, visible unset fields, missing arm, Found(Int), ::Ok(Array<T>), ::Err(String), fold seed and step, named callback',
+            signatureHelp: 'nested generic call and active replace parameter',
             rename: 'reading, quantity, duration', formatting: 'unsaved Unicode document, stable second pass'};
 }
 

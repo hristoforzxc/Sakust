@@ -28,13 +28,14 @@ class Parser:
         source: SourceFile,
         tokens: list[Token],
         module_path: tuple[str, ...] = (),
-        *, layout: dict[int, str] | None = None,
+        *, layout: dict[int, str] | None = None, open_calls: list[tuple[ast.CallExpr, int]] | None = None,
     ):
         self.source = source
         self.tokens = tokens
         self.current = 0
         self.module_path = module_path
         self.layout = layout
+        self.open_calls = open_calls
         self.type_names: list[tuple[str, Span]] = []
         # Only declarations and imported module paths can be called, including
         # forward references. A comma in a<b,b>(a) is otherwise an argument
@@ -624,23 +625,26 @@ class Parser:
                         Span(expression.span.start, segment.span.end), expression, segment.text, segment.span
                     )
                 return self._postfix_suffix(expression)
-            arguments: list[ast.Expr] = []
+            call = ast.CallExpr(name.span, segments[-1].text, [], segments[-1].span,
+                                tuple(segment.text for segment in segments[:-1]), type_arguments)
+            # A prefix can end in any argument. Only the call grammar knows
+            # which commas belong to it, even in nested types and lambdas.
+            if self.open_calls is not None:
+                self.open_calls.append((call, 0))
             if not self._check("RIGHT_PAREN"):
                 while True:
-                    arguments.append(self._expression())
+                    call.arguments.append(self._expression())
                     if not self._match("COMMA"):
                         break
+                    if self.open_calls is not None:
+                        self.open_calls[-1] = call, len(call.arguments)
                     if self._check("RIGHT_PAREN"):
                         break
             closing = self._consume("RIGHT_PAREN", "expected ')' after the call arguments")
-            return self._postfix_suffix(ast.CallExpr(
-                Span(name.span.start, closing.span.end),
-                segments[-1].text,
-                arguments,
-                segments[-1].span,
-                tuple(segment.text for segment in segments[:-1]),
-                type_arguments,
-            ))
+            if self.open_calls is not None:
+                self.open_calls.pop()
+            call.span = Span(name.span.start, closing.span.end)
+            return self._postfix_suffix(call)
 
         self._fail(self._peek(), "expected an expression")
 

@@ -420,22 +420,30 @@ def _probe(path, text, start, tokens, buffers, import_cache):
     return [], False
 
 
+def code_tokens(source: SourceFile, offset: int) -> list[Token] | None:
+    """Return the code prefix, or None in a literal or comment."""
+    try:
+        # A line comment swallows the sentinel; a string or block comment
+        # produces a lexer error. Do not offer code inside either one.
+        tokens = Lexer(SourceFile(source.path, source.text[:offset] + ';')).tokenize(incomplete_fields=True)[:-1]
+    except (CompileError, RecursionError):
+        return None
+    if not tokens or tokens.pop().span.start != offset:
+        return None
+    # The sentinel splits an escaped '{{' in two and invents a field.
+    if (tokens and tokens[-1].kind == 'F_OPEN' and tokens[-1].span.end == offset
+            and source.text.startswith('{', offset)):
+        return None
+    return tokens
+
+
 def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path, bytes], index: Index | None,
                 *, import_cache: ImportTokenCache | None = None):
     """A trailing dot is a parse error. Recover imports from tokens up to the cursor,
     then let the actual project loader check visibility on a temporary root.
     """
-    try:
-        # A line comment swallows the sentinel; a string or block comment
-        # produces a lexer error. Do not offer code inside either one.
-        tokens = Lexer(SourceFile(str(path), source.text[:offset] + ';')).tokenize(incomplete_fields=True)[:-1]
-    except (CompileError, RecursionError):
-        return []
-    if not tokens or tokens.pop().span.start != offset:
-        return []
-    # The sentinel splits an escaped '{{' in two and invents a field.
-    if (tokens and tokens[-1].kind == 'F_OPEN' and tokens[-1].span.end == offset
-            and source.text.startswith('{', offset)):
+    tokens = code_tokens(source, offset)
+    if tokens is None:
         return []
     start = offset
     if tokens and tokens[-1].kind == 'IDENTIFIER' and tokens[-1].span.end == offset:
