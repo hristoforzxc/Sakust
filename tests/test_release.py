@@ -2,6 +2,7 @@ import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from tools import release as r
@@ -57,3 +58,27 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'differs'):
                     r.verify(self.root, self.commit)
                 (self.root / name).write_bytes(name.encode())
+
+    def test_prepare_can_retry_without_overwriting_output(self):
+        output = self.root / 'build' / 'publish'
+        (self.root / r.KIT).rename(self.root / 'windows-x64.zip')
+        with patch.object(r.subprocess, 'check_output', return_value=self.commit), \
+                patch.object(r.subprocess, 'run', side_effect=self.copy_source), \
+                patch.object(r, 'ROOT', self.root):
+            args = self.root, self.root / r.VSIX, output, 'v' + r.__version__
+            with self.assertRaises(FileNotFoundError):
+                r.prepare(*args)
+            self.assertEqual(list(output.parent.iterdir()), [])
+            (self.root / r.COURSE).rename(self.root / 'sakust-academy.zip')
+            (self.root / 'benchmarks').mkdir()
+            for name in r.BENCHMARKS:
+                (self.root / name).rename(self.root / 'benchmarks' / name)
+            r.prepare(*args)
+            self.assertEqual(len(list(output.iterdir())), 9)
+            with self.assertRaises(FileExistsError):
+                r.prepare(*args)
+            r.verify(output, self.commit)
+
+    def copy_source(self, command, **kwargs):
+        path = next(v.removeprefix('--output=') for v in command if v.startswith('--output='))
+        Path(path).write_bytes((self.root / r.SOURCE).read_bytes())

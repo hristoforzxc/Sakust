@@ -241,6 +241,7 @@ jobs:
 
   release:
     needs: test
+    concurrency: release-${{ github.ref }}
     if: github.event_name == 'push' && github.ref == 'refs/tags/v0.3.0' && github.repository == 'hristoforzxc/Sakust'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -282,25 +283,10 @@ jobs:
             test -s "$asset"
             grep -Fqx "$(sha256sum "$asset")" SHA256SUMS
           done
-      - name: Publish a new draft only after all uploads match
+      - name: Resume this run’s draft and publish after all uploads match
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_DIR: ${{ steps.assets.outcome == 'failure' && 'retry' || 'publish' }}
         run: |
-          set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title 'Sakust 0.3.0' \
-            --notes-file docs/release-0.3.0.ru.md "$INPUT_DIR"/*
-          api="repos/$GITHUB_REPOSITORY/releases"
-          id=$(gh api "$api" --jq '.[] | select(.tag_name == "v0.3.0" and .draft) | .id')
-          [[ "$id" =~ ^[0-9]+$ ]]
-          gh api "$api/$id/assets" --jq '.[] | [.name, .id, .state] | @tsv' > uploads.tsv
-          test "$(wc -l < uploads.tsv)" -eq 9
-          mkdir verified
-          while IFS=$'\t' read -r name asset state; do
-            [[ "$name" =~ ^[A-Za-z0-9_.-]+$ && "$asset" =~ ^[0-9]+$ && "$state" == uploaded ]]
-            gh api -H 'Accept: application/octet-stream' "$api/assets/$asset" > "verified/$name"
-            cmp "$INPUT_DIR/$name" "verified/$name"
-          done < uploads.tsv
-          diff -qr "$INPUT_DIR" verified
-          gh api --method PATCH "$api/$id" -F draft=false --jq '.html_url'
+          python3 -m tools.publish_release "$INPUT_DIR"

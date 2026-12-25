@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,7 +70,18 @@ def prepare(dist, vsix, output, tag):
     if tag != 'v' + __version__:
         raise ValueError('Release tag must match v' + __version__)
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    output.mkdir(parents=True, exist_ok=False)
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as scratch:
+        staged = Path(scratch) / 'publish'
+        staged.mkdir()
+        count = assemble(dist, vsix, staged, commit)
+        staged.rename(output)
+    print('PASS', tag, commit, count, 'release assets and SHA256SUMS')
+
+
+def assemble(dist, vsix, output, commit):
     inputs = {KIT: dist / 'windows-x64.zip', COURSE: dist / 'sakust-academy.zip',
               WHEEL: dist / WHEEL, VSIX: vsix, CLI: dist / CLI}
     inputs.update({name: ROOT / 'benchmarks' / name for name in BENCHMARKS})
@@ -83,7 +95,7 @@ def prepare(dist, vsix, output, tag):
         with path.open('rb') as stream:
             files[path.name] = file_digest(stream, 'sha256').hexdigest()
     (output / 'SHA256SUMS').write_bytes(manifest(files))
-    print('PASS', tag, commit, len(files), 'release assets and SHA256SUMS')
+    return len(files)
 
 
 if __name__ == '__main__':
