@@ -5,11 +5,24 @@
     { "name": "comment.line.double-slash.sakust", "match": "//.*$" },
     { "name": "comment.block.sakust", "begin": "/\\*", "end": "\\*/" },
     {
-      "name": "string.quoted.double.sakust", "begin": "\"", "end": "\"|$",
+      "name": "string.quoted.double.interpolated.sakust", "begin": "\\b(f)\"", "end": "\"|$",
+      "beginCaptures": { "1": { "name": "storage.type.string.sakust" } },
       "patterns": [
-        { "name": "constant.character.escape.sakust", "match": "\\\\[nrt\"\\\\]" },
-        { "name": "invalid.illegal.escape.sakust", "match": "\\\\." }
+        { "include": "#escapes" },
+        { "name": "constant.character.escape.sakust", "match": "\\{\\{|\\}\\}" },
+        {
+          "name": "meta.interpolation.sakust", "contentName": "meta.embedded.expression.sakust",
+          "begin": "\\{", "end": "\\}|$",
+          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.sakust" } },
+          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.sakust" } },
+          "patterns": [{ "include": "#field" }]
+        },
+        { "name": "invalid.illegal.brace.sakust", "match": "\\}" }
       ]
+    },
+    {
+      "name": "string.quoted.double.sakust", "begin": "\"", "end": "\"|$",
+      "patterns": [{ "include": "#escapes" }]
     },
     {
       "match": "\\b(func|struct|enum)\\s+([A-Za-z_][A-Za-z_0-9]*)",
@@ -23,5 +36,20 @@
     { "name": "constant.numeric.sakust", "match": "\\b[0-9]+(?:\\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?\\b" },
     { "name": "entity.name.function.sakust", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*(?:<[^;(){}]*>\\s*)?\\()" },
     { "name": "keyword.operator.sakust", "match": "=>|->|\\.\\.|&&|\\|\\||[=!<>]=?|[-+*/%?]" }
-  ]
+  ],
+  "repository": {
+    "escapes": {
+      "patterns": [
+        { "name": "constant.character.escape.sakust", "match": "\\\\[nrt\"\\\\]" },
+        { "name": "invalid.illegal.escape.sakust", "match": "\\\\." }
+      ]
+    },
+    "field": {
+      "patterns": [
+        { "name": "comment.block.sakust", "begin": "/\\*", "end": "\\*/|$" },
+        { "name": "meta.brace.sakust", "begin": "\\{", "end": "\\}|$", "patterns": [{ "include": "#field" }] },
+        { "include": "$self" }
+      ]
+    }
+  }
 }

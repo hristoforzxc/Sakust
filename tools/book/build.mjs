@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
 import { marked, Renderer } from 'marked';
+import { highlight as renderCode } from './highlight.mjs';
 
 const root = resolve(process.argv[2]);
 const read = name => readFileSync(resolve(root, name), 'utf8').replaceAll('\r\n', '\n');
@@ -24,15 +25,7 @@ const references = new Set();
 const solutions = new Set();
 const escape = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const slug = s => s.toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, '').replaceAll(' ', '-');
-const keywords = new Set('func pub import let var return if else while for in break continue struct enum match extern defer true false'.split(' '));
-function highlight(text) {
-    const tokens = /\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"|\b[A-Za-z_]\w*\b|\b\d+(?:\.\d+)?\b|[\s\S]/g;
-    return Array.from(text.matchAll(tokens), ([t]) => {
-        const type = t.startsWith('//') ? 'comment' : t.startsWith('"') ? 'string' :
-            keywords.has(t) ? 'keyword' : /^[A-Z]/.test(t) ? 'type' : /^\d/.test(t) ? 'number' : '';
-        return type ? `<span class="${type}">${escape(t)}</span>` : escape(t);
-    }).join('');
-}
+const highlight = text => renderCode(text, escape);
 
 function render([id, file, title], position) {
     let number = 0;

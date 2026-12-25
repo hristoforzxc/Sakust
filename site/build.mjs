@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { dirname, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { home, lesson, practice, layout, icon, esc, repository, tracks } from './views.mjs';
+import { highlight as renderCode } from '../tools/book/highlight.mjs';
 
 const site = dirname(fileURLToPath(import.meta.url));
 const root = resolve(site, '..');
@@ -59,15 +60,7 @@ const projects = new Map(resources.filter(r => r.file.startsWith('site/projects/
 const events = read('examples/ledger/events.jsonl').trim().split('\n');
 const data = { chapters, groups, resources, version, solutions, lab, diagnostics, projects, events };
 const anchor = text => text.toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, '').replaceAll(' ', '-');
-const keyword = new Set('func pub import let var return if else while for in break continue struct enum match extern defer true false'.split(' '));
-function highlight(text) {
-    const tokens = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"|\b[A-Za-z_]\w*\b|\b\d+(?:\.\d+)?\b|[\s\S]/g;
-    return Array.from(text.matchAll(tokens), ([t]) => {
-        const type = t.startsWith('//') || t.startsWith('/*') ? 'comment' : t.startsWith('"') ? 'string' :
-            keyword.has(t) ? 'keyword' : /^[A-Z]/.test(t) ? 'type' : /^\d/.test(t) ? 'number' : '';
-        return type ? `<span class="tok-${type}">${esc(t)}</span>` : esc(t);
-    }).join('');
-}
+const highlight = text => renderCode(text, esc, 'tok-');
 function localTarget(file, path) {
     const target = posix.join(posix.dirname(file), path);
     if (target.startsWith('..') || /[:\\]/.test(target) || !existsSync(resolve(root, target))) {

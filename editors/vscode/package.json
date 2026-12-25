@@ -25,6 +25,14 @@
     }
   },
   "dependencies": {"vscode-languageclient": "12.0.0"},
-  "scripts": {"package": "vsce package --skip-license --githubBranch main"},
-  "devDependencies": {"@vscode/vsce": "4.1.1"}
+  "scripts": {
+    "test": "node test/highlight.mjs",
+    "prepackage": "npm test",
+    "package": "vsce package --skip-license --githubBranch main"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.2.0"
+  }
 }
