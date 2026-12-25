@@ -146,7 +146,8 @@ def _compiler_environment() -> dict[str, str]:
 
 def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
                    link_c: tuple[Path, ...] = (), header: Path | None = None,
-                   libraries: tuple[str, ...] = (), threads: bool = False) -> None:
+                   libraries: tuple[str, ...] = (), threads: bool = False,
+                   cache_dir: Path | None = None) -> None:
     adapters = []
     stems = {c_file.stem.casefold()}
     for path in link_c:
@@ -197,6 +198,14 @@ def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
         command.extend(f'-l{name}' for name in libraries)
         command.extend(["-lm", "-o", str(output_path)])
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    if cache_dir is not None and target == 'native' and not adapters and header is None:
+        from .build_cache import cached_build
+        cached_build(cache_dir, c_file, output_path, command, environment, _invoke)
+    else:
+        _invoke(command, environment)
+
+
+def _invoke(command: list[str], environment: dict[str, str] | None) -> None:
     result = subprocess.run(
         command,
         capture_output=True,

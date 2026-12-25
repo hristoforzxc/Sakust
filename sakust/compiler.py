@@ -30,7 +30,8 @@ class Compilation:
     def emit_header(self) -> str:
         return CEmitter(self.checked).ffi_header()
 
-    def link(self, c_file: Path, output: Path, target: str, link_c: tuple[Path, ...]) -> None:
+    def link(self, c_file: Path, output: Path, target: str, link_c: tuple[Path, ...], *,
+             cache_dir: Path | None = None) -> None:
         header = None
         libraries = []
         for module in self.program.modules:
@@ -52,7 +53,7 @@ class Compilation:
         elif link_c:
             raise NativeCompilerError('--link-c requires at least one extern declaration')
         compile_c_file(c_file, output, target, link_c=link_c, header=header, libraries=tuple(libraries),
-                       threads=self.checked.threaded)
+                       threads=self.checked.threaded, cache_dir=cache_dir)
 
     def output_path(self, path: Path) -> Path:
         output = path.resolve()
@@ -246,22 +247,22 @@ def _decode_source(path: Path, data: bytes) -> SourceFile:
 
 
 def build_executable(compilation: Compilation, output_path: Path, target: str = "native", *,
-                     link_c: tuple[Path, ...] = ()) -> Path:
+                     link_c: tuple[Path, ...] = (), cache_dir: Path | None = None) -> Path:
     output_path = compilation.output_path(output_path)
     with tempfile.TemporaryDirectory(prefix="sakust-") as temporary_directory:
         c_file = Path(temporary_directory) / "generated.c"
         c_file.write_text(compilation.emit_c(), encoding="ascii", newline="\n")
-        compilation.link(c_file, output_path, target, link_c)
+        compilation.link(c_file, output_path, target, link_c, cache_dir=cache_dir)
     return output_path
 
 
 def run_executable(compilation: Compilation, arguments: list[str] | None = None, *,
-                   link_c: tuple[Path, ...] = ()) -> int:
+                   link_c: tuple[Path, ...] = (), cache_dir: Path | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="sakust-run-") as temporary_directory:
         output_path = Path(temporary_directory) / (
             "program.exe" if os.name == "nt" else "program"
         )
-        build_executable(compilation, output_path, link_c=link_c)
+        build_executable(compilation, output_path, link_c=link_c, cache_dir=cache_dir)
         try:
             return subprocess.run(
                 [str(output_path), *(arguments or [])], check=False

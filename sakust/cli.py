@@ -84,6 +84,8 @@ def _parser() -> argparse.ArgumentParser:
     for command in (check, build, emit, run):
         command.add_argument('source', type=Path, help='a .sak file, package directory or sakust.toml')
     for command in (build, run, test):
+        command.add_argument('--cache-dir', type=Path, metavar='DIR',
+                             help='reuse native builds in a trusted private directory (before the source for run)')
         command.add_argument('--link-c', type=Path, action='append', default=[], metavar='ADAPTER.c',
                              help='compile a C11 adapter (repeatable, before the source for run)')
     run.add_argument("program_args", nargs=argparse.REMAINDER, help="arguments passed to the program")
@@ -164,7 +166,8 @@ def main(arguments: list[str] | None = None) -> int:
         if options.command == 'test':
             if options.timeout < 1:
                 parser.error('--timeout must be positive')
-            return run_tests(options.source, options.filter, options.timeout, link_c=tuple(options.link_c))
+            return run_tests(options.source, options.filter, options.timeout, link_c=tuple(options.link_c),
+                             cache_dir=options.cache_dir)
         if options.command == 'check' and options.json:
             return _check_json(options.source)
 
@@ -191,7 +194,8 @@ def main(arguments: list[str] | None = None) -> int:
                 package = compilation.project.root
                 source = package.directory / 'build' / f'{package.name}.sak'
             output_path = options.output or executable_path(source, options.target)
-            built_path = build_executable(compilation, output_path, options.target, link_c=tuple(options.link_c))
+            built_path = build_executable(compilation, output_path, options.target,
+                                          link_c=tuple(options.link_c), cache_dir=options.cache_dir)
             print(f"built {built_path}")
             return 0
 
@@ -199,7 +203,8 @@ def main(arguments: list[str] | None = None) -> int:
             program_args = options.program_args
             if program_args and program_args[0] == "--":
                 program_args = program_args[1:]
-            return run_executable(compilation, program_args, link_c=tuple(options.link_c))
+            return run_executable(compilation, program_args, link_c=tuple(options.link_c),
+                                  cache_dir=options.cache_dir)
 
         parser.error(f"unknown command: {options.command}")
     except CompileError as error:

@@ -221,6 +221,29 @@ py -3.12 -m sakust build examples/metrics --target wasm32-wasi -o build/metrics.
 Get-Content examples/metrics/records.jsonl | node --no-warnings tests/wasi.cjs build/metrics.wasm
 ```
 
+For repeated native builds, choose a **private, trusted** cache directory.
+`build` and `run` can reuse each other's executables even when the output path
+or program arguments change. Put `--cache-dir` before the source for `run`.
+
+```powershell
+$cache = Join-Path $env:LOCALAPPDATA 'Sakust/build-cache'
+py -3.12 -m sakust build --cache-dir $cache examples/word_count.sak
+py -3.12 -m sakust run --cache-dir $cache examples/word_count.sak -- README.md
+```
+
+Every invocation checks the project lock, imports and types, then emits C.
+Only an identical translation unit, including the embedded runtime, can reuse
+a native build. The key also covers the Sakust version, compiler options,
+tool paths, sizes and timestamps, and selected build environment variables.
+Cross-compilation and `--link-c` always use the compiler. Without `--cache-dir`
+there is no persistent cache. Unreadable or damaged entries trigger a rebuild.
+
+Keep the directory outside shared or downloaded trees. A checksum detects
+accidental damage. Anyone with write access could replace a program and its
+checksum. Clear the directory to reclaim space or after changing system
+headers, libraries or compiler wrappers in place. Entries have no automatic
+expiration. Omit `--cache-dir` for clean release builds.
+
 Use `sakust.cmd` when invoking the CLI from another working directory:
 
 ```powershell
@@ -303,6 +326,14 @@ for `test`. The runner compiles once and runs each matching test in its own
 process, without invoking `main`. Tests have no parameters, type parameters
 or return value. A failure, a timeout (default 30 seconds per test), or no
 matches gives status 1. Dependency tests run in their own package.
+
+`python -m sakust test examples/series --cache-dir DIR --filter summary`
+uses the same private native build cache described above. Test executables
+live under `DIR/tests`, separate from regular programs. Filters that select
+the same tests in the same order can reuse a build. Every invocation runs
+the selected tests again in fresh processes with the current `--timeout`.
+Test results are never cached. C adapters supplied with `--link-c` always
+trigger a fresh native build.
 
 ### Fetch an exact package release
 

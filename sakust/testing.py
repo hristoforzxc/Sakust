@@ -12,7 +12,8 @@ from .project import ProjectError
 from .source import CompileError
 
 
-def run_tests(path: Path, pattern: str, timeout: int, *, link_c: tuple[Path, ...] = ()) -> int:
+def run_tests(path: Path, pattern: str, timeout: int, *, link_c: tuple[Path, ...] = (),
+              cache_dir: Path | None = None) -> int:
     compilation = compile_source_file(path, testing=True)
     package = compilation.project.root.name if compilation.project else None
     tests = {}
@@ -38,7 +39,10 @@ def run_tests(path: Path, pattern: str, timeout: int, *, link_c: tuple[Path, ...
         exe = Path(temp) / ('tests.exe' if os.name == 'nt' else 'tests')
         c = CEmitter(compilation.checked).emit(tests=tuple(tests[name] for name in names))
         source.write_text(c, encoding='ascii', newline='\n')
-        compilation.link(source, exe, 'native', link_c)
+        # The generated switch contains the selected functions in runner order.
+        # Only filters selecting exactly the same suite can share its executable.
+        suite_cache = cache_dir / 'tests' if cache_dir is not None else None
+        compilation.link(source, exe, 'native', link_c, cache_dir=suite_cache)
         for index, name in enumerate(names):
             try:
                 run = subprocess.run([exe, str(index)], timeout=timeout, stdin=subprocess.DEVNULL)
