@@ -66,8 +66,27 @@ func test_z() { assert(true, "works"); }
         self.assertIn('FAIL test_assert', out)
         self.assertNotIn('DO NOT RUN', out + err)
         self.assertIn('проверка.sak:4:5: assertion failed: wrong ёж', err)
+        self.assertNotIn(str(self.root), err)
         self.assertIn('division by zero', err)
         self.assertEqual(self.cli('run', self.source)[0].strip(), 'DO NOT RUN')
+
+    def test_runtime_locations_use_logical_paths_and_are_relocatable(self):
+        outputs = []
+        for folder in ('first build', 'вторая сборка'):
+            root = self.root / folder
+            (root / 'inner').mkdir(parents=True)
+            (root / 'inner/checks.sak').write_text(
+                'pub func check() { assert(false, "nested"); }', encoding='utf-8')
+            entry = root / 'проверка.sak'
+            entry.write_text('import inner.checks; func main() { assert(true, "root"); inner.checks.check(); }',
+                             encoding='utf-8')
+            generated = root / 'test.c'
+            self.cli('emit-c', entry, '-o', generated)
+            outputs.append(generated.read_bytes())
+        self.assertEqual(outputs[0], outputs[1])
+        _, err = self.cli('run', entry, code=70)
+        self.assertIn('inner/checks.sak:1:20: assertion failed: nested', err)
+        self.assertNotIn(str(self.root), err)
 
     def test_library_modules_have_distinct_test_names_and_exclude_other_packages(self):
         self.cli('init', self.root / 'component', '--lib')

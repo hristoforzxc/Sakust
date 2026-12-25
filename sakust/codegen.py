@@ -547,6 +547,12 @@ class CEmitter:
     def _emit_function(self, function: ast.FunctionDecl) -> None:
         self.constant_ints = {}
         self.source = self.sources[function.module_path]
+        # Runtime diagnostics must survive relocation without embedding the build host's
+        # directories. Keep the logical module prefix to disambiguate equal basenames.
+        filename = Path(self.source.path).name
+        parts = function.module_path
+        prefix = parts[:-1] if parts and filename == parts[-1] + '.sak' else parts
+        self.source_label = '/'.join((*prefix, filename))
         self._line(self._prototype(function) + " {")
         self.indent += 1
         self.root = None
@@ -1594,7 +1600,7 @@ class CEmitter:
             return '(fflush(stdout) ? sk_runtime_error("could not flush standard output") : (void)0)'
         if name == 'assert':
             line, column = self.source.location(call.name_span.start)
-            values = [*values, self._c_string(f'{self.source.path}:{line}:{column}')]
+            values = [*values, self._c_string(f'{self.source_label}:{line}:{column}')]
         if name == 'slice' and call.inferred_type == 'Bytes':
             name = 'slice_bytes'
         elif name in ARRAY_BUILTIN_NAMES:
