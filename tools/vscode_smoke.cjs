@@ -117,6 +117,21 @@ async function exercise() {
     const contextual = await execute('vscode.executeCompletionItemProvider', uri, shorthand, ':');
     assert.ok(contextual.items.some(c => c.label === 'Ok' && c.detail.includes('::Ok(Array<T>)')));
     assert.ok(contextual.items.some(c => c.label === 'Err' && c.detail.includes('::Err(String)')));
+    const lambda = '    print(array_any([0, 3], item => item > limit));';
+    const lambdas = ['func main() {', '    let limit = 2;', lambda, '}'];
+    const prior = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+    assert.ok(await editor.edit(change => change.replace(prior, lambdas.join('\n'))));
+    const use = new vscode.Position(2, lambda.lastIndexOf('item'));
+    const [binding] = await execute('vscode.executeDefinitionProvider', uri, use);
+    assert.equal((binding.range || binding.targetSelectionRange).start.character, lambda.indexOf('item'));
+    const [capture] = await execute('vscode.executeDefinitionProvider', uri, new vscode.Position(2, lambda.indexOf('limit')));
+    assert.equal((capture.range || capture.targetSelectionRange).start.line, 1);
+    const [signature] = await execute('vscode.executeHoverProvider', uri, new vscode.Position(2, lambda.indexOf('=>')));
+    assert.ok(signature.contents.some(c => (c.value || c).includes('Bool') && (c.value || c).includes('Int')));
+    const renamed = await execute('vscode.executeDocumentRenameProvider', uri, use, 'duration');
+    assert.equal(renamed.get(uri).length, 2);
+    assert.ok(await vscode.workspace.applyEdit(renamed));
+    assert.equal(doc.lineAt(2).text, lambda.replaceAll('item', 'duration'));
     const unformatted = 'func main(){print("ёж😀");}';
     const buffer = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
     assert.ok(await editor.edit(change => change.replace(buffer, unformatted)));
@@ -134,9 +149,9 @@ async function exercise() {
     assert.ok(doc.isDirty);
     await execute('workbench.action.files.revert');
     return {ok: true, editor: vscode.version, client: extension.packageJSON.version, references: refs.length,
-            definition: 'helper.sak, Found, Result::Err', diagnostic: [diagnostic.message, incomplete.message, mismatch.message],
+            definition: 'helper.sak, Found, Result::Err, lambda parameter and capture', diagnostic: [diagnostic.message, incomplete.message, mismatch.message],
             completion: 'echo, value: Int, missing arm, Found(Int), ::Ok(Array<T>), ::Err(String)',
-            rename: 'reading, quantity', formatting: 'unsaved Unicode document, stable second pass'};
+            rename: 'reading, quantity, duration', formatting: 'unsaved Unicode document, stable second pass'};
 }
 
 exports.run = async () => {

@@ -231,6 +231,32 @@ class LanguageServerTests(unittest.TestCase):
         self.assertIn('twice(x: Int)', replies[3]['result']['contents']['value'])
         self.assertTrue({'array_map', 'array_filter', 'array_fold'} <= {v['label'] for v in replies[4]['result']})
 
+    def test_lambda_parameter_capture_rename_and_no_duplicate_references(self):
+        p = self.path
+        line = '    let data = array_map([1], item => array_any([2], n => item + n > limit));'
+        text = 'func main() {\n    let item = "outer"; let limit = 2;\n' + line + '\n    print(item);\n}'
+        replies, reports = self.exchange(START + opened(p, text) +
+            query('hover', 1, p, 2, line.index('=>')) +
+            query('definition', 2, p, 2, line.rindex('item')) +
+            query('rename', 3, p, 2, line.index('item'), newName='value') +
+            query('references', 4, p, 2, line.index('limit'), context={'includeDeclaration': False}) +
+            query('rename', 5, p, 2, line.index('item'), newName='limit') +
+            query('completion', 6, p, 2, line.rindex('item')) +
+            query('hover', 7, p, 2, line.index('array_any')) + STOP)
+        self.assertFalse(any(r['diagnostics'] for r in reports), reports)
+        self.assertIn('(Int) => Bool', replies[1]['result']['contents']['value'])
+        start, end = line.index('item'), line.rindex('item')
+        self.assertEqual(replies[2]['result']['range'], region(2, start, start + 4))
+        edits = replies[3]['result']['changes'][p.as_uri()]
+        self.assertEqual([e['range'] for e in edits], [region(2, at, at + 4) for at in (start, end)])
+        at = line.index('limit')
+        self.assertEqual([e['range'] for e in replies[4]['result']], [region(2, at, at + 5)])
+        self.assertIn('change which declaration', replies[5]['error']['message'])
+        items = {i['label']: i for i in replies[6]['result']}
+        self.assertTrue({'item', 'limit', 'n', 'array_all', 'array_any'} <= items.keys())
+        self.assertEqual(items['item']['detail'], 'Int')
+        self.assertIn('array_any(Array<Int>, (Int) => Bool) -> Bool', replies[7]['result']['contents']['value'])
+
     def test_indexed_loop_hover_and_rename_keep_the_source_binding(self):
         p = self.path
         line = '    for pos, item in item { print(pos); print(item); }'

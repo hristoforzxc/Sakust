@@ -460,7 +460,39 @@ class Parser:
             name.span,
         )
 
+    def _lambda_head(self) -> bool:
+        # Commit only when the arrow follows a parameter list. A parenthesized
+        # variable, comparison or function call remains a grouped expression.
+        if self._check('IDENTIFIER'):
+            return self._check_next('FAT_ARROW')
+        if not self._check('LEFT_PAREN'):
+            return False
+        cursor = self.current + 1
+        while self.tokens[cursor].kind == 'IDENTIFIER':
+            cursor += 1
+            if self.tokens[cursor].kind != 'COMMA':
+                break
+            cursor += 1
+        return self.tokens[cursor].kind == 'RIGHT_PAREN' and self.tokens[cursor + 1].kind == 'FAT_ARROW'
+
     def _expression(self, *, allow_struct_literals: bool = True) -> ast.Expr:
+        if self._lambda_head():
+            start = self._peek().span.start
+            params = []
+            if self._match('LEFT_PAREN'):
+                self._mark(self._previous(), 'GROUP_OPEN')
+                while self._check('IDENTIFIER'):
+                    name = self._advance()
+                    params.append(ast.NameExpr(name.span, name.text))
+                    if not self._match('COMMA'):
+                        break
+                self._consume('RIGHT_PAREN', "expected ')' after lambda parameters")
+            else:
+                name = self._advance()
+                params.append(ast.NameExpr(name.span, name.text))
+            self._consume('FAT_ARROW', "expected '=>' after lambda parameters")
+            body = self._expression(allow_struct_literals=allow_struct_literals)
+            return ast.LambdaExpr(Span(start, body.span.end), params, body)
         return self._binary_expression(0, allow_struct_literals)
 
     def _binary_expression(self, level: int, allow_struct_literals: bool) -> ast.Expr:

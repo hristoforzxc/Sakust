@@ -52,6 +52,7 @@ class Lexer:
     _DOUBLE_CHARACTER_TOKENS = {
         "::": "DOUBLE_COLON",
         "->": "ARROW",
+        "=>": "FAT_ARROW",
         "..": "RANGE",
         "==": "EQUAL_EQUAL",
         "!=": "BANG_EQUAL",

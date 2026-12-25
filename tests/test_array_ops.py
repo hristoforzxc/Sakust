@@ -8,7 +8,8 @@ import tempfile
 import unittest
 
 from sakust.compiler import build_executable, compile_source_file
-from sakust.source import CompileError
+from sakust.formatter import format_source
+from sakust.source import CompileError, SourceFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +22,18 @@ PIPELINE = '''
         let data = [3, 0, -5, 3, 4];
         print(array_fold(array_map(array_filter(data, odd), label), "go", append));
         print(len(data));
+    }
+'''
+
+LAMBDAS = '''
+    func main() {
+        let limit = 3;
+        let xs = array_filter([0, 3, 4, 7, 4], n => n > limit);
+        let label = copy_text("#");
+        print(join(array_map(xs, (n) => label + str(n)), ","));
+        print(array_fold(xs, 0, (total, n) => total * 10 + n));
+        print(array_any(xs, n => n == 7));
+        print(array_all(xs, n => n > limit));
     }
 '''
 
@@ -50,6 +63,188 @@ class ArrayOperations(unittest.TestCase):
 
     def test_pipeline_preserves_order_duplicates_and_input(self):
         self.assertEqual(self.run_program(PIPELINE, stress=True).stdout, b'go/#3/#-5/#3\n5\n')
+
+    def test_lambda_captures_with_order_and_duplicates(self):
+        p = self.run_program(LAMBDAS, stress=True)
+        self.assertEqual(p.stdout, b'#4,#7,#4\n474\ntrue\ntrue\n')
+
+    def test_any_all_short_circuit_empty_and_named_predicates(self):
+        p = self.run_program('''
+            func positive(n: Int) -> Bool { print(n); return n > 0; }
+            func values() -> Array<Int> { print("start"); return [1, 2, 0]; }
+            func main() {
+                print(array_any([], positive));
+                print(array_all([], x => positive(x)));
+                print(array_any([-1, 1, 2], positive));
+                print(array_all([1, -2, 3], x => positive(x)));
+                print(array_any(values(), n => 6 / n == 3));
+                print(array_all(values(), n => 6 / n != 3));
+                print(array_any([0, 0], n => n != 0));
+                print(array_all([1, 1], positive));
+            }
+        ''')
+        self.assertEqual(p.stdout, b'false\ntrue\n-1\n1\ntrue\n1\n-2\nfalse\nstart\ntrue\nstart\nfalse\nfalse\n1\n1\ntrue\n')
+
+    def test_lambda_nested_captures_shadowing_and_expression_order(self):
+        p = self.run_program('''
+            func source() -> Array<Int> { print("source"); return [1, 3]; }
+            func seed() -> String { print("seed"); return copy_text("s"); }
+            func main() {
+                let x = 100;
+                let label = copy_text("x");
+                let out = array_fold(source(), seed(), (s, x) =>
+                    s + join(array_map([x, x + 1], y => label + str(x * y)), ":"));
+                print(out);
+                let nested = array_map([1, 2], x => array_map([x, 7], x => x * 3)[0] + x);
+                print(nested[0]); print(nested[1]); print(x);
+                print(array_all([[1, 2], [3]], xs => array_any(xs, x => x < 4)));
+            }
+        ''', stress=True)
+        self.assertEqual(p.stdout, b'source\nseed\nsx1:x2x9:x12\n4\n8\n100\ntrue\n')
+
+    def test_specialized_captures_and_result_hints(self):
+        (self.root / 'scale.sak').write_text('''
+            pub func times<T: Number>(xs: Array<T>, by: T) -> Array<T> {
+                return array_map(xs, x => x * by);
+            }
+            pub func matches<T: Equatable>(xs: Array<T>, value: T) -> Bool {
+                return array_any(xs, x => x == value);
+            }
+        ''', 'utf-8')
+        p = self.run_program('''
+            import scale;
+            import std.result;
+            func main() {
+                print(scale.times([2, 7], 3)[1]);
+                print(scale.times([0.5, 2.5], 1.5)[0]);
+                print(scale.matches([1, 2], 3));
+                print(scale.matches([copy_text("ok")], copy_text("ok")));
+                let out: Array<Result<Int, String>> = array_map([3, 8], n => ::Ok(n));
+                let last = array_fold([4, 5], out[0], (prev, x) => ::Ok(x));
+                match last { Ok(n) { print(n); } Err(e) { eprint(e); } }
+            }
+        ''', stress=True)
+        self.assertEqual(p.stdout, b'21\n0.75\nfalse\ntrue\n5\n')
+
+    def test_defer_snapshots_values_and_shares_collections_through_propagation(self):
+        p = self.run_program('''
+            import std.result;
+            func log(s: String) -> String { print(s); return copy_text(s); }
+            func check() -> Result<Int, String> {
+                var text = copy_text("old");
+                var cols = [copy_text("a")];
+                var indices = [0];
+                defer array_map(indices, i => log(text + cols[i]));
+                text = copy_text("new"); cols[0] = copy_text("b");
+                push(cols, "c"); push(indices, 1);
+                { let text = "shadow"; return ::Ok(std.result.integer("bad")?); }
+            }
+            func main() {
+                match check() { Err(e) { print("error"); } Ok(n) { print(n); } }
+            }
+        ''', stress=True)
+        self.assertEqual(p.stdout, b'oldb\noldc\nerror\n')
+
+    def test_defer_nested_only_capture_and_no_late_lookup_on_shadowed_return(self):
+        p = self.run_program('''
+            func show(s: String) -> String { print(s); return s; }
+            func work() -> String {
+                var prefix = copy_text("before");
+                defer array_map([2], x => array_map([3], y => show(prefix + str(x*y))));
+                prefix = copy_text("after");
+                { let prefix = copy_text("inside"); return prefix; }
+            }
+            func main() { print(work()); }
+        ''', stress=True)
+        self.assertEqual(p.stdout, b'before6\ninside\n')
+
+    def test_alias_changes_and_current_value_survives_collection(self):
+        p = self.run_program('''
+            func erase(xs: Array<String>, s: String) -> Bool {
+                xs[0] = copy_text("gone"); xs[1] = copy_text("later");
+                push(xs, s); pop(xs);
+                return copy_text(s) != "gone";
+            }
+            func main() {
+                var xs = [copy_text("first"), copy_text("second")];
+                print(join(array_filter(xs, s => erase(xs, s)), ":"));
+                var stack = [1, 3, 5];
+                print(array_fold([1, 2], 0, (a, n) => a + n * pop(stack)));
+                print(len(stack));
+            }
+        ''', stress=True)
+        self.assertEqual(p.stdout, b'first:later\n11\n1\n')
+
+    def test_lambda_worker_effects_and_parallel_caller(self):
+        p = self.run_program('''
+            func work(n: Int) -> Bool {
+                let ys = array_map([1, 2], x => str(n + x));
+                return array_any(ys, y => y == "5");
+            }
+            func main() { for v in parallel_map([2, 3, 4, 5], 2, work) { print(v); } }
+        ''', stress=True)
+        self.assertEqual(p.stdout, b'false\ntrue\ntrue\nfalse\n')
+        for pred in ['array_all([1], log)', 'array_any([1], x => log(x))',
+                     'array_all([1], x => array_any([x], y => false && log(y)))']:
+            with self.subTest(pred=pred), self.assertRaisesRegex(CompileError, "worker cannot call 'print'"):
+                self.compile('''
+                    func log(x: Int) -> Bool { print(x); return true; }
+                    func work(n: Int) -> Bool { return ''' + pred + '''; }
+                    func main() { parallel_map([1], 1, work); }
+                ''')
+
+    def test_lambda_diagnostics_and_no_escaping_closure(self):
+        for code, reason in [
+            ('let f = x => x;', 'only valid as the final callback'),
+            ('array_filter([1], (a, b) => true);', 'expects 1 parameter, found 2'),
+            ('array_fold([], 0, x => x);', 'expects 2 parameters, found 1'),
+            ('array_any([], () => true);', 'expects 1 parameter, found 0'),
+            ('array_fold([], 1, (x, x) => x);', 'already declared'),
+            ('array_map([], x => print(x));', 'cannot return Unit'),
+            ('array_all([1], x => x);', 'expected Bool, found Int'),
+            ('array_any([1], x => str(x));', 'expected Bool, found String'),
+            ('array_fold([], 0, (s, x) => s > x);', 'expected Int, found Bool'),
+            ('array_map([], x => missing + x);', "unknown variable 'missing'"),
+            ('array_map([], x => x); print(x);', "unknown variable 'x'"),
+            ('array_map([1], x => std.result.integer(str(x))?);', 'cannot return from a lambda'),
+            ('parallel_map([1], 2, x => x);', 'requires a named worker'),
+            ('array_map([], x => y => x + y);', 'only valid as the final callback'),
+            ('array_map([1], x => );', 'expected an expression'),
+        ]:
+            with self.subTest(code=code), self.assertRaisesRegex(CompileError, reason):
+                self.compile('import std.result; func main() { ' + code + ' }')
+
+    def test_lambda_gc_poll_limits_transient_allocations(self):
+        program = self.compile('''
+            func all(xs: Array<Int>) -> Bool { return array_all(xs, n => len(str(n)) > 0); }
+            func main() {
+                var xs: Array<Int> = []; reserve(xs, 60000);
+                for i in 0..60000 { push(xs, i); }
+                let name = copy_text("retained");
+                print(all(xs)); print(name);
+            }
+        ''')
+        c, exe = self.root / 'meter.c', self.root / 'meter.exe'
+        c.write_text((ROOT / 'tests/heap_meter.h').read_text('ascii') + '\n' + program.emit_c(), 'ascii')
+        program.link(c, exe, 'native', ())
+        p = subprocess.run([exe], capture_output=True, timeout=20)
+        self.assertEqual((p.returncode, p.stdout), (0, b'true\nretained\n'), p.stderr)
+        self.assertRegex(p.stderr, rb'^heap peak=[1-9]\d* live=0\s*$')
+
+    def test_lambda_formatter_preserves_grouped_arithmetic_and_comments(self):
+        raw = 'func main(){let z=array_fold([1,2],0,(a,x)=>a+(x));print(array_any([z],n=>/* hi */n>=1));}'
+        pretty = format_source(SourceFile('example.sak', raw))
+        self.assertIn('array_fold([1, 2], 0, (a, x) => a + (x))', pretty)
+        self.assertIn('array_any([z], n => /* hi */ n >= 1)', pretty)
+        self.assertEqual(pretty, format_source(SourceFile('example.sak', pretty)))
+        self.assertEqual(self.run_program(pretty).stdout, b'true\n')
+
+    @unittest.skipUnless(ZIG and shutil.which('node'), 'requires Zig and Node.js WASI')
+    def test_lambda_captures_and_predicates_on_wasi(self):
+        wasm = build_executable(self.compile(LAMBDAS), self.root / 'captures.wasm', 'wasm32-wasi')
+        p = subprocess.run(['node', '--no-warnings', ROOT / 'tests/wasi.cjs', wasm],
+                           capture_output=True, cwd=self.root, timeout=25)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b'#4,#7,#4\n474\ntrue\ntrue\n', b''))
 
     def test_source_seed_and_callback_order_empty_and_noncommutative_fold(self):
         run = self.run_program('''

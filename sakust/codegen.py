@@ -27,6 +27,7 @@ class CEmitter:
         self.handlers = {key: f'sk_handler_{i}' for i, key in enumerate(checked.server_handlers)}
         self.root: str | None = None
         self.deferred: list[tuple[ast.CallExpr, list[str]]] = []
+        self.lambda_slots: dict[str, str] = {}
         self.loop_start = 0
         self.unused_roots: dict[str, tuple[str, int]] = {}
         self.struct_traces: dict[str, str] = {}
@@ -1363,7 +1364,7 @@ class CEmitter:
                 self._line(f"{value}.sk_f_{field_name} = {field};")
             return value
         if isinstance(expression, ast.NameExpr):
-            return f"sk_v_{expression.name}"
+            return self.lambda_slots.get(expression.name, f"sk_v_{expression.name}")
         if isinstance(expression, ast.UnaryExpr):
             if (
                 expression.operator == "-"
@@ -1445,17 +1446,34 @@ class CEmitter:
 
     @staticmethod
     def _value_arguments(call: ast.CallExpr) -> list[ast.Expr]:
-        # A static callback is resolved at compile time, including in defer.
+        # Capture now, even if the loop runs during a later defer cleanup.
+        if call.array_lambda:
+            return [*call.arguments[:-1], *call.array_lambda.captures]
         return call.arguments[:-1] if call.parallel_worker or call.array_callback else call.arguments
+
+    def _invoke_lambda(self, expr: ast.LambdaExpr, captures: list[str], args: list[str]) -> str:
+        # Slots are unique C temporaries. Nested lambdas can shadow a parameter
+        # or capture it without looking up the caller's C identifier at cleanup.
+        outer = self.lambda_slots
+        self.lambda_slots = {p.name: slot for p, slot in zip(expr.captures, captures, strict=True)}
+        self.lambda_slots.update((p.name, slot) for p, slot in zip(expr.parameters, args, strict=True))
+        try:
+            return self._emit_expression(expr.body)
+        finally:
+            self.lambda_slots = outer
 
     def _emit_array_operation(self, call: ast.CallExpr, values: list[str]) -> str:
         key = call.array_callback
-        element = self.checked.signatures[key].parameters[-1]
+        expr = call.array_lambda
+        element = call.arguments[0].inferred_type[6:-1]
         source = values[0]
         end = self._temporary("Int", f"sk_array_len({source})")
         fold = call.name == 'array_fold'
+        predicate = call.name in ('array_any', 'array_all')
         if fold:
             result = self._temporary(call.inferred_type, values[1])
+        elif predicate:
+            result = self._temporary('Bool', 'true' if call.name == 'array_all' else 'false')
         else:
             output = call.inferred_type[6:-1]
             make = f"sk_array_make(sizeof({self._c_type(output)}), {self._tracer(output)}, 0)"
@@ -1469,14 +1487,25 @@ class CEmitter:
         index = self._new_temp_name()
         self._line(f"for (int64_t {index} = 0; {index} < {end}; ++{index}) {{")
         self.indent += 1
+        if expr:
+            # Named callbacks poll on function entry. Inline bodies allocating
+            # transient objects need the same safe point between iterations.
+            self._poll_loop(expr.body)
         item = self._temporary(element, '{0}')
         self._line(f"sk_array_get({source}, {index}, &{item}, sizeof({item}));")
         args = [result, item] if fold else [item]
-        if key in self.collectors:
-            args.insert(0, self._root_argument())
-        invoke = f"{self._function_symbol(*key)}({', '.join(args)})"
+        if expr:
+            invoke = self._invoke_lambda(expr, values[2 if fold else 1:], args)
+        else:
+            if key in self.collectors:
+                args.insert(0, self._root_argument())
+            invoke = f"{self._function_symbol(*key)}({', '.join(args)})"
         if fold:
             self._line(f"{result} = {invoke};")
+        elif predicate:
+            self._line(f"{result} = {invoke};")
+            stop = result if call.name == 'array_any' else '!' + result
+            self._line(f"if ({stop}) break;")
         elif call.name == 'array_filter':
             self._line(f"if ({invoke}) sk_array_push({result}, &{item}, sizeof({item}));")
         else:
@@ -1496,7 +1525,7 @@ class CEmitter:
         self._line(f'if ({error}.length) {result}.sk_data.sk_f_Err = {error};')
 
     def _call_with_values(self, call: ast.CallExpr, values: list[str]) -> str:
-        if call.array_callback is not None:
+        if call.array_callback is not None or call.array_lambda is not None:
             return self._emit_array_operation(call, values)
         if call.parallel_worker is not None:
             key = call.parallel_worker

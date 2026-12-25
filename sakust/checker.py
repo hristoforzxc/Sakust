@@ -72,7 +72,7 @@ BUILTIN_SIGNATURES = {
     "sqrt": ("Float", ("Float",)),
 }
 ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear"))
-ARRAY_OPERATIONS = frozenset(("array_map", "array_filter", "array_fold"))
+ARRAY_OPERATIONS = frozenset(("array_map", "array_filter", "array_fold", "array_any", "array_all"))
 MAP_BUILTIN_NAMES = frozenset(("has", "get_or"))
 BUILTIN_NAMES = frozenset(("print", "str", "parallel_map", "parallel_serve", "task_start", *BUILTIN_SIGNATURES,
                            *ARRAY_BUILTIN_NAMES, *ARRAY_OPERATIONS, *MAP_BUILTIN_NAMES))
@@ -167,6 +167,7 @@ class TypeChecker:
         self.structs: dict[str, ast.StructDecl] = {}
         self.layouts: dict[str, ast.StructDecl] = {}
         self.scopes: list[dict[str, Variable]] = []
+        self.lambda_scopes: list[tuple[int, dict[str, ast.NameExpr]]] = []
         self.type_bindings: dict[str, str] = {}
         self.current_template: str | None = None
         self.constraints: dict[str, str] = {}
@@ -636,7 +637,11 @@ class TypeChecker:
         return args[0]
 
     def _check_expression(self, expression: ast.Expr, expected: str | None = None) -> str:
+        if isinstance(expression, ast.LambdaExpr):
+            self._fail(expression.span, 'a lambda is only valid as the final callback of a sequential array operation')
         if isinstance(expression, ast.PropagateExpr):
+            if self.lambda_scopes:
+                self._fail(expression.operator_span, "'?' cannot return from a lambda; use a named function or a loop")
             return self._check_propagation(expression)
 
         if isinstance(expression, ast.IntExpr):
@@ -783,7 +788,7 @@ class TypeChecker:
 
         if isinstance(expression, ast.CallExpr):
             if not expression.module_path and expression.name in ARRAY_OPERATIONS:
-                return self._check_array_operation(expression)
+                return self._check_array_operation(expression, expected)
             if not expression.module_path and expression.name == 'task_start':
                 return self._check_task_start(expression)
             if not expression.module_path and expression.name == 'parallel_map':
@@ -996,12 +1001,34 @@ class TypeChecker:
             if name in self.layouts:
                 pending.extend(field.resolved_type for field in self.layouts[name].fields)
 
-    def _check_array_operation(self, call: ast.CallExpr) -> str:
+    def _check_lambda(self, call: ast.CallExpr, expr: ast.LambdaExpr, types: list[str],
+                      expected: str | None) -> str:
+        if len(expr.parameters) != len(types):
+            noun = 'parameter' if len(types) == 1 else 'parameters'
+            self._fail(expr.span, f'{call.name} lambda expects {len(types)} {noun}, found {len(expr.parameters)}')
+        captures = {}
+        self.lambda_scopes.append((len(self.scopes), captures))
+        self.scopes.append({})
+        try:
+            for param, t in zip(expr.parameters, types, strict=True):
+                param.inferred_type = t
+                self._declare(param.name, Variable(t, False, param.span, self._is_collection(t)), param.span)
+            result = self._check_expression(expr.body, expected)
+        finally:
+            self.scopes.pop()
+            self.lambda_scopes.pop()
+        # A generic body is checked first as a template and later as concrete
+        # copies. Always replace the template's captures with resolved types.
+        expr.captures = list(captures.values())
+        expr.inferred_type = f"({', '.join(types)}) => {result}"
+        return result
+
+    def _check_array_operation(self, call: ast.CallExpr, expected: str | None) -> str:
         fold = call.name == 'array_fold'
         arity = 3 if fold else 2
         if call.type_arguments or len(call.arguments) != arity:
             form = 'array, initial value, function name' if fold else 'array, function name'
-            self._fail(call.name_span, f'{call.name} expects {arity} arguments: {form}')
+            self._fail(call.name_span, f'{call.name} expects {arity} arguments: {form} or lambda')
         items, reference = call.arguments[0], call.arguments[-1]
         source = self._check_expression(items)
         element = self._array_element_type(source)
@@ -1015,14 +1042,17 @@ class TypeChecker:
                 self._fail(seed.span, 'array_fold initial value cannot be Unit')
             args.insert(0, seed)
             types.insert(0, initial)
-        key, result = self._resolve_callback(call, args, types)
-        call.array_callback = key
+        if isinstance(reference, ast.LambdaExpr):
+            hint = initial if fold else self._array_element_type(expected) if call.name == 'array_map' else 'Bool'
+            result = self._check_lambda(call, reference, types, hint)
+        else:
+            call.array_callback, result = self._resolve_callback(call, args, types)
         if fold:
             self._require_same_type(reference.span, initial, result)
             call.inferred_type = initial
-        elif call.name == 'array_filter':
+        elif call.name in ('array_filter', 'array_any', 'array_all'):
             self._require_same_type(reference.span, 'Bool', result)
-            call.inferred_type = source
+            call.inferred_type = source if call.name == 'array_filter' else 'Bool'
         else:
             if result == 'Unit':
                 self._fail(reference.span, 'array_map callback cannot return Unit')
@@ -1033,6 +1063,8 @@ class TypeChecker:
         # A bare name in this position denotes a static call, not a captured
         # variable. Apply the normal module, privacy and generic call rules.
         reference = call.arguments[-1]
+        if isinstance(reference, ast.LambdaExpr):
+            self._fail(reference.span, f'{call.name} requires a named worker function; lambdas run sequentially')
         parts = []
         head = reference
         while isinstance(head, ast.FieldExpr):
@@ -1223,9 +1255,18 @@ class TypeChecker:
             self.locals_index.setdefault(self.current_source.path, {}).setdefault(span, variable)
 
     def _find_variable(self, name: str, span: Span) -> Variable:
-        for scope in reversed(self.scopes):
-            variable = scope.get(name)
+        for index in range(len(self.scopes) - 1, -1, -1):
+            variable = self.scopes[index].get(name)
             if variable is not None:
+                # Each enclosing lambda between the use and its declaration
+                # must carry the binding, even if only an inner body reads it.
+                for boundary, captures in reversed(self.lambda_scopes):
+                    if index >= boundary:
+                        break
+                    if name not in captures:
+                        value = ast.NameExpr(span, name)
+                        value.inferred_type = variable.type_name
+                        captures[name] = value
                 self._record_local(span, variable)
                 return variable
         self._fail(span, f"unknown variable '{name}'")

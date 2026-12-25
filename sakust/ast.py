@@ -146,6 +146,15 @@ class NameExpr(Expr):
 
 
 @dataclass(slots=True)
+class LambdaExpr(Expr):
+    parameters: list[NameExpr]
+    body: Expr
+    # Free variables in first-use order. They are evaluated at the call site,
+    # including for defer, and are not additional uses in the source tree.
+    captures: list[NameExpr] = field(default_factory=list, init=False, repr=False)
+
+
+@dataclass(slots=True)
 class UnaryExpr(Expr):
     operator: str
     operand: Expr
@@ -169,6 +178,12 @@ class CallExpr(Expr):
     resolved_name: str | None = field(default=None, init=False, repr=False)
     parallel_worker: tuple[tuple[str, ...], str] | None = field(default=None, init=False, repr=False)
     array_callback: tuple[tuple[str, ...], str] | None = field(default=None, init=False, repr=False)
+
+    @property
+    def array_lambda(self) -> LambdaExpr | None:
+        if self.arguments and isinstance(self.arguments[-1], LambdaExpr):
+            return self.arguments[-1]
+        return None
 
 
 @dataclass(slots=True)

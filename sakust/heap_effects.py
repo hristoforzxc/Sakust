@@ -20,10 +20,12 @@ def effects(node):
         elif isinstance(node, ast.BinaryExpr) and node.inferred_type in ('String', 'Bytes'):
             yield None
         elif isinstance(node, ast.CallExpr):
-            if node.array_callback is not None:
-                if node.name != 'array_fold':
+            if node.array_callback is not None or node.array_lambda is not None:
+                if node.name in ('array_map', 'array_filter'):
                     yield None  # map and filter allocate a fresh array
-                yield node.array_callback
+                # ast.walk visits the body of an inline lambda itself.
+                if node.array_callback is not None:
+                    yield node.array_callback
             elif node.resolved_name is not None:
                 yield node.resolved_module_path, node.resolved_name
             elif node.name in ALLOCATING_BUILTINS:
