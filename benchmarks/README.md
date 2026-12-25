@@ -2,6 +2,34 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## Repeated native builds and tests
+
+```bash
+python benchmarks/build_cache.py
+python benchmarks/build_cache.py --output build-cache-local.json
+python benchmarks/build_cache.py --verify build-cache-local.json
+```
+
+The default check uses a fresh private directory. It runs `word_count` on
+80,000 words, `latency_report` on 20,000 requests and `order_release` on
+5,000 orders. It checks exit status, both output streams, the published CSV,
+input bytes and cache entries. The test suite runs in separate processes.
+
+`--output` measures seven pairs after one warmup pair, alternating which
+command runs first. Each sample starts a new Python CLI in the same checkout.
+The baseline omits `--cache-dir`. The repeat uses an already built executable.
+`build` includes writing the output, with a separate untimed execution to
+check it. `run` and `test` include all child processes. Setup, validation and
+cache inspection are outside the timer.
+
+A separate series edits one digit in a temporary copy of the imported
+`order_release/src/lib.sak`, preserving byte count and modification time.
+Each edit changes the expected total and requires a new native executable.
+The script records the uncached run, first cached build after the edit and
+subsequent hit separately. It leaves the examples untouched. `--verify`
+checks the local sources, fixtures, expected totals and timing summaries
+against the JSON without invoking a compiler.
+
 ## CSV column selection
 
 ```bash
