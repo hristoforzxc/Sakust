@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import ast
-from .checker import BUILTIN_NAMES, CheckedProgram, LocalBindings, TypeChecker
+from .checker import ARRAY_OPERATIONS, BUILTIN_NAMES, CheckedProgram, LocalBindings, TypeChecker
 from .compiler import check_document, load_document
 from .lexer import Lexer
 from .native import NativeCompilerError
@@ -69,6 +69,7 @@ class Index:
         self.files = {path: self.modules[key] for key, path in self.paths.items()}
         self.bindings = {path: bindings.get(m.source.path, {}) for path, m in self.files.items()}
         self.symbols: dict[Path, list[Symbol]] = {}
+        self.callbacks: set[tuple[Path, int]] = set()
         self.structs = {'.'.join((*m.module_path, s.name)): s for m in self.modules.values()
                         for s in m.structs if not s.is_builtin}
         self.checked = checked
@@ -131,7 +132,9 @@ class Index:
                         yield Symbol(node.name_span, detail, None)
                     callback = node.parallel_worker or node.array_callback
                     if callback:
-                        yield self._function(node.arguments[-1].name_span, callback)
+                        span = node.arguments[-1].name_span
+                        self.callbacks.add((path, span.start))
+                        yield self._function(span, callback)
                 elif isinstance(node, ast.VariantExpr):
                     enum = self.structs[node.inferred_type.partition('<')[0]]
                     yield Symbol(node.type_span, 'enum ' + node.inferred_type.replace('$', ''), self._location(enum))
@@ -208,12 +211,16 @@ class _AtCursor(Exception):
 
 
 class _CompletionChecker(TypeChecker):
+    _CALL_ARITY = {**dict.fromkeys(ARRAY_OPERATIONS, 2), 'array_fold': 3, 'task_start': 2,
+                   'parallel_map': 3, 'parallel_serve': 6}
+
     def __init__(self, program, path, cursor):
         super().__init__(program.modules[0].source)
         self.document = next(m for m in program.modules if Path(m.source.path).resolve() == path)
         self.cursor = cursor
         self.items = []
         self.members_only = False
+        self.map_result = None
 
     def _members(self, owner, *, variants, exclude=()):
         # A known receiver can have no visible fields. In that case an
@@ -242,17 +249,75 @@ class _CompletionChecker(TypeChecker):
             raise _AtCursor
         return super()._check_match(statement)
 
-    def _check_array_operation(self, call, expected):
-        # While typing a filter input or fold seed, the callback may not exist
-        # yet. Pad only the speculative call so the normal checker can reach
-        # the cursor before checking the remaining arguments.
-        if self.current_source is self.document.source and call.span.start <= self.cursor.start < call.span.end:
-            arity = 3 if call.name == 'array_fold' else 2
-            while len(call.arguments) < arity:
-                call.arguments.append(ast.NameExpr(self.cursor, '__completion'))
-        return super()._check_array_operation(call, expected)
+    def _resolve_callback(self, call, args, types):
+        reference = call.arguments[-1]
+        if (self.current_source is not self.document.source or
+                getattr(reference, 'name_span', None) != self.cursor):
+            return super()._resolve_callback(call, args, types)
+        # Argument six can still become the optional server context. In this
+        # position a receiver like cfg[0]. may denote a value, not a module.
+        context = call.name == 'parallel_serve' and len(call.arguments) == 6
+        try:
+            target = self._callback_target(call, args)
+        except CompileError:
+            if context:
+                self._check_expression(reference)
+            raise
+        if context and target.module_path not in self.imports[self.current_module_path]:
+            self._check_expression(reference)
+        if context:
+            # A local object and an imported module can have the same name.
+            # Both cfg.port and cfg.handler are useful before the next comma.
+            try:
+                owner = self._check_expression(reference.target)
+            except CompileError:
+                pass  # Only a module, with no same-named local object.
+            else:
+                self._members(owner, variants=False)
+        module = self.modules.get(target.module_path) if target.module_path else self.document
+        self.members_only = True
+        if not module:
+            raise _AtCursor
+        expected = {'array_filter': 'Bool', 'array_all': 'Bool', 'array_any': 'Bool',
+                    'array_fold': types[0], 'parallel_serve': 'std.server.Reply'}.get(call.name, self.map_result)
+        # Only declarations can be passed by name. Check generic constraints,
+        # parameter types and visibility without specializing every suggestion.
+        for function in module.functions:
+            target.name = function.name
+            layouts = self.layouts
+            try:
+                _, result = self._match_call(target, types, {})
+                if result == 'Unit' or (expected is not None and result != expected):
+                    continue
+                if function.type_parameters:
+                    # Recursive layouts are cached before nested fields are
+                    # checked. A rejected candidate must not prime the next one.
+                    self.layouts = layouts.copy()
+                    self._ensure_type(result, reference.name_span)
+                if call.name == 'task_start':
+                    self._check_transfer(call.name, reference, result, returning=True)
+            except CompileError:
+                continue
+            finally:
+                self.layouts = layouts
+            self.items.append({'label': function.name, 'kind': 3, 'detail': signature(function)})
+        raise _AtCursor
 
     def _check_expression(self, expression, expected=None):
+        # Pad only the speculative call. The checker normally rejects missing
+        # arguments before visiting a partly typed input, seed or worker count.
+        if (self.current_source is self.document.source and isinstance(expression, ast.CallExpr)
+                and not expression.module_path and expression.name in self._CALL_ARITY
+                and expression.span.start <= self.cursor.start < expression.span.end):
+            args = expression.arguments
+            arity = self._CALL_ARITY[expression.name]
+            if (expression.name == 'parallel_serve' and len(args) == 6 and
+                    getattr(args[-1], 'name_span', None) != self.cursor):
+                arity = 7  # The cursor is inside a context expression.
+            while len(args) < arity:
+                args.append(ast.NameExpr(expression.name_span, '__missing'))
+            if expression.name in ('array_map', 'parallel_map') and getattr(args[-1], 'name_span', None) == self.cursor:
+                self.map_result = self._array_element_type(expected)
         if (self.current_source is not self.document.source or
                 getattr(expression, 'name_span', None) != self.cursor):
             return super()._check_expression(expression, expected)
@@ -341,7 +406,7 @@ def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path,
         cursor -= 2
         parts.append(tokens[cursor].text)
     owner = tuple(reversed(parts))
-    if (owner and index and tokens[cursor].span not in index.bindings[path] and
+    if (owner and index and (path, start) not in index.callbacks and tokens[cursor].span not in index.bindings[path] and
             owner in {i.module_path for i in index.files[path].imports}):
         return list(_items(index.modules[owner], True))
     # In incomplete documents, ask the checker whether this is a local value

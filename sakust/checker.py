@@ -880,7 +880,9 @@ class TypeChecker:
 
         raise AssertionError(f"unhandled expression: {type(expression).__name__}")
 
-    def _resolve_call(self, expression: ast.CallExpr, argument_types: list[str], bindings: dict[str, str]) -> str:
+    def _match_call(self, expression: ast.CallExpr, argument_types: list[str],
+                    bindings: dict[str, str]) -> tuple[FunctionSignature, str]:
+        """Check a signature without instantiating generic code or recording type flows."""
         target_module_path = expression.module_path or self.current_module_path
         signature = self.signatures.get((target_module_path, expression.name))
         if expression.module_path and expression.module_path not in self.imports.get(self.current_module_path, set()):
@@ -898,8 +900,6 @@ class TypeChecker:
         if target_module_path != self.current_module_path:
             for type_name in (*signature.parameters, signature.return_type):
                 self._check_visible_leaves(type_name, expression.name_span)
-        expression.resolved_module_path = target_module_path
-        expression.resolved_name = expression.name
         expected_count = len(signature.parameters)
         actual_count = len(argument_types)
         if expected_count != actual_count:
@@ -915,7 +915,12 @@ class TypeChecker:
             if constraint and not self._satisfies(bindings[name], constraint):
                 found = self._display_type(bindings[name])
                 self._fail(expression.name_span, f"{found} does not satisfy {constraint} for '{name}'")
-        return_type = self._substitute(signature.return_type, bindings)
+        return signature, self._substitute(signature.return_type, bindings)
+
+    def _resolve_call(self, expression: ast.CallExpr, argument_types: list[str], bindings: dict[str, str]) -> str:
+        signature, return_type = self._match_call(expression, argument_types, bindings)
+        expression.resolved_module_path = expression.module_path or self.current_module_path
+        expression.resolved_name = expression.name
         if signature.declaration.type_parameters:
             self._ensure_type(return_type, expression.name_span)
             if self.current_template is not None:
@@ -1067,7 +1072,7 @@ class TypeChecker:
             call.inferred_type = f'Array<{result}>'
         return call.inferred_type
 
-    def _resolve_callback(self, call: ast.CallExpr, args: list[ast.Expr], types: list[str]) -> tuple[FunctionKey, str]:
+    def _callback_target(self, call: ast.CallExpr, args: list[ast.Expr]) -> ast.CallExpr:
         # A bare name in this position denotes a static call, not a captured
         # variable. Apply the normal module, privacy and generic call rules.
         reference = call.arguments[-1]
@@ -1081,7 +1086,10 @@ class TypeChecker:
         if not isinstance(head, ast.NameExpr):
             self._fail(reference.span, f'{call.name} requires a function name, without parentheses')
         parts.append(head.name)
-        target = ast.CallExpr(reference.span, parts[0], args, reference.name_span, tuple(reversed(parts[1:])))
+        return ast.CallExpr(reference.span, parts[0], args, reference.name_span, tuple(reversed(parts[1:])))
+
+    def _resolve_callback(self, call: ast.CallExpr, args: list[ast.Expr], types: list[str]) -> tuple[FunctionKey, str]:
+        target = self._callback_target(call, args)
         result = self._resolve_call(target, types, {})
         return (target.resolved_module_path, target.resolved_name), result
 

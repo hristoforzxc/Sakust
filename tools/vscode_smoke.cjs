@@ -152,6 +152,11 @@ async function exercise() {
         assert.ok(seed.items.some(c => c.label === 'Ok' && c.detail?.includes('::Ok(Int)')));
         assert.ok(seed.items.some(c => c.label === 'Err' && c.detail?.includes('::Err(String)')));
     }
+    const callback = 'func twice(n:Int)->Int{return n+n;} func main(){let data=[1,2]; array_map(data, tw';
+    const old = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+    assert.ok(await editor.edit(change => change.replace(old, callback)));
+    const workers = await execute('vscode.executeCompletionItemProvider', uri, doc.positionAt(callback.length));
+    assert.ok(workers.items.some(c => c.label === 'twice' && c.detail?.includes('twice(n: Int) -> Int')));
     const unformatted = 'func main(){print("ёж😀");}';
     const buffer = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
     assert.ok(await editor.edit(change => change.replace(buffer, unformatted)));
@@ -170,7 +175,7 @@ async function exercise() {
     await execute('workbench.action.files.revert');
     return {ok: true, editor: vscode.version, client: extension.packageJSON.version, references: refs.length,
             definition: 'helper.sak, Found, Result::Err, lambda parameter and capture', diagnostic: [diagnostic.message, incomplete.message, mismatch.message, body.message],
-            completion: 'echo, value: Int, missing arm, Found(Int), ::Ok(Array<T>), ::Err(String), fold seed and step',
+            completion: 'echo, value: Int, missing arm, Found(Int), ::Ok(Array<T>), ::Err(String), fold seed and step, named callback',
             rename: 'reading, quantity, duration', formatting: 'unsaved Unicode document, stable second pass'};
 }
 

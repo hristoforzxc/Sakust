@@ -462,6 +462,106 @@ class LanguageServerTests(unittest.TestCase):
         self.assertEqual([[c['label'] for c in replies[i]['result']] for i in range(1, 6)],
                          [['id'], ['twice'], ['id'], [], ['twice']])
 
+    def test_named_callbacks_complete_in_incomplete_calls_without_capturing_locals(self):
+        p = self.path
+        declarations = ('func twice<T: Number>(n:T)->T {return n+n;} func positive(n:Int)->Bool {return n>0;} '
+                        'func add<T: Number>(a:T,b:T)->T {return a+b;} func wrong(n:String)->Int {return 1;} '
+                        'func sink(n:Int) {} func no_seed(a:Int,b:Int)->Bool {return true;} ')
+        prefix = ('import std.task; import std.result; ' + declarations +
+                  'func main() {let data = [1,2]; let twice = 9; ')
+        rows = [('array_map(data, tw', {'twice', 'positive'}), ('array_filter(data, ', {'positive'}),
+                ('array_any(data, po', {'positive'}), ('array_all(data, (po', {'positive'}),
+                ('array_fold(data, 0, ad', {'add'}), ('parallel_map(data, 2, tw', {'twice', 'positive'}),
+                ('task_start(1, tw', {'twice', 'positive'}), ('array_map(["x"], w', {'wrong'}),
+                ('let r: Array<Int> = array_map(data, tw', {'twice'}),
+                ('array_fold(data, 0, (s,n) => array_map([n], tw', {'twice', 'positive'})]
+        packet = START
+        for i, (fragment, _) in enumerate(rows, 1):
+            text = prefix + fragment
+            packet += (opened(p, text) if i == 1 else changed(p, text, i)) + query('completion', i, p, 0, len(text))
+        later = 'func main(){array_map([1], twice);}' + declarations
+        replies, _ = self.exchange(packet + changed(p, later, len(rows) + 1) +
+                                   query('completion', 'later', p, 0, later.index('twice') + 2) + STOP)
+        for i, (fragment, expected) in enumerate(rows, 1):
+            with self.subTest(text=fragment):
+                functions = [v for v in replies[i]['result'] if v['kind'] == 3]
+                self.assertEqual({v['label'] for v in functions}, expected)
+                self.assertFalse(any(v['kind'] == 6 for v in replies[i]['result']))
+        self.assertIn('func twice<T: Number>(n: T) -> T', [c.get('detail') for c in replies['later']['result']])
+
+    def test_parallel_completion_handles_worker_inputs_server_context_and_both_handler_forms(self):
+        p = self.path
+        prefix = ('import std.server; import std.result; import std.task; struct Config { size: Int; } '
+                  'func handle(r:Request)->Reply {return std.server.reply_text(200, "ok");} '
+                  'func with_size(r:Request, n:Int)->Reply {return std.server.reply_text(200, str(n));} '
+                  'func serve(l:Listener) {let cfg=Config {size:2}; let data=[1]; ')
+        server = 'parallel_serve(l, 2, 1024, 1000, 3, '
+        rows = [('parallel_map(da', 'data'), ('parallel_map(data, cfg.', 'size'),
+                ('task_start(cf', 'cfg'), ('parallel_serve(l', 'l'),
+                ('parallel_map(array_map(data, x => x', 'x'), (server + 'ha', 'handle'),
+                (server + 'cf', 'cfg'), (server + 'cfg.', 'size'), (server + 'cfg.size, wi', 'with_size'),
+                (server + 'array_fold(data, 0, (state, x) => st', 'state'), (server + '[cfg][0].', 'size')]
+        packet = START
+        for i, (fragment, _) in enumerate(rows, 1):
+            text = prefix + fragment
+            packet += (opened(p, text) if i == 1 else changed(p, text, i)) + query('completion', i, p, 0, len(text))
+        replies, _ = self.exchange(packet + STOP)
+        for i, (fragment, label) in enumerate(rows, 1):
+            with self.subTest(text=fragment):
+                self.assertIn(label, [v['label'] for v in replies[i]['result']])
+        self.assertEqual([v['label'] for v in replies[9]['result']], ['with_size'])
+
+    def test_qualified_callback_filters_signatures_with_and_without_a_complete_index(self):
+        p = self.path
+        (self.root / 'ops.sak').write_text(
+            'pub func twice<T:Number>(x:T)->T {return x+x;} pub func add(a:Int,b:Int)->Int {return a+b;} '
+            'pub func predicate(n:Int)->Bool {return true;} func hidden(n:Int)->Int {return n;} '
+            'pub func other(x:String)->Int {return 2;} pub func sink(n:Int) {} pub struct Item {id:Int;}', 'utf-8')
+        prefix = 'import ops; func main() {ops.twice(1); ops.twice(2.0); let out:Array<Int> = array_map([1], ops.tw'
+        source = prefix + 'ice);}'
+        replies, reports = self.exchange(START + opened(p, source) + query('completion', 1, p, 0, len(prefix)) +
+            changed(p, prefix) + query('completion', 2, p, 0, len(prefix)) + STOP)
+        self.assertFalse(reports[0]['diagnostics'], reports)
+        self.assertEqual(replies[1]['result'], replies[2]['result'])
+        self.assertEqual([item['label'] for item in replies[1]['result']], ['twice'])
+
+    def test_callback_completion_checks_concrete_generic_results_before_offering_them(self):
+        p = self.path
+        prefix = ('import std.task; import std.result; import std.fs; '
+                  'struct Container<T>{value:T;reader:Reader;} '
+                  'func wrap<T>(x:T)->Container<T>{return Container<T>{value:x,reader:std.fs.open("x").value};} '
+                  'func keymap<K>(key:K)->Map<K,Int>{return {key:1};} func main(){')
+        a, b = prefix + 'array_map([1.0], ', prefix + 'task_start(1, '
+        replies, _ = self.exchange(START + opened(p, a) + query('completion', 1, p, 0, len(a)) +
+                                   changed(p, b) + query('completion', 2, p, 0, len(b)) + STOP)
+        self.assertEqual([v['label'] for v in replies[1]['result']], ['wrap'])
+        self.assertEqual([v['label'] for v in replies[2]['result']], ['keymap'])
+
+    def test_callback_candidates_do_not_share_invalid_nested_generic_layouts(self):
+        src = ('struct Bag<K>{values:Map<K,Int>;} '
+               'func first<K>(k:K)->Bag<K>{return Bag<K>{values:{k:1}};} '
+               'func second<K>(k:K)->Bag<K>{return Bag<K>{values:{k:1}};} '
+               'func main(){array_map([1.0], ')
+        valid = src.replace('1.0', '1')
+        p = self.path
+        replies, _ = self.exchange(START + opened(p, src) + query('completion', 1, p, 0, len(src)) +
+                                   changed(p, valid) + query('completion', 2, p, 0, len(valid)) + STOP)
+        self.assertEqual(replies[1]['result'], [])
+        self.assertEqual([item['label'] for item in replies[2]['result']], ['first', 'second'])
+
+    def test_server_context_can_share_a_name_with_the_handler_module(self):
+        (self.root / 'cfg.sak').write_text('import std.server; '
+            'pub func route(r:Request)->Reply{return std.server.reply_text(200,"ok");} '
+            'pub func byport(r:Request,p:Int)->Reply{return std.server.reply_text(200,str(p));}', 'utf-8')
+        prefix = ('import cfg; import std.server; struct Config {port:Int;} '
+                  'func run(l:Listener){let cfg=Config {port:5};parallel_serve(l,1,5,300,1,cfg.')
+        last = prefix + 'port,cfg.'
+        p = self.path
+        replies, _ = self.exchange(START + opened(p, prefix) + query('completion', 1, p, 0, len(prefix)) +
+                                   changed(p, last) + query('completion', 2, p, 0, len(last)) + STOP)
+        self.assertEqual({v['label'] for v in replies[1]['result']}, {'port', 'route'})
+        self.assertEqual([v['label'] for v in replies[2]['result']], ['byport'])
+
     def test_contextual_completion_closes_unfinished_map_and_struct_literals_before_statement(self):
         p = self.path
         a = 'import std.result; func main() { let xs: Map<String, Result<Int, String>> = {"a": ::'
