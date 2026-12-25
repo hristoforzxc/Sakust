@@ -108,6 +108,11 @@ class StringExpr(Expr):
 
 
 @dataclass(slots=True)
+class InterpolatedExpr(Expr):
+    parts: list[Expr]
+
+
+@dataclass(slots=True)
 class ArrayExpr(Expr):
     elements: list[Expr]
 

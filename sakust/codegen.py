@@ -73,6 +73,7 @@ class CEmitter:
     def emit(self, *, tests: tuple[ast.FunctionDecl, ...] = ()) -> str:
         self.unused_roots.clear()
         self.temporary_count = 0
+        self.needs_interpolation = False
         server = ('std', 'server') in self.sources
         self.lines = [
             *self._feature_macros(),
@@ -396,6 +397,7 @@ class CEmitter:
         header = self.ffi_header()
         if header:
             self.lines.append(header)
+        runtime_end = len(self.lines)
         functions = [
             signature.declaration
             for signature in self.checked.signatures.values()
@@ -497,7 +499,10 @@ class CEmitter:
         self.lines.extend(['    sk_collect_heap(NULL);', '    sk_free_program_arguments();',
                            f'    return {result};', '}'])
         unused = {index for _, index in self.unused_roots.values()}
-        return "\n".join(line for i, line in enumerate(self.lines) if i not in unused) + "\n"
+        lines = [line for i, line in enumerate(self.lines) if i not in unused]
+        if self.needs_interpolation:
+            lines.insert(runtime_end, (RUNTIME / 'interpolate.h').read_text(encoding='ascii'))
+        return "\n".join(lines) + "\n"
 
     def _emit_native_module(self, path: tuple[str, ...]) -> None:
         # Let the compiler own layout and tracing. Headers use readable aliases
@@ -1250,22 +1255,31 @@ class CEmitter:
             return f"(sk_compare_text({left}, {right}) {operator} 0)"
         return f"{'!' if operator == '!=' else ''}sk_equal({left}, {right})"
 
-    def _emit_print_concat(self, expression: ast.BinaryExpr) -> str:
+    def _emit_parts(self, expression: ast.Expr, *, printing: bool) -> str:
         parts = []
 
+        def combine(left: str, right: str) -> str:
+            length = self._new_temp_name()
+            self._line(f"size_t {length} = sk_concat_length({left}, {right});")
+            return length
+
         def collect(node: ast.Expr) -> str:
-            if isinstance(node, ast.BinaryExpr) and node.operator == "+":
-                left = collect(node.left)
-                right = collect(node.right)
-                length = self._new_temp_name()
-                self._line(f"size_t {length} = sk_concat_length({left}, {right});")
+            if isinstance(node, ast.InterpolatedExpr):
+                length = collect(node.parts[0])
+                for item in node.parts[1:]:
+                    length = combine(length, collect(item))
                 return length
+            if isinstance(node, ast.BinaryExpr) and node.operator == "+" and node.inferred_type == 'String':
+                return combine(collect(node.left), collect(node.right))
             if (isinstance(node, ast.CallExpr) and node.name == "str" and not node.module_path
                     and node.arguments[0].inferred_type in ("Int", "Float")):
-                arg = node.arguments[0]
+                node = node.arguments[0]
+            if node.inferred_type in ('Int', 'Float'):
                 buf = self._new_temp_name()
                 self._line(f"sk_number_buffer {buf};")
-                value = f"sk_format_{arg.inferred_type.lower()}(&{buf}, {self._emit_expression(arg)})"
+                value = f"sk_format_{node.inferred_type.lower()}(&{buf}, {self._emit_expression(node)})"
+            elif node.inferred_type == 'Bool':
+                value = f'sk_str_bool({self._emit_expression(node)})'
             else:
                 value = self._emit_expression(node)
             part = self._temporary("String", value)
@@ -1275,7 +1289,10 @@ class CEmitter:
         length = collect(expression)
         array = self._new_temp_name()
         self._line(f"sk_string {array}[] = {{{', '.join(parts)}}};")
-        return f"sk_print_parts({array}, {len(parts)}, {length})"
+        if printing:
+            return f"sk_print_parts({array}, {len(parts)}, {length})"
+        self.needs_interpolation = True
+        return f"sk_interpolate({array}, {len(parts)}, {length})"
 
     def _emit_propagation(self, expression: ast.PropagateExpr) -> str:
         # A call, index or nested ? is evaluated once. Keep its active payload
@@ -1318,6 +1335,11 @@ class CEmitter:
             return "true" if expression.value else "false"
         if isinstance(expression, ast.StringExpr):
             return f"SK_LITERAL({self._c_string(expression.value)})"
+        if isinstance(expression, ast.InterpolatedExpr):
+            if len(expression.parts) == 1:
+                part = expression.parts[0]
+                return f'sk_str_{part.inferred_type.lower()}({self._emit_expression(part)})'
+            return self._emit_parts(expression, printing=False)
         if isinstance(expression, ast.MapExpr):
             key_type, value_type = map_types(expression.inferred_type)
             make = (f"sk_map_make(SK_KEY_{key_type.upper()}, sizeof({self._c_type(value_type)}), "
@@ -1429,8 +1451,8 @@ class CEmitter:
             if expression.name in ("print", "str"):
                 arg = expression.arguments[0]
                 if expression.name == "print" and arg.inferred_type == "String":
-                    if isinstance(arg, ast.BinaryExpr) and arg.operator == "+":
-                        return self._emit_print_concat(arg)
+                    if isinstance(arg, ast.InterpolatedExpr) or (isinstance(arg, ast.BinaryExpr) and arg.operator == "+"):
+                        return self._emit_parts(arg, printing=True)
                     if isinstance(arg, ast.CallExpr) and not arg.module_path and arg.name == "str":
                         arg = arg.arguments[0]
                 return f"sk_{expression.name}_{arg.inferred_type.lower()}({self._emit_expression(arg)})"

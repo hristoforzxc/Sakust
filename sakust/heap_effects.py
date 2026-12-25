@@ -15,7 +15,7 @@ ALLOCATING_BUILTINS = frozenset({
 def effects(node):
     """Yield None for allocation or a concrete call target for a possible one."""
     for node in ast.walk(node):
-        if isinstance(node, (ast.ArrayExpr, ast.MapExpr)):
+        if isinstance(node, (ast.ArrayExpr, ast.MapExpr, ast.InterpolatedExpr)):
             yield None
         elif isinstance(node, ast.BinaryExpr) and node.inferred_type in ('String', 'Bytes'):
             yield None

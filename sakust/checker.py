@@ -666,6 +666,15 @@ class TypeChecker:
             expression.inferred_type = "String"
             return "String"
 
+        if isinstance(expression, ast.InterpolatedExpr):
+            for part in expression.parts:
+                kind = self._check_expression(part)
+                if not self._printable(kind):
+                    self._fail(part.span, 'string interpolation accepts only Int, Float, Bool, or String, '
+                               f'found {self._display_type(kind)}')
+            expression.inferred_type = 'String'
+            return 'String'
+
         if isinstance(expression, ast.ArrayExpr):
             hint = self._array_element_type(expected)
             element_type = hint or "Int"
@@ -828,7 +837,7 @@ class TypeChecker:
                     self._fail(expression.name_span, f"'{expression.name}' cannot be qualified")
                 if len(argument_types) != 1:
                     self._fail(expression.name_span, f"'{expression.name}' expects 1 argument, found {len(argument_types)}")
-                if argument_types[0] not in ("Int", "Float", "Bool", "String"):
+                if not self._printable(argument_types[0]):
                     self._fail(expression.arguments[0].span, f"'{expression.name}' accepts only Int, Float, Bool, or String")
                 expression.inferred_type = "Unit" if expression.name == "print" else "String"
                 return expression.inferred_type
@@ -1220,6 +1229,10 @@ class TypeChecker:
             self.signatures[key] = FunctionSignature(parameters, return_type, instance)
             self.pending.append((instance, bindings))
         return name
+
+    def _printable(self, type_name: str) -> bool:
+        # Ordered admits Int, Float and String, including Number-constrained T.
+        return type_name == 'Bool' or self._satisfies(type_name, 'Ordered')
 
     def _satisfies(self, type_name: str, constraint: str) -> bool:
         allowed = CONSTRAINTS[constraint]

@@ -78,6 +78,84 @@ class LanguageServerTests(unittest.TestCase):
                 reports.append(packet['params'])
         return replies, reports
 
+    def test_interpolation_navigation_rename_and_utf16_diagnostics(self):
+        p = self.path
+        line = '    print(f"🐘 {{amount}} {amount} {f"x{amount + 1}"}");'
+        text = 'func main() {\r\n    let amount = 5;\r\n' + line + '\r\n}'
+        # One extra UTF-16 unit for the elephant, including the nested field.
+        first, last = line.index('{amount} {') + 2, line.rindex('amount') + 1
+        broken = text.replace('amount +', 'absent +')
+        replies, reports = self.exchange(START + opened(p, text) +
+            query('hover', 1, p, 2, last) + query('definition', 2, p, 2, last) +
+            query('rename', 3, p, 2, first, newName='total') +
+            query('completion', 4, p, 2, line.index('{{') + 2) +
+            query('completion', 5, p, 2, line.index('{{') + 4) +
+            query('completion', 6, p, 2, first) +
+            changed(p, broken) + changed(p, text, 3) + STOP)
+        self.assertIn('amount: Int', replies[1]['result']['contents']['value'])
+        self.assertEqual(replies[2]['result'], {'uri': p.as_uri(), 'range': region(1, 8, 14)})
+        edits = replies[3]['result']['changes'][p.as_uri()]
+        self.assertEqual(edits, [{'range': region(row, at, at + 6), 'newText': 'total'}
+                                 for row, at in [(1, 8), (2, first), (2, last)]])
+        self.assertEqual(replies[4]['result'], [])
+        self.assertEqual(replies[5]['result'], [])
+        self.assertIn('amount', {item['label'] for item in replies[6]['result']})
+        self.assertEqual([len(r['diagnostics']) for r in reports], [0, 1, 0])
+        self.assertEqual(reports[1]['diagnostics'][0]['range'], region(2, last, last + 6))
+
+    def test_unfinished_map_keys_in_nested_interpolations_and_statement_blocks(self):
+        p = self.path
+        base = ('struct Point { name: String; price: Int; } func pick<T, U>(v: T, skip: U) -> T { return v; }\n'
+                'func main() { let p = Point { name: "ёж", price: 5 };\n')
+        lines = ['print(f"🐘 { {p.', 'print(f"{ {p.name: 1, p.na', 'print(f"{ {f"k{p.',
+                 'print(f"{f"🐘 { {p.pr', 'let data = {p.', 'let data = {"a": {p.',
+                 'let data = {"a": p.', 'if true { { print(f"{p.', 'let z = Point { name: p.',
+                 'let data = {f"{ {p.', 'let data = {"z": 1, f"{p.',
+                 'print(f"{ {"a": pick<Int, Map<String, Int>>(1, {p.',
+                 'let data = {"a": pick<Int, Map<String, Int>>(1, {f"{p.',
+                 'let data = {"a": pick(1, {p.', 'let data = {"a": 1 < 2, p.',
+                 'let data: Map<String, Int>={p.']
+        packet = START
+        for i, line in enumerate(lines, 1):
+            packet += opened(p, base + line) if i == 1 else changed(p, base + line, i)
+            packet += query('completion', i, p, 2, len(line.encode('utf-16-le')) // 2)
+        replies, _ = self.exchange(packet + STOP)
+        for i, line in enumerate(lines, 1):
+            with self.subTest(line=line):
+                self.assertEqual({c['label']: c['detail'] for c in replies[i]['result']},
+                                 {'name': 'String', 'price': 'Int'})
+
+    def test_struct_literal_completion_skips_supplied_fields_and_keeps_generic_types(self):
+        p = self.path
+        base = 'struct Pair<T> { tag: String; data: T; } func main() { '
+        a = base + 'let item = Pair<Int> { '
+        b = base + 'print(f"{Pair<Array<Int>> { tag: "k", d'
+        c = b + 'ata: [1] }.tag}"); }'
+        replies, reports = self.exchange(START + opened(p, a) + query('completion', 1, p, 0, len(a)) +
+            changed(p, b) + query('completion', 2, p, 0, len(b)) +
+            changed(p, c, 3) + query('completion', 3, p, 0, len(b)) + STOP)
+        self.assertEqual(reports[-1]['diagnostics'], [])
+        self.assertEqual({v['label']: v['detail'] for v in replies[1]['result']}, {'tag': 'String', 'data': 'Int'})
+        for i in (2, 3):
+            self.assertEqual(replies[i]['result'], [{'label': 'data', 'detail': 'Array<Int>', 'kind': 5}])
+
+    def test_partial_struct_field_keeps_later_siblings_and_incomplete_loop_headers(self):
+        p = self.path
+        base = 'struct Point { name: String; price: Int; } func main() { let p = Point { name: "x", price: 9 }; '
+        lines = ['let a = Point { n@, price: 9 }; }', 'let a = Point { price: 9, n@: }; }',
+                 'if f"{Point { n@ /*field*/, price: 9 }.name}" == "x" {} }',
+                 'if f"{p.@', 'while f"{p.@', 'for s in [f"{p.@', 'if f"{ {p.@']
+        packet = START
+        for i, line in enumerate(lines, 1):
+            text = base + line.replace('@', '')
+            packet += opened(p, text) if i == 1 else changed(p, text, i)
+            packet += query('completion', i, p, 0, len(base) + line.index('@'))
+        replies, _ = self.exchange(packet + STOP)
+        for i, line in enumerate(lines, 1):
+            with self.subTest(line=line):
+                self.assertEqual({c['label'] for c in replies[i]['result']},
+                                 {'name'} if i <= 3 else {'name', 'price'})
+
     def test_terminal_loop_diagnostics_follow_an_unsaved_break(self):
         src = 'func main() -> Int { while true { if arg_count() == 0 { continue; } return 4; } }'
         unsafe = src.replace('continue;', 'break;')

@@ -69,7 +69,8 @@ class Lexer:
         self.tokens: list[Token] = []
         self.comments = comments
 
-    def tokenize(self) -> list[Token]:
+    def tokenize(self, *, incomplete_fields: bool = False) -> list[Token]:
+        self.incomplete_fields = incomplete_fields
         while not self._at_end():
             self._skip_whitespace_and_comments()
             if self._at_end():
@@ -82,6 +83,10 @@ class Lexer:
         start = self.current
         character = self._advance()
 
+        if character == 'f' and self._peek() == '"':
+            self._advance()
+            self._interpolated_string(start)
+            return
         if character.isascii() and (character.isalpha() or character == "_"):
             self._identifier(start)
             return
@@ -195,26 +200,25 @@ class Lexer:
             self._fail(start, "invalid numeric literal")
         self.tokens.append(Token("FLOAT" if is_float else "INTEGER", text, Span(start, self.current), value))
 
+    _ESCAPES = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
+
+    def _string_character(self, start: int) -> str:
+        character = self._advance()
+        if character == "\n":
+            self._fail(self.current - 1, "string literal cannot contain an unescaped newline")
+        if character != "\\":
+            return character
+        if self._at_end():
+            self._fail(start, "unterminated escape sequence")
+        escaped = self._advance()
+        if escaped not in self._ESCAPES:
+            self._fail(self.current - 2, f"unknown string escape \\{escaped}")
+        return self._ESCAPES[escaped]
+
     def _string(self, start: int) -> None:
         characters: list[str] = []
-        escapes = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
-
         while not self._at_end() and self._peek() != '"':
-            character = self._advance()
-            if character == "\n":
-                self._fail(self.current - 1, "string literal cannot contain an unescaped newline")
-            if character != "\\":
-                characters.append(character)
-                continue
-
-            if self._at_end():
-                self._fail(start, "unterminated escape sequence")
-            escape_position = self.current - 1
-            escaped = self._advance()
-            decoded = escapes.get(escaped)
-            if decoded is None:
-                self._fail(escape_position, f"unknown string escape \\{escaped}")
-            characters.append(decoded)
+            characters.append(self._string_character(start))
 
         if self._at_end():
             self._fail(start, "unterminated string literal")
@@ -222,6 +226,56 @@ class Lexer:
         self.tokens.append(
             Token("STRING", self.text[start : self.current], Span(start, self.current), "".join(characters))
         )
+
+    def _interpolated_string(self, start: int) -> None:
+        self.tokens.append(Token('F_START', 'f"', Span(start, self.current)))
+        while True:
+            text = self.current
+            chars = []
+            while not self._at_end() and self._peek() != '"':
+                if self._peek() in ('{', '}'):
+                    if self._peek_next() != self._peek():
+                        break
+                    self._advance()  # Doubled braces stand for one literal brace.
+                chars.append(self._string_character(start))
+            if chars:
+                self.tokens.append(Token('F_TEXT', self.text[text:self.current], Span(text, self.current), ''.join(chars)))
+            if self._at_end():
+                self._fail(start, 'unterminated interpolated string')
+            offset = self.current
+            delimiter = self._advance()
+            if delimiter == '"':
+                self.tokens.append(Token('F_END', '"', Span(offset, self.current)))
+                return
+            if delimiter == '}':
+                self._fail(offset, "unmatched '}' in interpolated string; use '}}' for a literal brace")
+            self.tokens.append(Token('F_OPEN', '{', Span(offset, self.current)))
+            if not self._interpolation_field(offset):
+                return
+
+    def _interpolation_field(self, opening: int) -> bool:
+        # Scan actual language tokens so braces in comments, strings, maps,
+        # structs and nested interpolations never terminate the wrong field.
+        depth = 0
+        while True:
+            before = self.current
+            self._skip_whitespace_and_comments()
+            newline = self.text.find('\n', before, self.current)
+            if newline != -1:
+                self._fail(newline, 'interpolation cannot contain a newline')
+            if self._at_end():
+                if self.incomplete_fields:  # Editor prefix ends inside an expression.
+                    return False
+                self._fail(opening, "expected '}' after interpolation expression")
+            if self._peek() == '}':
+                if not depth:
+                    self._advance()
+                    self.tokens.append(Token('F_CLOSE', '}', Span(self.current - 1, self.current)))
+                    return True
+                depth -= 1
+            elif self._peek() == '{':
+                depth += 1
+            self._scan_token()
 
     def _at_end(self) -> bool:
         return self.current >= len(self.text)

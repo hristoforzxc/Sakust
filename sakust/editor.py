@@ -10,8 +10,10 @@ from .checker import ARRAY_OPERATIONS, BUILTIN_NAMES, CheckedProgram, LocalBindi
 from .compiler import check_document, load_document
 from .lexer import Lexer
 from .native import NativeCompilerError
+from .parser import Parser
 from .project import ProjectError
 from .source import CompileError, SourceFile, Span
+from .tokens import Token
 
 
 CHECK_ERRORS = (CompileError, ProjectError, NativeCompilerError, OSError, RecursionError)
@@ -318,6 +320,13 @@ class _CompletionChecker(TypeChecker):
                 args.append(ast.NameExpr(expression.name_span, '__missing'))
             if expression.name in ('array_map', 'parallel_map') and getattr(args[-1], 'name_span', None) == self.cursor:
                 self.map_result = self._array_element_type(expected)
+        if (self.current_source is self.document.source and isinstance(expression, ast.StructExpr)
+                and self.cursor in expression.field_spans):
+            owner = self._require_known_type(expression.type_name, expression.name_span)
+            supplied = {name for (name, _), span in zip(expression.fields, expression.field_spans)
+                        if span != self.cursor}
+            self._members(owner, variants=False, exclude=supplied)
+            raise _AtCursor
         if (self.current_source is not self.document.source or
                 getattr(expression, 'name_span', None) != self.cursor):
             return super()._check_expression(expression, expected)
@@ -333,6 +342,59 @@ class _CompletionChecker(TypeChecker):
         raise _AtCursor
 
 
+def _probe_tails(path, prefix, start, tokens, rest):
+    # A complete document already has the arguments, closing delimiters and
+    # forward declarations. Only reparse a prefix if the first probe failed.
+    yield rest
+    layout = {}
+    end = len(prefix)
+    probe = [*tokens, Token('IDENTIFIER', prefix[start:], Span(start, end)), Token('EOF', '', Span(end, end))]
+    try:
+        Parser(SourceFile(str(path), prefix), probe, layout=layout).parse_program()
+    except (CompileError, RecursionError):
+        # The parser marks blocks and type arguments as it enters them, even
+        # when the expression itself has not been typed to the end yet.
+        pass
+    stack = []
+    closers = {'LEFT_PAREN': ')', 'LEFT_BRACKET': ']', 'F_START': '"', 'F_OPEN': '}'}
+    for t in tokens:
+        role = layout.get(t.span.start, t.kind)
+        if role == 'TYPE_OPEN':
+            stack.append(('>', 'type'))
+        elif role in ('TYPE_CLOSE', 'TYPE_CLOSE_ASSIGN') and stack and stack[-1][1] == 'type':
+            stack.pop()
+        elif t.kind in closers:
+            stack.append((closers[t.kind], 'expression'))
+        elif t.kind == 'LEFT_BRACE':
+            stack.append(('}', 'block' if role == 'BLOCK_OPEN' else 'key'))
+        elif not stack or t.kind == 'F_TEXT':
+            continue
+        elif stack[-1][0] == t.text:
+            stack.pop()
+        elif t.kind == 'COLON' and stack[-1][1] == 'key':
+            stack[-1] = ('}', 'value')
+        elif t.kind == 'COMMA' and stack[-1][1] == 'value':
+            stack[-1] = ('}', 'key')
+    if stack and stack[-1][1] == 'key' and rest.strip():
+        # Preserve fields after the cursor and declarations below the current
+        # function when a field still lacks its colon or its initializer.
+        tail = rest.lstrip()
+        yield ':0' + (tail[1:] if tail.startswith(':') else rest)
+    # Complete each unfinished Map entry or struct field before closing the
+    # literal. The checker stops at the cursor before checking the dummy value.
+    suffix = []
+    while stack and stack[-1][1] != 'block':
+        closer, role = stack.pop()
+        suffix.append(':0}' if role == 'key' else closer)
+    closing = ''.join(c for c, _ in reversed(stack))
+    expression = ''.join(suffix)
+    yield expression + ';' + closing
+    if tokens and tokens[-1].kind in ('LEFT_BRACE', 'RIGHT_BRACE'):
+        # Keep any later match arms and forward declarations.
+        yield ' {}' + rest
+    yield expression + ' {}' + closing  # Match arm, condition or loop header.
+
+
 def _probe(path, text, start, tokens, buffers):
     # Replace just the word under the caret. Prefer the whole document for
     # forward declarations. At EOF, finish a simple expression and its blocks.
@@ -341,28 +403,7 @@ def _probe(path, text, start, tokens, buffers):
         end += 1
     marker = '__completion'
     prefix = text[:start] + marker
-    stack = []
-    closers = {'(': ')', '[': ']', '{': '}'}
-    for i, t in enumerate(tokens):
-        if t.text in closers:
-            stack.append((closers[t.text], t.text == '{'))
-        elif stack and stack[-1][0] == t.text:
-            stack.pop()
-        elif (t.kind == 'COLON' and stack and stack[-1][1] and i >= 2 and
-              tokens[i-2].kind not in ('LET', 'VAR')):
-            # A field or Map entry makes this brace part of the expression.
-            # Close the literal before the semicolon, unlike a statement block.
-            stack[-1] = ('}', False)
-    suffix = ''
-    while stack and not stack[-1][1]:
-        suffix += stack.pop()[0]
-    closing = ''.join(c for c, _ in reversed(stack))
-    tails = [text[end:], suffix + ';' + closing]
-    if tokens and tokens[-1].kind in ('LEFT_BRACE', 'RIGHT_BRACE'):
-        # An unfinished arm needs a block, not a statement terminator. Keep
-        # following arms when possible, including forward declarations.
-        tails.extend((' {}' + text[end:], ' {}' + closing))
-    for tail in dict.fromkeys(tails):
+    for tail in _probe_tails(path, prefix, start, tokens, text[end:]):
         try:
             program, _ = load_document(path, {**buffers, path: (prefix + tail).encode()})
             checker = _CompletionChecker(program, path, Span(start, len(prefix)))
@@ -381,10 +422,14 @@ def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path,
     try:
         # A line comment swallows the sentinel; a string or block comment
         # produces a lexer error. Do not offer code inside either one.
-        tokens = Lexer(SourceFile(str(path), source.text[:offset] + ';')).tokenize()[:-1]
-    except CompileError:
+        tokens = Lexer(SourceFile(str(path), source.text[:offset] + ';')).tokenize(incomplete_fields=True)[:-1]
+    except (CompileError, RecursionError):
         return []
     if not tokens or tokens.pop().span.start != offset:
+        return []
+    # The sentinel splits an escaped '{{' in two and invents a field.
+    if (tokens and tokens[-1].kind == 'F_OPEN' and tokens[-1].span.end == offset
+            and source.text.startswith('{', offset)):
         return []
     start = offset
     if tokens and tokens[-1].kind == 'IDENTIFIER' and tokens[-1].span.end == offset:

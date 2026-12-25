@@ -527,6 +527,23 @@ class Parser:
         if self._match("STRING"):
             token = self._previous()
             return self._postfix_suffix(ast.StringExpr(token.span, token.literal))
+        if self._match('F_START'):
+            start = self._previous().span.start
+            parts = []
+            while not self._check('F_END'):
+                if self._match('F_TEXT'):
+                    text = self._previous()
+                    parts.append(ast.StringExpr(text.span, text.literal))
+                else:
+                    self._consume('F_OPEN', "expected '{' before interpolation expression")
+                    if self._check('F_CLOSE'):
+                        self._fail(self._peek(), 'expected an expression inside interpolation')
+                    parts.append(self._expression())
+                    self._consume('F_CLOSE', "expected '}' after interpolation expression")
+            span = Span(start, self._advance().span.end)
+            if not parts:
+                return self._postfix_suffix(ast.StringExpr(span, ''))
+            return self._postfix_suffix(ast.InterpolatedExpr(span, parts))
         if self._match("TRUE", "FALSE"):
             token = self._previous()
             return self._postfix_suffix(ast.BoolExpr(token.span, token.kind == "TRUE"))

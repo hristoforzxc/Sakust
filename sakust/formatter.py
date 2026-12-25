@@ -42,6 +42,11 @@ def _parts(source):
 
 
 def _gap(previous, current, newlines, section):
+    if previous in {'F_START', 'F_OPEN', 'F_TEXT', 'F_CLOSE'} or current in {'F_END', 'F_CLOSE', 'F_TEXT', 'F_OPEN'}:
+        # Keep a Map literal distinct from the escaped opening brace '{{'.
+        if previous == 'F_OPEN' and current == 'LEFT_BRACE':
+            return ' '
+        return ''
     if previous in _COMMENTS or current in _COMMENTS:
         if previous == 'LINE_COMMENT' or newlines:
             return '\n' * min(max(1, newlines), 2)
