@@ -498,6 +498,14 @@ Each module has its own function namespace, so different modules may declare
 functions with the same name. The native backend emits distinct C symbols for
 those functions.
 
+An imported module can export a function with a built-in name. For example,
+if `stats.sak` declares `pub func len(x: Int) -> Int { return x + 1; }`,
+`stats.len(2)` returns `3` and `len("abcd")` still counts four bytes. Use the
+full name for callbacks too, as in `array_map([2], stats.len)`. Inside `stats`,
+`len` still means the built-in. For recursion or reuse within the module,
+put the implementation in a helper with a different name. Private functions
+and functions in the program entry file cannot redeclare a built-in.
+
 ### Variables, scopes, and conversion
 
 - `let value = expression;` declares an immutable local.

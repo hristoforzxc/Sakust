@@ -266,6 +266,9 @@ class TypeChecker:
             self._ensure_type(_applied_type(base, args), struct.span)
         self._order_struct_layouts()
 
+        # A loose module opened in the editor or checked as a test file has
+        # no import path of its own. It can still declare public exports.
+        root_has_main = any(f.name == 'main' for f in root_module.functions)
         externs = {}
         for module in program.modules:
             self.current_source = module.source
@@ -274,7 +277,8 @@ class TypeChecker:
                 key = (module.module_path, function.name)
                 if key in self.signatures:
                     self._fail(function.span, f"function '{function.name}' is already declared")
-                if function.name in BUILTIN_NAMES and key != (('std', 'task'), 'join'):
+                if function.name in BUILTIN_NAMES and (
+                        not function.is_public or (not module.module_path and root_has_main)):
                     self._fail(function.span, f"'{function.name}' is reserved for a built-in function")
                 if key == ((), "main") and function.type_parameters:
                     self._fail(function.name_span or function.span, "'main' cannot be generic")
@@ -804,9 +808,10 @@ class TypeChecker:
                 return self._check_parallel_map(expression)
             if not expression.module_path and expression.name == 'parallel_serve':
                 return self._check_parallel_serve(expression)
-            target_module_path = expression.module_path or self.current_module_path
-            signature = self.signatures.get((target_module_path, expression.name))
-            hints = signature.parameters if signature else BUILTIN_SIGNATURES.get(expression.name, (None, ()))[1]
+            signature = self._call_signature(expression)
+            hints = signature.parameters if signature else ()
+            if not expression.module_path and expression.name in BUILTIN_SIGNATURES:
+                hints = BUILTIN_SIGNATURES[expression.name][1]
             bindings: dict[str, str] = {}
             if expression.type_arguments:
                 if not signature or not signature.declaration.type_parameters:
@@ -826,15 +831,13 @@ class TypeChecker:
             argument_types = []
             for i, argument in enumerate(expression.arguments):
                 hint = hints[i] if i < len(hints) and (bindings or "$" not in hints[i]) else None
-                if i == 1 and expression.name == "push":
+                if i == 1 and not expression.module_path and expression.name == "push":
                     hint = self._array_element_type(argument_types[0])
-                elif i == 2 and expression.name == "get_or":
+                elif i == 2 and not expression.module_path and expression.name == "get_or":
                     pair = map_types(argument_types[0])
                     hint = pair[1] if pair else None
                 argument_types.append(self._check_expression(argument, hint))
-            if expression.name in ("print", "str"):
-                if expression.module_path:
-                    self._fail(expression.name_span, f"'{expression.name}' cannot be qualified")
+            if not expression.module_path and expression.name in ("print", "str"):
                 if len(argument_types) != 1:
                     self._fail(expression.name_span, f"'{expression.name}' expects 1 argument, found {len(argument_types)}")
                 if not self._printable(argument_types[0]):
@@ -889,15 +892,24 @@ class TypeChecker:
 
         raise AssertionError(f"unhandled expression: {type(expression).__name__}")
 
+    def _call_signature(self, expression: ast.CallExpr) -> FunctionSignature | None:
+        # A bare built-in never names an export, even in its defining module
+        # or in a callback position that only accepts declared functions.
+        if not expression.module_path and expression.name in BUILTIN_NAMES:
+            return None
+        return self.signatures.get((expression.module_path or self.current_module_path, expression.name))
+
     def _match_call(self, expression: ast.CallExpr, argument_types: list[str],
                     bindings: dict[str, str]) -> tuple[FunctionSignature, str]:
         """Check a signature without instantiating generic code or recording type flows."""
         target_module_path = expression.module_path or self.current_module_path
-        signature = self.signatures.get((target_module_path, expression.name))
+        signature = self._call_signature(expression)
         if expression.module_path and expression.module_path not in self.imports.get(self.current_module_path, set()):
             module_name = ".".join(expression.module_path)
             self._fail(expression.name_span, f"module '{module_name}' is not imported")
         if signature is None:
+            if not expression.module_path and (target_module_path, expression.name) in self.signatures:
+                self._fail(expression.name_span, f"built-in '{expression.name}' cannot be passed as a named callback")
             qualified_name = ".".join((*target_module_path, expression.name))
             self._fail(expression.name_span, f"unknown function '{qualified_name}'")
         if target_module_path != self.current_module_path and not signature.declaration.is_public:

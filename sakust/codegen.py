@@ -1448,7 +1448,7 @@ class CEmitter:
             target = self._emit_expression(expression.target)
             return f"({target}).sk_f_{expression.name}"
         if isinstance(expression, ast.CallExpr):
-            if expression.name in ("print", "str"):
+            if not expression.module_path and expression.name in ("print", "str"):
                 arg = expression.arguments[0]
                 if expression.name == "print" and arg.inferred_type == "String":
                     if isinstance(arg, ast.InterpolatedExpr) or (isinstance(arg, ast.BinaryExpr) and arg.operator == "+"):

@@ -206,6 +206,8 @@ class Index:
 
 def _items(module, public):
     for decl in declarations(module):
+        if not public and isinstance(decl, ast.FunctionDecl) and decl.name in BUILTIN_NAMES:
+            continue  # Only module-qualified completion can offer this export.
         if not public or decl.is_public:
             kind = (13 if decl.is_enum else 22) if isinstance(decl, ast.StructDecl) else 3
             yield {'label': decl.name, 'kind': kind, 'detail': signature(decl)}

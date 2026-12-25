@@ -589,6 +589,32 @@ class LanguageServerTests(unittest.TestCase):
                 self.assertIn(label, [v['label'] for v in replies[i]['result']])
         self.assertEqual([v['label'] for v in replies[9]['result']], ['with_size'])
 
+    def test_qualified_builtin_export_is_visible_only_through_its_module(self):
+        module = self.root / 'stats.sak'
+        lib = ('pub func len(n: Int) -> Int { return n + len("abc"); }\n'
+               'func example() { let xs = array_map([1], x => x); }')
+        source = 'import stats; func main() { print(f"{stats.len(4)} {len("a")}"); array_map([1], stats.len); }'
+        prefix = 'import stats; func main() { array_map([1], stats.'
+        local = lib.split('x =>')[0]
+        replies, reports = self.exchange(START + opened(module, lib) + opened(self.path, source) +
+            query('definition', 1, self.path, 0, source.index('len')) +
+            query('definition', 2, self.path, 0, source.index('len("a")')) +
+            query('definition', 3, self.path, 0, source.rindex('len')) +
+            query('completion', 4, module, 0, lib.index('len("abc")')) +
+            query('references', 5, module, 0, lib.index('len'), context={'includeDeclaration': False}) +
+            changed(self.path, prefix) + query('completion', 6, self.path, 0, len(prefix)) +
+            changed(module, local) + query('completion', 7, module, 1, len(local.splitlines()[1])) + STOP)
+        self.assertFalse([r for r in reports if r.get('version') == 1 and r['diagnostics']])
+        location = {'uri': module.as_uri(), 'range': region(0, 9, 12)}
+        self.assertEqual(replies[1]['result'], location)
+        self.assertIsNone(replies[2]['result'])
+        self.assertEqual(replies[3]['result'], location)
+        self.assertEqual([i for i in replies[4]['result'] if i['label'] == 'len'], [{'label': 'len', 'kind': 3}])
+        self.assertEqual([r['range']['start']['character'] for r in replies[5]['result']],
+                         [source.index('len'), source.rindex('len')])
+        self.assertEqual([i['label'] for i in replies[6]['result']], ['len'])
+        self.assertEqual(replies[7]['result'], [])
+
     def test_qualified_callback_filters_signatures_with_and_without_a_complete_index(self):
         p = self.path
         (self.root / 'ops.sak').write_text(

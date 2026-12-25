@@ -40,6 +40,17 @@ class TestCommandTests(unittest.TestCase):
         self.assertIn('no matching tests', self.cli('test', self.source, '--filter', 'none', code=1)[1])
         self.assertIn('must declare', self.cli('check', self.source, code=1)[1])
 
+    def test_module_exports_do_not_shadow_builtins_in_loose_or_packaged_tests(self):
+        lib = self.root / 'stats'
+        self.cli('init', lib, '--lib')
+        module = lib / 'src/lib.sak'
+        module.write_text('pub func len(n: Int) -> Int { return n + 1; }\n'
+                          'func test_builtin() { assert(len("abc") == 3, "byte count"); }', 'utf-8')
+        self.cli('check', lib)
+        self.assertIn('PASS stats.test_builtin', self.cli('test', lib)[0])
+        self.assertIn('PASS test_builtin', self.cli('test', module)[0])
+        self.assertIn('must declare', self.cli('check', module, code=1)[1])
+
     def test_failures_have_locations_and_do_not_abort_other_tests_or_run_main(self):
         self.source.write_text('''func main() { print("DO NOT RUN"); }
 func test_error() { print(7 / arg_count()); }
