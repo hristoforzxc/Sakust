@@ -30,6 +30,8 @@ Select [CSV columns by name](course/47-selection.md) and [verify each order](cou
 against the original before replacing a warehouse report.
 Build messages with [typed string interpolation](course/49-interpolation.md) and read
 [required JSON fields](course/50-json-fields.md) without confusing a missing value with zero.
+For partial updates, [optional fields](docs/reference.ru.md#необязательные-поля) distinguish
+an omitted key, an explicit `null` and a value such as `false` or `0`.
 Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
 and `return ::Ok(value);` when the signature already specifies the result type.
 
@@ -1515,6 +1517,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [sort_csv](examples/sort_csv.sak) — `INPUT|- OUTPUT COLUMN`. Stably sort logical CSV records by one column using temporary SQLite.
 - [tail_lines](examples/tail_lines.sak) — maintain a sliding window from stdin.
 - [replace_file](examples/replace_file.sak) — `INPUT OUTPUT OLD NEW MAX_BYTES`. Stream a literal replacement and print the count after publication.
+- [profile_patch](examples/profile_patch.sak) — read one JSON object from stdin and decide whether to keep, clear or set a profile name.
 - [report_path](examples/report_path.sak) — `posix|windows SOURCE.csv`. Plan a sibling report path without touching the filesystem.
 - [audit_summary](examples/audit_summary.sak) — read an outbox audit from stdin, validate the counts and identify the first incident.
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.

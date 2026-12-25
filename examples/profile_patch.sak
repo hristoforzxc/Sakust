@@ -1,0 +1,59 @@
+// Describe a profile update without modifying any stored data.
+import std.json;
+import std.json_field;
+import std.result;
+
+func nickname(profile: std.json.Value) -> std.result.Result<String, String> {
+    match std.json_field.optional_string(profile, "nickname")? {
+        Missing {
+            return ::Ok("{\"action\":\"keep\"}");
+        }
+        Null {
+            return ::Ok("{\"action\":\"clear_nickname\"}");
+        }
+        Present(name) {
+            return ::Ok("{\"action\":\"set_nickname\",\"value\":" + std.json.quote(name) + "}");
+        }
+    }
+}
+
+func update(doc: std.json.Value) -> std.result.Result<String, String> {
+    match std.json_field.optional_object(doc, "profile")? {
+        Missing {
+            return ::Ok("{\"action\":\"keep\"}");
+        }
+        Null {
+            return ::Ok("{\"action\":\"clear_profile\"}");
+        }
+        Present(profile) {
+            return nickname(profile);
+        }
+    }
+}
+
+func main() -> Int {
+    if arg_count() != 0 {
+        eprint("usage: profile_patch < update.json");
+        return 2;
+    }
+    let input = try_read_stdin();
+    if !input.ok {
+        eprint(input.error);
+        return 1;
+    }
+    let doc = std.json.parse(input.value);
+    if !doc.ok {
+        eprint("JSON byte " + str(doc.offset) + ": " + doc.error);
+        return 1;
+    }
+    match update(doc.value) {
+        Ok(action) {
+            print(action);
+            return 0;
+        }
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+    }
+}

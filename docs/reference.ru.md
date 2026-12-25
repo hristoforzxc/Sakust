@@ -230,7 +230,7 @@ python -m sakust test examples/series --cache-dir $cache --filter summary
 | [std.csv_stream](../sakust/std/csv_stream.sak) | `stdin()`, `from_file(file)`, `next(reader, fields, limit)` читают CSV по одной записи. [Практикум](../course/34-streaming-csv.md). |
 | [std.csv_sort](../sakust/std/csv_sort.sak) | `file(source, target, column)`, `stdin(target, column)` сортируют записи стабильно через временную SQLite (`native`). [Практикум](../course/44-sort-csv.md). |
 | [std.json](../sakust/std/json.sak) | `parse(text)`, `get(v,key)`, `at(v,i)`, `pointer(v,path)` возвращают `Result {ok,value,offset,error}`. `kind(v)` даёт `object`, `array`, `string`, `number`, `bool`, `null` или `invalid`. `text(v)` даёт текст скаляра. `elements(v)` перечисляет элементы массива. `stringify(v)` сериализует поддерево, `quote(s)` кодирует строку. `Value` удерживает общее дерево. До 64 вложенных контейнеров; повторные имена, NUL и непарные суррогаты отклоняются. |
-| [std.json_field](../sakust/std/json_field.sak) | Читает обязательные поля объекта по имени и проверяет их тип. [Вложенные поля и ошибки](#stdjson_field). |
+| [std.json_field](../sakust/std/json_field.sak) | Читает обязательные и необязательные поля объекта по имени, проверяет тип и различает отсутствие поля и `null`. [Вложенные поля и ошибки](#stdjson_field). |
 | [std.sort](../sakust/std/sort.sak) | `indices(xs)` возвращает стабильную перестановку индексов. `sorted(xs)` создаёт новый массив, `sort(xs)` записывает в исходный. `lower_bound(xs,x)` ищет место вставки в отсортированном массиве. Для `Float` NaN после всех чисел. |
 | [std.queue](../sakust/std/queue.sak) | `empty<T>()`, `from_array(xs)` создают FIFO. `add(q,x)`, `size(q)`, `take(q)` добавляют, считают, забирают старейший элемент. Перед `take` исключи пустую очередь. Копии `Queue<T>` разделяют два стека. |
 | [std.binary](../sakust/std/binary.sak) | `u16le`, `u16be`, `u32le`, `u32be` принимают `Bytes` и смещение, возвращают беззнаковое значение в `Int`. `hex(b)` выдаёт текст строчными буквами. |
@@ -256,7 +256,7 @@ python -m sakust test examples/series --cache-dir $cache --filter summary
 
 [Практикум по чтению отчётов](../course/50-json-fields.md)
 
-Функции принимают объект `v: std.json.Value` и точное имя поля `key: String`. Результат имеет тип `std.result.Result<T, String>`. Внутри функции с таким же типом ошибки можно сразу извлечь значение через `?`. Сначала проверь результат `std.json.parse`, чтобы сохранить исходное сообщение и байтовую позицию ошибки разбора.
+Функции принимают объект `v: std.json.Value` и точное имя поля `key: String`. Для обязательных полей результат имеет тип `std.result.Result<T, String>`. Внутри функции с таким же типом ошибки можно сразу извлечь значение через `?`. Сначала проверь результат `std.json.parse`, чтобы сохранить исходное сообщение и байтовую позицию ошибки разбора.
 
 | Вызов | Тип `T` и поведение |
 |---|---|
@@ -284,6 +284,37 @@ func missing(doc: std.json.Value) -> std.result.Result<Int, String> {
 Для `{"pending":{}}` получишь `field "missing": missing`, для `{"pending":{"missing":null}}` получишь `field "missing": expected number, got null`. Ошибка содержит имя поля, на котором остановилось чтение. Имена со знаком `/` или `~` передавай без преобразований. Для пути JSON Pointer используй `std.json.pointer`. При длительном хранении короткой строки `copy_text` позволяет освободить исходный буфер, когда исчезнут остальные ссылки.
 
 [Команда audit_summary](../examples/audit_summary.sak) читает из stdin один отчёт [outbox audit](../examples/outbox/src/audit.sak). Она суммирует события в группах `pending` и `confirmed`. В `issues` входят все конфликты и подтверждённые события, которых нет в журнале. Поле `first_issue` обязательно. При отсутствии проблем оно равно `null`. При наличии проблем программа проверяет идентификатор и сверяет тип первой проблемы с соответствующим счётчиком. Пример результата — `{"pending":1,"confirmed":1,"issues":2,"first_id":"s1"}`. Код `0` означает отсутствие проблем, `3` означает найденные проблемы. При ошибке данных (`1`) или лишнем аргументе (`2`) stdout остаётся пустым.
+
+#### Необязательные поля
+
+У каждой функции из таблицы есть вариант с префиксом `optional_`. Вызовы `optional_value`, `optional_object`, `optional_array`, `optional_string`, `optional_boolean`, `optional_number_text`, `optional_integer` и `optional_decimal` принимают те же аргументы и возвращают `std.result.Result<std.json_field.Field<T>, String>`. Тип `T` указан в таблице выше.
+
+Оператор `?` передаёт ошибку вызывающей функции. При успехе `match` разбирает три варианта `Field<T>`. Например, при обновлении лимита можно оставить прежнее значение, снять ограничение или задать новое.
+
+```sakust
+import std.json;
+import std.json_field;
+import std.result;
+
+func limit_action(doc: std.json.Value) -> std.result.Result<String, String> {
+    match std.json_field.optional_integer(doc, "limit")? {
+        Missing { return ::Ok("keep"); }
+        Null { return ::Ok("clear"); }
+        Present(n) { return ::Ok("set " + str(n)); }
+    }
+}
+```
+
+| Документ | Результат `optional_integer(doc, "limit")` | Результат `limit_action(doc)` |
+|---|---|---|
+| `{}` | `Ok(Missing)` | `Ok("keep")` |
+| `{"limit":null}` | `Ok(Null)` | `Ok("clear")` |
+| `{"limit":0}` | `Ok(Present(0))` | `Ok("set 0")` |
+| `{"limit":"0"}` | `Err` | `Err` с сообщением `field "limit": expected number, got string` |
+
+У всех восьми функций отсутствующий ключ даёт `Missing`, явный `null` даёт `Null`. Для сравнения, обязательная `value` возвращает `Ok` с самим JSON-значением `null`. Пустая строка, строка `"null"`, `false` и пустые контейнеры дают `Present` при совпадении типа. Если родитель не объект, тип поля не подходит или число нельзя преобразовать по правилам таблицы, получишь `Err` с именем поля. Для вложенного объекта вызывай следующую функцию в ветви `Present(obj)`.
+
+[Пример profile_patch](../examples/profile_patch.sak) читает из stdin один JSON-документ и выводит действие, не меняя данные. Запусти `sakust run examples/profile_patch.sak` и передай документ на стандартный ввод. Для `{}` и `{"profile":{}}` получишь `{"action":"keep"}`. Значение `{"profile":null}` очищает весь профиль (`clear_profile`), а `{"profile":{"nickname":null}}` очищает только имя (`clear_nickname`). Для `{"profile":{"nickname":""}}` получишь `{"action":"set_nickname","value":""}`. При ошибке данных (код `1`) или лишнем аргументе (код `2`) программа пишет диагностику в stderr и оставляет stdout пустым.
 
 ### std.money
 
