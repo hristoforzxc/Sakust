@@ -2,6 +2,42 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## Language server latency
+
+```bash
+python benchmarks/lsp_latency.py
+python benchmarks/lsp_latency.py --modules 96 --output lsp-local.json
+python benchmarks/lsp_latency.py --baseline ../sakust-before --modules 96 --output lsp-paired.json
+```
+
+The default run checks each scenario once. The client starts a fresh
+`python -B -m sakust lsp` process for each scenario and keeps it alive
+throughout the series. It sends framed JSON-RPC over stdio. No IDE or C
+compiler is required. There are no latency pass/fail thresholds.
+
+- Edit `order_release` and `inventory_api` in memory. Check the URI, version
+  and empty diagnostics for each edit.
+- Generate a temporary package with 32 direct imports by default, eight
+  functions per module and one shared dependency. Measure edits, a type
+  error after an emoji, recovery and local and qualified completion. After
+  timing, rename an imported function on disk while preserving size and
+  modification time. Check the watched-file error and its retraction.
+- Query hover after 16,384 supplementary characters and navigate into an
+  unopened module with 4,096 comment lines. Check definition and reference
+  locations in UTF-16 code units. This stresses long lines and large files.
+
+`--output` records two warmups followed by nine measured iterations. The
+JSON contains raw milliseconds, medians, source hashes and a single separate
+opening time per scenario. The timer starts before writing the prepared
+request and stops when the decoded reply arrives. Startup, initialization,
+request construction and response checks are outside the timer. Navigation
+medians describe repeated requests to an unchanged document.
+
+`--baseline` runs a second checkout with the same Python executable. Both
+servers receive the same documents, and the order alternates each iteration.
+Use checkouts with compatible LSP behavior. The examples always come from
+the checkout containing this script.
+
 ## Repeated native builds and tests
 
 ```bash
