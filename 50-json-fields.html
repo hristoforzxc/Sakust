@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Проверка полей JSON · Sakust</title>
+<meta name="description" content="Проверка полей JSON. Практический курс программирования на Sakust с исходниками, заданиями и разбором результатов.">
+<meta name="theme-color" content="#0b1721"><link rel="icon" href="assets/sakust-avatar.svg" type="image/svg+xml">
+<script>try{if(localStorage.getItem('sakust:theme')==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head>
+<body data-chapters="50" data-exercises="task-01 task-02 task-03 task-05 task-06 task-07 task-10 task-14 task-18 task-25 task-39 task-45 task-46 task-47 task-48 task-49 task-50 fix-29 fix-32 fix-39 fix-46 fix-47 fix-49 fix-50">
+<a class="skip button" href="#main">К содержанию</a>
+<header class="header"><div class="bar wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a>
+<nav class="navigation" aria-label="Основное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a></nav>
+<div class="tools"><button type="button" class="search-button" aria-label="Поиск по курсу" aria-haspopup="dialog" id="find"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><span>Поиск по курсу</span><kbd>Ctrl K</kbd></button>
+<button type="button" class="tool" id="theme" aria-label="Светлая тема" title="Светлая тема"><svg aria-hidden="true" class="icon i-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg aria-hidden="true" class="icon i-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13.1A9.2 9.2 0 1 1 10.9 3 7.2 7.2 0 0 0 21 13.1Z"/></svg></button>
+<a class="tool github" href="https://github.com/hristoforzxc/Sakust" target="_blank" rel="noopener noreferrer" aria-label="Sakust на GitHub" title="Sakust на GitHub"><svg aria-hidden="true" class="icon i-github" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 22v-3.4c-3.9 1.3-4.3-2-5.8-2.5M15 22v-3.5a3.3 3.3 0 0 0-1-2.5c3.3-.3 6.6-1.5 6.6-7.1 0-1.5-.5-2.7-1.4-3.6.3-1 .2-2.4-.3-3.5-1.7 0-3.1.8-4 1.5a14 14 0 0 0-5.8 0c-.9-.7-2.3-1.5-4-1.5-.5 1.1-.6 2.5-.3 3.5a5 5 0 0 0-1.4 3.6c0 5.6 3.3 6.8 6.6 7.1a3.3 3.3 0 0 0-1 2.5"/></svg></a>
+<button type="button" class="tool" id="menu" aria-label="Меню" aria-haspopup="dialog"><svg aria-hidden="true" class="icon i-menu" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button></div></div></header>
+<div class="reader"><aside class="sidebar"><a href="index.html#course" class="back"><svg aria-hidden="true" class="icon i-back" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m7 7-7-7 7-7"/></svg> Программа курса</a>
+    <div class="progress"><div><span>Пройдено</span> <strong data-progress>0 из 50</strong></div><progress aria-label="Пройденные главы" max="50" value="0"></progress></div><nav aria-label="Все главы"><details ><summary>Основы языка<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="01"  href="01-start.html"><span class="num">01</span><span>Первый запуск</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="02"  href="02-values.html"><span class="num">02</span><span>Значения и типы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="03"  href="03-control.html"><span class="num">03</span><span>Условия и циклы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="04"  href="04-functions.html"><span class="num">04</span><span>Функции и ошибки</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="05"  href="05-text.html"><span class="num">05</span><span>Текст</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="06"  href="06-collections.html"><span class="num">06</span><span>Массивы и словари</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="07"  href="07-types.html"><span class="num">07</span><span>Структуры и обобщения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="08"  href="08-cli.html"><span class="num">08</span><span>Командная строка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Данные и алгоритмы<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="09"  href="09-csv.html"><span class="num">09</span><span>CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="10"  href="10-json.html"><span class="num">10</span><span>JSON</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="11"  href="11-algorithms.html"><span class="num">11</span><span>Алгоритмы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="12"  href="12-memory.html"><span class="num">12</span><span>Память</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="13"  href="13-projects.html"><span class="num">13</span><span>Пакеты и тесты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="14"  href="14-wav.html"><span class="num">14</span><span>Двоичный формат WAV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="15"  href="15-ffi.html"><span class="num">15</span><span>Вызов C</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="16"  href="16-compiler.html"><span class="num">16</span><span>Компилятор и скорость</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Первый проект<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="17"  href="17-metrics.html"><span class="num">17</span><span>Потоковая статистика</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="18"  href="18-ledger.html"><span class="num">18</span><span>Проект ledger</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="19"  href="19-reliability.html"><span class="num">19</span><span>Проверка гарантий</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="20"  href="20-release.html"><span class="num">20</span><span>Выпуск и сопровождение</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Базы данных и HTTP<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="21"  href="21-sqlite.html"><span class="num">21</span><span>Журнал на SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="22"  href="22-http.html"><span class="num">22</span><span>Остатки по HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="23"  href="23-parallel.html"><span class="num">23</span><span>Параллельная обработка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="24"  href="24-server.html"><span class="num">24</span><span>Сервер и касса</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="25"  href="25-defer.html"><span class="num">25</span><span>Выход из блока и defer</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="26"  href="26-files.html"><span class="num">26</span><span>Отчёт целиком или прошлая версия</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="27"  href="27-editor.html"><span class="num">27</span><span>VS Code и проверка изменений</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="28"  href="28-concurrent-server.html"><span class="num">28</span><span>Две кассы и последняя пачка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Надёжность сервиса<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="29"  href="29-enums.html"><span class="num">29</span><span>Варианты и match</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="30"  href="30-bundles.html"><span class="num">30</span><span>Передать проект на другую машину</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="31"  href="31-outbox.html"><span class="num">31</span><span>Касса выключилась после продажи</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="32"  href="32-propagation.html"><span class="num">32</span><span>Передача ошибки через ? и сверка квитанций</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="33"  href="33-directories.html"><span class="num">33</span><span>Один отчёт из нескольких выгрузок</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="34"  href="34-streaming-csv.html"><span class="num">34</span><span>Потоковый CSV и перенос в JSON Lines</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="35"  href="35-csv-sqlite.html"><span class="num">35</span><span>Суммы во временной базе SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="36"  href="36-prepared-sql.html"><span class="num">36</span><span>Повторное выполнение SQL</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Инструменты разработчика<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="37"  href="37-format.html"><span class="num">37</span><span>Единый формат исходников</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="38"  href="38-environment.html"><span class="num">38</span><span>Настройки из окружения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="39"  href="39-tasks.html"><span class="num">39</span><span>Фоновые задачи и сверка остатков</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="40"  href="40-search.html"><span class="num">40</span><span>Поиск и замена в больших файлах</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="41"  href="41-registry.html"><span class="num">41</span><span>Каталог пакетов</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Прикладные задачи<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="42"  href="42-money.html"><span class="num">42</span><span>Комиссии и возвраты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="43"  href="43-reconcile.html"><span class="num">43</span><span>Сверка выплат</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="44"  href="44-sort-csv.html"><span class="num">44</span><span>Сортировка выписки CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="45"  href="45-arrays.html"><span class="num">45</span><span>Задержки HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>От требований до выпуска<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="46"  href="46-lambdas.html"><span class="num">46</span><span>Лямбды и короткое замыкание</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="47"  href="47-selection.html"><span class="num">47</span><span>Выбор столбцов CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="48"  href="48-release.html"><span class="num">48</span><span>Проверка перед выпуском</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details open><summary>Текст и обмен данными<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="49"  href="49-interpolation.html"><span class="num">49</span><span>Строка с выражениями</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="50" aria-current="page" href="50-json-fields.html"><span class="num">50</span><span>Проверка полей JSON</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details>
+    <div class="extras"><a href="course.html" >Контрольные работы и план курса</a><a href="coding.html" >Проверка своего кода</a><a href="checkout.html" >Протокол проверки кассы</a><a href="release.html" >Протокол выпуска отчёта</a><a href="reference.html" >Справочник</a><a href="comparison.html" >Сравнение языков</a><a href="compiler.html" >Компилятор · EN</a><a href="benchmarks.html" >Измерения · EN</a></div></nav></aside><main id="main" tabindex="-1">
+    <div class="trail"><a href="index.html#course">Курс</a><svg aria-hidden="true" class="icon i-next" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg><span>Текст и обмен данными</span><svg aria-hidden="true" class="icon i-next" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg><span>Глава 50</span></div>
+    <details class="mini-toc"><summary><svg aria-hidden="true" class="icon i-list" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13"/></svg> На странице <svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary><nav><a href="#1-поймай-ошибку-пока-у-тебя-есть-исходная-строка">1. Поймай ошибку, пока у тебя есть исходная строка</a><a href="#2-проверь-вложенную-карточку-и-остановись-на-первой-ошибке">2. Проверь вложенную карточку и остановись на первой ошибке</a><a href="#3-выбери-что-сохранить-от-числа">3. Выбери, что сохранить от числа</a><a href="#4-посчитай-заказ-и-укажи-ошибочную-позицию">4. Посчитай заказ и укажи ошибочную позицию</a><a href="#5-реши-что-делать-с-отчётом-кассы">5. Реши, что делать с отчётом кассы</a><a href="#6-получи-сводку-из-двух-настоящих-баз">6. Получи сводку из двух настоящих баз</a><a href="#checkpoint">Проверка навыка</a></nav></details>
+    <article><h1 id="50-как-отличить-нулевой-остаток-от-пропущенного-поля-json" tabindex="-1">Как отличить нулевой остаток от пропущенного поля JSON</h1>
+<p>Магазин скрывает товар, когда на складе осталось ноль штук. Вчера поставщик прислал <code>{&quot;stock&quot;:0}</code>, сегодня прислал <code>{}</code>. В обоих случаях твоя программа вывела <code>0</code>. Можно ли по сегодняшней выгрузке утверждать, что товар закончился?</p>
+<p>В <a href="49-interpolation.html">главе 49</a> ты проверял, что количество при записи в JSON осталось числом. Теперь ты читаешь чужую выгрузку. Сначала воспроизведи ошибку на одной строке. Затем проверь карточку с вложенным остатком, посчитай стоимость заказа и напиши команду, которая решает, какую запись кассы нужно проверить. Для разбора понадобятся <a href="10-json.html">JSON</a>, <a href="32-propagation.html">оператор <code>?</code></a> и <a href="42-money.html">суммы в копейках</a>.</p>
+<p>Работай в одной сессии PowerShell из корня репозитория или папки <code>src</code> комплекта Windows. Сохраняй каждый пример в отдельный файл в новой папке.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>$dir = (New-Item -ItemType Directory -Path (&quot;build/lesson50-&quot; + [guid]::NewGuid().ToString('N')) -Force).FullName
+$dir
+</code></pre></figure>
+<h2 id="1-поймай-ошибку-пока-у-тебя-есть-исходная-строка" tabindex="-1">1. Поймай ошибку, пока у тебя есть исходная строка</h2>
+<p>Сохрани код как <code>probe.sak</code>. Слева от черты программа пытается получить число из текста и оставляет ноль при неудаче. Справа <code>std.json_field.value</code> проверяет наличие поля, а <code>std.json.stringify</code> показывает найденное значение в формате JSON. Попробуй предсказать обе колонки для <code>{}</code>, <code>{&quot;stock&quot;:0}</code> и <code>{&quot;stock&quot;:&quot;0&quot;}</code>.</p>
+<figure id="example-1" tabindex="-1" class="block"><figcaption><span>50-json-fields-1.sak</span>
+            <a href="solutions/50-json-fields-1.sak" download title="Скачать 50-json-fields-1.sak" aria-label="Скачать 50-json-fields-1.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 50-json-fields-1.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.json;
+<span class="tok-keyword">import</span> std.json_field;
+<span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">func</span> inspect(line: <span class="tok-type">String</span>) {
+    <span class="tok-keyword">let</span> doc = std.json.parse(line);
+    <span class="tok-keyword">if</span> !doc.ok {
+        print(<span class="tok-string">&quot;invalid JSON&quot;</span>);
+        <span class="tok-keyword">return</span>;
+    }
+    <span class="tok-keyword">let</span> field = std.json.get(doc.value, <span class="tok-string">&quot;stock&quot;</span>);
+    <span class="tok-keyword">let</span> parsed = try_parse_int(std.json.text(field.value));
+    <span class="tok-keyword">var</span> stock = <span class="tok-number">0</span>;
+    <span class="tok-keyword">if</span> parsed.ok {
+        stock = parsed.value;
+    }
+    <span class="tok-keyword">match</span> std.json_field.value(doc.value, <span class="tok-string">&quot;stock&quot;</span>) {
+        <span class="tok-type">Err</span>(why) {
+            print(str(stock) + <span class="tok-string">&quot; | &quot;</span> + why);
+        }
+        <span class="tok-type">Ok</span>(v) {
+            print(str(stock) + <span class="tok-string">&quot; | &quot;</span> + std.json.stringify(v));
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">for</span> line <span class="tok-keyword">in</span> lines(read_stdin()) {
+        inspect(line);
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>0 | field &quot;stock&quot;: missing
+0 | null
+0 | false
+0 | 0
+0 | &quot;&quot;
+0 | &quot;0&quot;
+0 | &quot;unknown&quot;
+0 | &quot;missing&quot;
+invalid JSON
+0 | 0
+</code></pre></figure>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build &quot;$dir/probe.sak&quot; -o &quot;$dir/probe.exe&quot;
+@(
+    '{}'
+    '{&quot;stock&quot;:null}'
+    '{&quot;stock&quot;:false}'
+    '{&quot;stock&quot;:0}'
+    '{&quot;stock&quot;:&quot;&quot;}'
+    '{&quot;stock&quot;:&quot;0&quot;}'
+    '{&quot;stock&quot;:&quot;unknown&quot;}'
+    '{&quot;stock&quot;:&quot;missing&quot;}'
+    '{&quot;stock&quot;:unknown}'
+    '{&quot;stock&quot;:0,&quot;future&quot;:1}'
+) | &amp; &quot;$dir/probe.exe&quot;
+</code></pre></figure>
+<p>В первой строке <code>std.json.get</code> вернул <code>ok == false</code>. Для служебного значения <code>field.value</code> функция <code>std.json.kind</code> возвращает <code>invalid</code>, а <code>std.json.text</code> выдаёт пустую строку. При настоящей пустой строке в пятой записи текст точно такой же. Если оставить один текст, различие уже потеряно. Число <code>0</code> и строка <code>&quot;0&quot;</code> тоже дают один текст.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Что пришло</th>
+<th>Что мы знаем</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>{}</code></td>
+<td>Ключа нет. Слово <code>missing</code> в сообщении описывает результат поиска.</td>
+</tr>
+<tr>
+<td><code>{&quot;stock&quot;:null}</code></td>
+<td>Ключ есть. Значение <code>null</code> может означать «остаток неизвестен», если так договорились с поставщиком.</td>
+</tr>
+<tr>
+<td><code>false</code>, <code>0</code>, <code>&quot;&quot;</code> в поле</td>
+<td>Это три разных значения. Только <code>0</code> подходит для целого остатка.</td>
+</tr>
+<tr>
+<td><code>&quot;unknown&quot;</code> или <code>&quot;missing&quot;</code></td>
+<td>Обе строки пришли от поставщика. Значение каждой определяет его договор с магазином.</td>
+</tr>
+<tr>
+<td><code>unknown</code> без кавычек</td>
+<td>Такого значения в JSON нет. Ошибка возникает до поиска поля.</td>
+</tr>
+</tbody></table>
+</div><p>В последней записи поставщик добавил незнакомое поле <code>future</code>. Программа его не спрашивает и спокойно читает <code>stock</code>. Если завтра поставщик переименует сам <code>stock</code>, программа справа сообщит о пропуске. Скрывать товар на основании такого пропуска нельзя.</p>
+<p><strong>Проверь себя.</strong> Передай <code>{&quot;stock&quot;:12}</code> и <code>{&quot;stock&quot;:&quot;12&quot;}</code>. Слева дважды будет <code>12</code>. Справа кавычки выдадут строку. Как отвергнуть её без сравнения печатного вывода?</p>
+<h2 id="2-проверь-вложенную-карточку-и-остановись-на-первой-ошибке" tabindex="-1">2. Проверь вложенную карточку и остановись на первой ошибке</h2>
+<p>Теперь поставщик присылает объект <code>stock</code>. Внутри него ключ <code>available</code> хранит целое неотрицательное число. У карточки также есть непустой артикул <code>sku</code>, признак приостановки продаж <code>paused</code> и обязательное примечание <code>note</code>. Пустое примечание разрешено.</p>
+<p>Попробуй написать <code>label</code> самостоятельно. В случае успеха верни одну строку для сотрудника магазина. При ошибке назови первое поле, которое не получилось прочитать. Проверь решение двумя тестами из <code>offer.sak</code>.</p>
+<figure id="example-2" tabindex="-1" class="block"><figcaption><span>50-json-fields-2.sak</span>
+            <a href="solutions/50-json-fields-2.sak" download title="Скачать 50-json-fields-2.sak" aria-label="Скачать 50-json-fields-2.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 50-json-fields-2.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.json;
+<span class="tok-keyword">import</span> std.json_field;
+<span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">func</span> label(text: <span class="tok-type">String</span>) -&gt; std.result.<span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> doc = std.json.parse(text);
+    <span class="tok-keyword">if</span> !doc.ok {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;JSON byte &quot;</span> + str(doc.offset) + <span class="tok-string">&quot;: &quot;</span> + doc.error);
+    }
+    <span class="tok-keyword">let</span> sku = std.json_field.string(doc.value, <span class="tok-string">&quot;sku&quot;</span>)?;
+    <span class="tok-keyword">let</span> n = std.json_field.integer(std.json_field.object(doc.value, <span class="tok-string">&quot;stock&quot;</span>)?, <span class="tok-string">&quot;available&quot;</span>)?;
+    <span class="tok-keyword">let</span> paused = std.json_field.boolean(doc.value, <span class="tok-string">&quot;paused&quot;</span>)?;
+    <span class="tok-keyword">let</span> note = std.json_field.string(doc.value, <span class="tok-string">&quot;note&quot;</span>)?;
+    <span class="tok-keyword">if</span> sku == <span class="tok-string">&quot;&quot;</span> || n &lt; <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;empty sku or negative stock&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(std.json.quote(sku) + <span class="tok-string">&quot; stock=&quot;</span> + str(n) + <span class="tok-string">&quot; paused=&quot;</span> + str(paused) + <span class="tok-string">&quot; note=&quot;</span> + std.json.quote(note));
+}
+
+<span class="tok-keyword">func</span> test_zero_is_valid() {
+    <span class="tok-keyword">let</span> text = <span class="tok-string">&quot;{\&quot;sku\&quot;:\&quot;007\&quot;,\&quot;stock\&quot;:{\&quot;available\&quot;:0},\&quot;paused\&quot;:false,\&quot;note\&quot;:\&quot;\&quot;}&quot;</span>;
+    <span class="tok-keyword">match</span> label(text) {
+        <span class="tok-type">Ok</span>(s) {
+            assert(s == <span class="tok-string">&quot;\&quot;007\&quot; stock=0 paused=false note=\&quot;\&quot;&quot;</span>, s);
+        }
+        <span class="tok-type">Err</span>(why) {
+            assert(<span class="tok-keyword">false</span>, why);
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> test_wrong_parent_stops_before_reading_paused() {
+    <span class="tok-keyword">match</span> label(<span class="tok-string">&quot;{\&quot;sku\&quot;:\&quot;007\&quot;,\&quot;stock\&quot;:null}&quot;</span>) {
+        <span class="tok-type">Ok</span>(s) {
+            assert(<span class="tok-keyword">false</span>, s);
+        }
+        <span class="tok-type">Err</span>(why) {
+            assert(why == <span class="tok-string">&quot;field \&quot;stock\&quot;: expected object, got null&quot;</span>, why);
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">for</span> line <span class="tok-keyword">in</span> lines(read_stdin()) {
+        <span class="tok-keyword">match</span> label(line) {
+            <span class="tok-type">Ok</span>(s) {
+                print(s);
+            }
+            <span class="tok-type">Err</span>(why) {
+                print(why);
+            }
+        }
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>&quot;007&quot; stock=0 paused=false note=&quot;&quot;
+field &quot;stock&quot;: expected object, got null
+field &quot;available&quot;: missing
+field &quot;available&quot;: expected number, got string
+field &quot;paused&quot;: expected bool, got string
+</code></pre></figure>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust test &quot;$dir/offer.sak&quot;
+python -m sakust build &quot;$dir/offer.sak&quot; -o &quot;$dir/offer.exe&quot;
+@(
+    '{&quot;sku&quot;:&quot;007&quot;,&quot;stock&quot;:{&quot;available&quot;:0},&quot;paused&quot;:false,&quot;note&quot;:&quot;&quot;,&quot;future&quot;:1}'
+    '{&quot;sku&quot;:&quot;007&quot;,&quot;stock&quot;:null}'
+    '{&quot;sku&quot;:&quot;007&quot;,&quot;stock&quot;:{}}'
+    '{&quot;sku&quot;:&quot;007&quot;,&quot;stock&quot;:{&quot;available&quot;:&quot;0&quot;}}'
+    '{&quot;sku&quot;:&quot;007&quot;,&quot;stock&quot;:{&quot;available&quot;:2},&quot;paused&quot;:&quot;false&quot;,&quot;note&quot;:&quot;&quot;}'
+) | &amp; &quot;$dir/offer.exe&quot;
+</code></pre></figure>
+<p>Разбери строку <code>let n = …</code> изнутри наружу.</p>
+<ol>
+<li><code>object(doc.value, &quot;stock&quot;)</code> проверяет наличие ключа и вид значения. Для <code>null</code> внутренний <code>?</code> сразу возвращает из <code>label</code> ошибку с именем <code>stock</code>. До чтения <code>paused</code> дело не доходит. Именно это проверяет второй тест.</li>
+<li>Для <code>&quot;stock&quot;:{}</code> внутренний <code>?</code> извлекает пустой объект. Теперь <code>integer</code> ищет <code>available</code> внутри него. Ошибка указывает на <code>available</code>. Если передать имя <code>&quot;stock.available&quot;</code> напрямую, библиотека будет искать один ключ с точкой в имени.</li>
+<li>Внешний <code>?</code> отдаёт переменной <code>n</code> значение типа <code>Int</code>. Дальше действуют правила магазина. Библиотека умеет прочитать <code>-1</code>, а магазин запрещает отрицательный остаток.</li>
+</ol>
+<p>В первых трёх программах главы каждая строка ввода содержит отдельный документ JSON. Для сравнения программа печатает в stdout и успехи, и ошибки отдельных записей. В разделе 4 мы перейдём к команде, которая принимает один документ и сообщает о неудаче кодом выхода.</p>
+<p><strong>Разбери диагностику.</strong> Замени <code>let doc = std.json.parse(text);</code> на <code>let doc = std.json.parse(text)?;</code> в <code>offer.sak</code> и выполни <code>python -m sakust check &quot;$dir/offer.sak&quot;</code>. Компилятор укажет на знак <code>?</code> и сообщит <code>&#39;?&#39; requires std.result.Result or std.option.Option, found std.json.Result</code>.</p>
+<p>Имена похожи. <code>std.json.Result</code> — структура с полями <code>ok</code>, <code>value</code>, <code>offset</code> и <code>error</code>. Ветвь <code>if !doc.ok</code> сохраняет байтовую позицию синтаксической ошибки. Функции <code>std.json_field</code> возвращают <code>std.result.Result&lt;T, String&gt;</code> с вариантами <code>Ok</code> и <code>Err</code>, поэтому к ним применим <code>?</code>. Восстанови исходную строку и запусти тесты ещё раз.</p>
+<p><strong>Упражнение.</strong> Передай первую карточку с остатком <code>-1</code>, затем удали из неё <code>note</code>, сохранив <code>-1</code>. Что выведет программа?</p>
+<p><strong>Решение.</strong> Сначала <code>empty sku or negative stock</code>, затем <code>field &quot;note&quot;: missing</code>. Вторая карточка не доходит до проверки знака. Порядок проверок определяет, какую ошибку увидит поставщик первой.</p>
+<h2 id="3-выбери-что-сохранить-от-числа" tabindex="-1">3. Выбери, что сохранить от числа</h2>
+<p>Сравни <code>1</code>, <code>1.0</code> и <code>1e0</code>. Для счётчика кассы поставщик обещал целую запись. Для графика температуры тебе достаточно приближённого значения. Для повторной выгрузки нужно сохранить каждую цифру и вид экспоненты. Стоит ли выбирать один способ чтения для всех трёх задач?</p>
+<p>В <code>numbers.sak</code> первый столбец показывает исходную запись, второй — результат <code>integer</code>, третий — результат <code>decimal</code>. Оба преобразования вызываются через <code>match</code>. Что ты не увидишь, если поставить <code>?</code> сразу после <code>integer</code>?</p>
+<figure id="example-3" tabindex="-1" class="block"><figcaption><span>50-json-fields-3.sak</span>
+            <a href="solutions/50-json-fields-3.sak" download title="Скачать 50-json-fields-3.sak" aria-label="Скачать 50-json-fields-3.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 50-json-fields-3.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.json;
+<span class="tok-keyword">import</span> std.json_field;
+<span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">func</span> describe(row: std.json.<span class="tok-type">Value</span>) -&gt; std.result.<span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> raw = std.json_field.number_text(row, <span class="tok-string">&quot;n&quot;</span>)?;
+    <span class="tok-keyword">var</span> exact = <span class="tok-string">&quot;&quot;</span>;
+    <span class="tok-keyword">match</span> std.json_field.integer(row, <span class="tok-string">&quot;n&quot;</span>) {
+        <span class="tok-type">Ok</span>(n) {
+            exact = str(n);
+        }
+        <span class="tok-type">Err</span>(why) {
+            exact = why;
+        }
+    }
+    <span class="tok-keyword">var</span> decimal = <span class="tok-string">&quot;&quot;</span>;
+    <span class="tok-keyword">match</span> std.json_field.decimal(row, <span class="tok-string">&quot;n&quot;</span>) {
+        <span class="tok-type">Ok</span>(n) {
+            decimal = float_text(n);
+        }
+        <span class="tok-type">Err</span>(why) {
+            decimal = why;
+        }
+    }
+    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(raw + <span class="tok-string">&quot; | &quot;</span> + exact + <span class="tok-string">&quot; | &quot;</span> + decimal);
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">for</span> line <span class="tok-keyword">in</span> lines(read_stdin()) {
+        <span class="tok-keyword">let</span> doc = std.json.parse(line);
+        <span class="tok-keyword">if</span> !doc.ok {
+            print(doc.error);
+            <span class="tok-keyword">continue</span>;
+        }
+        <span class="tok-keyword">match</span> describe(doc.value) {
+            <span class="tok-type">Ok</span>(s) {
+                print(s);
+            }
+            <span class="tok-type">Err</span>(why) {
+                print(why);
+            }
+        }
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>1 | 1 | 1
+1.0 | field &quot;n&quot;: invalid decimal Int | 1
+1e0 | field &quot;n&quot;: invalid decimal Int | 1
+9007199254740993 | 9007199254740993 | 9007199254740992
+9223372036854775808 | field &quot;n&quot;: Int parsing overflow | 9.2233720368547758e+18
+1e400 | field &quot;n&quot;: invalid decimal Int | field &quot;n&quot;: Float parsing overflow
+field &quot;n&quot;: expected number, got string
+</code></pre></figure>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build &quot;$dir/numbers.sak&quot; -o &quot;$dir/numbers.exe&quot;
+@(
+    '{&quot;n&quot;:1}'
+    '{&quot;n&quot;:1.0}'
+    '{&quot;n&quot;:1e0}'
+    '{&quot;n&quot;:9007199254740993}'
+    '{&quot;n&quot;:9223372036854775808}'
+    '{&quot;n&quot;:1e400}'
+    '{&quot;n&quot;:&quot;1&quot;}'
+) | &amp; &quot;$dir/numbers.exe&quot;
+</code></pre></figure>
+<p>Вторая строка объясняет выбор <code>match</code>. После ошибки <code>invalid decimal Int</code> нам ещё интересно, что получится в третьей колонке. А для строки <code>&quot;1&quot;</code> не подходит даже <code>number_text</code>, поэтому там срабатывает <code>?</code> и печатается одно сообщение.</p>
+<ul>
+<li><code>number_text</code> возвращает текст числа без преобразования. Для <code>1e400</code> этот путь по-прежнему работает.</li>
+<li><code>integer</code> читает целую запись в пределах от <code>-9223372036854775808</code> до <code>9223372036854775807</code>. У <code>1.0</code> и <code>1e0</code> не подходит форма записи. У <code>9223372036854775808</code> подходящая форма, но не хватает диапазона.</li>
+<li><code>decimal</code> возвращает <code>Float</code>. Сравни последние цифры в четвёртой строке. У <code>2^53 + 1</code> уже нет точного представления в этом типе. Программа успешно прочитала число и потеряла единицу. Для <code>1e400</code> преобразование вернуло ошибку переполнения.</li>
+</ul>
+<p><strong>Опыт.</strong> Передай <code>{&quot;n&quot;:1e-500}</code>. Первый столбец сохранит запись. В третьем появится <code>Float parsing underflow</code>, потому что ненулевое значение округлилось бы до нуля. Для артикула <code>&quot;007&quot;</code> выбери <code>string</code>. В JSON запись числа <code>007</code> с ведущими нулями вообще недопустима.</p>
+<h2 id="4-посчитай-заказ-и-укажи-ошибочную-позицию" tabindex="-1">4. Посчитай заказ и укажи ошибочную позицию</h2>
+<p>В одном документе лежит заказ <code>order</code> с номером <code>id</code> и массивом <code>items</code>. Первая позиция — две пачки по <code>1.25</code> рубля, вторая — одна за <code>1.00</code>. Цену поставщик передаёт строкой. Все цены в рублях, количество целое и положительное. Подарок по цене <code>&quot;0.00&quot;</code> разрешён. Пустой заказ, пустой номер и отрицательная цена запрещены.</p>
+<p>Сохрани решение как <code>invoice.sak</code>. Сначала прочитай <code>test_bad_second_price</code>. Чем в нём вторая позиция отличается от правильной? Напиши <code>line_cost</code> так, чтобы она работала с одной позицией и ничего не знала о её номере.</p>
+<figure id="example-4" tabindex="-1" class="block"><figcaption><span>50-json-fields-4.sak</span>
+            <a href="solutions/50-json-fields-4.sak" download title="Скачать 50-json-fields-4.sak" aria-label="Скачать 50-json-fields-4.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 50-json-fields-4.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.json;
+<span class="tok-keyword">import</span> std.json_field;
+<span class="tok-keyword">import</span> std.money;
+<span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">func</span> line_cost(row: std.json.<span class="tok-type">Value</span>) -&gt; std.result.<span class="tok-type">Result</span>&lt;std.money.<span class="tok-type">Amount</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> qty = std.json_field.integer(row, <span class="tok-string">&quot;qty&quot;</span>)?;
+    <span class="tok-keyword">if</span> qty &lt; <span class="tok-number">1</span> {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;expected positive qty&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> price = std.money.parse(std.json_field.string(row, <span class="tok-string">&quot;price&quot;</span>)?)?;
+    <span class="tok-keyword">if</span> price.cents &lt; <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;negative price&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> std.money.multiply(price, qty);
+}
+
+<span class="tok-keyword">func</span> invoice(text: <span class="tok-type">String</span>) -&gt; std.result.<span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> doc = std.json.parse(text);
+    <span class="tok-keyword">if</span> !doc.ok {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;JSON byte &quot;</span> + str(doc.offset) + <span class="tok-string">&quot;: &quot;</span> + doc.error);
+    }
+    <span class="tok-keyword">let</span> order = std.json_field.object(doc.value, <span class="tok-string">&quot;order&quot;</span>)?;
+    <span class="tok-keyword">let</span> id = std.json_field.string(order, <span class="tok-string">&quot;id&quot;</span>)?;
+    <span class="tok-keyword">let</span> items = std.json_field.array(order, <span class="tok-string">&quot;items&quot;</span>)?;
+    <span class="tok-keyword">if</span> id == <span class="tok-string">&quot;&quot;</span> || len(items) == <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;empty order or id&quot;</span>);
+    }
+    <span class="tok-keyword">var</span> sum = std.money.<span class="tok-type">Amount</span> { cents: <span class="tok-number">0</span> };
+    <span class="tok-keyword">for</span> i, row <span class="tok-keyword">in</span> items {
+        <span class="tok-keyword">match</span> line_cost(row) {
+            <span class="tok-type">Err</span>(why) {
+                <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;item &quot;</span> + str(i + <span class="tok-number">1</span>) + <span class="tok-string">&quot;: &quot;</span> + why);
+            }
+            <span class="tok-type">Ok</span>(cost) {
+                sum = std.money.add(sum, cost)?;
+            }
+        }
+    }
+    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(std.json.quote(id) + <span class="tok-string">&quot; total=&quot;</span> + std.money.format(sum));
+}
+
+<span class="tok-keyword">func</span> test_bad_second_price() {
+    <span class="tok-keyword">let</span> items = <span class="tok-string">&quot;[{\&quot;qty\&quot;:2,\&quot;price\&quot;:\&quot;1.25\&quot;},{\&quot;qty\&quot;:1,\&quot;price\&quot;:1.00}]&quot;</span>;
+    <span class="tok-keyword">match</span> invoice(<span class="tok-string">&quot;{\&quot;order\&quot;:{\&quot;id\&quot;:\&quot;007\&quot;,\&quot;items\&quot;:&quot;</span> + items + <span class="tok-string">&quot;}}&quot;</span>) {
+        <span class="tok-type">Ok</span>(s) {
+            assert(<span class="tok-keyword">false</span>, s);
+        }
+        <span class="tok-type">Err</span>(why) {
+            assert(why == <span class="tok-string">&quot;item 2: field \&quot;price\&quot;: expected string, got number&quot;</span>, why);
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> main() -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">let</span> input = try_read_stdin();
+    <span class="tok-keyword">if</span> !input.ok {
+        eprint(input.error);
+        <span class="tok-keyword">return</span> <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">match</span> invoice(input.value) {
+        <span class="tok-type">Ok</span>(s) {
+            print(s);
+            <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+        }
+        <span class="tok-type">Err</span>(why) {
+            eprint(why);
+            <span class="tok-keyword">return</span> <span class="tok-number">1</span>;
+        }
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>&quot;007&quot; total=3.50
+</code></pre></figure>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust test &quot;$dir/invoice.sak&quot;
+python -m sakust build &quot;$dir/invoice.sak&quot; -o &quot;$dir/invoice.exe&quot;
+$order = '{&quot;order&quot;:{&quot;id&quot;:&quot;007&quot;,&quot;items&quot;:[{&quot;qty&quot;:2,&quot;price&quot;:&quot;1.25&quot;},{&quot;qty&quot;:1,&quot;price&quot;:&quot;1.00&quot;}]}}'
+$order | &amp; &quot;$dir/invoice.exe&quot;
+</code></pre></figure>
+<p><code>array</code> возвращает элементы в порядке выгрузки. Внутри <code>line_cost</code> первый <code>?</code> на строке с ценой извлекает <code>String</code>, второй получает <code>std.money.Amount</code>. Умножение даёт <code>250</code> и <code>100</code> копеек, сложение даёт <code>350</code>. Только перед выводом <code>format</code> расставляет точку и дописывает ноль.</p>
+<p>Цикл в <code>invoice</code> знает индекс <code>i</code> и в ветви <code>Err</code> дописывает к сообщению <code>i + 1</code>. Если заменить этот <code>match</code> на <code>let cost = line_cost(row)?;</code>, ошибка дойдёт до вызывающего кода без номера. Тест заметит потерю.</p>
+<p>Проверь, что программа не напечатает сумму за первую позицию, если вторая испорчена. Запусти по очереди три вызова.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>$order.Replace('&quot;1.00&quot;', '1.00') | &amp; &quot;$dir/invoice.exe&quot;
+$LASTEXITCODE
+$order.Replace('&quot;1.00&quot;', '&quot;1.000&quot;') | &amp; &quot;$dir/invoice.exe&quot;
+$LASTEXITCODE
+$order.Replace('&quot;1.00&quot;', '&quot;92233720368547758.07&quot;') | &amp; &quot;$dir/invoice.exe&quot;
+$LASTEXITCODE
+</code></pre></figure>
+<p>Во всех трёх случаях stdout пуст, код выхода равен <code>1</code>. В stderr по очереди появятся следующие сообщения.</p>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>item 2: field &quot;price&quot;: expected string, got number
+item 2: invalid amount
+amount overflow
+</code></pre></figure>
+<p>Первая ошибка возникла при выборе типа поля. Во втором случае строка прочитана, но в ней три дробных знака. В третьем обе позиции по отдельности помещаются в <code>Amount</code>. Сбой произошёл на <code>add</code>, поэтому в сообщении нет номера позиции. Чтобы добавить номер и туда, обработай результат <code>add</code> через <code>match</code> по образцу <code>line_cost</code>.</p>
+<p><strong>Разбери диагностику.</strong> Временно замени <code>std.json_field.string(row, &quot;price&quot;)?</code> на <code>std.json_field.decimal(row, &quot;price&quot;)?</code> и запусти <code>python -m sakust check &quot;$dir/invoice.sak&quot;</code>. Получишь <code>type mismatch: expected String, found Float; implicit conversions are not supported</code>. Преобразование через <code>float_text</code> не вернёт исходную запись с тремя нулями. Восстанови <code>string</code> и снова запусти тест.</p>
+<h2 id="5-реши-что-делать-с-отчётом-кассы" tabindex="-1">5. Реши, что делать с отчётом кассы</h2>
+<p>Вернись к <a href="31-outbox.html">очереди кассы</a>. Пока касса не получила подтверждение, запись может отсутствовать в журнале. Если подтверждение уже получено, пропуск требует проверки. Разные данные под одним номером требуют проверки в обоих случаях.</p>
+<p>Команда <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/audit_summary.sak" target="_blank" rel="noopener noreferrer">audit_summary<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> читает полный отчёт <code>outbox audit</code>. Она считает число ожидающих событий <code>pending</code>, подтверждённых <code>confirmed</code> и проблем <code>issues</code>. Для первой проблемы она сверяет вид расхождения со счётчиками и переносит номер события в <code>first_id</code>. Если проблем нет, она пишет <code>&quot;first_id&quot;:null</code>.</p>
+<p>Напиши потребителя этой сводки в <code>decision.sak</code>. На входе один документ. Прими решение по первому подходящему правилу.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Условие для корректной сводки</th>
+<th>Вывод</th>
+<th>Код</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Есть расхождения</td>
+<td><code>check</code> и первый номер в кавычках</td>
+<td><code>3</code></td>
+</tr>
+<tr>
+<td>Расхождений нет, остались ожидающие события</td>
+<td><code>pending</code> и их число</td>
+<td><code>0</code></td>
+</tr>
+<tr>
+<td>Все события подтверждены и расхождений нет</td>
+<td><code>clear</code></td>
+<td><code>0</code></td>
+</tr>
+</tbody></table>
+</div><p>Прежде чем писать <code>main</code>, разбери два случая с <code>issues == 0</code>. В одном документе <code>first_id</code> равен <code>null</code>, в другом его забыли передать. Первый годится для решения. Второй может оказаться неполным отчётом. Какая функция проверяет наличие ключа и разрешает <code>null</code>?</p>
+<figure id="example-5" tabindex="-1" class="block"><figcaption><span>50-json-fields-5.sak</span>
+            <a href="solutions/50-json-fields-5.sak" download title="Скачать 50-json-fields-5.sak" aria-label="Скачать 50-json-fields-5.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 50-json-fields-5.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.json;
+<span class="tok-keyword">import</span> std.json_field;
+<span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">enum</span> <span class="tok-type">Decision</span> {
+    <span class="tok-type">Clear</span>;
+    <span class="tok-type">Wait</span>(<span class="tok-type">Int</span>);
+    <span class="tok-type">Check</span>(<span class="tok-type">String</span>);
+}
+
+<span class="tok-keyword">func</span> decide(text: <span class="tok-type">String</span>) -&gt; std.result.<span class="tok-type">Result</span>&lt;<span class="tok-type">Decision</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> doc = std.json.parse(text);
+    <span class="tok-keyword">if</span> !doc.ok {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;JSON byte &quot;</span> + str(doc.offset) + <span class="tok-string">&quot;: &quot;</span> + doc.error);
+    }
+    <span class="tok-keyword">let</span> pending = std.json_field.integer(doc.value, <span class="tok-string">&quot;pending&quot;</span>)?;
+    <span class="tok-keyword">let</span> confirmed = std.json_field.integer(doc.value, <span class="tok-string">&quot;confirmed&quot;</span>)?;
+    <span class="tok-keyword">let</span> issues = std.json_field.integer(doc.value, <span class="tok-string">&quot;issues&quot;</span>)?;
+    <span class="tok-keyword">let</span> first = std.json_field.value(doc.value, <span class="tok-string">&quot;first_id&quot;</span>)?;
+    <span class="tok-keyword">if</span> pending &lt; <span class="tok-number">0</span> || confirmed &lt; <span class="tok-number">0</span> || issues &lt; <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;negative counter&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> issues &gt; pending &amp;&amp; issues - pending &gt; confirmed {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;more issues than events&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> issues &gt; <span class="tok-number">0</span> {
+        <span class="tok-keyword">if</span> std.json.kind(first) != <span class="tok-string">&quot;string&quot;</span> || std.json.text(first) == <span class="tok-string">&quot;&quot;</span> {
+            <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;expected nonempty first_id&quot;</span>);
+        }
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(::<span class="tok-type">Check</span>(std.json.text(first)));
+    }
+    <span class="tok-keyword">if</span> std.json.kind(first) != <span class="tok-string">&quot;null&quot;</span> {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;expected null first_id&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> pending &gt; <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(::<span class="tok-type">Wait</span>(pending));
+    }
+    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(::<span class="tok-type">Clear</span>);
+}
+
+<span class="tok-keyword">func</span> test_missing_id_is_not_null() {
+    <span class="tok-keyword">match</span> decide(<span class="tok-string">&quot;{\&quot;pending\&quot;:0,\&quot;confirmed\&quot;:1,\&quot;issues\&quot;:0}&quot;</span>) {
+        <span class="tok-type">Err</span>(why) {
+            assert(why == <span class="tok-string">&quot;field \&quot;first_id\&quot;: missing&quot;</span>, why);
+        }
+        <span class="tok-type">Ok</span>(action) {
+            assert(<span class="tok-keyword">false</span>, <span class="tok-string">&quot;accepted incomplete summary&quot;</span>);
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> main() -&gt; <span class="tok-type">Int</span> {
+    <span class="tok-keyword">let</span> input = try_read_stdin();
+    <span class="tok-keyword">if</span> !input.ok {
+        eprint(input.error);
+        <span class="tok-keyword">return</span> <span class="tok-number">1</span>;
+    }
+    <span class="tok-keyword">match</span> decide(input.value) {
+        <span class="tok-type">Err</span>(why) {
+            eprint(why);
+            <span class="tok-keyword">return</span> <span class="tok-number">1</span>;
+        }
+        <span class="tok-type">Ok</span>(action) {
+            <span class="tok-keyword">match</span> action {
+                <span class="tok-type">Clear</span> {
+                    print(<span class="tok-string">&quot;clear&quot;</span>);
+                }
+                <span class="tok-type">Wait</span>(n) {
+                    print(<span class="tok-string">&quot;pending &quot;</span> + str(n));
+                }
+                <span class="tok-type">Check</span>(id) {
+                    print(<span class="tok-string">&quot;check &quot;</span> + std.json.quote(id));
+                    <span class="tok-keyword">return</span> <span class="tok-number">3</span>;
+                }
+            }
+            <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+        }
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>check &quot;s1&quot;
+</code></pre></figure>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust test &quot;$dir/decision.sak&quot;
+python -m sakust build &quot;$dir/decision.sak&quot; -o &quot;$dir/decision.exe&quot;
+'{&quot;pending&quot;:1,&quot;confirmed&quot;:0,&quot;issues&quot;:1,&quot;first_id&quot;:&quot;s1&quot;}' | &amp; &quot;$dir/decision.exe&quot;
+$LASTEXITCODE
+</code></pre></figure>
+<p>Получишь <code>check &quot;s1&quot;</code> и код <code>3</code>. У этого события ещё нет подтверждения, но расхождение уже найдено. Проверка расхождений должна стоять раньше ветви <code>Wait</code>.</p>
+<p><code>value</code> требует, чтобы ключ присутствовал. Дальше при <code>issues &gt; 0</code> мы требуем непустую строку, при <code>issues == 0</code> принимаем только <code>null</code>. Строка <code>&quot;null&quot;</code> годится в качестве номера при наличии проблемы. Кавычки в выводе добавляет <code>std.json.quote</code>.</p>
+<p><strong>Почему условие такое длинное?</strong> Попытка вычислить <code>pending + confirmed</code> может вызвать переполнение, даже когда каждое число помещается в <code>Int</code>. Сначала программа отвергает отрицательные счётчики. Если <code>issues &lt;= pending</code>, проблем заведомо не больше, чем событий. Иначе можно безопасно вычесть <code>pending</code> из <code>issues</code> и сравнить остаток с <code>confirmed</code>. Эта проверка выявляет невозможные числа. Восстановить по сводке содержимое журнала нельзя.</p>
+<h2 id="6-получи-сводку-из-двух-настоящих-баз" tabindex="-1">6. Получи сводку из двух настоящих баз</h2>
+<p>Собери <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/outbox/src/main.sak" target="_blank" rel="noopener noreferrer">кассу<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>, <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/ledger_db/src/main.sak" target="_blank" rel="noopener noreferrer">импорт журнала<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> и команду для сводки. В очереди появится событие <code>s1</code> о семи пачках чая. В журнал пока занеси только другое событие <code>init</code>. Сервер для опыта не нужен. Используй новую папку с начала главы, чтобы не затронуть рабочие базы.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust build examples/outbox -o &quot;$dir/till.exe&quot;
+if ($LASTEXITCODE -ne 0) { throw 'outbox build failed' }
+python -m sakust build examples/ledger_db -o &quot;$dir/import.exe&quot;
+if ($LASTEXITCODE -ne 0) { throw 'ledger build failed' }
+python -m sakust build examples/audit_summary.sak -o &quot;$dir/summary.exe&quot;
+if ($LASTEXITCODE -ne 0) { throw 'summary build failed' }
+$sale = '{&quot;id&quot;:&quot;s1&quot;,&quot;item&quot;:&quot;tea&quot;,&quot;delta&quot;:7}'
+$sale | &amp; &quot;$dir/till.exe&quot; enqueue &quot;$dir/q.db&quot;
+if ($LASTEXITCODE -ne 0) { throw 'enqueue failed' }
+'{&quot;id&quot;:&quot;init&quot;,&quot;item&quot;:&quot;tea&quot;,&quot;delta&quot;:1}' | &amp; &quot;$dir/import.exe&quot; &quot;$dir/store.db&quot;
+if ($LASTEXITCODE -ne 0) { throw 'import failed' }
+</code></pre></figure>
+<p>Сохрани результат каждой команды и сразу запомни её код. Если просто соединить три команды через <code>|</code>, в конце <code>$LASTEXITCODE</code> покажет код последней. Здесь и <code>0</code>, и <code>3</code> разрешают передать отчёт дальше. При другом коде прерви обработку.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>function Show-Lesson50Audit {
+    $raw = &amp; &quot;$dir/till.exe&quot; audit &quot;$dir/q.db&quot; &quot;$dir/store.db&quot;
+    $auditCode = $LASTEXITCODE
+    if ($auditCode -notin 0, 3) { throw &quot;audit failed ($auditCode)&quot; }
+    $raw
+    $summary = $raw | &amp; &quot;$dir/summary.exe&quot;
+    $summaryCode = $LASTEXITCODE
+    if ($summaryCode -notin 0, 3) { throw &quot;summary failed ($summaryCode)&quot; }
+    $summary
+    $summary | &amp; &quot;$dir/decision.exe&quot;
+    $decisionCode = $LASTEXITCODE
+    if ($decisionCode -notin 0, 3) { throw &quot;decision failed ($decisionCode)&quot; }
+    &quot;codes $auditCode $summaryCode $decisionCode&quot;
+}
+Show-Lesson50Audit
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>{&quot;pending&quot;:{&quot;recorded&quot;:0,&quot;missing&quot;:1,&quot;conflict&quot;:0},&quot;confirmed&quot;:{&quot;recorded&quot;:0,&quot;missing&quot;:0,&quot;conflict&quot;:0},&quot;first_issue&quot;:null}
+{&quot;pending&quot;:1,&quot;confirmed&quot;:0,&quot;issues&quot;:0,&quot;first_id&quot;:null}
+pending 1
+codes 0 0 0
+</code></pre></figure>
+<p>В <code>pending</code> ключ <code>missing</code> присутствует, его значение равно <code>1</code>. Это число ожидающих событий, которых ещё нет в журнале. В сообщении <code>field &quot;missing&quot;: missing</code> последнее слово означало бы, что в отчёте забыли сам счётчик.</p>
+<p>Теперь занеси в журнал событие <code>s1</code> с восемью пачками. Предскажи, какой счётчик уменьшится, какой возрастёт и изменится ли общее число ожидающих событий.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>'{&quot;id&quot;:&quot;s1&quot;,&quot;item&quot;:&quot;tea&quot;,&quot;delta&quot;:8}' | &amp; &quot;$dir/import.exe&quot; &quot;$dir/store.db&quot;
+if ($LASTEXITCODE -ne 0) { throw 'second import failed' }
+Show-Lesson50Audit
+</code></pre></figure>
+<p>После вывода импорта увидишь четыре строки.</p>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>{&quot;pending&quot;:{&quot;recorded&quot;:0,&quot;missing&quot;:0,&quot;conflict&quot;:1},&quot;confirmed&quot;:{&quot;recorded&quot;:0,&quot;missing&quot;:0,&quot;conflict&quot;:0},&quot;first_issue&quot;:{&quot;id&quot;:&quot;s1&quot;,&quot;confirmed&quot;:false,&quot;state&quot;:&quot;conflict&quot;}}
+{&quot;pending&quot;:1,&quot;confirmed&quot;:0,&quot;issues&quot;:1,&quot;first_id&quot;:&quot;s1&quot;}
+check &quot;s1&quot;
+codes 3 3 3
+</code></pre></figure>
+<p>Число ожидающих событий <code>pending</code> осталось равным единице. У записи изменилось состояние. Поле <code>confirmed</code> внутри <code>first_issue</code> содержит настоящее логическое <code>false</code>. Оно указывает, в какой группе искать конфликт.</p>
+<p><strong>Последняя проверка.</strong> Сравни два коротких документа. Во втором не хватает ровно одного поля.</p>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>'{&quot;pending&quot;:0,&quot;confirmed&quot;:1,&quot;issues&quot;:0,&quot;first_id&quot;:null}' | &amp; &quot;$dir/decision.exe&quot;
+$LASTEXITCODE
+'{&quot;pending&quot;:0,&quot;confirmed&quot;:1,&quot;issues&quot;:0}' | &amp; &quot;$dir/decision.exe&quot;
+$LASTEXITCODE
+</code></pre></figure>
+<p>Первая команда выведет <code>clear</code> и завершится с кодом <code>0</code>. У второй stdout пуст, в stderr появится <code>field &quot;first_id&quot;: missing</code>, код равен <code>1</code>. В этом случае нельзя делать вывод о состоянии кассы. Код <code>3</code> в предыдущем опыте означал, что отчёт удалось прочитать и в нём найдено конкретное расхождение.</p>
+<p><strong>Для самостоятельной работы.</strong> В <code>decision.sak</code> добавь тест, который передаёт <code>{&quot;pending&quot;:0,&quot;confirmed&quot;:1,&quot;issues&quot;:1,&quot;first_id&quot;:&quot;null&quot;}</code> и проверяет именно вариант <code>Check</code> с номером <code>&quot;null&quot;</code>. Затем замени строку на <code>null</code>. Программа должна вернуть <code>Err(&quot;expected nonempty first_id&quot;)</code>. Прогони <code>python -m sakust test &quot;$dir/decision.sak&quot;</code>. Если оба входа дают один ответ, проверь, не потерял ли ты вид значения раньше вызова <code>std.json.kind</code>.</p>
+<p><a href="49-interpolation.html">Глава 49</a> · <a href="course.html">Оглавление</a> · <a href="reference.html#stdjson_field">Справочник</a></p>
+</article>
+    <div class="source"><a href="https://github.com/hristoforzxc/Sakust/blob/main/course/50-json-fields.md" target="_blank" rel="noopener noreferrer">Исходник на GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></div>
+    <section id="checkpoint"><h2>Проверка навыка</h2><p>Сверишь отчёт кассы, обнаружишь конфликт и отличишь его от ошибки формата.</p>
+        <button class="button" type="button" id="complete" data-number="50" aria-pressed="false"><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg><span>Отметить главу пройденной</span></button></section>
+        <nav class="pager" aria-label="Переход между главами"><a rel="prev" href="49-interpolation.html"><svg aria-hidden="true" class="icon i-back" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m7 7-7-7 7-7"/></svg><span><small>Назад</small>Строка с выражениями</span></a>
+        <a rel="next" href="practice.html#release"><span><small>Дальше</small>Выпуск отчёта для склада</span><svg aria-hidden="true" class="icon i-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a></nav></main>
+    <aside class="toc"><strong>На странице</strong><nav aria-label="На странице"><a href="#1-поймай-ошибку-пока-у-тебя-есть-исходная-строка">1. Поймай ошибку, пока у тебя есть исходная строка</a><a href="#2-проверь-вложенную-карточку-и-остановись-на-первой-ошибке">2. Проверь вложенную карточку и остановись на первой ошибке</a><a href="#3-выбери-что-сохранить-от-числа">3. Выбери, что сохранить от числа</a><a href="#4-посчитай-заказ-и-укажи-ошибочную-позицию">4. Посчитай заказ и укажи ошибочную позицию</a><a href="#5-реши-что-делать-с-отчётом-кассы">5. Реши, что делать с отчётом кассы</a><a href="#6-получи-сводку-из-двух-настоящих-баз">6. Получи сводку из двух настоящих баз</a><a href="#checkpoint">Проверка навыка</a></nav>
+    <a class="to-library" href="practice.html#library-50"><svg aria-hidden="true" class="icon i-braces" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H7q-2 0-2 2v4q0 3-3 3 3 0 3 3v4q0 2 2 2h1m8 0h1q2 0 2-2v-4q0-3 3-3-3 0-3-3V5q0-2-2-2h-1M10 12h.1m4 0h.1"/></svg> 5 программ</a></aside></div>
+<footer class="footer"><div class="wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><span>Версия 0.2.0</span><nav aria-label="Материалы"><a href="course.html">Контрольные работы</a><a href="comparison.html">Сравнение языков</a><a href="benchmarks.html">Измерения</a><a href="https://github.com/hristoforzxc/Sakust" rel="noopener noreferrer" target="_blank">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></div></footer>
+<dialog id="navigation" aria-label="Навигация"><div class="dialog-top"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><button data-close aria-label="Закрыть меню"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<nav aria-label="Мобильное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="reference.html">Справочник</a><a href="course.html">Контрольные работы</a><a href="https://github.com/hristoforzxc/Sakust">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></dialog>
+<dialog id="search" aria-label="Поиск по курсу"><div class="dialog-top"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><input id="query" aria-label="Поисковый запрос" maxlength="200" type="search" autocomplete="off" placeholder="Тема, термин или код" autofocus><button data-close aria-label="Закрыть поиск"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<div id="result-status" role="status"></div><nav id="results" aria-label="Результаты поиска"></nav></dialog>
+<div id="notice" role="status"></div><noscript><p class="wrap">Включи JavaScript для поиска, проверки ответов и сохранения прогресса. Все главы и исходники доступны по ссылкам.</p></noscript>
+</body></html>

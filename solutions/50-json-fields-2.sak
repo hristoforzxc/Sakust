@@ -1,0 +1,54 @@
+import std.json;
+import std.json_field;
+import std.result;
+
+func label(text: String) -> std.result.Result<String, String> {
+    let doc = std.json.parse(text);
+    if !doc.ok {
+        return ::Err("JSON byte " + str(doc.offset) + ": " + doc.error);
+    }
+    let sku = std.json_field.string(doc.value, "sku")?;
+    let n = std.json_field.integer(std.json_field.object(doc.value, "stock")?, "available")?;
+    let paused = std.json_field.boolean(doc.value, "paused")?;
+    let note = std.json_field.string(doc.value, "note")?;
+    if sku == "" || n < 0 {
+        return ::Err("empty sku or negative stock");
+    }
+    return ::Ok(std.json.quote(sku) + " stock=" + str(n) + " paused=" + str(paused) + " note=" + std.json.quote(note));
+}
+
+func test_zero_is_valid() {
+    let text = "{\"sku\":\"007\",\"stock\":{\"available\":0},\"paused\":false,\"note\":\"\"}";
+    match label(text) {
+        Ok(s) {
+            assert(s == "\"007\" stock=0 paused=false note=\"\"", s);
+        }
+        Err(why) {
+            assert(false, why);
+        }
+    }
+}
+
+func test_wrong_parent_stops_before_reading_paused() {
+    match label("{\"sku\":\"007\",\"stock\":null}") {
+        Ok(s) {
+            assert(false, s);
+        }
+        Err(why) {
+            assert(why == "field \"stock\": expected object, got null", why);
+        }
+    }
+}
+
+func main() {
+    for line in lines(read_stdin()) {
+        match label(line) {
+            Ok(s) {
+                print(s);
+            }
+            Err(why) {
+                print(why);
+            }
+        }
+    }
+}

@@ -1,0 +1,79 @@
+import std.json;
+import std.json_field;
+import std.result;
+
+enum Decision {
+    Clear;
+    Wait(Int);
+    Check(String);
+}
+
+func decide(text: String) -> std.result.Result<Decision, String> {
+    let doc = std.json.parse(text);
+    if !doc.ok {
+        return ::Err("JSON byte " + str(doc.offset) + ": " + doc.error);
+    }
+    let pending = std.json_field.integer(doc.value, "pending")?;
+    let confirmed = std.json_field.integer(doc.value, "confirmed")?;
+    let issues = std.json_field.integer(doc.value, "issues")?;
+    let first = std.json_field.value(doc.value, "first_id")?;
+    if pending < 0 || confirmed < 0 || issues < 0 {
+        return ::Err("negative counter");
+    }
+    if issues > pending && issues - pending > confirmed {
+        return ::Err("more issues than events");
+    }
+    if issues > 0 {
+        if std.json.kind(first) != "string" || std.json.text(first) == "" {
+            return ::Err("expected nonempty first_id");
+        }
+        return ::Ok(::Check(std.json.text(first)));
+    }
+    if std.json.kind(first) != "null" {
+        return ::Err("expected null first_id");
+    }
+    if pending > 0 {
+        return ::Ok(::Wait(pending));
+    }
+    return ::Ok(::Clear);
+}
+
+func test_missing_id_is_not_null() {
+    match decide("{\"pending\":0,\"confirmed\":1,\"issues\":0}") {
+        Err(why) {
+            assert(why == "field \"first_id\": missing", why);
+        }
+        Ok(action) {
+            assert(false, "accepted incomplete summary");
+        }
+    }
+}
+
+func main() -> Int {
+    let input = try_read_stdin();
+    if !input.ok {
+        eprint(input.error);
+        return 1;
+    }
+    match decide(input.value) {
+        Err(why) {
+            eprint(why);
+            return 1;
+        }
+        Ok(action) {
+            match action {
+                Clear {
+                    print("clear");
+                }
+                Wait(n) {
+                    print("pending " + str(n));
+                }
+                Check(id) {
+                    print("check " + std.json.quote(id));
+                    return 3;
+                }
+            }
+            return 0;
+        }
+    }
+}

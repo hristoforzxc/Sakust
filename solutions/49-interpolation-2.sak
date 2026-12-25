@@ -1,0 +1,15 @@
+func read_count(name: String, n: Int) -> Int {
+    print(f"Считали {name}");
+    return n;
+}
+
+func tag<T: Ordered>(value: T) -> String {
+    return f"[{value}]";
+}
+
+func main() {
+    let names = { "tea": "чай", "cake": "кекс" };
+    let line = f"{names["tea"]} × {read_count("чай", 2)}, {names["cake"]} × {read_count("кекс", 1)}";
+    print(f"{tag(7)} {line}");
+    print(tag(f"Всего позиций {len(names)}"));
+}

@@ -1,0 +1,31 @@
+import std.json;
+import std.json_field;
+import std.result;
+
+func inspect(line: String) {
+    let doc = std.json.parse(line);
+    if !doc.ok {
+        print("invalid JSON");
+        return;
+    }
+    let field = std.json.get(doc.value, "stock");
+    let parsed = try_parse_int(std.json.text(field.value));
+    var stock = 0;
+    if parsed.ok {
+        stock = parsed.value;
+    }
+    match std.json_field.value(doc.value, "stock") {
+        Err(why) {
+            print(str(stock) + " | " + why);
+        }
+        Ok(v) {
+            print(str(stock) + " | " + std.json.stringify(v));
+        }
+    }
+}
+
+func main() {
+    for line in lines(read_stdin()) {
+        inspect(line);
+    }
+}

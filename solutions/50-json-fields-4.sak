@@ -1,0 +1,71 @@
+import std.json;
+import std.json_field;
+import std.money;
+import std.result;
+
+func line_cost(row: std.json.Value) -> std.result.Result<std.money.Amount, String> {
+    let qty = std.json_field.integer(row, "qty")?;
+    if qty < 1 {
+        return ::Err("expected positive qty");
+    }
+    let price = std.money.parse(std.json_field.string(row, "price")?)?;
+    if price.cents < 0 {
+        return ::Err("negative price");
+    }
+    return std.money.multiply(price, qty);
+}
+
+func invoice(text: String) -> std.result.Result<String, String> {
+    let doc = std.json.parse(text);
+    if !doc.ok {
+        return ::Err("JSON byte " + str(doc.offset) + ": " + doc.error);
+    }
+    let order = std.json_field.object(doc.value, "order")?;
+    let id = std.json_field.string(order, "id")?;
+    let items = std.json_field.array(order, "items")?;
+    if id == "" || len(items) == 0 {
+        return ::Err("empty order or id");
+    }
+    var sum = std.money.Amount { cents: 0 };
+    for i, row in items {
+        match line_cost(row) {
+            Err(why) {
+                return ::Err("item " + str(i + 1) + ": " + why);
+            }
+            Ok(cost) {
+                sum = std.money.add(sum, cost)?;
+            }
+        }
+    }
+    return ::Ok(std.json.quote(id) + " total=" + std.money.format(sum));
+}
+
+func test_bad_second_price() {
+    let items = "[{\"qty\":2,\"price\":\"1.25\"},{\"qty\":1,\"price\":1.00}]";
+    match invoice("{\"order\":{\"id\":\"007\",\"items\":" + items + "}}") {
+        Ok(s) {
+            assert(false, s);
+        }
+        Err(why) {
+            assert(why == "item 2: field \"price\": expected string, got number", why);
+        }
+    }
+}
+
+func main() -> Int {
+    let input = try_read_stdin();
+    if !input.ok {
+        eprint(input.error);
+        return 1;
+    }
+    match invoice(input.value) {
+        Ok(s) {
+            print(s);
+            return 0;
+        }
+        Err(why) {
+            eprint(why);
+            return 1;
+        }
+    }
+}

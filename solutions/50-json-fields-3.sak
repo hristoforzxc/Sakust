@@ -1,0 +1,44 @@
+import std.json;
+import std.json_field;
+import std.result;
+
+func describe(row: std.json.Value) -> std.result.Result<String, String> {
+    let raw = std.json_field.number_text(row, "n")?;
+    var exact = "";
+    match std.json_field.integer(row, "n") {
+        Ok(n) {
+            exact = str(n);
+        }
+        Err(why) {
+            exact = why;
+        }
+    }
+    var decimal = "";
+    match std.json_field.decimal(row, "n") {
+        Ok(n) {
+            decimal = float_text(n);
+        }
+        Err(why) {
+            decimal = why;
+        }
+    }
+    return ::Ok(raw + " | " + exact + " | " + decimal);
+}
+
+func main() {
+    for line in lines(read_stdin()) {
+        let doc = std.json.parse(line);
+        if !doc.ok {
+            print(doc.error);
+            continue;
+        }
+        match describe(doc.value) {
+            Ok(s) {
+                print(s);
+            }
+            Err(why) {
+                print(why);
+            }
+        }
+    }
+}

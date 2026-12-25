@@ -1,0 +1,21 @@
+import std.json;
+
+func order(id: String, qty: Int, note: String) -> String {
+    return f"{{\"id\":{std.json.quote(id)},\"qty\":{qty},\"note\":{std.json.quote(note)}}}";
+}
+
+func test_round_trip() {
+    let note = "чай \"Лето\"\nверхняя полка";
+    let doc = std.json.parse(order("007", 3, note));
+    assert(doc.ok, doc.error);
+    let id = std.json.get(doc.value, "id");
+    let qty = std.json.get(doc.value, "qty");
+    let field = std.json.get(doc.value, "note");
+    assert(id.ok && std.json.text(id.value) == "007", "lost leading zeros");
+    assert(qty.ok && std.json.kind(qty.value) == "number", "expected a number");
+    assert(field.ok && std.json.text(field.value) == note, "changed comment");
+}
+
+func main() {
+    print(order("007", 3, "чай \"Лето\"\nверхняя полка"));
+}
