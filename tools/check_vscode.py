@@ -26,8 +26,11 @@ def check(code: Path, cli: Path, vsix: Path):
         (runner / 'package.json').write_text(json.dumps(manifest), encoding='utf-8')
         case = root / 'sample'
         case.mkdir()
-        (case / 'helper.sak').write_text('pub func echo<T>(x: T) -> T { return x; }\n', encoding='utf-8')
-        source = 'import helper;\r\nfunc main() {\r\n    print("ёж😀"); print(helper.echo(42));\r\n}\r\n'
+        helper = ('struct Token { id: Int; }\n'
+                  'pub struct Row<T> { tag: String; value: T; hidden: Token; }\n'
+                  'pub func echo<T>(x: T) -> T { return x; }\n')
+        (case / 'helper.sak').write_text(helper, encoding='utf-8')
+        source = 'import helper;\r\nfunc main() {\r\n    print(f"ёж😀 {helper.echo(42)}");\r\n}\r\n'
         path = case / 'main.sak'
         path.write_bytes(source.encode())
         env = {k: v for k, v in os.environ.items() if k.upper() not in

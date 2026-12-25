@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from diagnostics import build_exercises
+from diagnostics import EXERCISES, build_exercises
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -211,13 +211,14 @@ def search(page, url):
 
 def repairs(page, url, chapters):
     tasks = build_exercises()
-    assert len(tasks) == 5
+    assert {task['id'] for task in tasks} >= {'fix-29', 'fix-32', 'fix-39', 'fix-46', 'fix-47', 'fix-49', 'fix-50'}
+    total = len(tasks)
     fit(page, 320)
     page.locator('.jump a[href="#diagnostics"]').press('Enter')
     expect(page).to_have_url(url + 'practice.html#diagnostics')
     expect(page.locator('#diagnostics .exercise')).to_have_count(len(tasks))
     counter = page.locator('#diagnostic-progress')
-    expect(counter).to_have_text('Решено 0 из 5')
+    expect(counter).to_have_text(f'Решено 0 из {total}')
     for i, item in enumerate(tasks):
         card = page.locator('#' + item['id'])
         if i:
@@ -240,7 +241,7 @@ def repairs(page, url, chapters):
             assert button.evaluate("el => getComputedStyle(el).outlineStyle !== 'none'")
             expect(card.locator('.feedback')).to_contain_text(hint)
             expect(card.locator('.reason')).to_be_hidden()
-            expect(counter).to_have_text(f'Решено {i} из 5')
+            expect(counter).to_have_text(f'Решено {i} из {total}')
             fit(page, 320)
         button = buttons.nth(item['answer'])
         button.press('Space')
@@ -248,7 +249,7 @@ def repairs(page, url, chapters):
         expect(card.locator('.feedback')).to_contain_text('Верно')
         expect(card.locator('.reason')).to_be_visible()
         expect(card.locator('.reason')).to_have_text(item['reason'])
-        expect(counter).to_have_text(f'Решено {i+1} из 5')
+        expect(counter).to_have_text(f'Решено {i+1} из {total}')
         assert card.evaluate('''el => [...el.querySelectorAll('pre, .diagnosis, fieldset, button')]
             .every(node => node.scrollWidth <= node.clientWidth + 1)'''), item['id']
         assert card.locator('summary .num').evaluate(
@@ -262,8 +263,8 @@ def repairs(page, url, chapters):
         assert item['choices'][item['answer']][0] in page.locator(example + ' code').text_content()
         page.goto(url + 'practice.html#diagnostics')
     page.reload()
-    expect(page.locator('.diagnostic.done')).to_have_count(5)
-    expect(counter).to_have_text('Решено 5 из 5')
+    expect(page.locator('.diagnostic.done')).to_have_count(total)
+    expect(counter).to_have_text(f'Решено {total} из {total}')
     page.keyboard.press('Control+k')
     page.locator('#query').fill(tasks[-1]['title'])
     target = 'practice.html#' + tasks[-1]['id']
@@ -272,7 +273,7 @@ def repairs(page, url, chapters):
     expect(page).to_have_url(url + target)
     expect(card.locator('.reason')).to_be_visible()
     expect(card.locator('button.correct')).to_have_count(1)
-    print('PASS 5 compiler diagnostics, 15 choices, keyboard, 320px, saved explanations and example anchors')
+    print(f'PASS {total} compiler diagnostics, {3*total} choices, keyboard, 320px, saved explanations and example anchors')
 
 
 def practice(page, url, chapters):
@@ -280,7 +281,7 @@ def practice(page, url, chapters):
     fit(page, 390)
     exercises = page.locator('#exercises .exercise')
     count = exercises.count()
-    assert count >= 15
+    assert count >= 17
     page.locator('#answer-01').fill('7 + 5')
     page.locator('#answer-01').press('Enter')
     expect(page.locator('#answer-01')).to_have_attribute('aria-invalid', 'true')
@@ -325,8 +326,9 @@ def transfer(page, url, chapters):
     download = event.value
     assert download.suggested_filename == 'sakust-progress.json'
     exported = json.loads(download.path().read_bytes())
-    assert exported['chapters'] == ['01'] and 'task-48' in exported['exercises']
-    assert len([key for key in exported['exercises'] if key.startswith('fix-')]) == 5
+    assert exported['chapters'] == ['01'] and {'task-48', 'task-49', 'task-50'} <= set(exported['exercises'])
+    total = len(EXERCISES)
+    assert {key for key in exported['exercises'] if key.startswith('fix-')} == {f'fix-{e.chapter:02}' for e in EXERCISES}
     assert exported['last'] == chapters[-1].name[:2]
     device = page.context.browser.new_context(viewport={'width': 320, 'height': 744})
     try:
@@ -366,7 +368,7 @@ def transfer(page, url, chapters):
         expect(other.locator('#resume')).to_have_text('Продолжить · ' + exported['last'])
         other.goto(url + 'practice.html')
         expect(other.locator('.exercise.done')).to_have_count(len(exported['exercises']))
-        expect(other.locator('#diagnostic-progress')).to_have_text('Решено 5 из 5')
+        expect(other.locator('#diagnostic-progress')).to_have_text(f'Решено {total} из {total}')
         expect(other.locator('.diagnostic').first.locator('.reason')).to_be_visible()
     finally:
         device.close()
@@ -414,6 +416,9 @@ def coding(page, root, url):
     for path, source in copies:
         assert source.encode() == (root / path).read_bytes(), path
     download_source(page, root, page.locator('#library-48 a[download]').last, '48-release-2.sak')
+    for filename in ['49-interpolation-3.sak', '50-json-fields-5.sak']:
+        page.goto(url + 'practice.html#library-' + filename[:2])
+        download_source(page, root, page.locator(f'#library-{filename[:2]} a[download]').last, filename)
     page.locator('.jump a[href^="coding.html"]').click()
     expect(page.locator('article h1')).to_contain_text('Тренажёр Sakust')
     expect(page.locator('article')).to_contain_text('python tools/check_practice.py --show cart')

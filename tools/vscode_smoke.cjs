@@ -50,15 +50,23 @@ async function exercise() {
     assert.ok(await editor.edit(change => change.delete(new vscode.Range(pos, doc.lineAt(2).range.end))));
     const list = await execute('vscode.executeCompletionItemProvider', uri, pos, '.');
     assert.ok(list.items.some(item => item.label === 'echo'));
-    const sample = '    let r = try_parse_int("5"); print(r.value);';
+    const sample = '    let value = try_parse_int("5"); print(f"ёж😀 {{value}} {f"{value.value}"}");';
     assert.ok(await editor.edit(change => change.replace(doc.lineAt(2).range, sample)));
-    const value = new vscode.Position(2, sample.indexOf('value'));
-    const fields = await execute('vscode.executeCompletionItemProvider', uri, value, '.');
+    const receiver = new vscode.Position(2, sample.indexOf('value.value'));
+    const [local] = await execute('vscode.executeDefinitionProvider', uri, receiver);
+    const declaration = local.range || local.targetSelectionRange;
+    assert.ok(declaration.start.isEqual(new vscode.Position(2, sample.indexOf('value'))));
+    const fields = await execute('vscode.executeCompletionItemProvider', uri, receiver.translate(0, 'value.'.length), '.');
     assert.ok(fields.items.some(item => item.label === 'value' && item.detail === 'Int'));
-    const edit = await execute('vscode.executeDocumentRenameProvider', uri, value.translate(0, -2), 'reading');
+    const edit = await execute('vscode.executeDocumentRenameProvider', uri, receiver, 'reading');
     assert.equal(edit.get(uri).length, 2);
     assert.ok(await vscode.workspace.applyEdit(edit));
-    assert.equal(doc.lineAt(2).text, '    let reading = try_parse_int("5"); print(reading.value);');
+    assert.equal(doc.lineAt(2).text, '    let reading = try_parse_int("5"); print(f"ёж😀 {{value}} {f"{reading.value}"}");');
+    const partial = '    print(f"🐘 {helper.Row<Array<Int>> { tag: "x", ';
+    assert.ok(await editor.edit(change => change.replace(doc.lineAt(2).range, partial)));
+    const keys = await execute('vscode.executeCompletionItemProvider', uri, doc.lineAt(2).range.end);
+    const remaining = keys.items.filter(c => c.kind === vscode.CompletionItemKind.Field);
+    assert.deepEqual(remaining.map(c => [c.label, c.detail]), [['value', 'Array<Int>']]);
     const variants = [
         'enum Read<T> { Missing; Found(T); }',
         'func main() {',
@@ -174,8 +182,8 @@ async function exercise() {
     assert.ok(doc.isDirty);
     await execute('workbench.action.files.revert');
     return {ok: true, editor: vscode.version, client: extension.packageJSON.version, references: refs.length,
-            definition: 'helper.sak, Found, Result::Err, lambda parameter and capture', diagnostic: [diagnostic.message, incomplete.message, mismatch.message, body.message],
-            completion: 'echo, value: Int, missing arm, Found(Int), ::Ok(Array<T>), ::Err(String), fold seed and step, named callback',
+            definition: 'helper.sak, nested interpolation, Found, Result::Err, lambda parameter and capture', diagnostic: [diagnostic.message, incomplete.message, mismatch.message, body.message],
+            completion: 'echo, value: Int, visible unset fields, missing arm, Found(Int), ::Ok(Array<T>), ::Err(String), fold seed and step, named callback',
             rename: 'reading, quantity, duration', formatting: 'unsaved Unicode document, stable second pass'};
 }
 

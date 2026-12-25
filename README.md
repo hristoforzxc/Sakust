@@ -27,6 +27,8 @@ Compare [bank transfers and payouts](course/43-reconcile.md) even when the grand
 Compute [exact HTTP latency percentiles](course/45-arrays.md) from bounded batches of requests.
 Select [CSV columns by name](course/47-selection.md) and [verify each order](course/48-release.md)
 against the original before replacing a warehouse report.
+Build messages with [typed string interpolation](course/49-interpolation.md) and read
+[required JSON fields](course/50-json-fields.md) without confusing a missing value with zero.
 Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
 and `return ::Ok(value);` when the signature already specifies the result type.
 
@@ -36,7 +38,7 @@ func main() {
     for word in words("tea coffee tea") {
         counts[word] = get_or(counts, word, 0) + 1;
     }
-    for name, n in counts { print(name + ": " + str(n)); }
+    for name, n in counts { print(f"{name}: {n}"); }
 }
 ```
 
@@ -46,8 +48,8 @@ Output: `tea: 2`, then `coffee: 1`. A map iterates in first insertion order.
 
 The [course](course/README.md) takes you from the first terminal command to a
 warehouse service, incident recovery and a verified release. The [interactive
-edition](https://hristoforzxc.github.io/Sakust/) includes 48 chapters, 120 downloadable examples,
-15 output questions and five compiler diagnostics to repair. Open `lab.html`
+edition](https://hristoforzxc.github.io/Sakust/) includes 50 chapters, 128 downloadable examples,
+17 output questions and seven compiler diagnostics to repair. Open `lab.html`
 to run five precompiled Sakust programs in a WebAssembly worker. Edit the input
 and compare your prediction with the actual output, even offline. See the
 [build instructions](site/README.md) for the standalone site. Use the two
@@ -70,7 +72,7 @@ Russian course and [START.ru.txt](tools/book/START.ru.txt) for the commands.
 Open `academy/index.html` for the interactive course and WebAssembly lab.
 For the course alone, download the **sakust-academy** artifact and unpack the
 inner ZIP before opening `index.html`.
-The nineteen Windows programs in `bin` run without a compiler. `install` contains
+The twenty Windows programs in `bin` run without a compiler. `install` contains
 the CLI wheel and VS Code extension. Use `src` as the working directory for
 the lessons. `solutions` contains the tested examples. `COMMIT` identifies
 the source revision and `SHA256SUMS` covers every other file except itself.
@@ -98,7 +100,7 @@ py -3.12 site/check.py dist/windows-x64/academy
 To build just the offline reader and native tools, omit the Zig and site steps
 and the `--academy build/academy` option. Keep Playwright for the reader check.
 The builder extracts `dist/windows-x64.zip` into a temporary directory,
-checks the files byte for byte and runs the nineteen extracted programs there.
+checks the files byte for byte and runs the twenty extracted programs there.
 The Windows job also compares the downloaded Actions artifact with its input.
 
 ## Build requirements
@@ -1504,6 +1506,7 @@ WASI targets Preview 1 command-line hosts; the runtime does not expose a browser
 - [sort_csv](examples/sort_csv.sak) — `INPUT|- OUTPUT COLUMN`. Stably sort logical CSV records by one column using temporary SQLite.
 - [tail_lines](examples/tail_lines.sak) — maintain a sliding window from stdin.
 - [replace_file](examples/replace_file.sak) — `INPUT OUTPUT OLD NEW MAX_BYTES`. Stream a literal replacement and print the count after publication.
+- [audit_summary](examples/audit_summary.sak) — read an outbox audit from stdin, validate the counts and identify the first incident.
 - [json_get](examples/json_get.sak) — select a subtree with a JSON Pointer.
 - [jsonl_get](examples/jsonl_get.sak) — select one value per JSON Lines record in parallel, preserving the valid prefix. Try `Get-Content examples/metrics/records.jsonl | python -m sakust run examples/jsonl_get.sak -- 3 /value`.
 - [jsonl_file](examples/jsonl_file.sak) — `INPUT OUTPUT [POINTER]`. Stream a complete JSON Lines snapshot to a file or compact it in place.

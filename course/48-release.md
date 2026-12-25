@@ -284,4 +284,4 @@ python -m sakust test examples/order_release
 python -m unittest discover -s tests -p test_order_release.py -v
 ```
 
-[Глава 47](47-selection.md) · [Оглавление](README.md) · [Справочник](../docs/reference.ru.md)
+[Глава 47](47-selection.md) · [Глава 49](49-interpolation.md) · [Оглавление](README.md) · [Справочник](../docs/reference.ru.md)
