@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
+import re
 from urllib.parse import unquote, urlsplit
 
 from . import __version__, ast
-from .compiler import ImportTokenCache, check_document
+from .compiler import DocumentPaths, ImportTokenCache, check_document
 from .editor import Index, Location, RenameError, completions, declarations, field_name, signature
 from .lexer import Lexer
 from .native import NativeCompilerError
@@ -42,17 +44,16 @@ class Text:
     def __init__(self, source: SourceFile):
         self.source = source
         self.lines = [0]
+        self.lines.extend(m.end() for m in re.finditer('\n', source.text))
         self.extra = []
-        for i, char in enumerate(source.text):
-            if char == '\n':
-                self.lines.append(i + 1)
-            elif ord(char) > 0xffff:
-                self.extra.append(i)
+        if not source.text.isascii():
+            for run in re.finditer(r'[\U00010000-\U0010ffff]+', source.text):
+                self.extra.extend(range(run.start(), run.end()))
 
     def position(self, offset):
         line = bisect_right(self.lines, offset) - 1
         start = self.lines[line]
-        extra = bisect_right(self.extra, offset - 1) - bisect_right(self.extra, start - 1)
+        extra = bisect_left(self.extra, offset) - bisect_left(self.extra, start)
         return {'line': line, 'character': offset - start + extra}
 
     def offset(self, pos):
@@ -63,12 +64,14 @@ class Text:
             return len(self.source.text)
         start = self.lines[line]
         end = self.lines[line + 1] - 1 if line + 1 < len(self.lines) else len(self.source.text)
-        offset = start + column
-        i = bisect_right(self.extra, start - 1)
-        while i < len(self.extra) and self.extra[i] < min(offset, end):
-            offset -= 1
-            i += 1
-        return min(offset, end)
+        if not self.extra:
+            return min(start + column, end)
+        # Supplementary character i begins at UTF-16 offset extra[i] + i.
+        # A cursor between its surrogates belongs to the start of that character.
+        first = bisect_left(self.extra, start)
+        target = start + first + column
+        count = bisect_left(range(len(self.extra)), target, lo=first, key=lambda i: self.extra[i] + i)
+        return min(target - count, end)
 
     def range(self, span):
         return {'start': self.position(span.start), 'end': self.position(span.end)}
@@ -94,6 +97,7 @@ class Workspace:
         self.indexes: dict[Path, Index] = {}
         self.published = {}
         self.import_cache = ImportTokenCache()
+        self._positions = lru_cache(maxsize=8)(Text)
 
     def _uri(self, path):
         return self.open[path].uri if path in self.open else path.as_uri()
@@ -134,7 +138,14 @@ class Workspace:
                                        bom, crlf, mixed_eol)
         self.refresh(path)
 
+    def _text(self, path, source):
+        document = self.open.get(path)
+        if document and document.text.source.text == source.text:
+            return document.text
+        return self._positions(source)
+
     def refresh(self, changed):
+        self._positions.cache_clear()
         buffers = self.buffers()
         reports = {p: [] for p in self.open}
         for root in self.open:
@@ -144,15 +155,18 @@ class Workspace:
             self.indexes.pop(root, None)
             try:
                 bindings = {}
-                checked = check_document(root, buffers, bindings, import_cache=self.import_cache)
-                self.indexes[root] = Index(checked, bindings)
+                # Share resolved paths only with this snapshot. Symlinks can change on any event.
+                source_paths = DocumentPaths()
+                checked = check_document(root, buffers, bindings, import_cache=self.import_cache,
+                                         source_paths=source_paths)
+                self.indexes[root] = Index(checked, bindings, source_paths=source_paths)
                 continue
             except CompileError as error:
-                path = Path(error.source.path).resolve()
+                path = source_paths[error.source.path]
                 if path.suffix != '.sak':  # generated import for a library
                     path, region = root, self.open[root].text.range(Span(0, 0))
                 else:
-                    region = Text(error.source).range(error.span)
+                    region = self._text(path, error.source).range(error.span)
                 detail = error.message
             except (OSError, ProjectError, NativeCompilerError, RecursionError) as error:
                 path, region, detail = root, self.open[root].text.range(Span(0, 0)), str(error)
@@ -254,7 +268,7 @@ class Workspace:
             return None
         if event == 'textDocument/definition':
             target = symbol.target
-            src = Text(index.files[target.path].source)
+            src = self._text(target.path, index.files[target.path].source)
             return {'uri': self._uri(target.path), 'range': src.range(target.span)}
         include = params['context']['includeDeclaration']
         matches = set()
@@ -265,7 +279,7 @@ class Workspace:
                     if entry.target == symbol.target and (include or Location(file, entry.span) != symbol.target):
                         matches.add((file, entry.span.start, entry.span.end))
                         if file not in sources:
-                            sources[file] = Text(graph.files[file].source)
+                            sources[file] = self._text(file, graph.files[file].source)
         return [{'uri': self._uri(file), 'range': sources[file].range(Span(start, end))}
                 for file, start, end in sorted(matches)]
 

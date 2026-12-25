@@ -67,7 +67,7 @@ class Package:
     sources: dict[Path, bytes]
 
     @classmethod
-    def read(cls, directory: Path) -> Package:
+    def read(cls, directory: Path, *, source_paths: dict[str, Path] | None = None) -> Package:
         path = directory / 'sakust.toml'
         raw = path.read_bytes()
         try:
@@ -95,9 +95,12 @@ class Package:
         src = directory / 'src'
         for source in src.rglob('*.sak'):
             if source.is_file():
-                if not source.resolve().is_relative_to(src):
+                resolved = source.resolve()
+                if not resolved.is_relative_to(src):
                     raise ProjectError(f'{source}: source outside package src directory')
                 sources[source] = source.read_bytes()
+                if source_paths is not None:
+                    source_paths[str(source)] = resolved
         return cls(directory, name, version, dependencies, raw, sources)
 
     def digest(self) -> str:
@@ -112,7 +115,8 @@ class Package:
 
 
 class Project:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, source_paths: dict[str, Path] | None = None):
+        self._source_paths = source_paths
         root = path.resolve()
         if root.name == 'sakust.toml' and not root.is_dir():
             root = root.parent
@@ -131,7 +135,7 @@ class Project:
         existing = self.packages.get(name)
         if existing and existing.directory != directory:
             raise ProjectError(f'conflicting paths for package {name!r}: {existing.directory} and {directory}')
-        package = existing or Package.read(directory)
+        package = existing or Package.read(directory, source_paths=self._source_paths)
         if name and package.name != name:
             raise ProjectError(f'{directory}: expected package {name!r}, found {package.name!r}')
         if version and version != package.version:

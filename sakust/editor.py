@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import ast
 from .checker import ARRAY_OPERATIONS, BUILTIN_NAMES, CheckedProgram, LocalBindings, TypeChecker
-from .compiler import ImportTokenCache, check_document, load_document
+from .compiler import DocumentPaths, ImportTokenCache, check_document, load_document
 from .lexer import Lexer
 from .native import NativeCompilerError
 from .parser import Parser
@@ -62,11 +62,12 @@ def variant_detail(owner, name, payload):
 
 
 class Index:
-    def __init__(self, checked: CheckedProgram, bindings: LocalBindings):
+    def __init__(self, checked: CheckedProgram, bindings: LocalBindings, *,
+                 source_paths: DocumentPaths | None = None):
         self.modules = {m.module_path: m for m in checked.program.modules}
-        # Resolving a path may stat every component. Do it once per module,
-        # not once for each field access or call in that module.
-        self.paths = {key: Path(m.source.path).resolve() for key, m in self.modules.items()
+        if source_paths is None:
+            source_paths = DocumentPaths()
+        self.paths = {key: source_paths[m.source.path] for key, m in self.modules.items()
                       if Path(m.source.path).suffix == '.sak'}
         self.files = {path: self.modules[key] for key, path in self.paths.items()}
         self.bindings = {path: bindings.get(m.source.path, {}) for path, m in self.files.items()}

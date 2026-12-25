@@ -175,21 +175,37 @@ class ImportTokenCache:
         return tokens
 
 
+class DocumentPaths(dict[str, Path]):
+    """Resolved source locations for a single editor check, including its index."""
+
+    def __missing__(self, filename: str) -> Path:
+        # Use the exact spelling, even on systems where Path equality folds case.
+        resolved = Path(filename).resolve()
+        self[filename] = resolved
+        return resolved
+
+
 def check_document(path: Path, buffers: dict[Path, bytes], locals_index: LocalBindings, *,
-                   import_cache: ImportTokenCache | None = None) -> CheckedProgram:
-    program, require_main = load_document(path, buffers, import_cache=import_cache)
+                   import_cache: ImportTokenCache | None = None,
+                   source_paths: DocumentPaths | None = None) -> CheckedProgram:
+    program, require_main = load_document(path, buffers, import_cache=import_cache, source_paths=source_paths)
     checker = TypeChecker(program.modules[0].source, locals_index=locals_index)
     return checker.check(program, require_main=require_main)
 
 
 def load_document(path: Path, buffers: dict[Path, bytes], *,
-                  import_cache: ImportTokenCache | None = None) -> tuple[Program, bool]:
+                  import_cache: ImportTokenCache | None = None,
+                  source_paths: DocumentPaths | None = None) -> tuple[Program, bool]:
     """Check one editor root, preserving the namespace of a package or std module.
 
     Verify the snapshot on disk *before* consulting editor buffers. No uncommitted
     content enters a package digest or a build, and this path never emits C.
     """
     project = None
+    if source_paths is None:
+        source_paths = DocumentPaths()
+    else:
+        source_paths.clear()
     parts = ()
     std = Path(__file__).resolve().parent / 'std'
     if path.is_relative_to(std):
@@ -197,7 +213,7 @@ def load_document(path: Path, buffers: dict[Path, bytes], *,
     else:
         for folder in path.parents:
             if folder.name == 'src' and (folder.parent / 'sakust.toml').is_file():
-                project = Project(folder.parent)
+                project = Project(folder.parent, source_paths=source_paths)
                 project.verify_lock()
                 if path != project.entry:
                     tail = path.relative_to(folder).with_suffix('').parts
@@ -211,12 +227,14 @@ def load_document(path: Path, buffers: dict[Path, bytes], *,
     else:
         root = path
         source = _decode_source(path, buffers[path])
-    return _load_program(root, source, project, buffers, import_cache=import_cache), project is not None
+    program = _load_program(root, source, project, buffers, import_cache=import_cache, source_paths=source_paths)
+    return program, project is not None
 
 
 def _load_program(root_path: Path, root_source: SourceFile, project: Project | None,
                   buffers: dict[Path, bytes], *, owner: tuple[str, ...] = (),
-                  import_cache: ImportTokenCache | None = None) -> Program:
+                  import_cache: ImportTokenCache | None = None,
+                  source_paths: DocumentPaths | None = None) -> Program:
     root_module = Parser(root_source, Lexer(root_source).tokenize()).parse_program().modules[0]
     modules = [root_module]
     modules_by_path = {root_module.module_path: root_module}
@@ -237,7 +255,8 @@ def _load_program(root_path: Path, root_source: SourceFile, project: Project | N
                     raise CompileError(module.source, module_import.span, str(error)) from error
             else:
                 imported_path = root_path.parent.joinpath(*module_path).with_suffix('.sak')
-            resolved_path = imported_path.resolve()
+            resolved_path = (source_paths[str(imported_path)] if source_paths is not None
+                             else imported_path.resolve())
             if resolved_path in active_paths:
                 raise CompileError(module.source, module_import.span, "cyclic module import")
             if module_import.module_path in modules_by_path:
