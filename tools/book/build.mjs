@@ -40,9 +40,13 @@ function render([id, file, title], position) {
     };
     renderer.link = function (token) {
         const text = this.parser.parseInline(token.tokens);
-        const editor = 'https://hristoforzxc.github.io/Sakust/play.html';
-        if (token.href.startsWith(editor + '#sample-') && existsSync(resolve(root, 'academy/play.html'))) {
-            return '<a href="academy/play.html' + escape(token.href.slice(editor.length)) + '">' + text + '</a>';
+        const published = 'https://hristoforzxc.github.io/Sakust/';
+        if (token.href.startsWith(published)) {
+            const local = token.href.slice(published.length) || 'index.html';
+            const page = local.split('#')[0];
+            if (/^[a-z0-9-]+[.]html$/.test(page) && existsSync(resolve(root, 'academy', page))) {
+                return '<a href="academy/' + escape(local) + '">' + text + '</a>';
+            }
         }
         if (/^https?:\/\//.test(token.href)) {
             return `<a href="${escape(token.href)}" target="_blank" rel="noopener noreferrer" title="Внешний сайт">${text} ↗</a>`;

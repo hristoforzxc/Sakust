@@ -14,12 +14,12 @@
 
 ### Возьми готовую сборку
 
-1. Войди на GitHub, открой [Sakust checks](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml) и выбери успешный запуск на `main` с архивом `sakust-0.3.0` внизу страницы, в разделе **Artifacts**. Скачай его и распакуй в новую папку. Файл `.whl` находится в `dist`, `.vsix` в `editors/vscode`.
-2. Открой терминал в папке с этими двумя каталогами. В PowerShell выполни:
+1. Скачай `sakust-0.3.0-py3-none-any.whl` и `sakust-0.3.0.vsix` из раздела **Assets** [выпуска 0.3.0](https://github.com/hristoforzxc/Sakust/releases/tag/v0.3.0) в одну папку. Если у тебя уже есть архив `sakust-0.3.0` из [GitHub Actions](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml), извлеки из него оба файла в одну папку. В архиве `.whl` находится в `dist`, `.vsix` в `editors/vscode`.
+2. Открой терминал в папке с этими двумя файлами. В PowerShell выполни:
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --no-index --no-deps .\dist\sakust-0.3.0-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install --no-index --no-deps .\sakust-0.3.0-py3-none-any.whl
 .\.venv\Scripts\sakust.exe lsp --help
 (Resolve-Path .venv/Scripts/sakust.exe).Path
 ```
@@ -28,12 +28,12 @@ py -3.12 -m venv .venv
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install --no-index --no-deps dist/sakust-0.3.0-py3-none-any.whl
+.venv/bin/python -m pip install --no-index --no-deps ./sakust-0.3.0-py3-none-any.whl
 .venv/bin/sakust lsp --help
 realpath .venv/bin/sakust
 ```
 
-3. Скопируй абсолютный путь из последней строки. Нажми **Ctrl+Shift+P**, выбери **Extensions: Install from VSIX…**, укажи файл `editors/vscode/sakust-0.3.0.vsix`. Сам ZIP для этой команды не подходит.
+3. Скопируй абсолютный путь из последней строки. Нажми **Ctrl+Shift+P**, выбери **Extensions: Install from VSIX…**, укажи файл `sakust-0.3.0.vsix`. Сам ZIP для этой команды не подходит.
 4. Открой настройки **Ctrl+,**. На вкладке **User** найди `sakust.serverPath`, вставь путь без кавычек и без `lsp` в конце. Выполни **Developer: Reload Window** из палитры команд. Расширение работает с локальными файлами в доверенной папке.
 
 Сохрани папку `.venv`: путь ведёт к программе внутри неё. Если перенесёшь проект на другой компьютер, создай окружение заново. Для примера с готовым проектом ниже понадобится и [копия репозитория](01-start.md).

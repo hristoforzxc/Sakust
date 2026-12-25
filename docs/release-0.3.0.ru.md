@@ -14,7 +14,7 @@
 | `sakust-0.3.0-source.zip` | Исходники именно этой версии. |
 | `sakust-0.3.0-benchmarks.json` и `sakust-0.3.0-words.json` | Исходные результаты пяти вычислительных задач и трёх тестов подсчёта слов. [Методика и ограничения](https://github.com/hristoforzxc/Sakust/blob/v0.3.0/benchmarks/README.md). |
 
-В PowerShell выполни `Get-FileHash .\sakust-0.3.0-windows-x64.zip -Algorithm SHA256` и сравни хеш со строкой этого файла в `SHA256SUMS`. Для другого архива подставь его имя.
+Скачай `SHA256SUMS` со страницы выпуска рядом с выбранным архивом. Список внутри комплекта проверяет отдельные файлы после распаковки. В PowerShell из папки загрузки выполни `Get-FileHash .\sakust-0.3.0-windows-x64.zip -Algorithm SHA256` и сравни хеш со строкой этого файла в `SHA256SUMS`. Для другого архива подставь его имя.
 
 ## Что изменилось
 

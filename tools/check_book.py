@@ -61,6 +61,9 @@ def check_reader(page, root):
     academy = page.locator('nav a[href="academy/index.html"]')
     if (root / 'academy').exists():
         expect(academy).to_have_count(1)
+        for name in ('index.html', 'practice.html', 'lab.html', 'play.html'):
+            if (root / 'academy' / name).is_file():
+                expect(page.locator(f'#intro a[href="academy/{name}"]')).to_have_count(1)
         practice = page.context.new_page()
         try:
             practice.goto((root / 'academy/index.html').as_uri())
