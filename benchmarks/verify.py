@@ -19,6 +19,7 @@ import settle
 import reconcile
 import sort_csv
 import latency
+import select_csv
 
 
 HERE = Path(__file__).resolve().parent
@@ -295,6 +296,32 @@ def latency_reports():
         print('Latency', label, {k: v['median_ms'] for k, v in row['runtime'].items()}, 'peak', row['peak_bytes'])
 
 
+def csv_projections():
+    doc = load('select-csv-2026-12-26.json')
+    require((doc['runs'], doc['warmups']) == (9, 2), 'select CSV settings')
+    require(doc['sources'] == hashes(select_csv.SOURCES), 'select CSV sources')
+    with tempfile.TemporaryDirectory() as tmp:
+        generated = {name: sha256(select_csv.benchmark_c(program).encode()).hexdigest()
+                     for name, program in select_csv.variants(Path(tmp)).items()}
+    require(doc['emitted_c_sha256'] == generated and generated['lambda'] != generated['loop'], 'select CSV C')
+    workloads = doc['workloads']
+    require(set(workloads) == {'257x3', '65536x3', '65536x8'}, 'select CSV data sets')
+    for label, n, columns, data, want in select_csv.corpora():
+        row = workloads[label]
+        require(row['data'] == select_csv.describe(n, columns, data, want), (label, 'select CSV bytes and summary'))
+        for field in ('heap', 'rejected_heap'):
+            require(set(row[field]) == set(generated), (label, field))
+            for name, usage in row[field].items():
+                peak, live = usage['peak_bytes'], usage['live_bytes']
+                require(type(peak) is int and 0 < peak <= 2**21 and type(live) is int and live == 0,
+                        (label, name, field))
+        require(set(row['runtime']) == set(select_csv.NAMES), 'select CSV implementations')
+        for name, values in row['runtime'].items():
+            stats(values, doc['runs'], (label, name))
+        print('Select CSV', label, {k: v['median_ms'] for k, v in row['runtime'].items()},
+              'peak', {k: v['peak_bytes'] for k, v in row['heap'].items()})
+
+
 def memory():
     meter = (PROJECT_ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
     for stage, expected in (
@@ -325,4 +352,5 @@ if __name__ == '__main__':
     reconciliations()
     csv_order()
     latency_reports()
+    csv_projections()
     memory()

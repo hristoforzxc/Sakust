@@ -2,6 +2,50 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## CSV column selection
+
+```bash
+python benchmarks/select_csv.py
+python benchmarks/select_csv.py --output select-csv-local.json
+python benchmarks/verify.py
+```
+
+[select_csv](../examples/select_csv.sak) looks up column positions once. For
+each row, `array_map(indices, i => fields[i])` reads from the current
+record. The [driver](select_csv.py) builds a second Sakust program by
+replacing just this expression with a loop that reserves the same space
+and pushes the chosen fields into a new array. The [Python peer](select_csv_peer.py)
+uses `csv.reader`, `itemgetter` and `csv.writer`. All three stream the input
+and write a temporary file next to the destination. They replace the destination
+only after reading the full input. The Python peer covers the measured data.
+Only the Sakust CLI enforces the separate 65,536-byte limits on input and output
+records.
+
+The narrow projection selects `note`, `id` and `точка,код` in that order. The
+wide projection reverses all eight columns of the same 4,426,528-byte input.
+A generator constructs the expected bytes directly from the row number.
+The inputs include a UTF-8 BOM, leading zeros, empty fields, doubled quotes
+and embedded CRLF pairs. After each run the driver verifies the exact output,
+JSON summary, input bytes and absence of temporary files. A separate test
+appends a two-field row and requires exit code 1, the logical record number,
+empty stdout and an unchanged previous report.
+
+| Rows | Selected | Output bytes | Sakust lambda | Sakust loop | CPython 3.12.7 | Peak bytes in each Sakust build |
+|---:|---:|---:|---:|---:|---:|---:|
+| 257 | 3 | 10,573 | 4.766 ms | 4.678 ms | 47.507 ms | 187,447 |
+| 65,536 | 3 | 2,699,286 | 106.757 ms | 103.925 ms | 163.539 ms | 524,842 |
+| 65,536 | 8 | 4,098,844 | 139.663 ms | 135.265 ms | 192.398 ms | 525,063 |
+
+[Medians of nine runs](select-csv-2026-12-26.json) after two warmups per command
+in rotating order on Windows 10 x64, Ryzen 5 5600X, MSVC 14.44.35207. Timing
+includes process startup, I/O and file replacement. It excludes building,
+generating inputs and verifying the result. The two Sakust ranges overlap on
+all three workloads. On eight columns the loop ranged from 131.385 to 316.671 ms,
+including the slowest sample, and the lambda ranged from 129.377 to 160.940 ms.
+Separate builds measured requested heap bytes in generated C under a 2 MiB
+limit. All ended with zero live bytes on success and late rejection. The meter
+excludes stacks, library internals and OS caches. [CLI tests](../tests/test_select_csv.py).
+
 ## HTTP latency
 
 ```bash

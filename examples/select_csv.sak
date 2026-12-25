@@ -1,0 +1,151 @@
+// Select columns by exact name. Read every field, even in discarded columns.
+import std.csv;
+import std.csv_stream;
+import std.fs;
+import std.json;
+import std.result;
+
+func requested() -> std.result.Result<Array<String>, String> {
+    let usage = "usage: select_csv INPUT|- OUTPUT COLUMN [COLUMN ...]";
+    if arg_count() < 3 || arg_at(0) == "" || arg_at(1) == "" {
+        return ::Err(usage);
+    }
+    var columns: Array<String> = [];
+    var seen: Map<String, Bool> = {};
+    for i in 2..arg_count() {
+        let name = arg_at(i);
+        if name == "" {
+            return ::Err(usage);
+        }
+        if has(seen, name) {
+            return ::Err("duplicate requested column: " + std.json.quote(name));
+        }
+        seen[name] = true;
+        push(columns, name);
+    }
+    return ::Ok(columns);
+}
+
+func positions(header: Array<String>, columns: Array<String>) -> std.result.Result<Array<Int>, String> {
+    var lookup: Map<String, Int> = {};
+    for i, name in header {
+        if name == "" {
+            return ::Err("record 1: empty column name");
+        }
+        if has(lookup, name) {
+            return ::Err("record 1: duplicate column " + std.json.quote(name));
+        }
+        lookup[name] = i;
+    }
+    var indices: Array<Int> = [];
+    reserve(indices, len(columns));
+    for name in columns {
+        if !has(lookup, name) {
+            return ::Err("column not found: " + std.json.quote(name));
+        }
+        push(indices, lookup[name]);
+    }
+    return ::Ok(indices);
+}
+
+func project(indices: Array<Int>, fields: Array<String>) -> Array<String> {
+    return array_map(indices, i => fields[i]);
+}
+
+func error_at(n: Int, reason: String) -> String {
+    return "record " + str(n) + ": " + reason;
+}
+
+func select(input: std.csv_stream.Reader, out: std.fs.Writer, columns: Array<String>) -> std.result.Result<Int, String> {
+    let limit = 65536;
+    var fields: Array<String> = [];
+    let header = std.csv_stream.next(input, fields, limit);
+    if !header.ok {
+        return ::Err(error_at(1, header.error));
+    }
+    if header.done {
+        return ::Err("missing CSV header");
+    }
+    let width = len(fields);
+    let indices = positions(fields, columns)?;
+    var n = 1;
+    while true {
+        // Include the header in the same projection and output limit as each data row.
+        let body = std.csv.row(project(indices, fields));
+        if len(body) > limit {
+            return ::Err(error_at(n, "output record exceeds byte limit"));
+        }
+        let written = std.fs.text(out, body + "\n");
+        if !written.ok {
+            return ::Err(error_at(n, written.error));
+        }
+        let row = std.csv_stream.next(input, fields, limit);
+        if !row.ok {
+            return ::Err(error_at(row.record, row.error));
+        }
+        if row.done {
+            return ::Ok(row.record - 1);
+        }
+        n = row.record;
+        if len(fields) != width {
+            var unit = " fields";
+            if width == 1 {
+                unit = " field";
+            }
+            return ::Err(error_at(n, "expected " + str(width) + unit + ", got " + str(len(fields))));
+        }
+    }
+}
+
+func read_source(source: String, out: std.fs.Writer, columns: Array<String>) -> std.result.Result<Int, String> {
+    if source == "-" {
+        return select(std.csv_stream.stdin(), out, columns);
+    }
+    let file = std.fs.open(source);
+    if !file.ok {
+        return ::Err(file.error);
+    }
+    let result = select(std.csv_stream.from_file(file.value), out, columns);
+    let closed = std.fs.close(file.value);
+    let count = result?;
+    if !closed.ok {
+        return ::Err(closed.error);
+    }
+    return ::Ok(count);
+}
+
+func publish(source: String, target: String, columns: Array<String>) -> std.result.Result<Int, String> {
+    let pending = std.fs.stage(target);
+    if !pending.ok {
+        return ::Err(pending.error);
+    }
+    defer std.fs.discard(pending.value);
+    // Close the source before replacing it, including on Windows.
+    let count = read_source(source, pending.value, columns)?;
+    let committed = std.fs.commit(pending.value);
+    if !committed.ok {
+        return ::Err(committed.error);
+    }
+    return ::Ok(count);
+}
+
+func main() -> Int {
+    match requested() {
+        Err(reason) {
+            eprint(reason);
+            return 2;
+        }
+        Ok(columns) {
+            match publish(arg_at(0), arg_at(1), columns) {
+                Err(reason) {
+                    eprint(reason);
+                    return 1;
+                }
+                Ok(rows) {
+                    print("{\"rows\":" + str(rows) + ",\"columns\":" + str(len(columns)) + "}");
+                    return 0;
+                }
+            }
+        }
+    }
+}
