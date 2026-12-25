@@ -1,8 +1,8 @@
 ![Sakust](assets/sakust-social-preview.png)
 
-# Sakust 0.2.0
+# Sakust 0.3.0
 
-**[Открыть учебный сайт](https://hristoforzxc.github.io/Sakust/)** · [Курс в GitHub](course/README.md) · [VS Code](course/27-editor.md) · [Справочник](docs/reference.ru.md) · [Сравнение с 50 языками](docs/comparison.ru.md) · [Измерения](benchmarks/README.md)
+**[Открыть учебный сайт](https://hristoforzxc.github.io/Sakust/)** · [Скачать Sakust](https://github.com/hristoforzxc/Sakust/releases) · [Первая программа в редакторе](https://hristoforzxc.github.io/Sakust/play.html#sample-01-start-1.sak) · [Курс в GitHub](course/README.md) · [VS Code](course/27-editor.md) · [Справочник](docs/reference.ru.md) · [Сравнение с 50 языками](docs/comparison.ru.md) · [Измерения](benchmarks/README.md)
 
 Sakust is a statically typed language for CLI tools and local services. Its Python
 compiler checks `.sak` source, specializes generic functions and types, and
@@ -30,7 +30,7 @@ Select [CSV columns by name](course/47-selection.md) and [verify each order](cou
 against the original before replacing a warehouse report.
 Build messages with [typed string interpolation](course/49-interpolation.md) and read
 [required JSON fields](course/50-json-fields.md) without confusing a missing value with zero.
-For partial updates, [optional fields](docs/reference.ru.md#необязательные-поля) distinguish
+For [partial updates](course/51-json-patch.md), [optional fields](docs/reference.ru.md#необязательные-поля) distinguish
 an omitted key, an explicit `null` and a value such as `false` or `0`.
 Use [postfix `?`](course/32-propagation.md) to pass a failure to the caller
 and `return ::Ok(value);` when the signature already specifies the result type.
@@ -51,10 +51,15 @@ Output: `tea: 2`, then `coffee: 1`. A map iterates in first insertion order.
 
 The [course](course/README.md) takes you from the first terminal command to a
 warehouse service, incident recovery and a verified release. The [interactive
-edition](https://hristoforzxc.github.io/Sakust/) includes 50 chapters, 128 downloadable examples,
-17 output questions and seven compiler diagnostics to repair. Open `lab.html`
-to run five precompiled Sakust programs in a WebAssembly worker. Edit the input
-and compare your prediction with the actual output, even offline. See the
+edition](https://hristoforzxc.github.io/Sakust/) includes 51 chapters, 131 downloadable examples,
+18 output questions and eight compiler diagnostics to repair. Open the
+[browser editor](https://hristoforzxc.github.io/Sakust/play.html) to run 85 of the
+examples or write your own program. It provides completions, signature help,
+typo fixes, formatting and five assignments with 50 tests. Download the source
+or the compiled WebAssembly module. Both compilation and execution work offline
+when you extract the full course. The other 46 examples use native features
+or project files. The lightweight [lab](https://hristoforzxc.github.io/Sakust/lab.html)
+runs five precompiled programs with editable inputs. See the
 [build instructions](site/README.md) for the standalone site. Use the two
 project worksheets to demonstrate [recovery after a lost receipt](site/projects/checkout.md)
 and [acceptance and rollback of a warehouse report](site/projects/release.md).
@@ -68,14 +73,29 @@ there are 50 checks for correct answers, boundary cases and error handling.
 
 ## Windows x64 kit with the offline course
 
-Open a successful [Actions run](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml)
-and download **sakust-0.2.0-windows-x64** under Artifacts. Sign in to GitHub
-to download it. Extract the whole ZIP. Open `index.html` for the searchable
+Download `sakust-0.3.0-windows-x64.zip` from [Releases](https://github.com/hristoforzxc/Sakust/releases).
+For the offline course alone, choose `sakust-0.3.0-academy.zip` and open `index.html` after extraction.
+The [release notes](docs/release-0.3.0.ru.md) describe each file and how to check its SHA-256 digest.
+Development builds are also available under **Artifacts** in a successful
+[Actions run](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml) when signed in.
+Extract the whole Windows ZIP. Open `index.html` for the searchable
 Russian course and [START.ru.txt](tools/book/START.ru.txt) for the commands.
-Open `academy/index.html` for the interactive course and WebAssembly lab.
-For the course alone, download the **sakust-academy** artifact and unpack the
-inner ZIP before opening `index.html`.
-The twenty-one Windows programs in `bin` run without a compiler. `install` contains
+Open `academy/index.html` for the interactive course and `academy/play.html` to write,
+check and run Sakust code in the browser with no additional software.
+The [portable CLI](docs/windows-cli.ru.md) in `cli` checks code, formats files,
+emits C and runs the language server without a separate Python installation.
+Keep `sakust.exe` next to its entire `runtime` folder. The standalone Actions
+artifact is **sakust-0.3.0-cli-windows-x64**. Extract the inner ZIP too.
+For native `run`, `build` and `test`, install MSVC x64 and the Windows SDK.
+From the root of the full kit in PowerShell, try
+
+```powershell
+.\cli\sakust.exe --version
+.\cli\sakust.exe check .\solutions\01-start-1.sak
+.\cli\sakust.exe fmt --check .\solutions\51-json-patch-3.sak
+```
+
+The twenty-two Windows programs in `bin` run without a compiler. `install` contains
 the CLI wheel and VS Code extension. Use `src` as the working directory for
 the lessons. `solutions` contains the tested examples. `COMMIT` identifies
 the source revision and `SHA256SUMS` covers every other file except itself.
@@ -93,17 +113,24 @@ npm.cmd --prefix tools/book ci --ignore-scripts
 py -3.12 -m pip install ziglang==0.14.1 playwright==1.65.0
 $env:SAKUST_ZIG = py -3.12 -c "from pathlib import Path; import ziglang; print(Path(ziglang.__file__).parent / 'zig.exe')"
 $env:PYTHON = py -3.12 -c "import sys; print(sys.executable)"
-node site/build.mjs build/academy
+npm.cmd --prefix site/play ci --ignore-scripts --no-audit --no-fund
+node site/build.mjs build/academy --play
+curl.exe --fail --location --retry 4 --output build/python-3.14.11-embed-amd64.zip https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip
+py -3.12 tools/windows_cli.py dist/sakust-0.3.0-py3-none-any.whl build/python-3.14.11-embed-amd64.zip -o dist/sakust-0.3.0-cli-windows-x64.zip
 py -3.12 site/package.py build/academy build/solutions dist/sakust-academy.zip
-py -3.12 tools/windows_kit.py build dist/windows-x64 dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix build/solutions --academy build/academy
+py -3.12 tools/windows_kit.py build dist/windows-x64 dist/sakust-0.3.0-py3-none-any.whl editors/vscode/sakust-0.3.0.vsix build/solutions --academy build/academy --cli dist/sakust-0.3.0-cli-windows-x64.zip
 py -3.12 tools/check_book.py dist/windows-x64
 py -3.12 site/check.py dist/windows-x64/academy
+py -3.12 site/play/check_editor.py dist/windows-x64/academy
+py -3.12 tools/check_play_parity.py dist/windows-x64/academy/play
 ```
 
 To build just the offline reader and native tools, omit the Zig and site steps
-and the `--academy build/academy` option. Keep Playwright for the reader check.
+and the `--academy build/academy` option. The portable CLI is also optional.
+Omit the embedded Python download, `windows_cli.py` and `--cli` together to skip it.
+Keep Playwright for the reader check.
 The builder extracts `dist/windows-x64.zip` into a temporary directory,
-checks the files byte for byte and runs the twenty-one extracted programs there.
+checks the files byte for byte and runs the twenty-two extracted programs there.
 The Windows job also compares the downloaded Actions artifact with its input.
 
 ## Build requirements
@@ -147,7 +174,7 @@ To build an offline installable wheel with `setuptools>=70.1` already installed:
 
 ```powershell
 py -3.12 -m pip wheel . --no-build-isolation --no-deps --no-index -w dist
-py -3.12 tools/check_wheel.py dist/sakust-0.2.0-py3-none-any.whl
+py -3.12 tools/check_wheel.py dist/sakust-0.3.0-py3-none-any.whl
 ```
 
 `tools/check_wheel.py` checks packaged runtime headers and library modules,
@@ -157,15 +184,15 @@ builds the restored service to query a real SQLite database.
 
 ## Edit Sakust in VS Code
 
-Install the CLI above. Download the `sakust-0.2.0` artifact from a successful
-[GitHub Actions run](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml)
-and install the extracted `.vsix` using **Extensions: Install from VSIX**.
+Install the CLI above. Download `sakust-0.3.0.vsix` from
+[Releases](https://github.com/hristoforzxc/Sakust/releases) or find it under `install` in the full kit.
+In VS Code, choose **Extensions: Install from VSIX**.
 To build the [extension](editors/vscode/) locally, use Node.js 22:
 
 ```powershell
 npm.cmd --prefix editors/vscode ci --ignore-scripts
 npm.cmd --prefix editors/vscode run package
-code.cmd --install-extension editors/vscode/sakust-0.2.0.vsix
+code.cmd --install-extension editors/vscode/sakust-0.3.0.vsix
 (Resolve-Path .venv/Scripts/sakust.exe).Path
 ```
 
@@ -177,6 +204,13 @@ parameters, loop bindings and `match` bindings. The server checks for accidental
 name capture. Use Ctrl+Space between `match` arms for the remaining variants.
 After `return ::` the editor offers variants of the declared return type.
 Hover over `?` for its value type and early return; F12 opens `Err` or `None`.
+
+Type `replace("abc", ` to see which argument comes next. Parameter hints
+also work in interpolation fields and in calls to imported generic functions.
+Use **Trigger Parameter Hints** to reopen a hint inside a call. If the compiler
+finds one close match for a misspelled identifier, use **Quick Fix** (Ctrl+.)
+to replace just that name. On Windows you can point **Sakust: Server Path**
+at the full path to `cli/sakust.exe` from the unpacked kit.
 
 For another LSP client, run `sakust lsp` over stdin/stdout. The server uses
 UTF-16 positions, full document sync and local `file:` URIs. It reports the first
@@ -267,7 +301,12 @@ and a concrete message. Compilation errors return status `1`; invalid CLI
 arguments return argparse's status `2`. `run` returns the compiled program's
 exit code. `check --json` writes a single document on stdout, with an `ok`
 flag and either an empty `diagnostics` list or the first error. Each diagnostic
-has `path`, `message`, `start` and `end`. Positions are one-based pairs of
+has `path`, `message`, `start` and `end`. A unique spelling correction also
+includes `replacement` for that exact range. Recheck the program after a
+replacement because its arguments may still have the wrong types. Runtime
+`assert` messages use the entry filename or a logical module path with the
+line and column. The local build directory stays out of the executable.
+Diagnostic positions are one-based pairs of
 line and Unicode code point column, end exclusive; either position can be null
 for project or I/O errors. For example: `python -m sakust check examples/ledger --json`.
 
@@ -687,7 +726,7 @@ For a standalone binding, use `let x: Option<Int> = ::None;` after importing
 
 ### Types, operators, and output
 
-| Type | Meaning in Sakust 0.2 |
+| Type | Meaning in Sakust |
 | --- | --- |
 | `Int` | Signed 64-bit integer. |
 | `Float` | 64-bit floating-point value, represented as C `double`. |
@@ -1279,7 +1318,7 @@ checks. See [the interop lab](course/15-ffi.md) for ownership and tests.
 
 ## Memory model and supported boundaries
 
-Version 0.2 allocates scalar variables as ordinary C automatic locals and
+The compiler allocates scalar variables as ordinary C automatic locals and
 parameters; C handles function call frames. Strings use UTF-8: literals are
 static data, and command-line arguments are converted from Windows UTF-16 into
 owned UTF-8 buffers that remain valid until `main` returns. File paths use native

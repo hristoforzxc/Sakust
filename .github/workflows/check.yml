@@ -10,7 +10,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       PYTHONUTF8: '1'
     steps:
@@ -63,7 +63,7 @@ jobs:
       - name: Check array lambdas, warehouse examples, interpolation and typed JSON
         shell: bash
         run: |
-          for source in build/solutions/4[6789]-*.sak build/solutions/50-*.sak examples/select_csv.sak examples/order_release examples/audit_summary.sak \
+          for source in build/solutions/4[6789]-*.sak build/solutions/5[01]-*.sak examples/select_csv.sak examples/order_release examples/audit_summary.sak \
                         examples/report_path.sak examples/profile_patch.sak sakust/std/json_field.sak sakust/std/path.sak; do
             python -m sakust fmt --check "$source"
           done
@@ -78,26 +78,36 @@ jobs:
       - run: python benchmarks/stock_memory.py
       - run: python benchmarks/verify.py
       - run: python -m pip wheel . --no-deps --wheel-dir dist
-      - run: python tools/check_wheel.py dist/sakust-0.2.0-py3-none-any.whl
+      - run: python tools/check_wheel.py dist/sakust-0.3.0-py3-none-any.whl
       - name: Package the VS Code client
         shell: bash
         run: |
           npm --prefix editors/vscode ci --ignore-scripts --no-audit --no-fund
           node --check editors/vscode/extension.js
+          node --check tools/vscode_smoke.cjs
           npm --prefix editors/vscode run package
       - name: Install the book renderer
         if: runner.os == 'Windows'
         working-directory: tools/book
         run: npm.cmd ci --ignore-scripts --no-audit --no-fund
-      - name: Build the standalone course and WebAssembly lab
+      - name: Build the portable CLI and test it without Python on PATH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $runtime = 'python-3.14.11-embed-amd64.zip'
+          curl.exe --fail --location --retry 4 --output "build/$runtime" "https://www.python.org/ftp/python/3.14.11/$runtime"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/windows_cli.py dist/sakust-0.3.0-py3-none-any.whl "build/$runtime" -o dist/sakust-0.3.0-cli-windows-x64.zip
+      - name: Build the standalone course, lab and browser editor
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          node site/build.mjs build/academy
+          npm --prefix site/play ci --ignore-scripts --no-audit --no-fund
+          node site/build.mjs build/academy --play
           python site/package.py build/academy build/solutions dist/sakust-academy.zip
       - name: Build and exercise the offline Windows kit
         if: runner.os == 'Windows'
-        run: python tools/windows_kit.py build dist/windows-x64 dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix build/solutions --academy build/academy
+        run: python tools/windows_kit.py build dist/windows-x64 dist/sakust-0.3.0-py3-none-any.whl editors/vscode/sakust-0.3.0.vsix build/solutions --academy build/academy --cli dist/sakust-0.3.0-cli-windows-x64.zip
       - name: Check the file reader offline with Chrome
         if: runner.os == 'Windows'
         shell: bash
@@ -106,8 +116,19 @@ jobs:
           python tools/check_book.py dist/windows-x64
       - name: Check the embedded course over HTTP and file URLs
         if: runner.os == 'Windows'
-        run: python site/check.py dist/windows-x64/academy
-      - name: Upload the standalone course with the offline WebAssembly lab
+        shell: bash
+        run: |
+          python site/check.py dist/windows-x64/academy
+          python site/play/check_editor.py dist/windows-x64/academy
+          python tools/check_play_parity.py dist/windows-x64/academy/play
+      - name: Upload the portable CLI
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sakust-0.3.0-cli-windows-x64
+          path: dist/sakust-0.3.0-cli-windows-x64.zip
+          if-no-files-found: error
+      - name: Upload the standalone course with its offline editor and WebAssembly lab
         id: academy
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -120,7 +141,7 @@ jobs:
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sakust-0.2.0-windows-x64
+          name: sakust-0.3.0-windows-x64
           path: dist/windows-x64/
           include-hidden-files: true
           if-no-files-found: error
@@ -136,7 +157,7 @@ jobs:
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sakust-0.2.0
+          name: sakust-0.3.0
           if-no-files-found: error
           path: |
             dist/*.whl
@@ -170,7 +191,7 @@ jobs:
         run: |
           sha256sum --check SHA256SUMS
           test "$(find . -type f | wc -l)" -eq "$((1 + $(wc -l < ../../SHA256SUMS)))"
-          for file in SHA256SUMS dist/sakust-0.2.0-py3-none-any.whl editors/vscode/sakust-0.2.0.vsix dist/*.sakpkg registry/index.json registry/*.sakpkg; do
+          for file in SHA256SUMS dist/sakust-0.3.0-py3-none-any.whl editors/vscode/sakust-0.3.0.vsix dist/*.sakpkg registry/index.json registry/*.sakpkg; do
             cmp "$file" "../../$file"
           done
       - name: Download the standalone course by artifact ID
@@ -205,3 +226,81 @@ jobs:
             throw 'The downloaded course ZIP differs from the original'
           }
           Write-Output "PASS $($original.Name) ($($original.Length) bytes)"
+      - name: Compare the release downloads with the verified kit
+        if: runner.os == 'Windows'
+        run: python tools/release.py dist editors/vscode/sakust-0.3.0.vsix build/publish --tag v0.3.0
+      - name: Stage the tested downloads for this tag
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/tags/v0.3.0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publish-0.3.0
+          path: build/publish/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
+
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.3.0' && github.repository == 'hristoforzxc/Sakust'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download files from this run
+        id: assets
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: publish-0.3.0
+          path: publish
+      - name: Retry through the Actions API
+        if: steps.assets.outcome == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          name: publish-0.3.0
+          path: retry
+      - name: Check the tag, the exact file set and every digest
+        shell: bash
+        env:
+          INPUT_DIR: ${{ steps.assets.outcome == 'failure' && 'retry' || 'publish' }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cd "$INPUT_DIR"
+          sha256sum --strict --check SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 8
+          test "$(find . -type f | wc -l)" -eq 9
+          test "$(unzip -p sakust-0.3.0-windows-x64.zip COMMIT)" = "$GITHUB_SHA"
+          for asset in sakust-0.3.0-{windows-x64,cli-windows-x64,academy,source}.zip \
+                       sakust-0.3.0-py3-none-any.whl sakust-0.3.0.vsix sakust-0.3.0-{benchmarks,words}.json; do
+            test -s "$asset"
+            grep -Fqx "$(sha256sum "$asset")" SHA256SUMS
+          done
+      - name: Publish a new draft only after all uploads match
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_DIR: ${{ steps.assets.outcome == 'failure' && 'retry' || 'publish' }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title 'Sakust 0.3.0' \
+            --notes-file docs/release-0.3.0.ru.md "$INPUT_DIR"/*
+          api="repos/$GITHUB_REPOSITORY/releases"
+          id=$(gh api "$api" --jq '.[] | select(.tag_name == "v0.3.0" and .draft) | .id')
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh api "$api/$id/assets" --jq '.[] | [.name, .id, .state] | @tsv' > uploads.tsv
+          test "$(wc -l < uploads.tsv)" -eq 9
+          mkdir verified
+          while IFS=$'\t' read -r name asset state; do
+            [[ "$name" =~ ^[A-Za-z0-9_.-]+$ && "$asset" =~ ^[0-9]+$ && "$state" == uploaded ]]
+            gh api -H 'Accept: application/octet-stream' "$api/assets/$asset" > "verified/$name"
+            cmp "$INPUT_DIR/$name" "verified/$name"
+          done < uploads.tsv
+          diff -qr "$INPUT_DIR" verified
+          gh api --method PATCH "$api/$id" -F draft=false --jq '.html_url'
