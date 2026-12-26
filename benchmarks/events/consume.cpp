@@ -10,7 +10,8 @@
 #include <io.h>
 #endif
 
-struct Chat { int64_t sequence, unread; };
+struct Chat { uint32_t sequence, unread; };
+static_assert(sizeof(Chat) == 8);
 
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
@@ -34,7 +35,8 @@ int main(int argc, char **argv) {
         auto before = received;
         for (size_t j = 0; j < n / 4; j += 4) {
             auto id = data[j], seq = data[j+1], kind = data[j+2], bytes = data[j+3];
-            if (id >= count || !seq || kind > 2 || bytes > 16777216 || (kind == 2 && bytes)) return 1;
+            auto maximum = kind == 2 ? 0u : 16777216u;
+            if (id >= count || !seq || kind > 2 || bytes > maximum) return 1;
             auto &row = chats[id];
             if (replay) {
                 bool fresh = seq > row.sequence;
@@ -47,7 +49,7 @@ int main(int argc, char **argv) {
                 ++received;
                 traffic += bytes;
                 row.sequence = seq;
-                row.unread = kind < 2 ? row.unread + (1 - kind) : 0;
+                row.unread = (kind == 2 ? 0 : row.unread) + (kind == 0);
             }
         }
         auto records = static_cast<int64_t>(n / 16);

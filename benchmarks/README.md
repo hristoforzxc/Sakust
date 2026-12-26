@@ -547,7 +547,7 @@ subset of arithmetic-heavy results.
 
 [chat_events.py](chat_events.py) streams one million 16-byte records into 64, 1,024 or 32,768 chats. It validates each record before deduplication and compares the complete six-field output with an independent Python model. It also checks late receipts, invalid retries across a block boundary and a transition back to ordered delivery.
 
-The current [Sakust](../examples/chat_events.sak), [Rust and Rattle](events/consume.rs), and [C++17](events/consume.cpp) programs keep two signed 64-bit counters per chat. Traffic is a single running total. If more than one record in sixteen was stale in the previous block, the next block uses conditional selection to avoid an unpredictable branch. Either path handles arbitrary retries. The [earlier measurements](results/README.md) used three counters per chat and a skip branch on every block.
+The current [Sakust](../examples/chat_events.sak), [Rust and Rattle](events/consume.rs), and [C++17](events/consume.cpp) programs use eight bytes per chat. The sequence fits in 32 bits by construction. Each accepted event advances the sequence by at least one and adds at most one unread message. The unread count therefore fits in the same width. Sakust uses `std.bits.pack32` and Rust, Rattle and C++ use two unsigned 32-bit fields. Traffic is a single running total. If more than one record in sixteen was stale in the previous block, the next block uses conditional selection to avoid an unpredictable branch. Either path handles arbitrary retries. The [archived measurements](results/README.md) include the earlier 24-byte state and the 16-byte state from revision `65e86ce`.
 
 ```sh
 python benchmarks/chat_events.py --rows 1000000 --cycles 3 --output events-local.json

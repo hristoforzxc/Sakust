@@ -36,6 +36,15 @@ def profile(folder, rows, previous=None):
     commands = {}
     prior = folder / 'previous.c'
     configs = [(cc, label, flags, c) for cc, label, flags in variants()]
+    # Keep the checks and order of the emitted program. Only the lowering of
+    # pure Int selections changes. Test both compilers on the same input.
+    source = c.read_text(encoding='ascii')
+    select = '(sk_v_fresh ? sk_v_bytes : INT64_C(0))'
+    if source.count(select) == 1:
+        masked = folder / 'masked.c'
+        masked.write_text(source.replace(select, '(-(int64_t)sk_v_fresh & sk_v_bytes)').replace(
+            '(sk_v_fresh ? INT64_C(1) : INT64_C(0))', '((int64_t)sk_v_fresh)'), encoding='ascii')
+        configs.extend((cc, 'mask', ['-O2'], masked) for cc in ['gcc', 'clang'])
     if previous:
         # Compare the previous program and its compiler on this same host.
         # The new program may rely on a newer language feature.

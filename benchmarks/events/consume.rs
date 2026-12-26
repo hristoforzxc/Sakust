@@ -5,8 +5,8 @@ use std::io::Read;
 
 #[derive(Clone, Copy)]
 struct Chat {
-    sequence: i64,
-    unread: i64,
+    sequence: u32,
+    unread: u32,
 }
 
 #[inline]
@@ -37,24 +37,27 @@ fn main() {
         while cursor + 16 <= end {
             let data = &block[cursor..cursor + 16];
             let chat = field(data, 0) as usize;
-            let seq = field(data, 4);
+            let seq = field(data, 4) as u32;
             let kind = field(data, 8);
             let bytes = field(data, 12);
             cursor += 16;
-            assert!(chat < count && seq != 0 && kind <= 2 && bytes <= 16777216 && (kind != 2 || bytes == 0));
+            let maximum = if kind == 2 { 0 } else { 16777216 };
+            assert!(chat < count && seq != 0 && kind <= 2 && bytes <= maximum);
             let row = &mut chats[chat];
             if replay {
                 let fresh = seq > row.sequence;
-                let pending = (if kind == 2 { 0 } else { row.unread }) + (kind == 0) as i64;
+                // Only a fresh sequence can add one. Compute in i64 before
+                // selection, so even a duplicate at u32::MAX is valid.
+                let pending = (if kind == 2 { 0 } else { row.unread as i64 }) + (kind == 0) as i64;
                 received += fresh as i64;
                 traffic += if fresh { bytes } else { 0 };
                 row.sequence = if fresh { seq } else { row.sequence };
-                row.unread = if fresh { pending } else { row.unread };
+                row.unread = if fresh { pending as u32 } else { row.unread };
             } else if seq > row.sequence {
                 received += 1;
                 traffic += bytes;
                 row.sequence = seq;
-                row.unread = if kind < 2 { row.unread + (1 - kind) } else { 0 };
+                row.unread = (if kind == 2 { 0 } else { row.unread }) + (kind == 0) as u32;
             }
         }
         let records = (cursor / 16) as i64;
@@ -71,8 +74,8 @@ fn main() {
         if row.sequence > 0 {
             active += 1;
         }
-        unread += row.unread;
-        watermark += row.sequence * (i as i64 + 1);
+        unread += row.unread as i64;
+        watermark += row.sequence as i64 * (i as i64 + 1);
     }
     println!("{received}\t{skipped}\t{active}\t{unread}\t{traffic}\t{watermark}");
 }

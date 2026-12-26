@@ -90,7 +90,14 @@ def check_inputs(commands, folder):
     # cannot clear unread messages, and a late payload cannot add traffic.
     ordered = b''.join(RECORD.pack(0, seq, 0, 2) for seq in range(9, 4105))
     mixed = one * 4096 + ordered + RECORD.pack(0, 4103, 2, 0) + RECORD.pack(0, 7, 1, 100)
-    for raw, want in [(b'', b'0\t0\t0\t0\t0\t0\n'),
+    # A high bit in the sequence can turn a packed Int negative. Compare
+    # the extracted sequence as unsigned. A stale receipt must not clear it.
+    high = b''.join(RECORD.pack(1, seq, kind, n) for seq, kind, n in (
+        (2147483647, 0, 4), (2147483648, 0, 5), (4294967295, 0, 7),
+        (2147483648, 2, 0), (4294967295, 0, 1), (1, 2, 0)))
+    for raw, want in [(high, b'3\t3\t1\t3\t16\t8589934590\n'),
+                      (one * 4096 + high, b'4\t4098\t2\t4\t17\t8589934598\n'),
+                      (b'', b'0\t0\t0\t0\t0\t0\n'),
                       (mixed, b'4097\t4097\t1\t4097\t8193\t4104\n'),
                       (one * 4096 + RECORD.pack(1, 4294967295, 1, 16777216),
                        b'2\t4095\t2\t1\t16777217\t8589934598\n')]:
