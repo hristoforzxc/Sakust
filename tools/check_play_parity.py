@@ -60,6 +60,8 @@ def cases():
                      'assert(std.utf8.count(s)==2,"длина");print(f"{s}");}'), 'c'
     yield 'bits', ('import std.bits; func main() { let x = std.bits.pack32(4294967295, 5); '
                    'print(std.bits.shr(x, 32)); print(std.bits.popcount(x)); }'), 'c'
+    yield 'binary', ('import std.binary; func main() { let x = std.binary.pack_i64be(-17); '
+                     'print(std.binary.i64be(std.binary.try_unhex(std.binary.hex(x)).value, 0)); }'), 'c'
     yield '64 KiB', BOUNDARY, 'c'
 
 

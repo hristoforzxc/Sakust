@@ -333,8 +333,12 @@ def limits(page):
             let pair = std.bits.pack32(4294967295, 6);
             print(std.bits.high32(pair));
             print(std.bits.popcount(std.bits.low32(pair)));
+            let bytes = std.binary.pack_u16be(513) + std.binary.pack_i64le(-2);
+            let text = std.binary.hex(bytes);
+            print(text);
+            print(std.binary.i64le(std.binary.try_unhex(text).value, 2));
         }""")
-    expect_run(page, '12594\n13108\n234\n3\n4294967295\n2\n')
+    expect_run(page, '12594\n13108\n234\n3\n4294967295\n2\n0201feffffffffffffff\n-2\n')
     source(page, 'import std.fs; func main() {}')
     assert 'Ошибок нет' in command(page, 'check')[0]
     assert 'std.fs' in command(page)[0]

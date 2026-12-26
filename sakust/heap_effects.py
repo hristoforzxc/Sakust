@@ -18,8 +18,9 @@ READ_ONLY_NATIVE = frozenset({
         'and', 'or', 'xor', 'not', 'shl', 'shr', 'sar', 'rotl', 'rotr', 'popcount',
         'leading_zeros', 'trailing_zeros', 'pack32', 'high32', 'low32',
     )),
-    (('std', 'binary'), 'u16le'), (('std', 'binary'), 'u16be'),
-    (('std', 'binary'), 'u32le'), (('std', 'binary'), 'u32be'),
+    *((('std', 'binary'), name) for name in (
+        'u16le', 'u16be', 'u32le', 'u32be', 'i16le', 'i16be', 'i32le', 'i32be', 'i64le', 'i64be',
+    )),
     (('std', 'search'), 'byte'), (('std', 'search'), 'find_bytes'),
     (('std', 'scan'), 'integer'), (('std', 'scan'), 'integer_field'),
 })

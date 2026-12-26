@@ -16,6 +16,39 @@ ROOT = Path(__file__).resolve().parents[1]
 ZIG = shutil.which(os.environ.get('SAKUST_ZIG', 'zig'))
 METER = '#define _POSIX_C_SOURCE 200809L\n' + (ROOT / 'tests/heap_meter.h').read_text('ascii') + '\n'
 STRESS = '#define SK_GC_STRESS 1\n'
+FIELDS = [(f'{kind}{suffix}', int(kind[1:]) // 8, order)
+          for kind in ('u16', 'i16', 'u32', 'i32', 'i64')
+          for suffix, order in [('le', 'little'), ('be', 'big')]]
+
+
+def field_source():
+    checks, read = [], []
+    for name, width, _ in FIELDS:
+        checks.append(f'if mode == "{name}" {{ write_stdout_bytes(std.binary.pack_{name}(n)); }}')
+        read.append(f'''
+            if i + {width} <= len(data) {{
+                let x = std.binary.{name}(data, i);
+                if encode {{ write_stdout_bytes(std.binary.pack_{name}(x)); }} else {{ print(x); }}
+            }}''')
+    return '''
+        import std.binary;
+        func main() {
+            let raw = read_stdin_bytes();
+            if arg_count() == 2 {
+                let mode = arg_at(0);
+                let n = parse_int(arg_at(1));
+                if mode == "offset" { print(std.binary.i64be(raw, n)); }
+                VALIDATE
+                return;
+            }
+            let data = slice(raw, 1, len(raw) - 1);
+            let encode = arg_count() > 0;
+            for i in 0..len(data) { READ }
+        }
+    '''.replace('VALIDATE', '\n'.join(checks)).replace('READ', '\n'.join(read))
+
+
+FIELD_SOURCE = field_source()
 READ = '''
 import std.binary;
 func main() {
@@ -150,6 +183,42 @@ class BinaryTests(unittest.TestCase):
             }
         ''', METER)
         self.assertEqual(self.invoke(exe, b'ab' * 131072 + b'4x', diagnostic=b'live=0'), b'')
+
+    def check_binary_fields(self, cmd):
+        values = bytearray()
+        encoded = bytearray()
+        # Both ends of every signed range and an unaligned read at every index.
+        data = b'<' + bytes.fromhex('00000000000000808000000000000000ffffffffffffffff') + self.data + b'>'
+        raw = data[1:-1]
+        for start in range(len(raw)):
+            for name, width, order in FIELDS:
+                if start + width <= len(raw):
+                    field = raw[start:start + width]
+                    n = int.from_bytes(field, order, signed=name.startswith('i'))
+                    values.extend(f'{n}\n'.encode())
+                    encoded.extend(field)
+        self.assertEqual(self.invoke(cmd, data), values)
+        self.assertEqual(self.invoke([*cmd, 'pack'], data), encoded)
+        for name, width, order in FIELDS:
+            if width < 8:
+                border = 1 << (width * 8 - int(name.startswith('i')))
+                lower = -border if name.startswith('i') else 0
+                for val in (lower - 1, border, 2**63 - 1, -2**63):
+                    with self.subTest(function=name, value=val):
+                        self.assertEqual(self.invoke([*cmd, name, str(val)], code=70,
+                                                     diagnostic=b'out of range for ' + name[:3].encode()), b'')
+        for offset in (-2**63, -1, 1, 2**32, 2**63 - 8, 2**63 - 1):
+            reason = b'Int addition overflow' if offset == 2**63 - 1 else b'Bytes slice out of bounds'
+            self.assertEqual(self.invoke([*cmd, 'offset', str(offset)], bytes(8), 70, reason), b'')
+
+    def test_signed_reads_and_field_encoding_match_python(self):
+        self.check_binary_fields(self.build(FIELD_SOURCE))
+        self.check_binary_fields(self.build(FIELD_SOURCE, STRESS + '#define SK_BINARY_PORTABLE 1\n'))
+
+    @unittest.skipUnless(ZIG and shutil.which('node'), 'requires Zig and Node.js')
+    def test_signed_reads_and_field_encoding_in_wasi(self):
+        wasm = build_executable(self.compile(FIELD_SOURCE), self.root / 'fields.wasm', 'wasm32-wasi')
+        self.check_binary_fields(['node', '--no-warnings', ROOT / 'tests/wasi.cjs', wasm])
 
     def check_offsets(self, command):
         self.assertEqual(self.invoke(command, self.data), self.expected)

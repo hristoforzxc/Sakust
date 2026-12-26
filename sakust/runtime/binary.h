@@ -75,6 +75,98 @@ SK_INLINE int64_t sk_binary_u32be(sk_string data, int64_t offset) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
+// Convert to a signed value in range before narrowing. The expression for a
+// negative field also works for INT64_MIN, without shifting a signed value.
+SK_INLINE int64_t sk_binary_signed(uint64_t bits, uint64_t mask) {
+    return bits <= (mask >> 1) ? (int64_t)bits : -1 - (int64_t)(bits ^ mask);
+}
+
+SK_INLINE int64_t sk_binary_i16le(sk_string data, int64_t offset) {
+    return sk_binary_signed((uint64_t)sk_binary_u16le(data, offset), UINT16_MAX);
+}
+
+SK_INLINE int64_t sk_binary_i16be(sk_string data, int64_t offset) {
+    return sk_binary_signed((uint64_t)sk_binary_u16be(data, offset), UINT16_MAX);
+}
+
+SK_INLINE int64_t sk_binary_i32le(sk_string data, int64_t offset) {
+    return sk_binary_signed((uint64_t)sk_binary_u32le(data, offset), UINT32_MAX);
+}
+
+SK_INLINE int64_t sk_binary_i32be(sk_string data, int64_t offset) {
+    return sk_binary_signed((uint64_t)sk_binary_u32be(data, offset), UINT32_MAX);
+}
+
+SK_INLINE int64_t sk_binary_i64le(sk_string data, int64_t offset) {
+    const unsigned char *p = sk_binary_at(data, offset, 8);
+    uint64_t bits = 0;
+#ifdef SK_BINARY_LE
+    memcpy(&bits, p, sizeof(bits));
+#else
+    for (unsigned i = 0; i < 8; ++i) bits |= (uint64_t)p[i] << (8 * i);
+#endif
+    return sk_binary_signed(bits, UINT64_MAX);
+}
+
+SK_INLINE int64_t sk_binary_i64be(sk_string data, int64_t offset) {
+    const unsigned char *p = sk_binary_at(data, offset, 8);
+    uint64_t bits = 0;
+    for (unsigned i = 0; i < 8; ++i) bits = (bits << 8) | p[i];
+    return sk_binary_signed(bits, UINT64_MAX);
+}
+
+SK_INLINE void sk_binary_store(unsigned char *p, uint64_t value, unsigned width, bool little) {
+    for (unsigned i = 0; i < width; ++i) {
+        p[little ? i : width - 1 - i] = (unsigned char)value;
+        value >>= 8;
+    }
+}
+
+static sk_string sk_binary_pack(int64_t value, unsigned width, bool little) {
+    sk_buffer *buffer = sk_text_buffer(width);
+    sk_binary_store((unsigned char *)buffer->data, (uint64_t)value, width, little);
+    return sk_publish(buffer, width, width);
+}
+
+SK_INLINE int64_t sk_binary_check_u16(int64_t value) {
+    if ((uint64_t)value > UINT16_MAX) sk_runtime_error("value out of range for u16");
+    return value;
+}
+
+SK_INLINE int64_t sk_binary_check_i16(int64_t value) {
+    if (value < INT16_MIN || value > INT16_MAX) sk_runtime_error("value out of range for i16");
+    return value;
+}
+
+SK_INLINE int64_t sk_binary_check_u32(int64_t value) {
+    if ((uint64_t)value > UINT32_MAX) sk_runtime_error("value out of range for u32");
+    return value;
+}
+
+SK_INLINE int64_t sk_binary_check_i32(int64_t value) {
+    if (value < INT32_MIN || value > INT32_MAX) sk_runtime_error("value out of range for i32");
+    return value;
+}
+
+SK_INLINE int64_t sk_binary_check_i64(int64_t value) {
+    return value;
+}
+
+#define SK_BINARY_PACK(name, width) \
+    static sk_string sk_binary_pack_##name##le(int64_t value) { \
+        return sk_binary_pack(sk_binary_check_##name(value), width, true); \
+    } \
+    static sk_string sk_binary_pack_##name##be(int64_t value) { \
+        return sk_binary_pack(sk_binary_check_##name(value), width, false); \
+    }
+
+SK_BINARY_PACK(u16, 2)
+SK_BINARY_PACK(i16, 2)
+SK_BINARY_PACK(u32, 4)
+SK_BINARY_PACK(i32, 4)
+SK_BINARY_PACK(i64, 8)
+#undef SK_BINARY_PACK
+
 // The text needs exactly two characters per byte. No array of String views.
 static sk_string sk_binary_hex(sk_string data) {
     static const char digits[] = "0123456789abcdef";

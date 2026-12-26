@@ -7,6 +7,40 @@ pub extern func u32le(data: Bytes, offset: Int) -> Int;
 
 pub extern func u32be(data: Bytes, offset: Int) -> Int;
 
+// Signed two's complement fields, including the entire Int range.
+pub extern func i16le(data: Bytes, offset: Int) -> Int;
+
+pub extern func i16be(data: Bytes, offset: Int) -> Int;
+
+pub extern func i32le(data: Bytes, offset: Int) -> Int;
+
+pub extern func i32be(data: Bytes, offset: Int) -> Int;
+
+pub extern func i64le(data: Bytes, offset: Int) -> Int;
+
+pub extern func i64be(data: Bytes, offset: Int) -> Int;
+
+// Construct immutable field values without an intermediate array of Ints.
+pub extern func pack_u16le(value: Int) -> Bytes;
+
+pub extern func pack_u16be(value: Int) -> Bytes;
+
+pub extern func pack_u32le(value: Int) -> Bytes;
+
+pub extern func pack_u32be(value: Int) -> Bytes;
+
+pub extern func pack_i16le(value: Int) -> Bytes;
+
+pub extern func pack_i16be(value: Int) -> Bytes;
+
+pub extern func pack_i32le(value: Int) -> Bytes;
+
+pub extern func pack_i32be(value: Int) -> Bytes;
+
+pub extern func pack_i64le(value: Int) -> Bytes;
+
+pub extern func pack_i64be(value: Int) -> Bytes;
+
 // Immutable views of equally sized records. A direct for loop can consume
 // them without building an intermediate array. Reject partial input.
 pub extern func records(data: Bytes, width: Int) -> Array<Bytes>;
