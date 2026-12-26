@@ -53,6 +53,7 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 
 * Launch [Беседы](examples/inbox/README.md), a local message archive with a web UI, search, SQLite storage and transactional JSON Lines import. Run `python -m sakust run examples/inbox -- local.sqlite` and open the printed loopback URL.
 * Move a search operation into a [native library](examples/chat_search/README.md). Run `python -m sakust lib examples/chat_search --export first --export recent --python --rust` to generate a C header, a shared library and bindings for Python and Rust.
+* Read [binary delivery events](examples/chat_events.sak) with `for event in std.binary.records(data, 16)`. The loop checks the frame size and reads unaligned fields without allocating a list of records.
 * Scan a TSV history with [bounded reads](examples/history_scan.sak) and compare it against Rust, C++ and Rattle using [the same input and output checks](benchmarks/history_scan.py).
 
 ## Learn Sakust in Russian

@@ -23,7 +23,8 @@ from run_benchmarks import _find_rustc
 SAK = ROOT / 'examples/chat_events.sak'
 RUST = ROOT / 'benchmarks/events/consume.rs'
 CPP = RUST.with_suffix('.cpp')
-SOURCES = (SAK, RUST, CPP, DRIVER, Path(__file__).resolve(), *(ROOT / 'benchmarks' / f for f in
+COMPAT = RUST.parent / 'compat/chat_events.sak'
+SOURCES = (SAK, COMPAT, RUST, CPP, DRIVER, Path(__file__).resolve(), *(ROOT / 'benchmarks' / f for f in
            ('history_scan.py', 'process_sample.py', 'process_sample.c', 'run_benchmarks.py')))
 REQUIRED = ('Sakust', 'Rust release', 'Rust checked', 'C++17')
 STATIC = ('Sakust musl', 'Rust musl', 'C++17 static')
@@ -105,7 +106,7 @@ def prepare(folder, args):
             raise ValueError('expected clean v0.3.0 compiler')
     names = [*REQUIRED]
     if args.baseline:
-        names.append('Sakust 0.3.0')
+        names.extend(('Sakust compat', 'Sakust 0.3.0'))
     if args.static:
         names.extend(STATIC)
     if args.rattle:
@@ -116,8 +117,9 @@ def prepare(folder, args):
         build = dict(flags=options)
         if name.startswith('Sakust'):
             source = args.baseline if name == 'Sakust 0.3.0' else ROOT
-            build['emitted_c_sha256'] = emitted(source, exe.with_suffix('.c'), SAK)
-            command = [sys.executable, '-B', '-m', 'sakust', 'build', SAK, '-o', exe]
+            program = COMPAT if name in ('Sakust 0.3.0', 'Sakust compat') else SAK
+            build['emitted_c_sha256'] = emitted(source, exe.with_suffix('.c'), program)
+            command = [sys.executable, '-B', '-m', 'sakust', 'build', program, '-o', exe]
             build['version'] = cc_version
             if name == 'Sakust musl':
                 command.extend(['--target', 'linux-x64'])
@@ -164,7 +166,8 @@ def verify(report, folder):
             and valid_number(report['logical_cpus']), 'host')
     require(valid_number(report['rows']) and report['rows'] <= 2**32 - 1 and valid_number(report['cycles']), 'size')
     names = list(report['builds'])
-    require(set(REQUIRED) <= set(names) <= set((*REQUIRED, *STATIC, 'Sakust 0.3.0', 'Rattle')), 'implementations')
+    require(set(REQUIRED) <= set(names) <= set((*REQUIRED, *STATIC, 'Sakust 0.3.0', 'Sakust compat', 'Rattle')), 'implementations')
+    require(('Sakust 0.3.0' in names) == ('Sakust compat' in names), 'baseline pair')
     if set(names) & set(STATIC):
         require(system == 'linux' and set(STATIC) <= set(names), 'static set')
     runs = 2 * len(names) * report['cycles']
@@ -183,6 +186,8 @@ def verify(report, folder):
         if name.startswith('Sakust'):
             expected = ('77ca0f8ea10954f8862ee452649f959d9f7f1fcbc9330c19422c6fe5bb2854c8'
                         if name == 'Sakust 0.3.0' else current)
+            if name == 'Sakust compat':
+                expected = emitted(ROOT, folder / 'compat.c', COMPAT)
             require(build['emitted_c_sha256'] == expected, (name, 'emitted C'))
         if name.startswith('Rust'):
             require(build['version'] == report['builds']['Rust release']['version'], 'mixed Rust versions')

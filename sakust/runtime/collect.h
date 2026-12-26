@@ -17,6 +17,9 @@ static bool sk_fs_recycle(sk_header *h);
 
 static void sk_collect_heap(const sk_root *roots) {
     for (const sk_root *r = roots; r; r = r->parent) r->trace(r->slot);
+#ifdef SK_FS_WINDOWS
+    sk_gc.untraced = 0;
+#endif
     while (sk_gc.pending) {
         sk_header *h = sk_gc.pending;
         sk_gc.pending = h->pending;
@@ -25,6 +28,9 @@ static void sk_collect_heap(const sk_root *roots) {
             if (a->trace) {
                 for (size_t i = 0; i < a->length; ++i) a->trace(a->data + i * a->element_size);
             }
+#ifdef SK_FS_WINDOWS
+            else sk_gc.untraced += h->bytes - sizeof(*a);
+#endif
         } else if (h->kind == SK_MAP) {
             sk_map *m = (sk_map *)h;
             sk_mark(&m->keys->header);

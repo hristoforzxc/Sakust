@@ -14,14 +14,18 @@ ALLOCATING_BUILTINS = frozenset({
 
 # These primitives only examine existing buffers and return scalar fields.
 READ_ONLY_NATIVE = frozenset({
+    (('std', 'binary'), 'u16le'), (('std', 'binary'), 'u16be'),
+    (('std', 'binary'), 'u32le'), (('std', 'binary'), 'u32be'),
     (('std', 'search'), 'byte'), (('std', 'search'), 'find_bytes'),
     (('std', 'scan'), 'integer'), (('std', 'scan'), 'integer_field'),
 })
 
 
-def effects(node):
+def effects(node, *, repeated=False):
     """Yield None for allocation or a concrete call target for a possible one."""
-    for node in ast.walk(node):
+    # Return expressions execute at most once per call. Count them for the
+    # function's roots, but never as a reason to poll on every loop iteration.
+    for node in ast.walk(node, skip_returns=repeated):
         if isinstance(node, (ast.ArrayExpr, ast.MapExpr, ast.InterpolatedExpr)):
             yield None
         elif isinstance(node, ast.BinaryExpr) and node.inferred_type in ('String', 'Bytes'):

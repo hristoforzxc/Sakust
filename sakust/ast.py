@@ -331,14 +331,16 @@ class ContinueStmt(Stmt):
     pass
 
 
-def walk(node):
+def walk(node, *, skip_returns=False):
     """Visit executable nodes, including expressions in map and struct literals."""
     if isinstance(node, (tuple, list)):
         for item in node:
-            yield from walk(item)
+            yield from walk(item, skip_returns=skip_returns)
     elif isinstance(node, (Expr, Stmt, MatchArm)):
         yield node
+        if skip_returns and isinstance(node, ReturnStmt):
+            return
         for member in fields(node):
             # Type-checker annotations are not children and may not exist yet.
             if member.init:
-                yield from walk(getattr(node, member.name))
+                yield from walk(getattr(node, member.name), skip_returns=skip_returns)

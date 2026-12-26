@@ -23,6 +23,7 @@ typedef struct sk_fs_entry {
     sk_fs_char *target, *scratch;
     sk_string window;
     sk_buffer *spare;
+    size_t preferred;
     bool after_cr, failed, regular;
     // All delimited lines remaining in window are valid, starting at a scalar boundary.
     bool checked_lines;
@@ -135,17 +136,34 @@ static int64_t sk_fs_register(sk_fs_entry *e) {
 // It is private until sk_publish registers the next immutable view. A close
 // or worker shutdown frees the spare along with the reader, even on errors.
 static bool sk_fs_recycle(sk_header *h) {
-    if (h->bytes != sizeof(sk_buffer) + SK_FS_BLOCK + SK_FS_PREFIX + 1) return false;
     sk_fs_entry *e = sk_fs_all;
-    if (!e || !e->regular || e->spare) return false;
+    if (!e || !e->regular || e->spare || !e->preferred ||
+            h->bytes != sizeof(sk_buffer) + e->preferred + 1) return false;
     e->spare = (sk_buffer *)h;
     return true;
 }
 
-static sk_buffer *sk_fs_block(sk_fs_entry *e) {
+static sk_buffer *sk_fs_buffer(sk_fs_entry *e, size_t capacity) {
+    // Never use a previous line window for a different-sized raw read, or
+    // keep a large one-off request resident for the lifetime of the file.
+    e->preferred = capacity >= 16384 && capacity <= 1048576 ? capacity : 0;
     sk_buffer *block = e->spare;
     e->spare = NULL;
-    return block ? block : sk_resize_buffer(NULL, SK_FS_BLOCK + SK_FS_PREFIX);
+    if (block && block->header.bytes == sizeof(*block) + capacity + 1) return block;
+    free(block);
+    return sk_resize_buffer(NULL, capacity);
+}
+
+static sk_buffer *sk_fs_block(sk_fs_entry *e) {
+    return sk_fs_buffer(e, SK_FS_BLOCK + SK_FS_PREFIX);
+}
+
+// Make an exhausted read buffer available at the next safe point on small
+// streaming heaps. Once the program saves several blocks, the collector's
+// usual geometric threshold bounds the cost of tracing retained views.
+SK_INLINE void sk_fs_stream_budget(size_t capacity) {
+    if (capacity >= 16384 && sk_gc.live - sk_gc.untraced < 5 * capacity && sk_gc.limit > capacity)
+        sk_gc.limit = capacity;
 }
 
 static bool sk_fs_regular(FILE *stream) {
@@ -366,10 +384,7 @@ static sk_line_result sk_fs_block_line(sk_fs_entry *e, size_t limit, size_t firs
             }
             data = sk_publish(block, data.length, held);
             block = NULL;
-            // Reclaim spent pages earlier for small streaming heaps. Leave the
-            // normal geometric growth policy intact for large live datasets.
-            if (sk_gc.live < 5 * SK_FS_BLOCK && sk_gc.limit > SK_FS_BLOCK)
-                sk_gc.limit = SK_FS_BLOCK;
+            sk_fs_stream_budget(SK_FS_BLOCK);
         }
         e->after_cr = ended && data.data[n] == '\r';
         e->window = sk_subview(data, n + ended, data.length - n - ended);
@@ -466,7 +481,7 @@ static sk_fs_Chunk sk_fs_read(sk_fs_Reader reader, int64_t size) {
             sk_fs_advance(e, (size_t)size);
             return result;
         }
-        sk_buffer *buf = sk_resize_buffer(NULL, (size_t)size);
+        sk_buffer *buf = sk_fs_buffer(e, (size_t)size);
         if (!buf) {
             result.sk_f_error = SK_LITERAL("out of memory");
             return result;
@@ -482,7 +497,13 @@ static sk_fs_Chunk sk_fs_read(sk_fs_Reader reader, int64_t size) {
             result.sk_f_ok = true;
             result.sk_f_done = n == 0;
             if (n) {
-                result.sk_f_value = sk_publish(buf, n, (size_t)size);
+                size_t capacity = (size_t)size;
+                if (n < capacity / 4 && capacity >= 16384) {
+                    sk_buffer *compact = sk_resize_buffer(buf, n);
+                    if (compact) { buf = compact; capacity = n; }
+                }
+                result.sk_f_value = sk_publish(buf, n, capacity);
+                sk_fs_stream_budget(capacity);
                 return result;
             }
         }

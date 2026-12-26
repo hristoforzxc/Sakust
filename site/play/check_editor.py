@@ -321,6 +321,16 @@ def limits(page):
     source(page, program.replace('1024', '1025'))
     status, out, err = command(page)
     assert '32 КиБ' in status and not (out or err)
+    source(page, """import std.binary;
+        import std.search;
+        import std.scan;
+        func main() {
+            let data = encode_utf8("1234");
+            for line in std.binary.records(data, 2) { print(std.binary.u16be(line, 0)); }
+            print(std.scan.integer(data, 1).value);
+            print(std.search.byte(data, 52, 0));
+        }""")
+    expect_run(page, '12594\n13108\n234\n3\n')
     source(page, 'import std.fs; func main() {}')
     assert 'Ошибок нет' in command(page, 'check')[0]
     assert 'std.fs' in command(page)[0]

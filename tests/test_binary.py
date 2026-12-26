@@ -1,0 +1,202 @@
+"""Endian reads, record iteration, lifetime of views and bounded streaming heaps."""
+
+import os
+from pathlib import Path
+import random
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from sakust.compiler import build_executable, compile_source_file
+from sakust.source import CompileError
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ZIG = shutil.which(os.environ.get('SAKUST_ZIG', 'zig'))
+METER = '#define _POSIX_C_SOURCE 200809L\n' + (ROOT / 'tests/heap_meter.h').read_text('ascii') + '\n'
+STRESS = '#define SK_GC_STRESS 1\n'
+READ = '''
+import std.binary;
+func main() {
+    let data = read_stdin_bytes();
+    if arg_count() > 0 {
+        let mode = arg_at(0);
+        let n = parse_int(arg_at(1));
+        if mode == "read16" { print(std.binary.u16le(data, n)); }
+        if mode == "read32" { print(std.binary.u32be(data, n)); }
+        if mode == "list" { print(len(std.binary.records(data, n))); }
+        if mode == "loop" {
+            for record in std.binary.records(data, n) { print(len(record)); break; }
+        }
+        return;
+    }
+    let view = slice(data, 1, len(data) - 1);
+    for i in 0..len(view) - 1 {
+        print(std.binary.u16le(view, i));
+        print(std.binary.u16be(view, i));
+        if i + 4 <= len(view) {
+            print(std.binary.u32le(view, i));
+            print(std.binary.u32be(view, i));
+        }
+    }
+}
+'''
+
+
+class BinaryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(prefix='sakust binary ')
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = Path(tmp.name)
+        cls.program = cls.compile(READ)
+        cls.data = bytes(5) + b'\xff' * 4 + bytes(range(256)) + random.Random(3217).randbytes(2001) + b'\xff' * 5
+        payload = cls.data[1:-1]
+        cls.expected = b''.join(f'{int.from_bytes(payload[i:i + n], order)}\n'.encode()
+                                for i in range(len(payload)) for n in (2, 4) if i + n <= len(payload)
+                                for order in ('little', 'big'))
+
+    @classmethod
+    def compile(cls, text):
+        source = cls.root / 'main.sak'
+        source.write_text(text, encoding='utf-8')
+        try:
+            return compile_source_file(source)
+        except CompileError as exc:
+            raise AssertionError(exc.format()) from exc
+
+    def build(self, text, prefix=''):
+        app = self.compile(text)
+        unit, exe = self.root / 'unit.c', self.root / 'unit.exe'
+        unit.write_text(prefix + app.emit_c(), encoding='ascii')
+        app.link(unit, exe, 'native', ())
+        return [exe]
+
+    def invoke(self, command, data=b'', code=0, diagnostic=b''):
+        run = subprocess.run(command, cwd=self.root, input=data, capture_output=True, timeout=20)
+        self.assertEqual(run.returncode, code, (command, run.stderr))
+        if diagnostic:
+            self.assertIn(diagnostic, run.stderr)
+        else:
+            self.assertEqual(run.stderr, b'')
+        return run.stdout
+
+    def check_offsets(self, command):
+        self.assertEqual(self.invoke(command, self.data), self.expected)
+        for mode, size in [('read16', 2), ('read32', 4)]:
+            for off in [-2**63, -1, 1, 2**32, 2**63 - 3, 2**63 - 2, 2**63 - 1]:
+                why = b'Int addition overflow' if off >= 2**63 - 2 else b'Bytes slice out of bounds'
+                with self.subTest(mode=mode, offset=off):
+                    self.assertEqual(self.invoke([*command, mode, str(off)], bytes(size), 70, why), b'')
+        for mode in ['list', 'loop']:
+            for width in (-1, 0, 3, 2**32, 2**63 - 1):
+                why = b'width must be positive' if width <= 0 else b'incomplete binary record'
+                self.assertEqual(self.invoke([*command, mode, str(width)], bytes(4), 70, why), b'')
+            self.assertEqual(self.invoke([*command, mode, str(2**32)]), b'0\n' if mode == 'list' else b'')
+
+    def test_unaligned_signed_bounds_and_portable_endian_paths(self):
+        self.assertEqual(self.program.emit_header(), '')
+        self.check_offsets(self.build(READ))
+        self.check_offsets(self.build(READ, STRESS + '#define SK_BINARY_PORTABLE 1\n'))
+
+    @unittest.skipUnless(ZIG and shutil.which('node'), 'requires Zig and Node.js')
+    def test_wasi_checks_before_narrowing(self):
+        wasm = build_executable(self.program, self.root / 'read.wasm', 'wasm32-wasi')
+        self.check_offsets(['node', '--no-warnings', ROOT / 'tests/wasi.cjs', wasm])
+
+    def test_records_materialized_streamed_borrowed_and_nested(self):
+        exe = self.build('''
+            import std.binary;
+            func input() -> Bytes { print("input"); return copy_bytes(encode_utf8("aabbccdd")); }
+            func width() -> Int { print("width"); return len(copy_text("..")); }
+            func collect() -> Array<Bytes> {
+                var saved: Array<Bytes> = [];
+                for i, item in std.binary.records(input(), width()) {
+                    if i == 1 { continue; }
+                    if i == 3 { break; }
+                    for j, sub in std.binary.records(item, 1) {
+                        print(f"{i}/{j}/{decode_utf8(sub)}");
+                    }
+                    push(saved, slice(item, 1, 2));
+                }
+                return saved;
+            }
+            func last(data: Bytes) -> Bytes {
+                let rows = std.binary.records(copy_bytes(data), 2);
+                let temp = copy_text("trigger");
+                return rows[len(rows) - 1];
+            }
+            func main() {
+                let keep = collect();
+                let rows = std.binary.records(input(), width());
+                for row in parallel_map(rows, 4, last) { write_stdout_bytes(row); }
+                for row in keep { write_stdout_bytes(row); }
+                for row in std.binary.records(encode_utf8(""), 1) { print(0); }
+            }
+        ''', STRESS)
+        self.assertEqual(self.invoke(exe), b'input\nwidth\n0/0/a\n0/1/a\n2/0/c\n2/1/c\ninput\nwidth\naabbccddac')
+
+    def test_stream_never_allocates_an_array_of_views(self):
+        exe = self.build('''
+            import std.binary;
+            func main() {
+                var total = 0;
+                for record in std.binary.records(read_stdin_bytes(), 4) {
+                    total = total + std.binary.u32be(record, 0);
+                }
+                print(total);
+            }
+        ''', METER)
+        raw = b'\x00\xff\xff\xff' * 180000
+        self.assertEqual(self.invoke(exe, raw, diagnostic=b'live=0'), f'{16777215 * 180000}\n'.encode())
+
+    def test_collected_windows_reuse_only_matching_capacities_and_retain_views(self):
+        sizes = [16384, 65536, 65536, 32768, 34816, 131072, 24576, 1, 32768] * 7
+        path = self.root / 'blocks.bin'
+        chunks = [bytes([i + 1]) * n for i, n in enumerate(sizes)]
+        path.write_bytes(b''.join(chunks) + b'line\r\n' + b'\xfe' * 65536 + b'last')
+        exe = self.build('''
+            import std.binary;
+            import std.fs;
+            func main() {
+                let reader = std.fs.open("blocks.bin").value;
+                let sizes = SIZES;
+                var first: Array<Bytes> = [];
+                for i, n in sizes {
+                    let chunk = std.fs.read(reader, n);
+                    assert(chunk.ok && len(chunk.value) == n, "size");
+                    assert(byte_at(chunk.value, 0) == i + 1 && byte_at(chunk.value, n - 1) == i + 1, "raw");
+                    if i < 4 { push(first, slice(chunk.value, 1, 5)); }
+                }
+                assert(std.fs.line(reader, 8).value == "line", "line");
+                let block = std.fs.read(reader, 65536).value;
+                assert(std.fs.line(reader, 8).value == "last", "last");
+                assert(std.fs.close(reader).ok, "close");
+                assert(std.binary.u32be(block, 65532) == 4278124286, "tail");
+                for item in first { write_stdout_bytes(item); }
+            }
+        '''.replace('SIZES', str(sizes)), STRESS + METER)
+        self.assertEqual(self.invoke(exe, diagnostic=b'live=0'), b''.join(c[1:5] for c in chunks[:4]))
+
+    def test_pointer_free_table_does_not_pin_streaming_blocks(self):
+        exe = self.build('''
+            import std.fs;
+            func main() {
+                let reader = std.fs.open("big.bin").value;
+                var totals: Array<Int> = [];
+                reserve(totals, 131072);
+                var i = 0;
+                while true {
+                    let chunk = std.fs.read(reader, 65536);
+                    assert(chunk.ok, chunk.error);
+                    if chunk.done { break; }
+                    push(totals, byte_at(chunk.value, i));
+                    i = i + 1;
+                }
+                print(totals[255]);
+                assert(std.fs.close(reader).ok, "close");
+            }
+        ''', '#define HEAP_LIMIT 1200000\n' + METER)
+        (self.root / 'big.bin').write_bytes(bytes(range(256)) * 65536)
+        self.assertEqual(self.invoke(exe, diagnostic=b'live=0'), b'255\n')

@@ -1,21 +1,15 @@
-// Fixed-width, unsigned reads into Int. Slice first to check the full range.
-pub func u16le(data: Bytes, offset: Int) -> Int {
-    let b = slice(data, offset, offset + 2);
-    return byte_at(b, 0) + 256 * byte_at(b, 1);
-}
+// Unsigned reads at byte offsets. Unaligned views are valid.
+pub extern func u16le(data: Bytes, offset: Int) -> Int;
 
-pub func u16be(data: Bytes, offset: Int) -> Int {
-    let b = slice(data, offset, offset + 2);
-    return 256 * byte_at(b, 0) + byte_at(b, 1);
-}
+pub extern func u16be(data: Bytes, offset: Int) -> Int;
 
-pub func u32le(data: Bytes, offset: Int) -> Int {
-    return u16le(data, offset) + 65536 * u16le(data, offset + 2);
-}
+pub extern func u32le(data: Bytes, offset: Int) -> Int;
 
-pub func u32be(data: Bytes, offset: Int) -> Int {
-    return 65536 * u16be(data, offset) + u16be(data, offset + 2);
-}
+pub extern func u32be(data: Bytes, offset: Int) -> Int;
+
+// Immutable views of equally sized records. A direct for loop can consume
+// them without building an intermediate array. Reject partial input.
+pub extern func records(data: Bytes, width: Int) -> Array<Bytes>;
 
 pub func hex(data: Bytes) -> String {
     let alphabet = "0123456789abcdef";

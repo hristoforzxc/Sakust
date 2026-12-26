@@ -25,7 +25,7 @@ static void sk_trace_range(const void *slot) {
 
 static void sk_run_range(sk_range *range) {
     sk_heap saved = sk_gc;
-    sk_heap empty = {NULL, NULL, 0, SK_GC_MIN_BYTES};
+    sk_heap empty = {NULL, NULL, 0, SK_GC_MIN_BYTES, 0};
     sk_gc = empty;
     sk_in_worker = true;
 #ifdef SK_WORKER_FS

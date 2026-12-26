@@ -10,17 +10,17 @@ from sakust.native import NativeCompilerError
 from sakust.project import ProjectError
 from sakust.signature_help import signature_help
 from sakust.source import CompileError, SourceFile
-from sakust.stdlib import NATIVE_MODULES
+from sakust.stdlib import NATIVE_MODULES, PORTABLE_MODULES
 
 
 def unsupported(compilation):
     """Use the same capability checks for course links and actual execution."""
     for module in compilation.program.modules:
-        if module.module_path in NATIVE_MODULES:
+        if module.module_path in NATIVE_MODULES and module.module_path not in PORTABLE_MODULES:
             return {'error': 'module', 'name': '.'.join(module.module_path)}
     if compilation.checked.threaded:
         return {'error': 'parallel'}
-    if any(f.body is None for f in compilation.program.functions):
+    if any(f.body is None and f.module_path not in PORTABLE_MODULES for f in compilation.program.functions):
         return {'error': 'extern'}
     return None
 

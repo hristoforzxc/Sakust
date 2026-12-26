@@ -33,6 +33,9 @@ typedef struct sk_root {
 typedef struct {
     sk_header *objects, *pending;
     size_t live, limit;
+    // Backing stores of pointer-free arrays seen at the last collection.
+    // They count toward live memory but require no traversal on a file refill.
+    size_t untraced;
 } sk_heap;
 
 #if (!defined(SK_PARALLEL) && !defined(SK_LIBRARY)) || defined(__wasi__)
@@ -42,7 +45,7 @@ typedef struct {
 #else
 #define SK_LOCAL _Thread_local
 #endif
-static SK_LOCAL sk_heap sk_gc = {NULL, NULL, 0, SK_GC_MIN_BYTES};
+static SK_LOCAL sk_heap sk_gc = {NULL, NULL, 0, SK_GC_MIN_BYTES, 0};
 #ifdef SK_PARALLEL
 static SK_LOCAL bool sk_in_worker;
 #endif

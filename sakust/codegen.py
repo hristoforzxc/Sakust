@@ -668,7 +668,7 @@ class CEmitter:
         self.root = outer
 
     def _poll_loop(self, *nodes) -> None:
-        if self.root and any(key is None or key in self.collectors for key in effects(nodes)):
+        if self.root and any(key is None or key in self.collectors for key in effects(nodes, repeated=True)):
             self._line(f"sk_gc_poll({self._root_argument()});")
 
     def _emit_statement_body(self, statement: ast.Stmt) -> None:
@@ -739,7 +739,8 @@ class CEmitter:
         if isinstance(statement, ast.IfStmt):
             self.constant_ints.clear()
             outer = self.root
-            self._line(f"if ({self._emit_expression(statement.condition)}) {{")
+            condition = self._inline_condition(statement.condition) or self._emit_expression(statement.condition)
+            self._line(f"if ({condition}) {{")
             self.root = outer
             self.indent += 1
             self._scoped_statements(statement.then_branch)
@@ -925,7 +926,19 @@ class CEmitter:
         name = f"sk_v_{statement.value_name if indexed else statement.name}"
         self._line("{")
         self.indent += 1
-        if (isinstance(collection, ast.CallExpr) and not collection.module_path
+        if (isinstance(collection, ast.CallExpr) and collection.resolved_module_path == ('std', 'binary')
+                and collection.resolved_name == 'records'):
+            # The fresh array cannot escape. Root the source across evaluation
+            # of the width, then walk only complete views. count * width is
+            # exactly len(source), so no product in the loop can overflow.
+            data, width = (self._capture(arg) for arg in collection.arguments)
+            count = self._temporary('Int', f'sk_binary_count({data}, {width})')
+            self._line(f'for (int64_t sk_i = 0; sk_i < {count}; ++sk_i) {{')
+            self.indent += 1
+            if indexed:
+                self._line(f'int64_t sk_v_{statement.name} = sk_i;')
+            self._line(f'sk_string {name} = sk_subview({data}, (size_t)(sk_i * {width}), (size_t){width});')
+        elif (isinstance(collection, ast.CallExpr) and not collection.module_path
                 and collection.name in ("words", "lines")):
             # The fresh array cannot be aliased. Produce one view at a time.
             iterator = "sk_next_word" if collection.name == "words" else "sk_next_line"
@@ -1261,7 +1274,12 @@ class CEmitter:
             return self._emit_expression(expression)
         if isinstance(expression, ast.BoolExpr):
             return self._emit_expression(expression)
+        if isinstance(expression, ast.FieldExpr):
+            value = self._inline_condition(expression.target)
+            return None if value is None else f"({value}).sk_f_{expression.name}"
         if isinstance(expression, ast.BinaryExpr) and expression.operator in {
+            "&&",
+            "||",
             "==",
             "!=",
             "<",

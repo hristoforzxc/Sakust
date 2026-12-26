@@ -4,6 +4,7 @@
 # with an extern declaration always uses the restricted public adapter ABI.
 # None on Linux means libc alone, also available on our static musl targets.
 NATIVE_MODULES = {
+    ('std', 'binary'): (None, None),
     ('std', 'dir'): (None, None),
     ('std', 'env'): (None, None),
     ('std', 'fs'): ('bcrypt', None),
@@ -17,10 +18,12 @@ NATIVE_MODULES = {
     ('std', 'time'): (None, None),
 }
 
-WASI_MODULES = frozenset({('std', 'dir'), ('std', 'env'), ('std', 'fs'), ('std', 'csv_stream'),
-                          ('std', 'scan'), ('std', 'search'), ('std', 'time')})
-WORKER_MODULES = frozenset({('std', 'dir'), ('std', 'http'), ('std', 'scan'), ('std', 'search'),
-                            ('std', 'time')})
+# These use only memory owned by the guest, including in the browser.
+PORTABLE_MODULES = frozenset({('std', 'binary'), ('std', 'scan'), ('std', 'search')})
+WASI_MODULES = PORTABLE_MODULES | frozenset({
+    ('std', 'dir'), ('std', 'env'), ('std', 'fs'), ('std', 'csv_stream'), ('std', 'time'),
+})
+WORKER_MODULES = PORTABLE_MODULES | frozenset({('std', 'dir'), ('std', 'http'), ('std', 'time')})
 SERIAL_HANDLES = frozenset({
     'std.fs.Reader', 'std.fs.Writer', 'std.sqlite.Database', 'std.sqlite.Statement', 'std.sqlite.Cursor',
     'std.server.Listener', 'std.server.Request', 'std.task.Task',
