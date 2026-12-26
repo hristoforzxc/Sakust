@@ -103,6 +103,99 @@ def content(page, root, url, chapters, lab):
     print(f'PASS {len(pages)} pages, {len(links)} links, {total} verbatim blocks, {len(solutions)} downloads')
 
 
+def comparison(page, url):
+    """Compare every rendered series to the archived reports, including offline."""
+    page.goto(url + 'comparison.html')
+    chart = page.locator('#measure')
+    expect(chart).to_be_visible()
+    revision = re.search(r'\[Сборка ([0-9a-f]{7})\]', (ROOT / 'docs/comparison.ru.md').read_text('utf-8'))[1]
+    folder = ROOT / 'benchmarks/results' / revision
+    expected = {}
+    for path in folder.glob('*.json'):
+        suite, os = path.stem.split('-')
+        report = json.loads(path.read_bytes())
+        for key, case in report['cases'].items():
+            entries = case['results']
+            for number, field in enumerate(('median_ms', 'p95_ms', 'median_peak_rss_bytes',
+                                            'peak_bytes', 'requested_bytes'), 1):
+                values = [(name, r['summary' if number <= 3 else 'heap'].get(field))
+                          for name, r in entries.items() if number <= 3 or 'heap' in r]
+                if len(values) == len(entries) and all(n is not None for _, n in values):
+                    expected[f'{suite}/{key}/{os}/{number}'] = [list(v) for v in sorted(values, key=lambda v: v[1])]
+    actual = chart.evaluate('''root => {
+        const [suite, task, os, metric] = root.querySelectorAll('select');
+        const result = {};
+        function choose(select, value) {
+            select.value = value;
+            select.dispatchEvent(new Event('change', {bubbles: true}));
+        }
+        for (const family of suite.options) {
+          choose(suite, family.value);
+          for (const item of task.options) for (const host of os.options) {
+            choose(task, item.value);
+            choose(os, host.value);
+            if (metric.selectedOptions[0].disabled) throw Error('Inactive metric');
+            for (const option of metric.options) {
+                if (option.disabled) continue;
+                choose(metric, option.value);
+                const id = [suite.value, task.value, os.value, metric.value].join('/');
+                const rows = [...root.querySelectorAll('li')];
+                const max = Number(rows.at(-1).dataset.value) || 1;
+                const best = Number(rows[0].dataset.value);
+                const link = new URL(root.querySelector('#measure-link').href);
+                const params = ['suite', 'input', 'os', 'metric'].map(k => link.searchParams.get(k));
+                if (params.join('/') !== id || link.hash !== '#measure') throw Error('Wrong chart link ' + id);
+                result[id] = rows.map(row => {
+                    const value = Number(row.dataset.value);
+                    if (row.classList.contains('minimum') !== (value === best)) throw Error('Incorrect minimum ' + id);
+                    const percent = parseFloat(row.querySelector('.measure-track span').style.width);
+                    if (Math.abs(percent - 100 * value / max) > .001) throw Error('Wrong scale ' + id);
+                    if (!row.firstElementChild.textContent || !row.lastElementChild.textContent) throw Error('Missing text');
+                    return [row.dataset.program, value];
+                });
+            }
+          }
+        }
+        return result;
+    }''')
+    assert actual == expected and len(expected) > 100, sorted(set(actual) ^ set(expected))
+    page.select_option('#measure-suite', 'host')
+    page.select_option('#measure-case', 'large')
+    page.select_option('#measure-os', 'windows')
+    page.select_option('#measure-metric', '5')
+    assert page.locator('#measure-json').get_attribute('href').endswith('/' + revision + '/host-windows.json')
+    handle = chart.locator('li[data-program="handle"]')
+    expect(handle).to_contain_text('Дескриптор')
+    value = dict(expected['host/large/windows/5'])['handle']
+    assert ''.join(handle.locator('span').last.inner_text().split()) == f'{value}Б'
+    page.locator('#measure-link').click()
+    expect(page.locator('#measure-suite')).to_have_value('host')
+    expect(page.locator('#measure-case')).to_have_value('large')
+    expect(page.locator('#measure-os')).to_have_value('windows')
+    expect(page.locator('#measure-metric')).to_have_value('5')
+    assert handle.get_attribute('data-value') == str(value)
+    page.goto(url + 'comparison.html?suite=unknown&os=unsupported&metric=5&input=bulk#measure')
+    expect(page.locator('#measure-suite')).to_have_value('events')
+    expect(page.locator('#measure-os')).to_have_value('linux')
+    expect(page.locator('#measure-case')).to_have_value('notifications')
+    expect(page.locator('#measure-metric')).to_have_value('1')
+    page.goto(url + 'comparison.html?suite=events&input=many+chats&os=windows&metric=2#measure')
+    expect(page.locator('#measure-case')).to_have_value('many chats')
+    expect(page.locator('#measure-metric')).to_have_value('2')
+    page.select_option('#measure-suite', 'host')
+    page.select_option('#measure-metric', '5')
+    page.select_option('#measure-suite', 'events')
+    page.select_option('#measure-case', 'reconnect')
+    expect(page.locator('#measure-metric')).to_have_value('1')
+    expect(chart.locator('li[data-program="Rattle"]')).to_have_count(0)
+    page.select_option('#measure-os', 'linux')
+    expect(chart.locator('li[data-program="Rattle"]')).to_have_count(1)
+    for width in (320, 768, 1366):
+        fit(page, width)
+        assert chart.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    print(f'PASS {len(actual)} chart views, metric changes, report links and responsive layout')
+
+
 def reader(page, root, url, chapters):
     page.goto(url + 'index.html')
     assert page.evaluate('typeof window.sakustSearch') == 'undefined'
@@ -604,6 +697,7 @@ def run(browser, root, url, lab, *, offline=False):
         fit(page, 320)
         fit(page, 1366)
         print('PASS local message search in the packaged course')
+    comparison(page, url)
     projects(page, root, url)
     coding(page, root, url)
     search(page, url)

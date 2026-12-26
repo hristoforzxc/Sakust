@@ -31,6 +31,83 @@
     };
     updateTheme();
 
+    const measure = $('#measure');
+    if (measure) {
+        const reports = JSON.parse(measure.dataset.reports);
+        const task = $('#measure-suite'), scenario = $('#measure-case');
+        const platform = $('#measure-os'), metric = $('#measure-metric');
+        const list = $('#measure-rows'), source = $('#measure-json');
+        const int = new Intl.NumberFormat('ru-RU');
+        const ms = new Intl.NumberFormat('ru-RU', {minimumFractionDigits: 3, maximumFractionDigits: 3});
+        const names = {take: 'Передача снимка', copy: 'Копирование снимка', handle: 'Дескриптор',
+            snapshots: 'Полные снимки', session: 'Сессия', 'Sakust clang': 'Sakust Clang'};
+        function setOption(select, value) {
+            if ([...select.options].some(item => item.value === value)) select.value = value;
+        }
+        function updateChart() {
+            const suite = task.value, os = platform.value, id = suite + '-' + os;
+            const {cpu, runs, series} = reports[id];
+            if (scenario.dataset.task !== suite) {
+                const last = scenario.value;
+                scenario.replaceChildren(...Object.entries(series).map(([key, item]) => new Option(item.label, key)));
+                scenario.dataset.task = suite;
+                setOption(scenario, last);
+            }
+            const {rows, count} = series[scenario.value];
+            for (const option of metric.options) {
+                option.disabled = rows.some(row => row[+option.value] == null);
+            }
+            if (metric.selectedOptions[0]?.disabled) metric.value = '1';
+            const column = +metric.value;
+            const unit = column < 3 ? 'мс' : column === 3 ? 'КиБ' : 'Б';
+            const ordered = [...rows].sort((a, b) => a[column] - b[column]);
+            const maximum = ordered.at(-1)[column] || 1;
+            const elements = ordered.map(row => {
+                const name = row[0], value = row[column];
+                const el = document.createElement('li');
+                const label = document.createElement('span');
+                label.textContent = name === 'Sakust' ? (os === 'windows' ? 'Sakust MSVC' : 'Sakust GCC') : names[name] || name;
+                const track = document.createElement('span');
+                track.className = 'measure-track';
+                track.setAttribute('aria-hidden', 'true');
+                const bar = document.createElement('span');
+                bar.style.width = 100 * value / maximum + '%';
+                track.append(bar);
+                const amount = document.createElement('span');
+                amount.textContent = (column < 3 ? ms.format(value) : int.format(column === 3 ? value / 1024 : value)) + ' ' + unit;
+                el.dataset.program = name;
+                el.dataset.value = value;
+                el.classList.toggle('minimum', value === ordered[0][column]);
+                el.append(label, track, amount);
+                return el;
+            });
+            list.replaceChildren(...elements);
+            const total = suite === 'storage' ? 'Элементов' : 'Записей';
+            $('#measure-info').textContent = `${total} — ${int.format(count)} · Запусков на вариант — ${runs} · ${cpu}`;
+            const notes = ['', 'Медиана времени от запуска до завершения программы.',
+                '95-й процентиль времени запуска и работы программы. Редкие задержки влияют на эту оценку.',
+                os === 'linux' ? 'Медиана пиков RSS. Статическая линковка влияет на расход памяти.' : 'Медиана пиков рабочего набора процесса.',
+                'Максимальный объём одновременно занятой памяти по счётчику выделений.',
+                'Сумма всех запросов к выделителю, включая повторные выделения.'];
+            const scope = rows[0].length > 4 ? ' Сравниваются варианты одной задачи на Sakust.' :
+                suite === 'jsonl' ? ' Число после названия обозначает количество потоков.' :
+                os === 'linux' ? ' Для Rattle использован режим --unproved -O3.' : '';
+            $('#measure-note').textContent = notes[column] + ' Меньше — лучше.' + scope;
+            source.href = source.dataset.base + id + '.json';
+            const params = new URLSearchParams({suite, input: scenario.value, os, metric: metric.value});
+            $('#measure-link').href = 'comparison.html?' + params + '#measure';
+        }
+        measure.addEventListener('change', updateChart);
+        const params = new URLSearchParams(location.search);
+        setOption(task, params.get('suite'));
+        setOption(platform, params.get('os'));
+        updateChart();
+        setOption(scenario, params.get('input'));
+        setOption(metric, params.get('metric'));
+        updateChart();
+        measure.hidden = false;
+    }
+
     // One document keeps progress updates atomic, including imports from another device.
     // An older offline edition rejects unknown chapter and task IDs on load.
     // Keep its copy intact and migrate to this catalogue only once.

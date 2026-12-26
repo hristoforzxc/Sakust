@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { dirname, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { home, lesson, practice, layout, icon, esc, repository, tracks } from './views.mjs';
+import { comparison } from './comparison.mjs';
 import { highlight as renderCode } from '../tools/book/highlight.mjs';
 
 const site = dirname(fileURLToPath(import.meta.url));
@@ -173,6 +174,8 @@ function render(page) {
     }
 }
 for (const page of docs) render(page);
+const results = resources.find(page => page.href === 'comparison.html');
+results.html = results.html.replace('</h1>', () => '</h1>' + comparison(read(results.file)));
 const outputs = new Map([
     ['index.html', layout(data, 'index.html', 'Sakust с нуля', home(data))],
     ['practice.html', layout(data, 'practice.html', 'Практика', practice(data, highlight))],
