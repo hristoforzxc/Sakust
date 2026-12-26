@@ -126,22 +126,24 @@ jobs:
       - name: Build and exercise the offline Windows kit
         if: runner.os == 'Windows'
         run: python tools/windows_kit.py build dist/windows-x64 dist/sakust-0.3.0-py3-none-any.whl editors/vscode/sakust-0.3.0.vsix build/solutions --academy build/academy --cli dist/sakust-0.3.0-cli-windows-x64.zip
+      - name: Install Playwright for browser checks
+        if: runner.os == 'Windows'
+        run: python -m pip install playwright==1.65.0
       - name: Check the file reader offline with Chrome
         if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          python -m pip install playwright==1.65.0
-          python tools/check_book.py dist/windows-x64
-          python tools/check_inbox.py
+        run: python tools/ci_browser.py tools/check_book.py dist/windows-x64
+      - name: Check desktop and mobile inbox, downloads and Telegram import
+        if: runner.os == 'Windows'
+        run: python tools/ci_browser.py tools/check_inbox.py
       - name: Check the embedded course over HTTP and file URLs
         if: runner.os == 'Windows'
-        run: python site/check.py dist/windows-x64/academy
+        run: python tools/ci_browser.py site/check.py dist/windows-x64/academy
       - name: Compile and run the editable course examples in Chrome
         if: runner.os == 'Windows'
-        run: python site/play/check_editor.py dist/windows-x64/academy
+        run: python tools/ci_browser.py site/play/check_editor.py dist/windows-x64/academy
       - name: Compare browser compiler responses with the CLI
         if: runner.os == 'Windows'
-        run: python tools/check_play_parity.py dist/windows-x64/academy/play
+        run: python tools/ci_browser.py tools/check_play_parity.py dist/windows-x64/academy/play
       - name: Upload the portable CLI
         id: cli
         if: runner.os == 'Windows'
