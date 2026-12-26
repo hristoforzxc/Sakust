@@ -70,24 +70,67 @@ static sk_string sk_expect_io(sk_io_result_t result) {
 
 static sk_string sk_decode_utf8(sk_string data) { return sk_expect_io(sk_try_decode_utf8(data)); }
 
+// A size observed on the open handle is a reservation hint, never EOF.
+// Do not seek: stdin may have buffered bytes, and a pipe must keep working
+// without file metadata. Browser WASI hosts need no additional imports.
+#if !defined(_WIN32) && !defined(__wasi__) && defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L
+#include <sys/stat.h>
+#include <unistd.h>
+#define SK_POSIX_FILE_HINT 1
+#endif
+
+static size_t sk_file_hint(FILE *file, size_t prefix) {
+#ifdef _WIN32
+    int fd = _fileno(file);
+    if (fd < 0) return 0;
+    HANDLE h = (HANDLE)_get_osfhandle(fd);
+    LARGE_INTEGER size;
+    if (GetFileType(h) != FILE_TYPE_DISK || !GetFileSizeEx(h, &size)) return 0;
+    int64_t end = size.QuadPart, pos = file == stdin ? _ftelli64(file) : 0;
+#elif defined(SK_POSIX_FILE_HINT)
+    struct stat info;
+    if (fstat(fileno(file), &info) || !S_ISREG(info.st_mode)) return 0;
+    off_t end = info.st_size, pos = file == stdin ? ftello(file) : 0;
+#else
+    (void)file;
+    (void)prefix;
+    return 0;
+#endif
+#if defined(_WIN32) || defined(SK_POSIX_FILE_HINT)
+    if (pos < 0 || end <= pos || (uint64_t)(end - pos) > SIZE_MAX - prefix) return 0;
+    return prefix + (size_t)(end - pos);
+#endif
+}
+
 static sk_bytes_result sk_read_stream(FILE *file, sk_string prefix) {
-    size_t length = prefix.length, capacity = length > 4096 ? length : 4096;
-    sk_buffer *contents = sk_resize_buffer(NULL, capacity);
-    if (!contents) return sk_bytes_error(SK_LITERAL("out of memory"));
+    size_t length = prefix.length, capacity = sk_file_hint(file, length);
+    size_t initial = length > 4096 ? length : 4096;
+    sk_buffer *contents = capacity ? sk_resize_buffer(NULL, capacity) : NULL;
+    if (!contents) {
+        capacity = initial;
+        contents = sk_resize_buffer(NULL, capacity);
+        if (!contents) return sk_bytes_error(SK_LITERAL("out of memory"));
+    }
     if (length) memcpy(contents->data, prefix.data, length);
     while (true) {
         if (length == capacity) {
+            // Check for one more byte before growing a full buffer. This also
+            // covers streams of unknown size ending exactly on a power of two.
+            int byte = fgetc(file);
+            if (byte == EOF) break;
             if (capacity > SIZE_MAX / 2 - 1) {
                 free(contents);
                 return sk_bytes_error(SK_LITERAL("file is too large"));
             }
-            sk_buffer *next = sk_resize_buffer(contents, capacity * 2);
+            size_t larger = capacity < 2048 ? 4096 : capacity * 2;
+            sk_buffer *next = sk_resize_buffer(contents, larger);
             if (!next) {
                 free(contents);
                 return sk_bytes_error(SK_LITERAL("out of memory"));
             }
             contents = next;
-            capacity *= 2;
+            capacity = larger;
+            ((unsigned char *)contents->data)[length++] = (unsigned char)byte;
         }
         size_t count = fread(contents->data + length, 1, capacity - length, file);
         length += count;
@@ -96,6 +139,15 @@ static sk_bytes_result sk_read_stream(FILE *file, sk_string prefix) {
     if (ferror(file)) {
         free(contents);
         return sk_bytes_error(SK_LITERAL("could not read file"));
+    }
+    if (!length) {
+        free(contents);
+        sk_bytes_result empty = {true, SK_LITERAL(""), SK_LITERAL("")};
+        return empty;
+    }
+    if (capacity - length > 4096 && length <= capacity - capacity / 4) {
+        sk_buffer *compact = sk_resize_buffer(contents, length);
+        if (compact) { contents = compact; capacity = length; }
     }
     sk_bytes_result result = {true, sk_publish(contents, length, capacity), SK_LITERAL("")};
     return result;

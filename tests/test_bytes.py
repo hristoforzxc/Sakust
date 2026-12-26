@@ -54,6 +54,62 @@ class BytesTests(unittest.TestCase):
             else:
                 self.assertEqual(run.stderr, b'')
 
+    def test_bulk_reads_fit_the_file_and_do_not_double_to_check_eof(self):
+        program = self.program('''
+            func main() {
+                if arg_count() > 0 { write_stdout_bytes(read_bytes(arg_at(0))); }
+                else { write_stdout_bytes(read_stdin_bytes()); }
+            }
+        ''')
+        meter = Path(__file__).with_name('heap_meter.h').read_text(encoding='ascii')
+        c = self.root / 'budget.c'
+        c.write_text('#define _POSIX_C_SOURCE 200809L\n#define HEAP_LIMIT 1200000\n' + meter +
+                     '\n' + program.emit_c(), encoding='ascii')
+        compile_c_file(c, self.exe)
+        target = self.root / 'данные.bin'
+        raw = bytes(range(256)) * 4500
+        for size in (0, 4096, 4097, 1048576, len(raw)):
+            data = raw[:size]
+            target.write_bytes(data)
+            for mode in ('path', 'redirected', 'pipe'):
+                if mode == 'pipe' and size > 1048576:
+                    continue  # A pipe does not advertise a size.
+                with self.subTest(size=size, mode=mode), target.open('rb') as source:
+                    args = [self.exe, target] if mode == 'path' else [self.exe]
+                    run = subprocess.run(args, stdin=source if mode == 'redirected' else None,
+                                         input=data if mode == 'pipe' else None, capture_output=True, timeout=15)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(run.stdout, data)
+                    self.assertRegex(run.stderr, rb'^heap peak=\d+ live=0\s*$')
+
+    def test_bulk_size_hint_can_be_stale_or_exceed_the_allocation_limit(self):
+        program = self.program('''
+            func main() {
+                let input = try_read_stdin_bytes();
+                if input.ok { write_stdout_bytes(input.value); }
+                else { print(input.error); }
+            }
+        ''')
+        # Model growth and truncation between fstat and the first fread
+        # without racing a child process or assuming a particular filesystem.
+        source = program.emit_c()
+        hint = 'sk_file_hint(file, length)'
+        self.assertEqual(source.count(hint), 1)
+        source = source.replace(hint, '(size_t)strtoul(getenv("TEST_HINT"), NULL, 10)')
+        meter = Path(__file__).with_name('heap_meter.h').read_text(encoding='ascii')
+        c = self.root / 'hint.c'
+        c.write_text('#define _POSIX_C_SOURCE 200809L\n' + meter + '\n' + source, encoding='ascii')
+        compile_c_file(c, self.exe)
+        data = bytes(range(255, -1, -1)) * 40
+        for size, payload in [(1, data), (256, data), (4096, data), (len(data) - 1, data),
+                              (900000, data), (900000, b''), (3000000, data), (0, b'z' * 2097152)]:
+            with self.subTest(size=size, length=len(payload)):
+                run = subprocess.run([self.exe], input=payload, capture_output=True, timeout=15,
+                                     env={**os.environ, 'TEST_HINT': str(size)})
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout, payload if len(payload) < 2097152 else b'out of memory\n')
+                self.assertRegex(run.stderr, rb'^heap peak=\d+ live=0\s*$')
+
     def test_snapshots_arbitrary_offsets_bounds_and_byte_values(self):
         build_executable(self.program('''
             import std.binary;
