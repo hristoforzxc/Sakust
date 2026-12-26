@@ -93,7 +93,8 @@ def verify(report, *, signatures=None):
     sources = source_hashes()
     generated = sha256(compile_source_file(SAKUST).emit_c().encode('ascii')).hexdigest()
     if signatures is not None:
-        sources['word_count_three.py'] = signatures.measured('word_count_three.py', sources['word_count_three.py'])
+        for driver in ('word_count_three.py', 'run_benchmarks.py'):
+            sources[driver] = signatures.measured(driver, sources[driver])
         generated = signatures.measured('word_count', generated)
     require(report['sources'] == sources, 'source hashes')
     require(report['emitted_c_sha256'] == generated, 'Sakust C source')
