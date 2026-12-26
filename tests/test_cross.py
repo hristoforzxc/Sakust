@@ -43,6 +43,31 @@ class CrossTargetTests(unittest.TestCase):
         self.check_runtime('wasm32-wasi')
 
     @unittest.skipUnless(NODE and ZIG, 'requires Zig and Node.js WASI')
+    def test_wasi_lines_run_with_browser_streams_without_file_metadata(self):
+        path = self.root / 'lines.sak'
+        path.write_text('''func main() {
+            let first = try_read_line_limit(6);
+            assert(first.ok && !first.done, first.error);
+            print(first.value);
+            print(try_read_line_limit(2).error);
+            write_stdout_bytes(read_stdin_bytes());
+        }''', encoding='utf-8')
+        module = build_executable(compile_source_file(path), self.root / 'lines.wasm', 'wasm32-wasi')
+        # Use the actual course worker as the only provider of WASI imports.
+        host = '''
+            const fs = require('node:fs');
+            global.self = {postMessage: data => process.stdout.write(JSON.stringify(data))};
+            require(process.argv[1]);
+            self.onmessage({data: {binary: fs.readFileSync(process.argv[2]).toString('base64'),
+                maxOutput: 8192, input: new Uint8Array(fs.readFileSync(0))}});
+        '''
+        run = subprocess.run([NODE, '-e', host, ROOT / 'site/lab/worker.js', module], cwd=self.root,
+                             input='чай\r\nbig\r\ntail\n'.encode(), capture_output=True, timeout=30)
+        self.assertEqual((run.returncode, run.stderr), (0, b''))
+        import json
+        self.assertEqual(json.loads(run.stdout), dict(code=0, stdout='чай\nline exceeds byte limit\ntail\n', stderr=''))
+
+    @unittest.skipUnless(NODE and ZIG, 'requires Zig and Node.js WASI')
     def test_wasi_indexed_loop_distinguishes_bytes_from_words(self):
         path = self.root / 'index.sak'
         path.write_text('''func main() {

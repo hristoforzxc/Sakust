@@ -1,6 +1,8 @@
 // One immutable read window for each open input. Stdin borrows its FILE
 // from the host and participates in the main program's roots only.
-#ifndef _WIN32
+#ifdef __wasi__
+#include <wasi/api.h>
+#elif !defined(_WIN32)
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -48,6 +50,11 @@ SK_INLINE void sk_fs_stream_budget(size_t capacity) {
 static bool sk_fs_regular(FILE *stream) {
 #ifdef _WIN32
     return GetFileType((HANDLE)_get_osfhandle(_fileno(stream))) == FILE_TYPE_DISK;
+#elif defined(__wasi__)
+    // The browser exposes only character streams. Inspect the descriptor
+    // type without requiring file metadata rights or fd_filestat_get.
+    __wasi_fdstat_t info;
+    return !__wasi_fd_fdstat_get(fileno(stream), &info) && info.fs_filetype == __WASI_FILETYPE_REGULAR_FILE;
 #else
     struct stat info;
     return !fstat(fileno(stream), &info) && S_ISREG(info.st_mode);

@@ -63,12 +63,11 @@ The [course](course/README.md) takes you from the first terminal command to a
 warehouse service, incident recovery and a verified release. The [interactive
 edition](https://hristoforzxc.github.io/Sakust/) includes 51 chapters, 131 downloadable examples,
 18 output questions and eight compiler diagnostics to repair. Open the
-[browser editor](https://hristoforzxc.github.io/Sakust/play.html) to run 85 of the
-examples or write your own program. It provides completions, signature help,
+[browser editor](https://hristoforzxc.github.io/Sakust/play.html) to run 87 examples in the
+development build (85 in the 0.3.0 download) or write your own program. It provides completions, signature help,
 typo fixes, formatting and five assignments with 50 tests. Download the source
 or the compiled WebAssembly module. Both compilation and execution work offline
-when you extract the full course. The other 46 examples use native features
-or project files. The lightweight [lab](https://hristoforzxc.github.io/Sakust/lab.html)
+when you extract the full course. The remaining examples use native features or project files. The lightweight [lab](https://hristoforzxc.github.io/Sakust/lab.html)
 runs five precompiled programs with editable inputs. See the
 [build instructions](site/README.md) for the standalone site. Use the two
 project worksheets to demonstrate [recovery after a lost receipt](site/projects/checkout.md)

@@ -135,11 +135,13 @@ jobs:
           python tools/check_inbox.py
       - name: Check the embedded course over HTTP and file URLs
         if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          python site/check.py dist/windows-x64/academy
-          python site/play/check_editor.py dist/windows-x64/academy
-          python tools/check_play_parity.py dist/windows-x64/academy/play
+        run: python site/check.py dist/windows-x64/academy
+      - name: Compile and run the editable course examples in Chrome
+        if: runner.os == 'Windows'
+        run: python site/play/check_editor.py dist/windows-x64/academy
+      - name: Compare browser compiler responses with the CLI
+        if: runner.os == 'Windows'
+        run: python tools/check_play_parity.py dist/windows-x64/academy/play
       - name: Upload the portable CLI
         id: cli
         if: runner.os == 'Windows'
