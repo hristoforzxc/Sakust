@@ -353,7 +353,13 @@ $('file').onchange = async () => {
 };
 $('tg-close').onclick = () => $('telegram').close();
 $('telegram').oncancel = e => { if ($('tg-confirm').disabled) e.preventDefault(); };
-$('telegram').onclose = () => { telegramFile = null; $('tg-file').textContent = ''; $('tg-form').reset(); };
+$('telegram').onclose = () => {
+  // close is queued. A new selection can already have reopened the dialog.
+  if ($('telegram').open) return;
+  telegramFile = null;
+  $('tg-file').textContent = '';
+  $('tg-form').reset();
+};
 $('tg-form').onsubmit = async e => {
   e.preventDefault();
   if (!telegramFile || $('tg-confirm').disabled) return;

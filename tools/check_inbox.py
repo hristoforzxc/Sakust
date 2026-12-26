@@ -183,6 +183,24 @@ def exercise(browser, exe, root, shots):
         sample = ROOT / 'examples/inbox/telegram-example.json'
         get('#file').set_input_files(sample)
         expect(get('#tg-file')).to_have_text(sample.name)
+        # close() queues an event. Reopen in the same turn, then wait for the
+        # old event to run. It must not reset the new file or the edited ID.
+        page.evaluate('''() => new Promise(resolve => {
+            const dialog = document.querySelector('#telegram');
+            const input = document.querySelector('#file');
+            const replacement = new DataTransfer();
+            replacement.items.add(new File(['{}'], 'next.json', {type: 'application/json'}));
+            dialog.addEventListener('close', () => resolve(true), {once:true});
+            document.querySelector('#tg-close').click();
+            input.files = replacement.files;
+            input.dispatchEvent(new Event('change'));
+            document.querySelector('#tg-id').value = '0042';
+        })''')
+        expect(get('#telegram')).to_be_visible()
+        expect(get('#tg-file')).to_have_text('next.json')
+        expect(get('#tg-id')).to_have_value('0042')
+        get('#tg-confirm').click()
+        expect(get('#tg-issue')).to_contain_text('ведущих нулей')
         get('#tg-close').click()
         expect(get('#telegram')).to_be_hidden()
         expect(get('#welcome')).to_be_visible()
