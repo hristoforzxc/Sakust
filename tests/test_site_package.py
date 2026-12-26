@@ -69,9 +69,10 @@ class CoursePackaging(unittest.TestCase):
                 self.assertEqual(archive.read(name), (copy / name).read_bytes())
 
     def test_editor_assets_are_optional_and_must_be_complete(self):
-        (self.site / 'play').mkdir()
         for name in MODULE['PLAY_GENERATED']:
-            (self.site / name).write_bytes(b'generated')
+            asset = self.site / name
+            asset.parent.mkdir(parents=True, exist_ok=True)
+            asset.write_bytes(b'generated')
         for name in MODULE['PLAY_STATIC']:
             (self.site / name).write_bytes((ROOT / 'site' / name).read_bytes())
         with redirect_stdout(StringIO()):
@@ -81,6 +82,11 @@ class CoursePackaging(unittest.TestCase):
             for name in MODULE['PLAY_GENERATED'] | set(MODULE['PLAY_STATIC']):
                 self.assertEqual(archive.read(name), (self.site / name).read_bytes())
         self.zip.unlink()
+        demo = self.site / 'demos/search.html'
+        demo.unlink()
+        with self.assertRaisesRegex(ValueError, 'demos/search.html'):
+            package(self.site, self.checked, self.zip)
+        demo.write_bytes(b'generated')
         clang = self.site / 'play/clang.js'
         clang.write_bytes(b'')
         with self.assertRaisesRegex(ValueError, 'Empty editor asset'):
