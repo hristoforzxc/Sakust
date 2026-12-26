@@ -98,6 +98,59 @@ class BinaryTests(unittest.TestCase):
         ''', STRESS)
         self.assertEqual(self.invoke(exe, b'abc\x00\x81\xff'), b'bc\x00\x00\xff\x00\xff\x81\xff')
 
+    def test_hex_output_needs_no_array_of_digits(self):
+        exe = self.build('''
+            import std.binary;
+            func main() {
+                let raw = read_stdin_bytes();
+                let text = std.binary.hex(slice(raw, 1, len(raw) - 1));
+                assert(std.binary.hex(encode_utf8("")) == "", "empty");
+                write_stdout(text);
+            }
+        ''', STRESS + METER)
+        raw = bytes(range(256)) * 1024
+        self.assertEqual(self.invoke(exe, b'x' + raw + b'y', diagnostic=b'live=0'), raw.hex().encode())
+
+    def test_hex_decoder_preserves_binary_data_or_returns_a_complete_error(self):
+        source = r'''
+            import std.binary;
+            func main() {
+                for bad in ["0", "6 10", "0x00", "fg", "aA-1", "雪1", "é", "ＦＦ", "z0", "00\n1", "31@0"] {
+                    let result = std.binary.try_unhex(bad);
+                    assert(!result.ok && len(result.value) == 0 && result.error != "", "bad hex");
+                }
+                let empty = std.binary.try_unhex("");
+                assert(empty.ok && len(empty.value) == 0 && empty.error == "", "empty");
+                let text = read_stdin();
+                let result = std.binary.try_unhex(slice(text, 1, len(text) - 1));
+                assert(result.ok && result.error == "", "valid input");
+                let encoded = std.binary.hex(result.value);
+                assert(std.binary.try_unhex(encoded).value == result.value, "round trip");
+                write_stdout_bytes(result.value);
+                write_stdout(encoded);
+            }
+        '''
+        raw = bytes(range(256)) * 16
+        upper = b'_' + raw.hex().upper().encode() + b'_'
+        expected = raw + raw.hex().encode()
+        self.assertEqual(self.invoke(self.build(source, STRESS + METER), upper, diagnostic=b'live=0'), expected)
+        if ZIG and shutil.which('node'):
+            wasm = build_executable(self.compile(source), self.root / 'decode.wasm', 'wasm32-wasi')
+            self.assertEqual(self.invoke(['node', '--no-warnings', ROOT / 'tests/wasi.cjs', wasm], upper), expected)
+
+    def test_hex_invalid_suffix_releases_the_unpublished_buffer(self):
+        exe = self.build('''
+            import std.binary;
+            func main() {
+                let text = read_stdin();
+                for i in 0..40 {
+                    let result = std.binary.try_unhex(text);
+                    assert(!result.ok && result.error == "invalid hex digit", "suffix");
+                }
+            }
+        ''', METER)
+        self.assertEqual(self.invoke(exe, b'ab' * 131072 + b'4x', diagnostic=b'live=0'), b'')
+
     def check_offsets(self, command):
         self.assertEqual(self.invoke(command, self.data), self.expected)
         for mode, size in [('read16', 2), ('read32', 4)]:

@@ -14,15 +14,7 @@ pub extern func records(data: Bytes, width: Int) -> Array<Bytes>;
 // Join arbitrary binary fragments, including embedded NUL and split UTF-8.
 pub extern func join(parts: Array<Bytes>, separator: Bytes) -> Bytes;
 
-pub func hex(data: Bytes) -> String {
-    let alphabet = "0123456789abcdef";
-    var out: Array<String> = [];
-    reserve(out, 2 * len(data));
-    for b in data {
-        let hi = b / 16;
-        let lo = b % 16;
-        push(out, slice(alphabet, hi, hi + 1));
-        push(out, slice(alphabet, lo, lo + 1));
-    }
-    return join(out, "");
-}
+// Encode every byte as two lowercase digits. Decode ASCII hex pairs only.
+pub extern func hex(data: Bytes) -> String;
+
+pub extern func try_unhex(text: String) -> BytesResult;

@@ -74,3 +74,43 @@ SK_INLINE int64_t sk_binary_u32be(sk_string data, int64_t offset) {
     const unsigned char *p = sk_binary_at(data, offset, 4);
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
+
+// The text needs exactly two characters per byte. No array of String views.
+static sk_string sk_binary_hex(sk_string data) {
+    static const char digits[] = "0123456789abcdef";
+    if (!data.length) return SK_LITERAL("");
+    size_t length = sk_concat_length(data.length, data.length);
+    sk_buffer *buffer = sk_text_buffer(length);
+    for (size_t i = 0; i < data.length; ++i) {
+        unsigned b = (unsigned char)data.data[i];
+        buffer->data[2 * i] = digits[b >> 4];
+        buffer->data[2 * i + 1] = digits[b & 15];
+    }
+    return sk_publish(buffer, length, length);
+}
+
+SK_INLINE unsigned sk_binary_digit(unsigned c) {
+    if (c - '0' <= 9) return c - '0';
+    c |= 32u;
+    return c - 'a' <= 5 ? c - 'a' + 10 : 16;
+}
+
+static sk_bytes_result sk_binary_try_unhex(sk_string text) {
+    sk_bytes_result result = {true, SK_LITERAL(""), SK_LITERAL("")};
+    if (!text.length) return result;
+    if (text.length & 1) return sk_bytes_error(SK_LITERAL("expected pairs of hex digits"));
+    size_t length = text.length / 2;
+    sk_buffer *buffer = sk_resize_buffer(NULL, length);
+    if (!buffer) return sk_bytes_error(SK_LITERAL("out of memory"));
+    for (size_t i = 0; i < length; ++i) {
+        unsigned high = sk_binary_digit((unsigned char)text.data[2 * i]);
+        unsigned low = sk_binary_digit((unsigned char)text.data[2 * i + 1]);
+        if ((high | low) > 15) {
+            free(buffer);
+            return sk_bytes_error(SK_LITERAL("invalid hex digit"));
+        }
+        ((unsigned char *)buffer->data)[i] = (unsigned char)((high << 4) | low);
+    }
+    result.sk_f_value = sk_publish(buffer, length, length);
+    return result;
+}
