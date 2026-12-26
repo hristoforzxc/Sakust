@@ -24,7 +24,7 @@ jobs:
         run: |
           set -eo pipefail
           bash ../../benchmarks/rattle/hosted.sh translate 2>&1 | tee "$RUNNER_TEMP/steps.log" || {
-            tail -20 "$RUNNER_TEMP/steps.log" | sed 's/^/::error::/'
+            tail -9 "$RUNNER_TEMP/steps.log" | sed 's/^/::error::/'
             exit 1
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -56,7 +56,7 @@ jobs:
         run: |
           set -eo pipefail
           bash ../../benchmarks/rattle/hosted.sh assemble 2>&1 | tee "$RUNNER_TEMP/steps.log" || {
-            tail -20 "$RUNNER_TEMP/steps.log" | sed 's/^/::error::/'
+            tail -9 "$RUNNER_TEMP/steps.log" | sed 's/^/::error::/'
             exit 1
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -88,7 +88,7 @@ jobs:
         run: |
           set -eo pipefail
           bash ../../benchmarks/rattle/hosted.sh self-host 2>&1 | tee "$RUNNER_TEMP/steps.log" || {
-            tail -20 "$RUNNER_TEMP/steps.log" | sed 's/^/::error::/'
+            tail -9 "$RUNNER_TEMP/steps.log" | sed 's/^/::error::/'
             exit 1
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

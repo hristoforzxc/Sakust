@@ -18,10 +18,17 @@ install_tools() {
 case "$1" in
   translate)
     install_tools
+    # The upstream notice collector makes a fresh scratch crate for each
+    # dependency. Seed it from the very same lock file as the build: yanked
+    # releases such as serde_core 1.0.229 can only be resolved from a lock.
+    sed -i '/^  manifest=$(cargo metadata/i\  install -m 644 Cargo.lock "$work/fetch"' bootstrap/notices.sh
+    grep -FB1 'manifest=$(cargo metadata' bootstrap/notices.sh | grep -Fq 'install -m 644 Cargo.lock'
+    bootstrap/notices.sh
+    test -s build/notices/README.md
+    git restore -- bootstrap/notices.sh
     build_antt
     generate_sources
     bootstrap/mounts/generate.sh
-    bootstrap/notices.sh
     driver=reference/stage0/stage0.sh
     grep -Fqx '"$here/../../bootstrap/assemble.sh" made' "$driver"
     sed -i '/assemble[.]sh" made$/i exit 0' "$driver"
