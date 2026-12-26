@@ -12,9 +12,14 @@ const keywords = new Set('func pub import let var return if else while for in br
 // braces inside an expression. A malformed literal ends at the next line.
 const language = StreamLanguage.define({
     name: 'sakust',
-    startState: () => ({comment: false, depth: 0, frames: []}),
+    startState: () => ({comment: false, raw: false, depth: 0, frames: []}),
     copyState: state => ({...state, frames: state.frames.slice()}),
     token(stream, state) {
+        if (state.raw) {
+            state.raw = !stream.match(/^.*?"""/);
+            if (state.raw) stream.skipToEnd();
+            return 'string';
+        }
         const frames = state.frames;
         if (stream.sol() && frames.length) {
             frames.length = 0;
@@ -35,6 +40,7 @@ const language = StreamLanguage.define({
         }
         if (stream.eatSpace()) return null;
         if (stream.match('//')) { stream.skipToEnd(); return 'comment'; }
+        if (stream.match('"""')) { state.raw = true; return 'string'; }
         if (stream.match('f"')) { frames.push(-1); return 'string'; }
         if (stream.match(/^"(?:[^"\\]|\\.)*"?/)) return 'string';
         if (stream.match(/^\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?/)) return 'number';
@@ -54,7 +60,7 @@ const language = StreamLanguage.define({
         return null;
     },
     indent(state, after, context) {
-        if (state.comment) return null;
+        if (state.comment || state.raw) return null;
         return Math.max(0, state.depth - Number(/^\s*[}\])]/.test(after))) * context.unit;
     },
     tokenTable: {callName: tags.function(tags.variableName), specialBrace: tags.special(tags.brace)},

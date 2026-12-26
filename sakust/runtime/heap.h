@@ -1,3 +1,11 @@
+// Keep small value-returning hot paths in the caller where MSVC can
+// eliminate temporary structs and their hidden return slots.
+#if defined(_MSC_VER)
+#define SK_INLINE static __forceinline
+#else
+#define SK_INLINE static inline
+#endif
+
 // All managed objects start with this header. Allocation never starts a
 // collection: roots are exact only at the compiler's explicit safe points.
 typedef enum { SK_TEXT, SK_ARRAY, SK_MAP } sk_kind;

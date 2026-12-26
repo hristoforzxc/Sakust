@@ -1,0 +1,13 @@
+// Scan a signed decimal prefix without allocating, decoding or slicing the input.
+// Offsets count bytes. On failure ok is false, value is 0 and next is -1.
+pub struct Integer {
+    ok: Bool;
+    value: Int;
+    next: Int;
+}
+
+// next is the first byte after the digits, possibly len(data).
+pub extern func integer(data: Bytes, offset: Int) -> Integer;
+
+// Require a non-digit byte (0..255) immediately after the integer and consume it.
+pub extern func integer_field(data: Bytes, offset: Int, separator: Int) -> Integer;

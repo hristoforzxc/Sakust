@@ -1,7 +1,7 @@
 """Recompute statistics and check the provenance of the published sample sets."""
 
+import argparse
 from hashlib import sha256
-import json
 import math
 from pathlib import Path
 from statistics import median, pstdev
@@ -20,6 +20,7 @@ import reconcile
 import sort_csv
 import latency
 import select_csv
+from provenance import ARCHIVE, Signatures, archived as load
 
 
 HERE = Path(__file__).resolve().parent
@@ -30,10 +31,6 @@ LANGUAGES = {'Sakust', 'Python', 'C', 'C++', 'C#', 'Go', 'Java', 'Rust', 'JavaSc
 def require(condition, detail):
     if not condition:
         raise ValueError(detail)
-
-
-def load(name):
-    return json.loads((HERE / name).read_text(encoding='utf-8'))
 
 
 def stats(data, runs, label):
@@ -101,7 +98,7 @@ def compute():
     report = load('sakust-0.3.0-words.json')
     require(report['environment']['sakust'] == 'sakust 0.3.0', 'word-count release')
     require((report['runs'], report['warmups']) == (12, 3), 'word-count settings')
-    verify_words(report)
+    verify_words(report, signatures=signatures)
     for stage in ('before', 'after'):
         doc = load(f'text-scan-{stage}.json')
         for n, row in zip([65536, 131072, 262144], doc['results'], strict=True):
@@ -124,7 +121,7 @@ def json_lines():
         ('before', '23a21a5c6be19768eaf195a63504713c7b584dfca19055c7b2bd08f30cc57509'),  # 184804e
         ('release', '621e04367be1d5a38731b1224401e3c6533d32b136f0ce0199a742ad93999992'),  # 239be73
         ('fs', 'dd8a4b1db539b0266e74c154d3062c1861f85ee55f3e68f042a0f454fa05ee32'),  # c9e51f5
-        ('threads', emitted_hash(jsonl_bench.PROGRAM)),
+        ('threads', signatures.measured('jsonl', emitted_hash(jsonl_bench.PROGRAM))),
     ):
         doc = load(f'jsonl-{stage}-{DATE}.json')
         require(doc['sources'] == hashes(jsonl_bench.SOURCES), (stage, 'JSON Lines sources'))
@@ -156,7 +153,7 @@ def csv_reports():
         'exec': '59ccc33151aeb825dae2311abafa533f890bc31250be2cd0921cd6ffe2a0cb2f',
         'prepared': '900d6dd43e10241cbc118771a333b00ecfd60a8017990eb1fea042684004096e',
     })
-    csv_series('sqlite-utf8', generated, date='2026-12-25')
+    csv_series('sqlite-utf8', signatures.measured('csv', generated), date='2026-12-25')
 
 
 def csv_series(stage, generated, date=DATE):
@@ -186,7 +183,7 @@ def stock_reports():
     with tempfile.TemporaryDirectory() as d:
         generated = {k: sha256(stock_diff.benchmark_c(p).encode()).hexdigest()
                      for k, p in stock_diff.variants(Path(d)).items()}
-    require(generated == doc['emitted_c_sha256'], 'stock compiled variants')
+    require(signatures.measured('stock', generated) == doc['emitted_c_sha256'], 'stock compiled variants')
     require(set(doc['workloads']) == {'tiny', 'daily'}, 'stock workloads')
     for label, old, new, want in stock_diff.corpora():
         row = doc['workloads'][label]
@@ -214,10 +211,14 @@ def rewrites():
 
     ab = load(f'rewrite-skip-{DATE}.json')
     require((ab['runs'], ab['warmups']) == (12, 3), 'rewrite comparison settings')
-    require(ab['sources'] == hashes(rewrite_ab.SOURCES), 'rewrite comparison sources')
+    sources = hashes(rewrite_ab.SOURCES)
+    for name in ('search.sak', 'search.h'):
+        sources[name] = signatures.measured(name, sources[name])
+    require(ab['sources'] == sources, 'rewrite comparison sources')
     generated = {k: sha256(rewrite_file.benchmark_c(p).encode()).hexdigest()
                  for k, p in rewrite_ab.variants().items()}
-    require(generated == ab['emitted_c_sha256'] and generated['scalar'] != generated['skip'], 'rewrite variants')
+    require(signatures.measured('rewrite', generated) == ab['emitted_c_sha256'], 'rewrite C')
+    require(generated['scalar'] != generated['skip'], 'rewrite variants')
     rewrite_series(ab, rewrite_ab.NAMES)
 
 
@@ -240,7 +241,7 @@ def settlements():
     require((doc['runs'], doc['warmups'], doc['rate_bps']) == (10, 2, 125), 'settlement settings')
     require(doc['sources'] == hashes(settle.SOURCES), 'settlement sources')
     c = settle.benchmark_c(settle.compile_source_file(settle.APP))
-    require(sha256(c.encode()).hexdigest() == doc['emitted_c_sha256'], 'settlement C')
+    require(signatures.measured('settle', sha256(c.encode()).hexdigest()) == doc['emitted_c_sha256'], 'settlement C')
     require(set(doc['workloads']) == {'512', '65536'}, 'settlement data sets')
     for label, data, output, summary in settle.corpora():
         row = doc['workloads'][label]
@@ -260,7 +261,7 @@ def reconciliations():
     require((doc['runs'], doc['warmups']) == (10, 2), 'reconciliation settings')
     require(doc['sources'] == hashes(reconcile.SOURCES), 'reconciliation sources')
     c = reconcile.benchmark_c(reconcile.compile_source_file(reconcile.APP))
-    require(sha256(c.encode()).hexdigest() == doc['emitted_c_sha256'], 'reconciliation C')
+    require(signatures.measured('reconcile', sha256(c.encode()).hexdigest()) == doc['emitted_c_sha256'], 'reconciliation C')
     require(set(doc['workloads']) == {'512', '65536', 'one'}, 'reconciliation data sets')
     for label, left, right, output, counts in reconcile.corpora():
         row = doc['workloads'][label]
@@ -280,7 +281,7 @@ def csv_order():
     require((doc['runs'], doc['warmups']) == (9, 2), 'sort settings')
     require(doc['sources'] == hashes(sort_csv.SOURCES), 'sort sources')
     c = sort_csv.benchmark_c(sort_csv.compile_source_file(sort_csv.APP))
-    require(sha256(c.encode()).hexdigest() == doc['emitted_c_sha256'], 'sort C')
+    require(signatures.measured('sort', sha256(c.encode()).hexdigest()) == doc['emitted_c_sha256'], 'sort C')
     require(set(doc['workloads']) == {'repeated', 'distinct'}, 'sort workloads')
     for label, groups, n, data, output in sort_csv.corpora():
         row = doc['workloads'][label]
@@ -300,7 +301,7 @@ def latency_reports():
     with tempfile.TemporaryDirectory() as tmp:
         generated = {name: sha256(latency.benchmark_c(program).encode()).hexdigest()
                      for name, program in latency.variants(Path(tmp)).items()}
-    require(doc['emitted_c_sha256'] == generated, 'latency C')
+    require(doc['emitted_c_sha256'] == signatures.measured('latency', generated), 'latency C')
     require(set(doc['workloads']) == {'257', '262147'}, 'latency data sets')
     for label, data, answer in latency.corpora():
         row = doc['workloads'][label]
@@ -320,7 +321,8 @@ def csv_projections():
     with tempfile.TemporaryDirectory() as tmp:
         generated = {name: sha256(select_csv.benchmark_c(program).encode()).hexdigest()
                      for name, program in select_csv.variants(Path(tmp)).items()}
-    require(doc['emitted_c_sha256'] == generated and generated['lambda'] != generated['loop'], 'select CSV C')
+    require(doc['emitted_c_sha256'] == signatures.measured('select', generated), 'select CSV C')
+    require(generated['lambda'] != generated['loop'], 'select CSV variants')
     workloads = doc['workloads']
     require(set(workloads) == {'257x3', '65536x3', '65536x8'}, 'select CSV data sets')
     for label, n, columns, data, want in select_csv.corpora():
@@ -345,7 +347,7 @@ def memory():
         ('release', 'f55b7732f657297afba21e8057a8834f762db558e7e21ff774f979d344043810'),  # 10664b0
         ('parallel', '87bc93369285d42c1f42838064c5fe9e51189e294b33e54eae28424299b7d4af'),  # 184804e
         ('lines', '6105a0908c1c22c9609ed6dff74635c37cb2024b73a81a9f1e250944629d02af'),  # 239be73
-        ('fs', emitted_hash(PROJECT_ROOT / 'examples/tail_lines.sak')),
+        ('fs', signatures.measured('tail', emitted_hash(PROJECT_ROOT / 'examples/tail_lines.sak'))),
     ):
         doc = load(f'stream-{stage}-{DATE}.json')
         require(doc['meter_sha256'] == sha256(meter.encode()).hexdigest(), 'meter changed')
@@ -359,6 +361,14 @@ def memory():
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--record-current', action='store_true',
+                        help='refresh checksums/compiler.json after reviewing a compiler change')
+    args = parser.parse_args()
+    signatures = Signatures(capture=args.record_current)
+    for name in ARCHIVE['reports']:
+        load(name)
+    print(f"PASS {len(ARCHIVE['reports'])} archived reports from {ARCHIVE['revision']}")
     words()
     compute()
     json_lines()
@@ -371,3 +381,5 @@ if __name__ == '__main__':
     latency_reports()
     csv_projections()
     memory()
+    signatures.finish()
+    print('Recorded current signatures' if args.record_current else 'PASS current compiler signatures')

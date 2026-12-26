@@ -18,6 +18,8 @@ pub extern func close(reader: Reader) -> Status;
 pub extern func stage(path: String) -> StageResult;
 pub extern func write(writer: Writer, data: Bytes) -> Status;
 pub extern func commit(writer: Writer) -> Status;
+// Fail without overwriting any current destination. Also consumes the writer.
+pub extern func commit_new(writer: Writer) -> Status;
 pub extern func discard(writer: Writer) -> Status;
 
 pub func text(writer: Writer, value: String) -> Status {

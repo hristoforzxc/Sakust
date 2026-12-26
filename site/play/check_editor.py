@@ -141,6 +141,12 @@ def practice(page, root):
 def editing(page):
     select = page.locator('#play-example')
     select.select_option('main')
+    raw = '\n<section title="тест">{count} \\n</section>\n// inside the string\n'
+    source(page, 'func main(){print("""' + raw + '""");}')
+    expect(page.locator('.cm-content .tok-string').filter(has_text='inside the string')).to_have_count(1)
+    assert 'отформатирован' in command(page, 'format')[0]
+    assert ('"""' + raw + '"""').encode() in download(page, 'main.sak')
+    expect_run(page, raw + '\n')
     code = 'func main(){print("🧪");}'
     source(page, code)
     assert 'отформатирован' in command(page, 'format')[0]

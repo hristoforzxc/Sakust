@@ -5,8 +5,11 @@ pub struct OpenResult { ok: Bool; value: Database; code: Int; error: String; }
 struct StatementToken { database: Database; id: Int; }
 pub struct Statement { token: StatementToken; }
 pub struct PrepareResult { ok: Bool; value: Statement; code: Int; error: String; }
+pub struct Cursor { token: StatementToken; }
+pub struct CursorResult { ok: Bool; value: Cursor; code: Int; error: String; }
 pub struct Status { ok: Bool; code: Int; error: String; }
 pub struct Value { kind: String; i: Int; f: Float; text: String; bytes: Bytes; }
+pub struct Row { ok: Bool; done: Bool; values: Array<Value>; code: Int; error: String; }
 pub struct Result { ok: Bool; rows: Array<Array<Value>>; code: Int; error: String; }
 
 pub func integer(n: Int) -> Value {
@@ -37,6 +40,12 @@ pub extern func exec(db: Database, sql: String, params: Array<Value>) -> Status;
 pub extern func prepare_exec(db: Database, sql: String) -> PrepareResult;
 pub extern func execute(stmt: Statement, params: Array<Value>) -> Status;
 pub extern func finalize(stmt: Statement) -> Status;
+// A cursor owns one prepared read. Each row is independent of the next step.
+// Restart discards unread rows and replaces all bindings. Finish invalidates all copies.
+pub extern func cursor(db: Database, sql: String, params: Array<Value>) -> CursorResult;
+pub extern func next(cursor: Cursor) -> Row;
+pub extern func restart(cursor: Cursor, params: Array<Value>) -> Status;
+pub extern func finish(cursor: Cursor) -> Status;
 pub extern func query(db: Database, sql: String, params: Array<Value>, max_rows: Int) -> Result;
 
 pub func open(path: String) -> OpenResult { return open_timeout(path, 5000); }

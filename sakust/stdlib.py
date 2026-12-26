@@ -9,6 +9,7 @@ NATIVE_MODULES = {
     ('std', 'fs'): ('bcrypt', None),
     ('std', 'csv_stream'): (None, None),  # borrows the std.fs cursor
     ('std', 'http'): ('winhttp', 'curl'),
+    ('std', 'scan'): (None, None),
     ('std', 'search'): (None, None),
     ('std', 'server'): ('ws2_32', None),
     ('std', 'sqlite'): ('winsqlite3', 'sqlite3'),
@@ -17,9 +18,10 @@ NATIVE_MODULES = {
 }
 
 WASI_MODULES = frozenset({('std', 'dir'), ('std', 'env'), ('std', 'fs'), ('std', 'csv_stream'),
-                          ('std', 'search'), ('std', 'time')})
-WORKER_MODULES = frozenset({('std', 'dir'), ('std', 'http'), ('std', 'search'), ('std', 'time')})
+                          ('std', 'scan'), ('std', 'search'), ('std', 'time')})
+WORKER_MODULES = frozenset({('std', 'dir'), ('std', 'http'), ('std', 'scan'), ('std', 'search'),
+                            ('std', 'time')})
 SERIAL_HANDLES = frozenset({
-    'std.fs.Reader', 'std.fs.Writer', 'std.sqlite.Database', 'std.sqlite.Statement',
+    'std.fs.Reader', 'std.fs.Writer', 'std.sqlite.Database', 'std.sqlite.Statement', 'std.sqlite.Cursor',
     'std.server.Listener', 'std.server.Request', 'std.task.Task',
 })

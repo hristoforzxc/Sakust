@@ -39,6 +39,96 @@ class SQLiteTests(unittest.TestCase):
         compilation.link(c, exe, 'native', ())
         return subprocess.check_output([exe, self.db], timeout=15)
 
+    def test_cursor_reuse_aliases_retained_rows_and_eof_under_gc(self):
+        result = self.program('''
+            let db = std.sqlite.open(arg_at(0)).value;
+            let sql = "SELECT ?1,?2,10 UNION ALL SELECT 'other',x'',NULL";
+            let params = [std.sqlite.text(trim(" чай ")), std.sqlite.blob(bytes_from([128, 0, 254]))];
+            let opened = std.sqlite.cursor(db, sql, params);
+            assert(opened.ok, opened.error);
+            let saved = std.sqlite.next(opened.value);
+            assert(saved.ok && !saved.done && len(saved.values) == 3, saved.error);
+            let alias = opened.value;
+            let second = std.sqlite.next(alias);
+            assert(second.ok && !second.done && second.values[0].text == "other", "second");
+            assert(second.values[1].kind == "blob" && len(second.values[1].bytes) == 0, "empty blob");
+            assert(second.values[2].kind == "null", "SQL NULL");
+            for i in 0..3 {
+                let end = std.sqlite.next(opened.value);
+                assert(end.ok && end.done && len(end.values) == 0, "restart at EOF");
+            }
+            assert(!std.sqlite.restart(alias, [std.sqlite.integer(88)]).ok, "too few bindings");
+            assert(!std.sqlite.next(alias).ok, "old bindings");
+            assert(std.sqlite.restart(alias, [std.sqlite.text("new"), std.sqlite.real(2.5)]).ok, "restart");
+            let row = std.sqlite.next(opened.value);
+            assert(row.values[0].text == "new" && row.values[1].f == 2.5, "new bindings");
+            assert(std.sqlite.restart(alias, params).ok, "discard tail");
+            assert(std.sqlite.next(alias).values[2].i == 10, "new execution");
+            assert(std.sqlite.finish(alias).ok && !std.sqlite.finish(opened.value).ok, "double close");
+            let again = std.sqlite.cursor(db, "SELECT 4", []).value;
+            assert(!std.sqlite.next(alias).ok && !std.sqlite.restart(alias, params).ok, "stale id");
+            assert(std.sqlite.next(again).values[0].i == 4, "fresh cursor");
+            assert(std.sqlite.close(db).ok, "close connection");
+            assert(!std.sqlite.next(again).ok && !std.sqlite.finish(again).ok, "closed parent");
+            assert(saved.values[1].bytes == bytes_from([128, 0, 254]), "expired blob");
+            print(saved.values[0].text);
+        ''', stress=True)
+        self.assertEqual(result, 'чай\n'.encode())
+
+    def test_cursor_rejects_mutations_and_discards_partial_rows_after_errors(self):
+        result = self.program('''
+            let db = std.sqlite.open(arg_at(0)).value;
+            assert(std.sqlite.exec(db, "CREATE TABLE t(x INTEGER)", []).ok, "schema");
+            for sql in ["INSERT INTO t VALUES (7)", "SELECT 1; SELECT 2", "SELECT ?", "", "bad"] {
+                let invalid = std.sqlite.cursor(db, sql, []);
+                assert(!invalid.ok && !std.sqlite.next(invalid.value).ok, "invalid query");
+            }
+            assert(std.sqlite.query(db, "SELECT COUNT(*) FROM t", [], 1).rows[0][0].i == 0, "mutation");
+            let opened = std.sqlite.cursor(db, "SELECT 11, CAST(? AS TEXT)", [std.sqlite.blob(bytes_from([255]))]);
+            assert(opened.ok, opened.error);
+            let bad = std.sqlite.next(opened.value);
+            assert(!bad.ok && !bad.done && len(bad.values) == 0 && bad.code != 0, "partial row");
+            assert(!std.sqlite.next(opened.value).ok, "implicit restart");
+            assert(std.sqlite.restart(opened.value, [std.sqlite.text("ok")]).ok, "recover");
+            print(std.sqlite.next(opened.value).values[1].text);
+            assert(std.sqlite.finish(opened.value).ok, "finalize");
+            let step = std.sqlite.cursor(db, "SELECT abs(?)", [std.sqlite.integer(-9223372036854775807 - 1)]);
+            assert(step.ok && !std.sqlite.next(step.value).ok, "step error");
+            assert(std.sqlite.restart(step.value, [std.sqlite.integer(-3)]).ok, "reset step failure");
+            print(std.sqlite.next(step.value).values[0].i);
+            assert(std.sqlite.close(db).ok, "close");
+        ''', stress=True)
+        self.assertEqual(result, b'ok\n3\n')
+
+    def test_cursor_streams_large_result_with_bounded_managed_heap(self):
+        self.source.write_text('''import std.sqlite;
+            func main() {
+                let db = std.sqlite.open(":memory:").value;
+                defer std.sqlite.close(db);
+                let sql = "WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM r WHERE i<100000) SELECT i, zeroblob(256) FROM r";
+                let opened = std.sqlite.cursor(db, sql, []);
+                assert(opened.ok, opened.error);
+                defer std.sqlite.finish(opened.value);
+                var total = 0;
+                while true {
+                    let row = std.sqlite.next(opened.value);
+                    assert(row.ok, row.error);
+                    if row.done { break; }
+                    total = total + row.values[0].i;
+                    assert(len(row.values[1].bytes) == 256, "blob");
+                }
+                print(total);
+            }''', 'utf-8')
+        app = compile_source_file(self.source)
+        meter = (ROOT / 'tests/heap_meter.h').read_text('ascii')
+        c, exe = self.root / 'meter.c', self.root / 'meter.exe'
+        c.write_text('#define _POSIX_C_SOURCE 200809L\n' + meter + '\n' + app.emit_c(), 'ascii')
+        app.link(c, exe, 'native', ())
+        r = subprocess.run([exe], timeout=30, capture_output=True, check=True)
+        self.assertEqual(r.stdout, b'5000050000\n')
+        self.assertRegex(r.stderr, rb'^heap peak=\d+ live=0\s*$')
+        self.assertLess(int(r.stderr.split(b'=')[1].split()[0]), 1024 * 1024)
+
     def test_temporary_databases_are_private_and_disappear_on_close(self):
         result = self.program('''
             assert(!std.sqlite.open("").ok, "empty filename must stay invalid");

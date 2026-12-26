@@ -1,5 +1,5 @@
 // Accept a complete signed decimal view, including an unterminated slice.
-static sk_int_result sk_try_parse_int(sk_string text) {
+SK_INLINE sk_int_result sk_try_parse_int(sk_string text) {
     sk_int_result result = {false, 0, SK_LITERAL("invalid decimal Int")};
     bool negative = text.length && text.data[0] == '-';
     size_t i = negative || (text.length && text.data[0] == '+');
@@ -9,7 +9,8 @@ static sk_int_result sk_try_parse_int(sk_string text) {
     for (; i < text.length; ++i) {
         unsigned digit = (unsigned char)text.data[i] - (unsigned)'0';
         if (digit > 9) return result;
-        if (magnitude > limit / 10 || (magnitude == limit / 10 && digit > limit % 10)) {
+        // Eighteen digits always fit, even when all of them are nines.
+        if (i >= 18 && (magnitude > limit / 10 || (magnitude == limit / 10 && digit > limit % 10))) {
             result.sk_f_error = SK_LITERAL("Int parsing overflow");
             return result;
         }

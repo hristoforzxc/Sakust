@@ -84,6 +84,8 @@ class Lexer:
         character = self._advance()
 
         if character == 'f' and self._peek() == '"':
+            if self.text.startswith('"""', self.current):
+                self._fail(start, 'raw strings cannot use the f prefix')
             self._advance()
             self._interpolated_string(start)
             return
@@ -94,7 +96,10 @@ class Lexer:
             self._number(start)
             return
         if character == '"':
-            self._string(start)
+            if self.text.startswith('""', self.current):
+                self._raw_string(start)
+            else:
+                self._string(start)
             return
 
         possible_pair = character + self._peek()
@@ -215,6 +220,16 @@ class Lexer:
             self._fail(self.current - 2, f"unknown string escape \\{escaped}")
         return self._ESCAPES[escaped]
 
+    def _raw_string(self, start: int) -> None:
+        # Source loading normalizes line endings. Every other character,
+        # including whitespace, backslashes and braces, belongs to the value.
+        end = self.text.find('"""', start + 3)
+        if end == -1:
+            raise CompileError(self.source, Span(start, start + 3), 'unterminated raw string literal')
+        self.current = end + 3
+        self.tokens.append(Token('STRING', self.text[start:self.current], Span(start, self.current),
+                                 self.text[start + 3:end]))
+
     def _string(self, start: int) -> None:
         characters: list[str] = []
         while not self._at_end() and self._peek() != '"':
@@ -275,7 +290,13 @@ class Lexer:
                 depth -= 1
             elif self._peek() == '{':
                 depth += 1
+            start = self.current
             self._scan_token()
+            # A raw string is the only token that can span multiple lines.
+            if self.text.startswith('"""', start):
+                newline = self.text.find('\n', start, self.current)
+                if newline != -1:
+                    self._fail(newline, 'interpolation cannot contain a newline')
 
     def _at_end(self) -> bool:
         return self.current >= len(self.text)

@@ -18,7 +18,7 @@ static void sk_trace_string(const void *slot) {
     sk_mark(((const sk_string *)slot)->owner);
 }
 
-static sk_string sk_subview(sk_string text, size_t start, size_t length) {
+SK_INLINE sk_string sk_subview(sk_string text, size_t start, size_t length) {
     if (!length) return SK_LITERAL("");
     sk_string result = {text.data + start, length, text.owner};
     return result;
@@ -41,11 +41,11 @@ static sk_string sk_publish(sk_buffer *buffer, size_t length, size_t capacity) {
     return result;
 }
 
-static int64_t sk_len(sk_string value) {
+SK_INLINE int64_t sk_len(sk_string value) {
     return (int64_t)value.length;
 }
 
-static int64_t sk_byte_at(sk_string value, int64_t index) {
+SK_INLINE int64_t sk_byte_at(sk_string value, int64_t index) {
     if (index < 0 || (uint64_t)index >= value.length) {
         sk_runtime_error("String byte index out of bounds");
     }
@@ -108,7 +108,7 @@ static void sk_print_parts(const sk_string *parts, size_t count, size_t length) 
     }
 }
 
-static sk_string sk_slice(sk_string text, int64_t start, int64_t end) {
+SK_INLINE sk_string sk_slice(sk_string text, int64_t start, int64_t end) {
     if (start < 0 || end < start || end > sk_len(text)) {
         sk_runtime_error("String slice out of bounds");
     }

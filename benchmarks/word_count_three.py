@@ -84,15 +84,19 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def verify(report):
+def verify(report, *, signatures=None):
     runs, warmups = report['runs'], report['warmups']
     require(type(runs) is int and runs >= 12 and runs % 6 == 0, 'unbalanced run count')
     require(type(warmups) is int and warmups >= 3 and warmups % 3 == 0, 'unbalanced warmups')
     require(report['warmup_order'] == schedule(warmups) and report['order'] == schedule(runs), 'order')
     require(report['rust_flags'] == list(RUST_FLAGS), 'rustc flags')
-    require(report['sources'] == source_hashes(), 'source hashes')
-    generated = compile_source_file(SAKUST).emit_c().encode('ascii')
-    require(report['emitted_c_sha256'] == sha256(generated).hexdigest(), 'Sakust C source')
+    sources = source_hashes()
+    generated = sha256(compile_source_file(SAKUST).emit_c().encode('ascii')).hexdigest()
+    if signatures is not None:
+        sources['word_count_three.py'] = signatures.measured('word_count_three.py', sources['word_count_three.py'])
+        generated = signatures.measured('word_count', generated)
+    require(report['sources'] == sources, 'source hashes')
+    require(report['emitted_c_sha256'] == generated, 'Sakust C source')
     workloads = report['workloads']
     require(list(workloads) == [name for name, _ in corpora()], 'corpus list')
     for name, data in corpora():
@@ -118,7 +122,12 @@ def main():
     parser.add_argument('--warmups', type=int, default=3)
     args = parser.parse_args()
     if args.verify:
-        verify(json.loads(args.verify.read_text(encoding='utf-8')))
+        from provenance import Signatures, archived
+        report = json.loads(args.verify.read_bytes())
+        # New measurements always have to match this checkout. Only the exact
+        # archived report can opt into the known release signatures.
+        release = report == archived('sakust-0.3.0-words.json')
+        verify(report, signatures=Signatures() if release else None)
         return
     if args.runs < 12 or args.runs % 6 or args.warmups < 3 or args.warmups % 3:
         parser.error('use a multiple of 6 runs (at least 12) and a positive multiple of 3 warmups')

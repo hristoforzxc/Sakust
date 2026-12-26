@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import random
 import shutil
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import tempfile
 import unittest
 
 from sakust.compiler import build_executable, compile_source_file
+from sakust.native import compile_c_file
 from sakust.source import CompileError
 
 
@@ -126,6 +128,29 @@ class FileTests(unittest.TestCase):
         (self.root / 'b').write_bytes(b'\nB\rend')
         r = self.invoke(data=b'stdin\r\nnext\n')
         self.assertEqual((r.stdout, r.stderr), ('A\nstdin\n\nB\nnext\nёж\nend\n'.encode(), b''))
+
+    def test_commit_new_preserves_existing_destination_and_consumes_both_writers(self):
+        self.build('''
+            import std.fs;
+            func main() {
+                let a = std.fs.stage("new.txt");
+                let b = std.fs.stage("new.txt");
+                assert(a.ok && b.ok, "stage");
+                assert(std.fs.text(a.value, "winner").ok && std.fs.text(b.value, "late").ok, "write");
+                let first = std.fs.commit_new(a.value);
+                assert(first.ok && !std.fs.commit_new(b.value).ok, first.error);
+                assert(!std.fs.commit(b.value).ok && !std.fs.discard(a.value).ok, "stale");
+                let old = std.fs.stage("old.txt").value;
+                assert(std.fs.text(old, "overwrite").ok, "text");
+                assert(!std.fs.commit_new(old).ok, "file already exists");
+                print(read_text("new.txt"));
+                print(read_text("old.txt"));
+            }
+        ''')
+        (self.root / 'old.txt').write_bytes(b'original')
+        before = set(self.root.iterdir())
+        self.assertEqual(self.invoke().stdout, b'winner\noriginal\n')
+        self.assertEqual(set(self.root.iterdir()) - before, {self.root / 'new.txt'})
 
     def test_old_contents_until_commit_and_stale_copies_cannot_publish(self):
         self.build('''
@@ -322,3 +347,201 @@ os.execv(sys.argv[1], sys.argv[1:])'''
             r = subprocess.run([*cmd, '/data/src', '/data/' + name], cwd=self.root, capture_output=True, timeout=15)
             self.assertEqual((r.returncode, r.stderr), (0, b''))
             self.assertTrue((self.root / name).read_bytes() == data)
+
+    @unittest.skipUnless(ZIG and shutil.which('node'), 'requires Zig and Node.js')
+    def test_wasi_commit_new_under_preopen_does_not_replace_an_existing_file(self):
+        wasm = build_executable(self.compile(COPY.replace('std.fs.commit(', 'std.fs.commit_new(')),
+                                self.root / 'commit-new.wasm', 'wasm32-wasi')
+        cmd = ['node', '--no-warnings', ROOT / 'tests/wasi.cjs', wasm, '/data/src', '/data/dest']
+        path = self.root / 'src'
+        path.write_bytes(b'original')
+        before = set(self.root.iterdir())
+        for code in (0, 1):
+            run = subprocess.run(cmd, cwd=self.root, capture_output=True, timeout=20)
+            self.assertEqual(run.returncode, code, run.stderr)
+            self.assertEqual((self.root / 'dest').read_bytes(), b'original')
+            self.assertEqual(set(self.root.iterdir()) - before, {self.root / 'dest'})
+            path.write_bytes(b'changed')
+
+    def test_line_views_across_reads_csv_gc_and_close(self):
+        self.build(r"""
+            import std.fs;
+            import std.csv_stream;
+            func main() {
+                let f = std.fs.open("mixed").value;
+                let saved = std.fs.line(f, 100).value;
+                let csv = std.csv_stream.from_file(f);
+                var fields: Array<String> = [];
+                let row = std.csv_stream.next(csv, fields, 100);
+                assert(row.ok && !row.done, row.error);
+                assert(fields[0] == "a\r\nb" && fields[1] == "чай", "CSV after line");
+                let raw = std.fs.read(f, 2);
+                assert(raw.ok && raw.value == bytes_from([0,255]), "binary after CSV");
+                var n = 0;
+                while n < 32000 {
+                    let r = std.fs.line(f, 7);
+                    assert(r.ok && !r.done && r.value == "abcdefg", "bad view");
+                    n = n + 1;
+                }
+                let tail = std.fs.read(f, 65536);
+                assert(tail.ok && len(tail.value) == 65536, "read across refill");
+                assert(std.fs.line(f, 3).value == "end", "line after bulk");
+                assert(std.fs.line(f, 0).done && std.fs.close(f).ok, "EOF and close");
+                let churn = split("a:b:c", ":");
+                assert(saved == "first" && fields[1] == "чай" && len(churn) == 3, "lost owner");
+                print(saved);
+                write_stdout_bytes(tail.value);
+            }
+        """, meter=True)
+        tail = bytes(range(256)) * 256
+        (self.root / 'mixed').write_bytes('first\r\n"a\r\nb",чай\r\n'.encode() + b'\0\xff' +
+                                         b'abcdefg\r\n' * 32000 + tail + b'end')
+        r = self.invoke()
+        self.assertEqual(r.stdout, b'first\n' + tail)
+        self.assertRegex(r.stderr, rb'^heap peak=\d+ live=0\s*$')
+
+    def test_split_scalars_crlf_limit_and_recovery_at_block_edges(self):
+        self.build("""
+            import std.fs;
+            func main() {
+                let f = std.fs.open("data").value;
+                let first = std.fs.line(f, parse_int(arg_at(0)));
+                assert(first.ok && !first.done, first.error);
+                assert(!std.fs.line(f, 1).ok, "did not discard huge line");
+                let two = std.fs.line(f, 0);
+                assert(two.ok && !two.done && two.value == "", "empty after CR");
+                let nul = std.fs.line(f, 80000);
+                assert(!nul.ok && nul.error == "input line contains a NUL byte", "NUL");
+                let bad = std.fs.line(f, 80000);
+                assert(!bad.ok && bad.error == "input line is not valid UTF-8", "invalid scalar");
+                assert(std.fs.line(f, 0).error == "line exceeds byte limit", "zero limit");
+                assert(std.fs.line(f, 2).value == "ok", "recover");
+                assert(std.fs.line(f, 0).done, "EOF");
+                assert(std.fs.close(f).ok, "close");
+                print(first.value);
+            }
+        """, meter=True)
+        for n in [4096, 8192, 16384, 32768, 65536]:
+            for offset in range(-5, 2):
+                with self.subTest(n=n, offset=offset):
+                    first = b'x' * (n + offset) + '🍵'.encode()
+                    (self.root / 'data').write_bytes(first + b'\r\n' + b'y' * 160000 + b'\r\r\n' +
+                                                    b'\xff' + b'z' * 70000 + b'\x00\n' +
+                                                    b'w' * 65534 + b'\xf0\x9f\x90\n!\rok')
+                    r = self.invoke(str(len(first)))
+                    self.assertEqual(r.stdout, first + b'\n')
+                    self.assertRegex(r.stderr, rb'^heap peak=\d+ live=0\s*$')
+
+    def test_regular_file_reading_does_not_allocate_per_line(self):
+        app = self.compile("""
+            import std.fs;
+            func main() {
+                let f = std.fs.open("rows").value;
+                var count = 0;
+                while true {
+                    let line = std.fs.line(f, 50);
+                    assert(line.ok, line.error);
+                    if line.done { break; }
+                    assert(line.value == "12345", "contents");
+                    count = count + 1;
+                }
+                assert(std.fs.close(f).ok, "close");
+                print(count);
+            }
+        """)
+        meter = (ROOT / 'tests/heap_meter.h').read_text(encoding='ascii')
+        meter = meter.replace('static size_t meter_live', 'static size_t calls, meter_live').replace(
+            'meter_live = rest + n;', 'meter_live = rest + n; ++calls;')
+        self.assertIn('++calls', meter)
+        meter = meter.replace('static void meter_report(void) {',
+                              'static void meter_report(void) { if (calls > 2000) fputs("too many allocations\\n", stderr);')
+        c = self.root / 'meter.c'
+        c.write_text('#define _POSIX_C_SOURCE 200809L\n' + meter + '\n' + app.emit_c(), 'ascii')
+        app.link(c, self.exe, 'native', ())
+        (self.root / 'rows').write_bytes(b'12345\n' * 100000)
+        r = self.invoke()
+        self.assertEqual(r.stdout, b'100000\n')
+        self.assertRegex(r.stderr, rb'^heap peak=\d+ live=0\s*$')
+
+    def test_block_validation_matches_strict_utf8_in_vector_and_scalar_builds(self):
+        # Probe each window separately. A single malformed record elsewhere in
+        # a file would otherwise push the entire block onto the fallback path.
+        program = self.compile("""
+            import std.fs;
+            extern func probe(data: Bytes);
+            func main() { probe(read_stdin_bytes()); }
+        """)
+        helper = r"""
+            void sakust_ffi_probe(const uint8_t *p, size_t length) {
+                while (length) {
+                    size_t n = *p++;
+                    if (n >= length) abort();
+                    putchar(sk_fs_check_lines(sk_view((const char *)p, n)) ? 'y' : 'n');
+                    p += n;
+                    length -= n + 1;
+                }
+            }
+        """
+        rng = random.Random(2308)
+        wire, expected = bytearray(), bytearray()
+
+        def add(data):
+            wire.append(len(data))
+            wire.extend(data)
+            complete = data[:max(data.rfind(b'\r'), data.rfind(b'\n')) + 1]
+            try:
+                valid = '\0' not in complete.decode('utf-8')
+            except UnicodeDecodeError:
+                valid = False
+            expected.extend(b'y' if valid else b'n')
+
+        edges = ('\x01\x7f\x80\u07ff\u0800\ud7ff\ue000\uffff\U00010000\U0010ffff').encode()
+        for offset in range(32):
+            pad = b'z' * offset
+            for first in range(256):
+                add(pad + bytes([first]) + b'\n' + edges + b'\r')
+                for length in (1, 2, 3):
+                    add(pad + bytes([first]) + b'\x80' * length + b'\n' + edges + b'\n')
+            for lead, count in [(0xe0, 1), (0xed, 1), (0xf0, 2), (0xf4, 2)]:
+                for second in range(256):
+                    add(pad + bytes([lead, second]) + b'\xbf' * count + edges + b'\r')
+            for i in range(len(edges) + 1):
+                add(pad + edges[:i] + b'\n')
+                add(pad + edges + b'\n' + edges[:i])
+        for _ in range(12000):
+            sample = bytearray(rng.choice([b'a' * 64, edges * 3, 'Речь 🫖 耳'.encode() * 5]))
+            start = rng.randrange(len(sample))
+            sample[start:start + rng.randrange(4)] = rng.randbytes(rng.randrange(5))
+            add(bytes(sample) + rng.choice([b'', b'\r', b'\n', b'\r\n\xff']))
+        self.assertEqual(len(expected), 79264)
+        for flags in ('', '#define SK_FS_SCALAR 1\n'):
+            c = self.root / 'validate.c'
+            c.write_text(flags + program.emit_c() + helper, 'ascii')
+            # The probe is part of the same translation unit to see static helpers.
+            compile_c_file(c, self.exe, 'native', libraries=('bcrypt',) if os.name == 'nt' else ())
+            self.assertEqual(self.invoke(data=wire).stdout, bytes(expected))
+
+    def test_raw_and_failed_csv_reads_can_stop_inside_a_prevalidated_scalar(self):
+        self.build("""
+            import std.fs;
+            import std.csv_stream;
+            func main() {
+                let f = std.fs.open("mixed").value;
+                defer std.fs.close(f);
+                let csv = std.csv_stream.from_file(f);
+                var fields: Array<String> = [];
+                assert(std.fs.line(f, 1).value == "a", "open");
+                if arg_count() == 0 {
+                    assert(std.fs.read(f, 1).ok, "read");
+                } else {
+                    let row = std.csv_stream.next(csv, fields, 0);
+                    assert(!row.ok, "expected CSV limit");
+                }
+                let broken = std.fs.line(f, 40);
+                assert(!broken.ok && broken.error == "input line is not valid UTF-8", "scalar");
+                assert(std.fs.line(f, 8).value == "ok", "recover");
+            }
+        """)
+        (self.root / 'mixed').write_bytes('a\r\n🍵 content\nok\n'.encode())
+        self.invoke()
+        self.invoke('csv')

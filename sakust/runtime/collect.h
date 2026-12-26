@@ -46,7 +46,7 @@ static void sk_collect_heap(const sk_root *roots) {
     if (sk_gc.limit < SK_GC_MIN_BYTES) sk_gc.limit = SK_GC_MIN_BYTES;
 }
 
-static void sk_gc_poll(const sk_root *roots) {
+SK_INLINE void sk_gc_poll(const sk_root *roots) {
 #ifndef SK_GC_STRESS
     if (sk_gc.live < sk_gc.limit) return;
 #endif

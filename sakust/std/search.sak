@@ -75,15 +75,13 @@ pub func first(pattern: Pattern, data: Bytes) -> Int {
     return -1;
 }
 
+// Offsets are absolute within data. Empty needles match at any valid offset,
+// including len(data). Invalid offsets and missing matches return -1.
+pub extern func find_bytes(data: Bytes, needle: Bytes, offset: Int) -> Int;
+
 // As with slice, offsets count UTF-8 bytes. The empty string starts at zero.
 pub func find(text: String, needle: String) -> Int {
-    if len(needle) == 0 {
-        return 0;
-    }
-    if len(needle) > len(text) {
-        return -1;
-    }
-    return first(prepare(encode_utf8(needle)), encode_utf8(text));
+    return find_bytes(encode_utf8(text), encode_utf8(needle), 0);
 }
 
 pub func contains(text: String, needle: String) -> Bool {

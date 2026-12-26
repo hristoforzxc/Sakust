@@ -74,6 +74,7 @@ class CEmitter:
         self.unused_roots.clear()
         self.temporary_count = 0
         self.needs_interpolation = False
+        self.large_literals: dict[bytes, str] = {}
         server = ('std', 'server') in self.sources
         self.lines = [
             *self._feature_macros(),
@@ -122,7 +123,7 @@ class CEmitter:
             "    sk_runtime_exit();",
             "}",
             "",
-            "static int64_t sk_add(int64_t left, int64_t right) {",
+            "SK_INLINE int64_t sk_add(int64_t left, int64_t right) {",
             "    int64_t result;",
             "    if (SK_ADD_OVERFLOW(left, right, &result)) {",
             '        sk_runtime_error("Int addition overflow");',
@@ -137,7 +138,7 @@ class CEmitter:
             "    return -value;",
             "}",
             "",
-            "static int64_t sk_sub(int64_t left, int64_t right) {",
+            "SK_INLINE int64_t sk_sub(int64_t left, int64_t right) {",
             "    int64_t result;",
             "    if (SK_SUB_OVERFLOW(left, right, &result)) {",
             '        sk_runtime_error("Int subtraction overflow");',
@@ -500,6 +501,16 @@ class CEmitter:
                            f'    return {result};', '}'])
         unused = {index for _, index in self.unused_roots.values()}
         lines = [line for i, line in enumerate(self.lines) if i not in unused]
+        if self.large_literals:
+            # Use static storage to avoid C literal length limits on MSVC.
+            # Append the same trailing zero as a C string and exclude it from len.
+            arrays = []
+            for data, symbol in self.large_literals.items():
+                arrays.append(f'static const unsigned char {symbol}[] = {{')
+                for pos in range(0, len(data), 32):
+                    arrays.append('    ' + ','.join(map(str, data[pos:pos + 32])) + ',')
+                arrays.append('    0};')
+            lines[runtime_end:runtime_end] = arrays
         if self.needs_interpolation:
             lines.insert(runtime_end, (RUNTIME / 'interpolate.h').read_text(encoding='ascii'))
         return "\n".join(lines) + "\n"
@@ -520,7 +531,9 @@ class CEmitter:
 
     def _entry_call(self, function: ast.FunctionDecl) -> str:
         key = function.module_path, function.name
-        roots = '&sk_task_roots' if self.tasks else 'NULL'
+        roots = '&sk_fs_roots' if ('std', 'fs') in self.sources else 'NULL'
+        if self.tasks:
+            roots = '&sk_task_roots'
         return f"{self._function_symbol(*key)}({roots if key in self.collectors else ''})"
 
     def _prototype(self, function: ast.FunctionDecl) -> str:
@@ -528,8 +541,9 @@ class CEmitter:
         if (function.module_path, function.name) in self.collectors:
             parts.insert(0, "const sk_root *sk_parent")
         parameters = ", ".join(parts) or "void"
+        storage = 'SK_INLINE' if function.body is None and function.module_path in NATIVE_MODULES else 'static'
         return (
-            f"static {self._c_type(function.resolved_return_type)} "
+            f"{storage} {self._c_type(function.resolved_return_type)} "
             f"{self._function_symbol(function.module_path, function.name)}({parameters})"
         )
 
@@ -1340,6 +1354,11 @@ class CEmitter:
         if isinstance(expression, ast.BoolExpr):
             return "true" if expression.value else "false"
         if isinstance(expression, ast.StringExpr):
+            if len(expression.value) >= 256:
+                data = expression.value.encode('utf-8')
+                if len(data) >= 1024:
+                    symbol = self.large_literals.setdefault(data, f'sk_literal_bytes_{len(self.large_literals)}')
+                    return f'sk_view((const char *){symbol}, sizeof({symbol}) - 1)'
             return f"SK_LITERAL({self._c_string(expression.value)})"
         if isinstance(expression, ast.InterpolatedExpr):
             if len(expression.parts) == 1:

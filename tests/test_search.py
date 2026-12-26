@@ -114,6 +114,66 @@ class SearchTests(unittest.TestCase):
         stdin = ''.join(f'{s}|{p}\n' for s, p in rows).encode()
         self.assertEqual(self.invoke(data=stdin).decode().splitlines(), expected)
 
+    def test_find_bytes_at_offsets_matches_python_on_binary_and_repetitions(self):
+        self.build("""
+            import std.search;
+            func main() {
+                let all = read_stdin_bytes();
+                var pos = 0;
+                while pos < len(all) {
+                    let n = byte_at(all, pos) * 256 + byte_at(all, pos + 1);
+                    let m = byte_at(all, pos + 2) * 256 + byte_at(all, pos + 3);
+                    let offset = byte_at(all, pos + 4) - 1;
+                    pos = pos + 5;
+                    let hay = slice(all, pos, pos + n);
+                    pos = pos + n;
+                    let needle = slice(all, pos, pos + m);
+                    pos = pos + m;
+                    print(std.search.find_bytes(hay, needle, offset));
+                }
+                assert(std.search.find_bytes(all, all, 4294967296) == -1, "large start");
+                assert(std.search.find_bytes(all, all, -1) == -1, "negative start");
+            }
+        """, stress=True)
+        rng = random.Random(1207)
+        wire = bytearray()
+        expected = []
+
+        def add(data, needle, start):
+            wire.extend(len(data).to_bytes(2, 'big') + len(needle).to_bytes(2, 'big') + bytes([start + 1]))
+            wire.extend(data + needle)
+            expected.append(-1 if start < 0 else data.find(needle, start))
+
+        # All offsets when there are fewer than 16 candidates, even if the
+        # data fills both overlapping vector loads. Include false end pairs.
+        for n in range(2, 33):
+            needle = b'a' + b'X' * (n - 2) + b'b'
+            for count in range(1, 17):
+                for at in range(count):
+                    add(b'@' + b'a' * at + needle + b'b' * (count - at - 1), needle, 1)
+                add(b'a' * count + b'b' * (n - 1), needle, 0)
+        for n in (0, 1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 34, 63, 64, 65, 100, 257):
+            for k in range(90):
+                pattern = rng.choice([b'a', b'ab', b'aba', b'\0\xff', rng.randbytes(13)])
+                needle = (pattern * (n + 1))[:n]
+                prefix = (pattern * 130)[:k]
+                if k % 3:
+                    needle = needle[:n // 2] + b'\xf7' + needle[n // 2 + 1:]
+                add(prefix + needle + prefix, needle, k % 41 - 1)
+                add(prefix + needle, needle, 0)
+                add(prefix + needle, needle + b'x', 0)
+        for _ in range(6000):
+            alphabet = rng.choice((2, 3, 9, 256))
+            hay = bytes(rng.randrange(alphabet) for _ in range(rng.randrange(500)))
+            start = rng.randrange(-1, 95)
+            offset = rng.randrange(len(hay) + 1)
+            needle = hay[offset:offset + rng.randrange(180)]
+            add(hay, needle, start)
+            add(hay, needle + b'\x01', start)
+        add(b'a' * 65000, b'a' * 32000 + b'b', 0)
+        add(b'ab' * 32000 + b'abc', b'ab' * 10000 + b'abc', 1)
+        self.assertEqual([int(line) for line in self.invoke(data=wire).splitlines()], expected)
+
     def test_cursor_branches_and_compiled_binary_pattern_survive_collection(self):
         self.build('''
             import std.search; import std.result;

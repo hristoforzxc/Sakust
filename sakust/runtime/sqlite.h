@@ -5,9 +5,12 @@
 #include <sqlite3.h>
 #endif
 
+typedef enum { SK_SQL_WRITE, SK_SQL_READING, SK_SQL_DONE, SK_SQL_FAILED } sk_sql_state;
+
 typedef struct sk_sqlite_command {
     int64_t id;
     sqlite3_stmt *stmt;
+    sk_sql_state state;
     struct sk_sqlite_command *next;
 } sk_sqlite_command;
 
@@ -223,11 +226,13 @@ static sk_sqlite_Status sk_sqlite_exec(sk_sqlite_Database handle, sk_string sql,
     return status;
 }
 
-static sk_sqlite_PrepareResult sk_sqlite_prepare_exec(sk_sqlite_Database handle, sk_string sql) {
+// Reads and writes share a connection-local registry and a never-reused id.
+static sk_sqlite_PrepareResult sk_sqlite_register(sk_sqlite_Database handle, sk_string sql, sk_array *bindings) {
     sk_sqlite_PrepareResult result = {0};
     sk_sqlite_entry *entry = *sk_sqlite_find(handle);
     sqlite3_stmt *stmt = NULL;
-    sk_sqlite_Status status = sk_sqlite_prepare(entry ? entry->db : NULL, sql, false, &stmt);
+    sk_sqlite_Status status = sk_sqlite_prepare(entry ? entry->db : NULL, sql, bindings != NULL, &stmt);
+    if (status.sk_f_ok && bindings) status = sk_sqlite_bind_all(stmt, bindings);
     if (status.sk_f_ok && entry->serial == INT64_MAX)
         status = sk_sqlite_error(SQLITE_FULL, "SQLite statement counter exhausted");
     sk_sqlite_command *item = NULL;
@@ -240,6 +245,7 @@ static sk_sqlite_PrepareResult sk_sqlite_prepare_exec(sk_sqlite_Database handle,
     } else {
         item->id = ++entry->serial;
         item->stmt = stmt;
+        item->state = bindings ? SK_SQL_READING : SK_SQL_WRITE;
         item->next = entry->commands;
         entry->commands = item;
         result.sk_f_value.sk_f_token.sk_f_database = handle;
@@ -251,16 +257,27 @@ static sk_sqlite_PrepareResult sk_sqlite_prepare_exec(sk_sqlite_Database handle,
     return result;
 }
 
-static sk_sqlite_command **sk_sqlite_lookup(sk_sqlite_Statement handle) {
-    sk_sqlite_entry *entry = *sk_sqlite_find(handle.sk_f_token.sk_f_database);
+static sk_sqlite_PrepareResult sk_sqlite_prepare_exec(sk_sqlite_Database handle, sk_string sql) {
+    return sk_sqlite_register(handle, sql, NULL);
+}
+
+static sk_sqlite_CursorResult sk_sqlite_cursor(sk_sqlite_Database handle, sk_string sql, sk_array *params) {
+    sk_sqlite_PrepareResult prepared = sk_sqlite_register(handle, sql, params);
+    sk_sqlite_Cursor cursor = {prepared.sk_f_value.sk_f_token};
+    sk_sqlite_CursorResult result = {prepared.sk_f_ok, cursor, prepared.sk_f_code, prepared.sk_f_error};
+    return result;
+}
+
+static sk_sqlite_command **sk_sqlite_lookup(sk_sqlite_StatementToken token, bool read) {
+    sk_sqlite_entry *entry = *sk_sqlite_find(token.sk_f_database);
     if (!entry) return NULL;
     sk_sqlite_command **slot = &entry->commands;
-    while (*slot && (*slot)->id != handle.sk_f_token.sk_f_id) slot = &(*slot)->next;
-    return *slot ? slot : NULL;
+    while (*slot && (*slot)->id != token.sk_f_id) slot = &(*slot)->next;
+    return *slot && ((*slot)->state != SK_SQL_WRITE) == read ? slot : NULL;
 }
 
 static sk_sqlite_Status sk_sqlite_execute(sk_sqlite_Statement handle, sk_array *params) {
-    sk_sqlite_command **slot = sk_sqlite_lookup(handle);
+    sk_sqlite_command **slot = sk_sqlite_lookup(handle.sk_f_token, false);
     if (!slot) return sk_sqlite_error(SQLITE_MISUSE, "closed SQLite statement");
     sqlite3_stmt *stmt = (*slot)->stmt;
     sk_sqlite_Status status = sk_sqlite_run(stmt, params);
@@ -273,9 +290,9 @@ static sk_sqlite_Status sk_sqlite_execute(sk_sqlite_Statement handle, sk_array *
     return status;
 }
 
-static sk_sqlite_Status sk_sqlite_finalize(sk_sqlite_Statement handle) {
-    sk_sqlite_command **slot = sk_sqlite_lookup(handle);
-    if (!slot) return sk_sqlite_error(SQLITE_MISUSE, "closed SQLite statement");
+static sk_sqlite_Status sk_sqlite_drop(sk_sqlite_StatementToken token, bool read) {
+    sk_sqlite_command **slot = sk_sqlite_lookup(token, read);
+    if (!slot) return sk_sqlite_error(SQLITE_MISUSE, read ? "closed SQLite cursor" : "closed SQLite statement");
     sk_sqlite_command *item = *slot;
     *slot = item->next;
     int rc = sqlite3_finalize(item->stmt);
@@ -284,8 +301,34 @@ static sk_sqlite_Status sk_sqlite_finalize(sk_sqlite_Statement handle) {
     return sk_sqlite_ok();
 }
 
-static sk_sqlite_Status sk_sqlite_row(sqlite3_stmt *stmt, sk_array *rows) {
-    sk_array *row = sk_array_make(sizeof(sk_sqlite_Value), sk_sqlite_Value_trace, 0);
+static sk_sqlite_Status sk_sqlite_finalize(sk_sqlite_Statement handle) {
+    return sk_sqlite_drop(handle.sk_f_token, false);
+}
+
+static sk_sqlite_Status sk_sqlite_finish(sk_sqlite_Cursor cursor) {
+    return sk_sqlite_drop(cursor.sk_f_token, true);
+}
+
+static sk_sqlite_Status sk_sqlite_restart(sk_sqlite_Cursor cursor, sk_array *params) {
+    sk_sqlite_command **slot = sk_sqlite_lookup(cursor.sk_f_token, true);
+    if (!slot) return sk_sqlite_error(SQLITE_MISUSE, "closed SQLite cursor");
+    sk_sqlite_command *item = *slot;
+    item->state = SK_SQL_FAILED;
+    int rc = sqlite3_reset(item->stmt);
+    int clear = sqlite3_clear_bindings(item->stmt);
+    if (rc != SQLITE_OK) return sk_sqlite_error(rc, sqlite3_errstr(rc));
+    if (clear != SQLITE_OK) return sk_sqlite_error(clear, sqlite3_errstr(clear));
+    sk_sqlite_Status status = sk_sqlite_bind_all(item->stmt, params);
+    if (status.sk_f_ok) item->state = SK_SQL_READING;
+    else sqlite3_clear_bindings(item->stmt);
+    return status;
+}
+
+static sk_array *sk_sqlite_values(void) {
+    return sk_array_make(sizeof(sk_sqlite_Value), sk_sqlite_Value_trace, 0);
+}
+
+static sk_sqlite_Status sk_sqlite_row(sqlite3_stmt *stmt, sk_array *row) {
     int cols = sqlite3_column_count(stmt);
     sk_array_reserve(row, cols);
     for (int i = 0; i < cols; ++i) {
@@ -318,8 +361,38 @@ static sk_sqlite_Status sk_sqlite_row(sqlite3_stmt *stmt, sk_array *rows) {
         }
         sk_array_push(row, &value, sizeof(value));
     }
-    sk_array_push(rows, &row, sizeof(row));
     return sk_sqlite_ok();
+}
+
+static sk_sqlite_Row sk_sqlite_next(sk_sqlite_Cursor cursor) {
+    sk_sqlite_command **slot = sk_sqlite_lookup(cursor.sk_f_token, true);
+    sk_array *values = sk_sqlite_values();
+    sk_sqlite_Status status = sk_sqlite_ok();
+    bool done = false;
+    if (!slot) status = sk_sqlite_error(SQLITE_MISUSE, "closed SQLite cursor");
+    else {
+        sk_sqlite_command *item = *slot;
+        if (item->state == SK_SQL_DONE) done = true;
+        else if (item->state == SK_SQL_FAILED)
+            status = sk_sqlite_error(SQLITE_MISUSE, "SQLite cursor must be restarted");
+        else {
+            int rc = sqlite3_step(item->stmt);
+            if (rc == SQLITE_ROW) status = sk_sqlite_row(item->stmt, values);
+            else if (rc == SQLITE_DONE) done = true;
+            else status = sk_sqlite_error(rc, sqlite3_errmsg(sqlite3_db_handle(item->stmt)));
+            if (done || !status.sk_f_ok) {
+                // End the read snapshot even when conversion of a column failed.
+                // Never step past DONE: some SQLite builds implicitly restart.
+                rc = sqlite3_reset(item->stmt);
+                if (status.sk_f_ok && rc != SQLITE_OK) status = sk_sqlite_error(rc, sqlite3_errstr(rc));
+                sqlite3_clear_bindings(item->stmt);
+                item->state = status.sk_f_ok ? SK_SQL_DONE : SK_SQL_FAILED;
+                if (!status.sk_f_ok) sk_array_clear(values);
+            }
+        }
+    }
+    sk_sqlite_Row result = {status.sk_f_ok, done && status.sk_f_ok, values, status.sk_f_code, status.sk_f_error};
+    return result;
 }
 
 static sk_sqlite_Result sk_sqlite_query(sk_sqlite_Database handle, sk_string sql, sk_array *params,
@@ -336,7 +409,11 @@ static sk_sqlite_Result sk_sqlite_query(sk_sqlite_Database handle, sk_string sql
         if (rc == SQLITE_DONE) break;
         if (rc != SQLITE_ROW) status = sk_sqlite_error(rc, sqlite3_errmsg(db));
         else if (sk_array_len(rows) == max_rows) status = sk_sqlite_error(SQLITE_TOOBIG, "row limit exceeded");
-        else status = sk_sqlite_row(stmt, rows);
+        else {
+            sk_array *row = sk_sqlite_values();
+            status = sk_sqlite_row(stmt, row);
+            if (status.sk_f_ok) sk_array_push(rows, &row, sizeof(row));
+        }
     }
     int rc = sqlite3_finalize(stmt);
     if (status.sk_f_ok && rc != SQLITE_OK) status = sk_sqlite_error(rc, sqlite3_errmsg(db));

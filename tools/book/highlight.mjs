@@ -2,7 +2,7 @@
 const keywords = new Set('func pub import let var return if else while for in break continue struct enum match extern defer true false'.split(' '));
 
 export function highlight(text, escape, prefix = '') {
-    const code = /\/\/[^\r\n]*|\/\*|\bf"|"(?:[^"\\\r\n]|\\[^\r\n])*"?|[A-Za-z_]\w*|\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?|./suy;
+    const code = /\/\/[^\r\n]*|\/\*|\bf"|""".*?(?:"""|$)|"(?:[^"\\\r\n]|\\[^\r\n])*"?|[A-Za-z_]\w*|\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?|./suy;
     const literal = /(?:[^{}"\\\r\n]|\\[^\r\n]|\{\{|\}\})+|./suy;
     // One entry per f-string. null denotes literal text, a number counts
     // braces inside its current expression (Map and struct literals).

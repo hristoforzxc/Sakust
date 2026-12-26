@@ -7,9 +7,10 @@ static sk_line_result sk_csv_stream_raw(sk_csv_stream_Source source, bool first,
         return result;
     }
     FILE *file = stdin;
+    sk_fs_entry *e = NULL;
     bool *after_cr = &sk_stdin_after_cr;
     if (source.sk_tag == sk_csv_stream_Source_File) {
-        sk_fs_entry *e = *sk_fs_find(source.sk_data.sk_f_File.sk_f_token.sk_f_id, false);
+        e = *sk_fs_find(source.sk_data.sk_f_File.sk_f_token.sk_f_id, false);
         if (!e) {
             result.sk_f_error = SK_LITERAL("closed file handle");
             return result;
@@ -17,7 +18,11 @@ static sk_line_result sk_csv_stream_raw(sk_csv_stream_Source source, bool first,
         file = e->file;
         after_cr = &e->after_cr;
     }
-    sk_finish_cr(file, after_cr);
+    if (e) {
+        sk_fs_finish_cr(e);
+        // On an error CSV can stop before a record or scalar boundary.
+        e->checked_lines = false;
+    } else sk_finish_cr(file, after_cr);
     enum { START, PLAIN, QUOTED, AFTER_QUOTE } state = START;
     size_t length = 0, capacity = 0, prefix = 0;
     sk_buffer *buffer = NULL;
@@ -28,7 +33,11 @@ static sk_line_result sk_csv_stream_raw(sk_csv_stream_Source source, bool first,
 #define SK_CSV_GETC fgetc
 #endif
     int c;
-    while ((c = SK_CSV_GETC(file)) != EOF) {
+    for (;;) {
+        if (e && e->window.length) {
+            c = (unsigned char)e->window.data[0];
+            sk_fs_advance(e, 1);
+        } else if ((c = SK_CSV_GETC(file)) == EOF) break;
         if (state != QUOTED && (c == '\r' || c == '\n')) {
             *after_cr = c == '\r';
             break;

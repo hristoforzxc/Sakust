@@ -12,6 +12,13 @@ ALLOCATING_BUILTINS = frozenset({
 })
 
 
+# These primitives only examine existing buffers and return scalar fields.
+READ_ONLY_NATIVE = frozenset({
+    (('std', 'search'), 'byte'), (('std', 'search'), 'find_bytes'),
+    (('std', 'scan'), 'integer'), (('std', 'scan'), 'integer_field'),
+})
+
+
 def effects(node):
     """Yield None for allocation or a concrete call target for a possible one."""
     for node in ast.walk(node):
@@ -38,9 +45,8 @@ def collecting_functions(signatures):
     for key, signature in signatures.items():
         if not signature.declaration.type_parameters:
             if (signature.declaration.body is None and key[0] in NATIVE_MODULES
-                    and key != (('std', 'search'), 'byte')):
+                    and key not in READ_ONLY_NATIVE):
                 # Runtime calls can return managed arrays, strings and structs.
-                # The search primitive only reads an existing buffer with memchr.
                 callers.setdefault(None, set()).add(key)
             for target in effects(signature.declaration.body):
                 callers.setdefault(target, set()).add(key)

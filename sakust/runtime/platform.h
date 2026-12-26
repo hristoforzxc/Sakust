@@ -39,7 +39,11 @@ static bool sk_valid_utf8(const char *data, size_t length) {
         unsigned char lead = bytes[i++];
         if (lead < 0x80) continue;
         if (lead < 0xc2 || lead > 0xf4) return false;
-        size_t extra = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+        if (lead < 0xe0) {
+            if (i == length || (bytes[i++] & 0xc0) != 0x80) return false;
+            continue;
+        }
+        size_t extra = lead < 0xf0 ? 2 : 3;
         if (length - i < extra) return false;
         if ((lead == 0xe0 && bytes[i] < 0xa0) || (lead == 0xed && bytes[i] >= 0xa0) ||
             (lead == 0xf0 && bytes[i] < 0x90) || (lead == 0xf4 && bytes[i] >= 0x90)) return false;
