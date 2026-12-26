@@ -1,0 +1,98 @@
+// Fold a log of fixed-width delivery events into per-chat watermarks.
+// Each little-endian record is (chat, sequence, kind, payload_bytes).
+import std.binary;
+import std.fs;
+import std.result;
+
+struct Chat {
+    sequence: Int;
+    unread: Int;
+    bytes: Int;
+}
+
+func summarize(path: String, size: Int) -> Result<String, String> {
+    let file = std.fs.open(path);
+    if !file.ok {
+        return ::Err(file.error);
+    }
+    defer std.fs.close(file.value);
+    var chats: Array<Chat> = [];
+    reserve(chats, size);
+    for i in 0..size {
+        push(chats, Chat { sequence: 0, unread: 0, bytes: 0 });
+    }
+    var received = 0;
+    var skipped = 0;
+    while true {
+        let block = std.fs.read(file.value, 65536);
+        if !block.ok {
+            return ::Err(block.error);
+        }
+        if block.done {
+            break;
+        }
+        let data = block.value;
+        if len(data) % 16 != 0 {
+            return ::Err("incomplete event");
+        }
+        var offset = 0;
+        while offset < len(data) {
+            let chat = std.binary.u32le(data, offset);
+            let seq = std.binary.u32le(data, offset + 4);
+            let kind = std.binary.u32le(data, offset + 8);
+            let bytes = std.binary.u32le(data, offset + 12);
+            offset = offset + 16;
+            if chat >= size || seq == 0 || kind > 2 || bytes > 16777216 || kind == 2 && bytes != 0 {
+                return ::Err(f"invalid event {received + skipped + 1}");
+            }
+            let prev = chats[chat];
+            if seq <= prev.sequence {
+                skipped = skipped + 1;
+                continue;
+            }
+            received = received + 1;
+            var pending = prev.unread;
+            if kind == 0 {
+                pending = pending + 1;
+            } else if kind == 2 {
+                pending = 0;
+            }
+            chats[chat] = Chat { sequence: seq, unread: pending, bytes: prev.bytes + bytes };
+        }
+    }
+    var active = 0;
+    var unread = 0;
+    var traffic = 0;
+    var watermark = 0;
+    for i, row in chats {
+        if row.sequence > 0 {
+            active = active + 1;
+        }
+        unread = unread + row.unread;
+        traffic = traffic + row.bytes;
+        watermark = watermark + row.sequence * (i + 1);
+    }
+    return ::Ok(f"{received}\t{skipped}\t{active}\t{unread}\t{traffic}\t{watermark}");
+}
+
+func main() -> Int {
+    if arg_count() != 2 {
+        eprint("usage: chat_events EVENTS.bin CHAT_COUNT");
+        return 2;
+    }
+    let count = try_parse_int(arg_at(1));
+    if !count.ok || count.value < 1 || count.value > 32768 {
+        eprint("expected 1..32768 chats");
+        return 2;
+    }
+    match summarize(arg_at(0), count.value) {
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+        Ok(value) {
+            print(value);
+            return 0;
+        }
+    }
+}

@@ -8,6 +8,9 @@ on:
       - 'benchmarks/rattle/get.sh'
       - 'benchmarks/rattle/report.py'
       - 'benchmarks/history/**'
+      - 'benchmarks/events/**'
+      - 'benchmarks/chat_events.py'
+      - 'examples/chat_events.sak'
       - 'benchmarks/history_scan.py'
       - 'benchmarks/history_profile.py'
       - 'benchmarks/process_sample.*'
@@ -66,6 +69,25 @@ jobs:
         with:
           name: history-linux
           path: history-linux.json
+          if-no-files-found: error
+      - name: Replay binary delivery events, handling retries and read receipts
+        run: |
+          set -eo pipefail
+          (
+            set -e
+            python3 -B -u benchmarks/chat_events.py --baseline baseline \
+              --rattle rattle-bin --rattle-sources upstream \
+              --static --rows 1000000 --cycles 1 --output events-linux.json
+            python3 -B benchmarks/chat_events.py --verify events-linux.json
+          ) 2>&1 | tee "$RUNNER_TEMP/compare.log"
+      - name: Report event times, memory and samples
+        run: |
+          python3 benchmarks/rattle/report.py events-linux.json
+          python3 benchmarks/rattle/report.py events-linux.json 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: events-linux
+          path: events-linux.json
           if-no-files-found: error
       - name: Compare C compiler inlining and optimization policies
         run: python3 -B -u benchmarks/history_profile.py

@@ -26,20 +26,21 @@ def rows(data):
 def main():
     raw = Path(sys.argv[1]).read_bytes()
     data = json.loads(raw)
+    label = 'events' if data['schema'] == 'events/1' else 'history'
     if len(sys.argv) == 3:
         # One check annotation accepts up to 4096 characters. Keep each
         # section under the per-step limit, even on high sample counts.
         section = int(sys.argv[2])
         packed = b64encode(lzma.compress(raw)).decode('ascii')
         for i in range(section * 36000, min(len(packed), (section + 1) * 36000), 4000):
-            print(f'::notice title=Sample data::history.json xz/base64 {i:06d} {packed[i:i+4000]}')
+            print(f'::notice title=Sample data::{label}.json xz/base64 {i:06d} {packed[i:i+4000]}')
         return
     summary = '\n'.join(rows(data))
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
         print(summary, file=f)
-    print('::notice title=History results::' + summary.replace('%', '%25').replace('\n', '%0A'))
+    print(f'::notice title={label} results::' + summary.replace('%', '%25').replace('\n', '%0A'))
     # Public check annotations also allow verification without signing in to download artifacts.
-    print(f'::notice title=History data::history.json sha256={sha256(raw).hexdigest()}')
+    print(f'::notice title={label} data::{label}.json sha256={sha256(raw).hexdigest()}')
 
 
 if __name__ == '__main__':
