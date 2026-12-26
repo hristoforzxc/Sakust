@@ -10,6 +10,7 @@ on:
       - 'benchmarks/history/**'
       - 'benchmarks/history_scan.py'
       - 'benchmarks/process_sample.py'
+      - 'benchmarks/run_benchmarks.py'
       - 'examples/history_scan.sak'
       - 'sakust/**'
   workflow_dispatch:
@@ -39,6 +40,7 @@ jobs:
           set -eo pipefail
           (
             set -e
+            python3 -B -m unittest discover -s tests -p test_history_benchmark.py -v
             bash benchmarks/rattle/get.sh
             python3 -B -u benchmarks/history_scan.py --baseline baseline \
               --rattle rattle-bin --rattle-sources upstream \

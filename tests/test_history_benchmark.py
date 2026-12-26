@@ -4,6 +4,7 @@ import contextlib
 from copy import deepcopy
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -27,6 +28,16 @@ class HistoryBenchmarkTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
+
+    @unittest.skipIf(os.name == 'nt', 'Unix rustup uses symlinks')
+    def test_rustc_keeps_proxy_name(self):
+        rustup = self.folder / 'rustup'
+        rustup.write_text('#!/bin/sh\ntest "$(basename "$0")" = rustc || exit 3\necho "rustc driver"\n')
+        rustup.chmod(0o755)
+        rustc = self.folder / 'rustc'
+        rustc.symlink_to(rustup)
+        with patch.dict(os.environ, PATH=str(self.folder) + os.pathsep + os.environ['PATH']):
+            self.assertEqual(history._find_rustc(), (rustc, 'rustc driver'))
 
     def test_schedule_balances_pairs_and_positions(self):
         for size in range(2, 10):

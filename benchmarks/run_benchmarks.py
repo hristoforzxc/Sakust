@@ -118,7 +118,9 @@ def _find_rustc() -> tuple[Path, str]:
     seen: set[Path] = set()
     failures: list[str] = []
     for candidate in candidates:
-        candidate = candidate.resolve() if candidate.exists() else candidate
+        # rustup dispatches by argv[0]. Resolving its rustc symlink invokes
+        # the toolchain manager itself instead of the compiler on Linux.
+        candidate = candidate.absolute() if candidate.exists() else candidate
         if candidate in seen:
             continue
         seen.add(candidate)
