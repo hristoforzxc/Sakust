@@ -11,7 +11,8 @@ import lzma
 
 def rows(data):
     yield f"{data['cpu']}, {data['platform']}"
-    yield f"{data['runs']} measured runs per case. Rattle uses the Rust dialect with --unproved -O3."
+    note = ' Rattle uses the Rust dialect with --unproved -O3.' if 'Rattle' in data['builds'] else ''
+    yield f"{data['runs']} measured runs per case.{note}"
     yield ''
     yield '| Input | Program | Median ms | p95 ms | CPU ms | Median peak RSS KiB |'
     yield '| --- | --- | ---: | ---: | ---: | ---: |'
@@ -26,7 +27,7 @@ def rows(data):
 def main():
     raw = Path(sys.argv[1]).read_bytes()
     data = json.loads(raw)
-    label = 'events' if data['schema'] == 'events/1' else 'history'
+    label = {'events/1': 'events', 'jsonl/1': 'jsonl', 2: 'history'}[data['schema']]
     if len(sys.argv) == 3:
         # One check annotation accepts up to 4096 characters. Keep each
         # section under the per-step limit, even on high sample counts.

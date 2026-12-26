@@ -14,6 +14,10 @@ on:
       - 'benchmarks/history_scan.py'
       - 'benchmarks/history_profile.py'
       - 'benchmarks/events_profile.py'
+      - 'benchmarks/jsonl_measure.py'
+      - 'benchmarks/jsonl_bench.py'
+      - 'benchmarks/jsonl/**'
+      - 'examples/jsonl_get.sak'
       - 'benchmarks/process_sample.*'
       - 'benchmarks/run_benchmarks.py'
       - 'examples/history_scan.sak'
@@ -90,6 +94,24 @@ jobs:
           name: events-linux
           path: events-linux.json
           if-no-files-found: error
+      - name: Measure JSON Lines with one and four workers
+        run: |
+          set -eo pipefail
+          (
+            set -e
+            cargo fetch --locked --manifest-path benchmarks/jsonl/Cargo.toml
+            python3 -B -u benchmarks/jsonl_measure.py --baseline baseline --output jsonl-linux.json
+            python3 -B benchmarks/jsonl_measure.py --verify jsonl-linux.json
+          ) 2>&1 | tee "$RUNNER_TEMP/compare.log"
+      - name: Report JSON Lines time, memory and samples
+        run: |
+          python3 benchmarks/rattle/report.py jsonl-linux.json
+          python3 benchmarks/rattle/report.py jsonl-linux.json 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: jsonl-linux
+          path: jsonl-linux.json
+          if-no-files-found: error
       - name: Compare C compiler inlining and optimization policies
         run: |
           python3 -B -u benchmarks/events_profile.py
@@ -98,3 +120,52 @@ jobs:
         name: Show diagnostics
         run: |
           tail -9 "$RUNNER_TEMP/compare.log" | cut -c1-800 | sed 's/^/::error::/'
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3a9f3bc16882b144e557731f3fc7c7ca5d2343b4
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Measure Windows programs
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          & {
+            cargo fetch --locked --manifest-path benchmarks/jsonl/Cargo.toml
+            python -B -u benchmarks/history_scan.py --baseline baseline --rows 300000 --cycles 2 --output history-windows.json
+            python -B -u benchmarks/chat_events.py --baseline baseline --rows 1000000 --cycles 2 --output events-windows.json
+            python -B -u benchmarks/jsonl_measure.py --baseline baseline --output jsonl-windows.json
+          } 2>&1 | Tee-Object -FilePath compare.log
+      - name: Report history
+        run: |
+          python benchmarks/rattle/report.py history-windows.json
+          python benchmarks/rattle/report.py history-windows.json 0
+      - name: Report binary events
+        run: |
+          python benchmarks/rattle/report.py events-windows.json
+          python benchmarks/rattle/report.py events-windows.json 0
+      - name: Report JSON Lines
+        run: |
+          python benchmarks/rattle/report.py jsonl-windows.json
+          python benchmarks/rattle/report.py jsonl-windows.json 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-reports
+          path: '*-windows.json'
+          if-no-files-found: error
+      - if: failure()
+        name: Show Windows diagnostics
+        run: |
+          if (Test-Path -LiteralPath compare.log) {
+            Get-Content -LiteralPath compare.log -Tail 9 | ForEach-Object { Write-Output "::error::$_" }
+          }

@@ -50,9 +50,9 @@ if sys.platform == 'win32':
             raise RuntimeError('missing Windows memory counters')
         return Sample(wall, (ticks(kernel) + ticks(user)) * 100, m.peak_ws, m.peak_commit)
 
-    def run(command, out, err, timeout):
+    def run(command, out, err, timeout, stdin):
         start = perf_counter_ns()
-        with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=err) as child:
+        with subprocess.Popen(command, stdin=stdin, stdout=out, stderr=err) as child:
             try:
                 return measure(child, start, timeout), child.returncode
             except BaseException:
@@ -75,12 +75,12 @@ elif sys.platform == 'linux':
                         Path(__file__).with_suffix('.c'), '-o', binary], check=True, timeout=60)
         return binary
 
-    def run(command, out, err, timeout):
+    def run(command, out, err, timeout, stdin):
         if not os.path.isabs(command[0]):
             raise ValueError('use the absolute path of the executable')
         with TemporaryFile() as counters:
             fd = counters.fileno()
-            with subprocess.Popen([launcher(), str(fd), *command], stdin=subprocess.DEVNULL, stdout=out,
+            with subprocess.Popen([launcher(), str(fd), *command], stdin=stdin, stdout=out,
                                   stderr=err, pass_fds=(fd,), start_new_session=True) as child:
                 try:
                     status = child.wait(timeout=timeout)
@@ -100,12 +100,12 @@ elif sys.platform == 'linux':
             return Sample(wall, cpu, rss_kib * 1024 or None, None), status
 
 
-def sample(command: list[Path | str], expected: bytes, *, timeout=120) -> Sample:
+def sample(command: list[Path | str], expected: bytes, *, timeout=120, stdin=subprocess.DEVNULL) -> Sample:
     if sys.platform not in ('win32', 'linux'):
         raise RuntimeError('peak memory measurement requires Windows or Linux')
     # File capture prevents a blocked pipe from changing the child's timing.
     with TemporaryFile() as out, TemporaryFile() as err:
-        metrics, status = run(command, out, err, timeout)
+        metrics, status = run(command, out, err, timeout, stdin)
         out.seek(0)
         err.seek(0)
         actual, error = out.read(len(expected) + 1), err.read(512)

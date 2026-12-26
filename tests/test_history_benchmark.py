@@ -18,6 +18,7 @@ sys.path.insert(0, str(BENCH))
 try:
     import history_scan as history
     import provenance
+    import jsonl_measure as jsonl
     from process_sample import sample
 finally:
     sys.path.pop(0)
@@ -139,3 +140,57 @@ class HistoryBenchmarkTests(unittest.TestCase):
                 sample([python, '-S', '-c', code], b'')
         with self.assertRaises(subprocess.TimeoutExpired):
             sample([python, '-S', '-c', 'import time; time.sleep(20)'], b'', timeout=0.1)
+
+    @unittest.skipUnless(sys.platform in ('linux', 'win32'), 'OS process counters')
+    def test_regular_input_and_output_are_verified(self):
+        path = self.folder / 'input'
+        data = b'\x00\xff\r\n' * 65537
+        path.write_bytes(data)
+        command = [sys.executable, '-c', 'import sys;sys.stdout.buffer.write(sys.stdin.buffer.read())']
+        with path.open('rb') as f:
+            metrics = sample(command, data, stdin=f)
+            self.assertGreater(metrics.peak_rss_bytes, 0)
+            f.seek(0)
+            with self.assertRaises(RuntimeError):
+                sample(command, data[:-1], stdin=f)
+        sample(command, b'')
+
+    @unittest.skipUnless(sys.platform in ('linux', 'win32'), 'OS process counters')
+    def test_json_lines_runner_rejects_inconsistent_measurements(self):
+        from types import SimpleNamespace
+        from process_sample import Sample
+
+        source = b'1\n'
+        info = dict(rows=1, bytes=2, sha256=jsonl.sha256(source).hexdigest(), output_sha256='e' * 64)
+        names = list(jsonl.legacy.NAMES + jsonl.BASE)
+        builds = {}
+        for name in names:
+            row = dict(executable_bytes=100, executable_sha256='a' * 64, version='version',
+                       flags=jsonl.options(name, sys.platform))
+            if name.startswith('Sakust'):
+                row['emitted_c_sha256'] = jsonl.BASE_C if name in jsonl.BASE else 'c' * 64
+            builds[name] = row
+        inputs = [(key, info, source, b'') for key in ('small', 'wide')]
+        args = SimpleNamespace(cycles=1, baseline=None, output=self.folder / 'report.json')
+        commands = {name: [name] for name in names}
+        observation = Sample(900, 80, 2048, None if sys.platform == 'linux' else 1000)
+        with patch.object(jsonl, 'inputs', return_value=inputs), patch.object(jsonl, 'emitted', return_value='c' * 64):
+            with patch.object(jsonl, 'prepare', return_value=(commands, builds)), \
+                 patch.object(jsonl, 'sample', return_value=observation), contextlib.redirect_stdout(io.StringIO()):
+                jsonl.measure(self.folder, args)
+            report = json.loads(args.output.read_bytes())
+            for change in [('sources', {}), ('order', []), ('cycles', 0), ('cases', 'wide', 'input', 'rows', 7),
+                           ('builds', 'Sakust 1', 'emitted_c_sha256', 'a' * 64),
+                           ('builds', 'Rust 4', 'executable_sha256', '0' * 64),
+                           ('builds', 'Sakust 0.3.0 1', 'emitted_c_sha256', 'c' * 64),
+                           ('cases', 'wide', 'results', 'Rust 4', 'samples', 0, 'peak_rss_bytes', 0),
+                           ('cases', 'small', 'results', 'Node', 'samples', 0, 'output_sha256', 'b' * 64),
+                           ('cases', 'wide', 'results', 'Sakust 4', 'summary', 'median_ms', 1)]:
+                with self.subTest(change=change):
+                    broken = deepcopy(report)
+                    target = broken
+                    for part in change[:-2]:
+                        target = target[part]
+                    target[change[-2]] = change[-1]
+                    with self.assertRaises(ValueError):
+                        jsonl.verify(broken, self.folder)
