@@ -194,7 +194,9 @@ def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
         else:
             raise NativeCompilerError(f"unsupported target: {target}")
         if shared and target == 'wasm32-wasi':
-            command.extend(['-mexec-model=reactor', '-Wl,--strip-all'])
+            # The default 16 MiB C stack dominates small JS libraries. Heap
+            # buffers grow separately. A trapped instance is discarded by JS.
+            command.extend(['-mexec-model=reactor', '-Wl,--strip-all', '-Wl,-z,stack-size=1048576'])
         elif shared:
             command.extend(['-fPIC', '-fvisibility=hidden', '-dynamiclib' if sys.platform == 'darwin' else '-shared'])
         if threads and target != 'wasm32-wasi':

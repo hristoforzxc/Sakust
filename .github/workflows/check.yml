@@ -103,8 +103,9 @@ jobs:
         shell: bash
         run: |
           python -m sakust fmt --check examples/web_search/search.sak
-          python -m sakust lib examples/web_search/search.sak --js --export search
+          python -m sakust lib examples/web_search/search.sak --js --export search --export search_block
           node examples/web_search/demo.mjs
+          node tests/web_search.mjs
           node "$SAKUST_TSC" --strict --noEmit --module NodeNext --target ES2022 examples/web_search/client.mts
       - run: python benchmarks/verify.py
       - run: python benchmarks/check_results.py

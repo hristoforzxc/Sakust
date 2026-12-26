@@ -19,21 +19,22 @@
       <input type="search" id="query" value="чай" placeholder="Что ищем?" aria-label="Текст для поиска" autocomplete="off" spellcheck="false" maxlength="4096">
       <button id="run" type="submit">Найти</button>
     </form>
+    <progress id="progress" aria-label="Прочитано байтов" hidden></progress>
     <div class="columns">
       <section>
         <div class="heading"><h2>Сообщения</h2><button type="button" id="reset">Вернуть пример</button></div>
         <p id="filename"></p>
-        <textarea id="messages" aria-label="Сообщения" rows="10" spellcheck="false" maxlength="8388608">Вера, захватишь чай с мятой?
+        <textarea id="messages" aria-label="Сообщения" rows="10" spellcheck="false">Вера, захватишь чай с мятой?
 Я уже в кофейне у парка.
 Кто хотел какао?
 Для меня зелёный чай, спасибо!
 Сейчас принесу заказ.
 За дальним столиком есть места.
 А мой чай уже готов? 🍵</textarea>
-        <div class="file"><label for="file"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6v13h18V8H11L9 5H3z"/></svg>Выбрать файл<input id="file" type="file" accept=".txt,.log,text/plain"></label><span>UTF-8 · до 8 МиБ</span></div>
+        <div class="file"><label for="file"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6v13h18V8H11L9 5H3z"/></svg>Выбрать файл<input id="file" type="file" accept=".txt,.log,text/plain"></label><span>UTF-8 · чтение по частям</span></div>
       </section>
       <section>
-        <div class="heading"><h2 id="summary" role="status">Загружаю модуль…</h2><span id="time" title="Вызов Sakust, копирование данных и разбор ответа"></span></div>
+        <div class="heading"><h2 id="summary" role="status">Загружаю модуль…</h2><span id="time" title="Обработка блоков и разбор ответа без чтения с диска"></span></div>
         <ol id="hits"></ol>
         <p class="hint">Последние 20 совпадений, начиная с конца файла. Слева указан номер строки.</p>
       </section>

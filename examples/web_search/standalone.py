@@ -23,7 +23,7 @@ def render():
         return (HERE / name).read_text('utf-8')
 
     with TemporaryDirectory(prefix='sakust-web-') as temp:
-        wasm, js, _ = build_library(HERE / 'search.sak', ('search',), Path(temp) / 'search.wasm', js=True)
+        wasm, js, _ = build_library(HERE / 'search.sak', ('search', 'search_block'), Path(temp) / 'search.wasm', js=True)
         binary = b64encode(wasm.read_bytes()).decode('ascii')
         # Module workers from file:// have an opaque origin in Chromium.
         # Embed the generated runtime in a classic worker and omit the URL loader.
@@ -31,6 +31,8 @@ def render():
         if not separator:
             raise ValueError('Unexpected JS runtime format')
     worker = replace_once(read('worker.mjs'), "import { loadSakust } from './build/search.mjs';", module)
+    stream = replace_once(read('stream.mjs'), 'export class TranscriptSearch', 'class TranscriptSearch')
+    worker = replace_once(worker, "import { TranscriptSearch } from './stream.mjs';", stream)
     worker = replace_once(worker, 'const openLibrary = loadSakust;',
                           "const openLibrary = async () => createSakust(Uint8Array.from(atob('" + binary +
                           "'), c => c.charCodeAt(0)));")

@@ -1,5 +1,5 @@
-// One call per transcript. The source stays in a single byte buffer and only
-// the last limit matching lines need descriptors. Line numbers start at one.
+// Each call covers a whole transcript or one block of complete lines.
+// Only the last limit matching lines need descriptors. Line numbers start at one.
 import std.json;
 import std.result;
 import std.search;
@@ -10,6 +10,15 @@ struct Hit {
 }
 
 pub func search(data: Bytes, query: String, limit: Int) -> std.result.Result<String, String> {
+    return search_block(data, query, limit, 0);
+}
+
+// offset is the number of complete lines before this block. A leading BOM is
+// metadata only at the beginning of the file, and text in every later block.
+pub func search_block(data: Bytes, query: String, limit: Int, offset: Int) -> std.result.Result<String, String> {
+    if offset < 0 {
+        return ::Err("Номер предыдущей строки не может быть отрицательным.");
+    }
     if limit < 1 || limit > 100 {
         return ::Err("Выбери от 1 до 100 результатов.");
     }
@@ -23,9 +32,9 @@ pub func search(data: Bytes, query: String, limit: Int) -> std.result.Result<Str
     let needle = encode_utf8(query);
     var saved: Array<Hit> = [];
     var count = 0;
-    var line = 0;
+    var line = offset;
     var start = 0;
-    if len(data) >= 3 && byte_at(data, 0) == 239 && byte_at(data, 1) == 187 && byte_at(data, 2) == 191 {
+    if offset == 0 && len(data) >= 3 && byte_at(data, 0) == 239 && byte_at(data, 1) == 187 && byte_at(data, 2) == 191 {
         start = 3;
     }
     while start < len(data) {

@@ -67,6 +67,50 @@ def check(browser, url, shots=None):
     get('#run').click()
     expect(summary).to_have_text('Найдено 0 из 10000')
     expect(get('li')).to_have_count(0)
+    # Start an emoji one byte before the first boundary and finish without LF.
+    # Record exactly how much was read. A single full-file read must fail here.
+    page.evaluate('''() => {
+        window.reads = [];
+        const read = Blob.prototype.arrayBuffer;
+        Blob.prototype.arrayBuffer = function() {
+            window.reads.push(this.size);
+            return read.call(this);
+        };
+    }''')
+    get('#query').fill('🍵')
+    block = 1024 * 1024
+    row = b'a' * 63 + b'\n'
+    large = row * 16383 + b'x' * 63 + '🍵\r\n'.encode() + row * (16384 * 8) + '🍵 конец'.encode()
+    upload(large)
+    expect(summary).to_have_text('Найдено 2 из 147457', timeout=25000)
+    expect(get('li span')).to_have_text(['147457', '16384'])
+    expect(get('li div').first).to_have_text('🍵 конец')
+    expect(get('#progress')).to_be_hidden()
+    sizes = page.evaluate('window.reads')
+    assert sizes == [block] * 9 + [len(large) - 9 * block], sizes
+    # Stop while a read is pending and resume with a different input. A late
+    # response must never change the new search results or start another read.
+    page.evaluate('''() => {
+        const read = Blob.prototype.arrayBuffer;
+        Blob.prototype.arrayBuffer = function() {
+            Blob.prototype.arrayBuffer = read;
+            return new Promise(resolve => { window.resumeRead = () => resolve(read.call(this)); });
+        };
+    }''')
+    get('#run').click()
+    expect(get('#progress')).to_be_visible()
+    expect(get('#run')).to_have_text('Стоп')
+    get('#run').click()
+    expect(summary).to_have_text('Поиск остановлен')
+    expect(get('#progress')).to_be_hidden()
+    get('#reset').click()
+    expect(summary).to_have_text('Найдено 3 из 7')
+    page.evaluate('window.resumeRead()')
+    upload(b'')
+    expect(summary).to_have_text('Найдено 0 из 0')
+    upload(row * 16384 + b'\xff')
+    expect(summary).to_contain_text('UTF-8')
+    expect(get('li')).to_have_count(0)
     get('#reset').click()
     expect(summary).to_have_text('Найдено 3 из 7')
     expect(get('#messages')).to_be_visible()
@@ -74,7 +118,7 @@ def check(browser, url, shots=None):
     assert not errors, errors
     assert all(u.startswith(('blob:', url)) for u in requests), requests
     print('PASS', browser.version, url.split(':')[0], 'offline' if url.startswith('file:') else 'modules',
-          'UTF-8, latest matches, errors, mobile layout and local processing', flush=True)
+          'UTF-8, 9 MiB file, bounded reads, cancellation, recovery and mobile layout', flush=True)
 
 
 def main():
@@ -87,9 +131,9 @@ def main():
         args.screenshots.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(prefix='sakust-demo-') as folder, sync_playwright() as api:
         root = Path(folder)
-        for filename in ('index.html', 'app.mjs', 'worker.mjs', 'search.css'):
+        for filename in ('index.html', 'app.mjs', 'worker.mjs', 'stream.mjs', 'search.css'):
             shutil.copyfile(EXAMPLE / filename, root / filename)
-        build_library(EXAMPLE / 'search.sak', ('search',), root / 'build/search.wasm', js=True)
+        build_library(EXAMPLE / 'search.sak', ('search', 'search_block'), root / 'build/search.wasm', js=True)
         html = root / 'standalone.html'
         if args.html:
             shutil.copyfile(args.html, html)

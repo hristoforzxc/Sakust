@@ -48,9 +48,9 @@ def check(wheel: Path, *, with_js=False) -> None:
 
         if with_js:
             # Force the installed compiler and runtime to build outside the checkout.
-            for filename in ('search.sak', 'demo.mjs'):
+            for filename in ('search.sak', 'demo.mjs', 'stream.mjs'):
                 shutil.copyfile(ROOT / 'examples/web_search' / filename, cwd / filename)
-            run('lib', 'search.sak', '--js', '--export', 'search')
+            run('lib', 'search.sak', '--js', '--export', 'search', '--export', 'search_block')
             for suffix in ('.mjs', '.wasm', '.d.mts'):
                 if not (cwd / 'build' / ('search' + suffix)).stat().st_size:
                     raise ValueError('empty generated library file ' + suffix)
