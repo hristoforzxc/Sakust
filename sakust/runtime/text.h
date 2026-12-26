@@ -201,18 +201,29 @@ static sk_buffer *sk_text_buffer(uint64_t length) {
     return buffer;
 }
 
+// Caller has already rejected non-scalars and reserved the destination.
+SK_INLINE size_t sk_scalar_width(uint32_t cp) {
+    return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+}
+
+SK_INLINE size_t sk_encode_scalar(char *dest, uint32_t cp) {
+    size_t n = sk_scalar_width(cp);
+    static const unsigned char prefix[] = {0, 0, 0xc0, 0xe0, 0xf0};
+    for (size_t i = n - 1; i; --i) {
+        dest[i] = (char)(0x80 | (cp & 63));
+        cp >>= 6;
+    }
+    dest[0] = (char)(prefix[n] | cp);
+    return n;
+}
+
 static sk_string sk_utf8_char(int64_t value) {
     if (value <= 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff))
         sk_runtime_error("utf8_char requires a non-NUL Unicode scalar");
     uint32_t cp = (uint32_t)value;
-    size_t n = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    size_t n = sk_scalar_width(cp);
     sk_buffer *buffer = sk_text_buffer(n);
-    static const unsigned char prefix[] = {0, 0, 0xc0, 0xe0, 0xf0};
-    for (size_t i = n - 1; i; --i) {
-        buffer->data[i] = (char)(0x80 | (cp & 63));
-        cp >>= 6;
-    }
-    buffer->data[0] = (char)(prefix[n] | cp);
+    sk_encode_scalar(buffer->data, cp);
     return sk_publish(buffer, n, n);
 }
 

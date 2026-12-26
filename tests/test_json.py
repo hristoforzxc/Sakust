@@ -132,3 +132,55 @@ class JsonTests(unittest.TestCase):
         source = r'{"rows":[{"id":"\u0416"},{"id":null},{},{"id":42}]}'.encode()
         self.assertEqual(subprocess.check_output([exe], input=source, timeout=15),
                          'string:Ж\nnull:null\nmissing\nnumber:42\nfalse\n"😀"\n'.encode())
+
+    def test_string_boundaries_offsets_and_bounded_escape_memory(self):
+        source = self.root / 'tokens.sak'
+        source.write_text('''
+            import std.json;
+            func main() {
+                while true {
+                    let line = try_read_line();
+                    assert(line.ok, line.error);
+                    if line.done { break; }
+                    let doc = std.json.parse(line.value);
+                    if !doc.ok { print(f"{doc.offset}: {doc.error}"); continue; }
+                    print(std.json.stringify(doc.value));
+                }
+            }
+        ''', 'utf-8')
+        rows, outputs = [], []
+        rng = random.Random(303)
+        for size in range(65):
+            prefix = '"' + 'x' * size + 'ёж👋'
+            i = len(prefix.encode())
+            # Positions are bytes in the original source, not decoded characters.
+            for bad, offset, message in [
+                ('\\', i, 'invalid escape sequence'), ('\\x"', i, 'invalid escape sequence'),
+                ('\\u0f"', i, 'invalid Unicode escape'), ('\\ud800', i, 'unpaired UTF-16 surrogate'),
+                ('\\ud800\\u12ff"', i + 6, 'expected low UTF-16 surrogate'),
+                ('\\u0000"', i, 'NUL cannot be represented in a Sakust string'),
+                ('\\t\x1f"', i + 2, 'unescaped control character'), ('\\"', i + 2, 'unterminated string'),
+            ]:
+                rows.append(prefix + bad)
+                outputs.append(f'{offset}: {message}')
+            for escaped in (False, True):
+                text = prefix[1:] + ''.join(rng.choices('🫖\x01\t\b\fЁ/\\"\n\r\x1f', k=60))
+                rows.append(json.dumps(text, ensure_ascii=escaped))
+                outputs.append(json.dumps(text, ensure_ascii=False))
+        rows.extend(['"' + r'\uD83D\uDE03' * 12000 + '"', '"' + r'\n' * 80000 + '"'])
+        outputs.extend(['"' + '😃' * 12000 + '"', '"' + r'\n' * 80000 + '"'])
+        data = ('\n'.join(rows) + '\n').encode()
+        expected = ('\n'.join(outputs) + '\n').encode()
+        c = self.root / 'tokens.c'
+        exe = self.root / 'tokens.exe'
+        flags = '#define _POSIX_C_SOURCE 200809L\n#define SK_GC_STRESS 1\n'
+        flags += (ROOT / 'tests/heap_meter.h').read_text('ascii') + '\n'
+        code = compile_source_file(source).emit_c()
+        for mode in ('', '#define SK_JSON_SCALAR 1\n'):
+            with self.subTest(mode=mode):
+                c.write_text(flags + mode + code, 'ascii')
+                compile_c_file(c, exe)
+                result = subprocess.run([exe], input=data, capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertRegex(result.stderr, rb'^heap peak=\d+ live=0\n$')
+                self.assertEqual(result.stdout, expected)

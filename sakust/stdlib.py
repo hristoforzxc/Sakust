@@ -10,6 +10,7 @@ NATIVE_MODULES = {
     ('std', 'fs'): ('bcrypt', None),
     ('std', 'csv_stream'): (None, None),  # borrows the std.fs cursor
     ('std', 'http'): ('winhttp', 'curl'),
+    ('std', 'json'): (None, None),
     ('std', 'scan'): (None, None),
     ('std', 'search'): (None, None),
     ('std', 'server'): ('ws2_32', None),
@@ -19,7 +20,7 @@ NATIVE_MODULES = {
 }
 
 # These use only memory owned by the guest, including in the browser.
-PORTABLE_MODULES = frozenset({('std', 'binary'), ('std', 'scan'), ('std', 'search')})
+PORTABLE_MODULES = frozenset({('std', 'binary'), ('std', 'json'), ('std', 'scan'), ('std', 'search')})
 WASI_MODULES = PORTABLE_MODULES | frozenset({
     ('std', 'dir'), ('std', 'env'), ('std', 'fs'), ('std', 'csv_stream'), ('std', 'time'),
 })

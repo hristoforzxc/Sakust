@@ -11,6 +11,8 @@ struct Node {
 pub struct Value { tree: Array<Node>; index: Int; }
 pub struct Result { ok: Bool; value: Value; offset: Int; error: String; }
 
+enum Names { Linear; Indexed(Map<String, Bool>); }
+
 struct Token { data: String; next: Int; error: String; }
 
 func token(data: String, next: Int) -> Token {
@@ -58,68 +60,8 @@ func number(s: String, start: Int) -> Token {
     return token(slice(s, start, i), i);
 }
 
-func hex4(s: String, start: Int) -> Int {
-    var code = 0;
-    for i in start..start + 4 {
-        let c = peek(s, i);
-        code = code * 16;
-        if digit(c) { code = code + c - 48; continue; }
-        if c >= 65 && c <= 70 { code = code + c - 55; continue; }
-        if c >= 97 && c <= 102 { code = code + c - 87; continue; }
-        return -1;
-    }
-    return code;
-}
-
-func escape(s: String, start: Int) -> Token {
-    let c = peek(s, start + 1);
-    let i = start + 2;
-    if c == 34 || c == 47 || c == 92 { return token(slice(s, i - 1, i), i); }
-    if c == 98 { return token(utf8_char(8), i); }
-    if c == 102 { return token(utf8_char(12), i); }
-    if c == 110 { return token("\n", i); }
-    if c == 114 { return token("\r", i); }
-    if c == 116 { return token("\t", i); }
-    if c != 117 { return fail(start, "invalid escape sequence"); }
-    let first = hex4(s, i);
-    if first < 0 { return fail(start, "invalid Unicode escape"); }
-    if first == 0 { return fail(start, "NUL cannot be represented in a Sakust string"); }
-    if first < 55296 || first > 57343 { return token(utf8_char(first), i + 4); }
-    if first >= 56320 || peek(s, i + 4) != 92 || peek(s, i + 5) != 117 {
-        return fail(start, "unpaired UTF-16 surrogate");
-    }
-    let second = hex4(s, i + 6);
-    if second < 56320 || second > 57343 { return fail(i + 4, "expected low UTF-16 surrogate"); }
-    return token(utf8_char(65536 + (first - 55296) * 1024 + second - 56320), i + 10);
-}
-
-// Quote and backslash are ASCII, so a run ends on a UTF-8 boundary.
-func run_end(s: String, start: Int) -> Int {
-    var i = start;
-    while i < len(s) {
-        let c = byte_at(s, i);
-        if c == 34 || c == 92 || c < 32 { break; }
-        i = i + 1;
-    }
-    return i;
-}
-
-func quoted(s: String, start: Int) -> Token {
-    var i = run_end(s, start + 1);
-    let first = slice(s, start + 1, i);
-    if peek(s, i) == 34 { return token(first, i + 1); }
-    var parts = [first];
-    while i < len(s) {
-        if byte_at(s, i) == 34 { return token(join(parts, ""), i + 1); }
-        if byte_at(s, i) != 92 { return fail(i, "unescaped control character"); }
-        let decoded = escape(s, i);
-        if decoded.error != "" { return decoded; }
-        push(parts, decoded.data);
-        i = run_end(s, decoded.next);
-        if i > decoded.next { push(parts, slice(s, decoded.next, i)); }
-    }
-    return fail(i, "unterminated string");
-}
+// The tokenizer borrows unescaped strings and decodes escapes into one buffer.
+extern func quoted(s: String, start: Int) -> Token;
 
 func literal(s: String, start: Int, expected: String) -> Token {
     for i in 0..len(expected) {
@@ -135,7 +77,7 @@ func append_scalar(tree: Array<Node>, tag: String, key: String, item: Token) -> 
     return item;
 }
 
-func parse_value(s: String, start: Int, tree: Array<Node>, key: String, depth: Int, empty: Map<String, Bool>) -> Token {
+func parse_value(s: String, start: Int, tree: Array<Node>, key: String, depth: Int) -> Token {
     let c = peek(s, start);
     if c == 34 { return append_scalar(tree, "string", key, quoted(s, start)); }
     if c == 45 || digit(c) { return append_scalar(tree, "number", key, number(s, start)); }
@@ -144,7 +86,7 @@ func parse_value(s: String, start: Int, tree: Array<Node>, key: String, depth: I
     if c == 102 { return append_scalar(tree, "bool", key, literal(s, start, "false")); }
     if c != 91 && c != 123 { return fail(start, "expected a JSON value"); }
     if depth >= 64 { return fail(start, "maximum nesting depth is 64"); }
-    return group(s, start, tree, key, depth + 1, c == 123, empty);
+    return group(s, start, tree, key, depth + 1, c == 123);
 }
 
 // Only completed siblings belong to this object. Jump over their subtrees,
@@ -160,7 +102,7 @@ func index_names(tree: Array<Node>, first: Int) -> Map<String, Bool> {
     return names;
 }
 
-func group(s: String, start: Int, tree: Array<Node>, key: String, depth: Int, object: Bool, empty: Map<String, Bool>) -> Token {
+func group(s: String, start: Int, tree: Array<Node>, key: String, depth: Int, object: Bool) -> Token {
     var close = 93;
     var tag = "array";
     if object { close = 125; tag = "object"; }
@@ -168,8 +110,8 @@ func group(s: String, start: Int, tree: Array<Node>, key: String, depth: Int, ob
     push(tree, Node { tag: tag, key: key, data: "", next: 0 });
     var i = skip_space(s, start + 1);
     if peek(s, i) != close {
-        // Share a read-only placeholder until this object needs its own index.
-        var seen = empty;
+        // Small objects use sibling links and need no separate map.
+        var seen: Names = ::Linear;
         var count = 0;
         let linear_limit = 8;
         while true {
@@ -179,24 +121,28 @@ func group(s: String, start: Int, tree: Array<Node>, key: String, depth: Int, ob
                 let field = quoted(s, i);
                 if field.error != "" { return field; }
                 name = field.data;
-                if count < linear_limit {
-                    var pos = index + 1;
-                    while pos < len(tree) {
-                        let prev = tree[pos];
-                        if prev.key == name { return fail(i, "duplicate member name"); }
-                        pos = prev.next;
+                if count == linear_limit { seen = ::Indexed(index_names(tree, index + 1)); }
+                match seen {
+                    Linear {
+                        var pos = index + 1;
+                        while pos < len(tree) {
+                            let prev = tree[pos];
+                            if prev.key == name { return fail(i, "duplicate member name"); }
+                            pos = prev.next;
+                        }
                     }
-                } else {
-                    if count == linear_limit { seen = index_names(tree, index + 1); }
-                    if has(seen, name) { return fail(i, "duplicate member name"); }
-                    seen[name] = true;
+                    Indexed(names) {
+                        if has(names, name) { return fail(i, "duplicate member name"); }
+                        var entries = names;
+                        entries[name] = true;
+                    }
                 }
                 count = count + 1;
                 i = skip_space(s, field.next);
                 if peek(s, i) != 58 { return fail(i, "expected ':'"); }
                 i = skip_space(s, i + 1);
             }
-            let child = parse_value(s, i, tree, name, depth, empty);
+            let child = parse_value(s, i, tree, name, depth);
             if child.error != "" { return child; }
             i = skip_space(s, child.next);
             if peek(s, i) == close { break; }
@@ -214,7 +160,15 @@ func result(tree: Array<Node>, index: Int, pos: Int, error: String) -> Result {
 
 pub func parse(s: String) -> Result {
     var tree: Array<Node> = [];
-    let root = parse_value(s, skip_space(s, 0), tree, "", 0, {});
+    // Estimate only for containers. A long string still occupies a single node.
+    let start = skip_space(s, 0);
+    let c = peek(s, start);
+    if c == 91 || c == 123 {
+        var capacity = (len(s) - start) / 8 + 1;
+        if capacity > 128 { capacity = 128; }
+        reserve(tree, capacity);
+    }
+    let root = parse_value(s, start, tree, "", 0);
     if root.error != "" { return result([], -1, root.next, root.error); }
     let end = skip_space(s, root.next);
     if end != len(s) { return result([], -1, end, "trailing input"); }
@@ -275,15 +229,18 @@ pub func pointer(root: Value, path: String) -> Result {
         if byte_at(path, i) != 47 { return result([], -1, i, "expected '/' in pointer"); }
         i = i + 1;
         let start = i;
+        var escaped_name = false;
         while i < len(path) && byte_at(path, i) != 47 {
             if byte_at(path, i) == 126 {
+                escaped_name = true;
                 let c = peek(path, i + 1);
                 if c != 48 && c != 49 { return result([], -1, i, "invalid pointer escape"); }
                 i = i + 1;
             }
             i = i + 1;
         }
-        let key = replace(replace(slice(path, start, i), "~1", "/"), "~0", "~");
+        var key = slice(path, start, i);
+        if escaped_name { key = replace(replace(key, "~1", "/"), "~0", "~"); }
         if kind(current) == "array" {
             let n = try_parse_int(key);
             if !n.ok || !digit(peek(key, 0)) || (len(key) > 1 && peek(key, 0) == 48) {
@@ -297,49 +254,18 @@ pub func pointer(root: Value, path: String) -> Result {
     return result(current.tree, current.index, i, "");
 }
 
-func escaped(c: Int) -> String {
-    if c == 34 { return "\\\""; }
-    if c == 92 { return "\\\\"; }
-    if c == 10 { return "\\n"; }
-    if c == 13 { return "\\r"; }
-    if c == 9 { return "\\t"; }
-    if c == 8 { return "\\b"; }
-    if c == 12 { return "\\f"; }
-    let hex = "0123456789abcdef";
-    let hi = c / 16;
-    let lo = c % 16;
-    return "\\u00" + slice(hex, hi, hi + 1) + slice(hex, lo, lo + 1);
-}
-
-func quote_into(s: String, out: Array<String>) {
-    push(out, "\"");
-    var i = 0;
-    while i < len(s) {
-        let end = run_end(s, i);
-        if end > i { push(out, slice(s, i, end)); }
-        if end == len(s) { break; }
-        push(out, escaped(byte_at(s, end)));
-        i = end + 1;
-    }
-    push(out, "\"");
-}
-
-pub func quote(s: String) -> String {
-    var out: Array<String> = [];
-    quote_into(s, out);
-    return join(out, "");
-}
+pub extern func quote(s: String) -> String;
 
 func emit(tree: Array<Node>, index: Int, out: Array<String>) {
     let node = tree[index];
-    if node.tag == "string" { quote_into(node.data, out); return; }
+    if node.tag == "string" { push(out, quote(node.data)); return; }
     let object = node.tag == "object";
     if !object && node.tag != "array" { push(out, node.data); return; }
     if object { push(out, "{"); } else { push(out, "["); }
     var i = index + 1;
     while i < node.next {
         if i != index + 1 { push(out, ","); }
-        if object { quote_into(tree[i].key, out); push(out, ":"); }
+        if object { push(out, quote(tree[i].key)); push(out, ":"); }
         emit(tree, i, out);
         i = tree[i].next;
     }
@@ -347,7 +273,10 @@ func emit(tree: Array<Node>, index: Int, out: Array<String>) {
 }
 
 pub func stringify(v: Value) -> String {
-    if kind(v) == "invalid" { return ""; }
+    let tag = kind(v);
+    if tag == "invalid" { return ""; }
+    if tag == "string" { return quote(v.tree[v.index].data); }
+    if tag != "array" && tag != "object" { return v.tree[v.index].data; }
     var out: Array<String> = [];
     emit(v.tree, v.index, out);
     return join(out, "");
