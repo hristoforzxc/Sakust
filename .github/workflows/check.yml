@@ -1,5 +1,10 @@
 name: Sakust checks
-on: [push, pull_request]
+on:
+  push:
+    # This isolated branch builds the comparison compiler only.
+    branches-ignore: [bench/rattle-linux]
+    tags: ['**']
+  pull_request:
 permissions:
   contents: read
   actions: read
