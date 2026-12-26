@@ -509,8 +509,12 @@ python -m sakust test examples/series --cache-dir $cache --filter summary
 <td><code>empty&lt;T&gt;()</code>, <code>from_array(xs)</code> создают FIFO. <code>add(q,x)</code>, <code>size(q)</code>, <code>take(q)</code> добавляют, считают, забирают старейший элемент. Перед <code>take</code> исключи пустую очередь. Копии <code>Queue&lt;T&gt;</code> разделяют два стека.</td>
 </tr>
 <tr>
+<td><a href="https://github.com/hristoforzxc/Sakust/blob/main/sakust/std/bits.sak" target="_blank" rel="noopener noreferrer">std.bits<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></td>
+<td><a href="#stdbits">Битовые операции</a>, сдвиги, подсчёт единиц и упаковка двух 32-битных полей.</td>
+</tr>
+<tr>
 <td><a href="https://github.com/hristoforzxc/Sakust/blob/main/sakust/std/binary.sak" target="_blank" rel="noopener noreferrer">std.binary<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></td>
-<td><code>u16le</code>, <code>u16be</code>, <code>u32le</code>, <code>u32be</code> принимают <code>Bytes</code> и смещение, возвращают беззнаковое значение в <code>Int</code>. <code>hex(b)</code> выдаёт текст строчными буквами. <code>records(b, width)</code> разбивает буфер на <a href="#stdbinary">записи фиксированной длины</a>.</td>
+<td><a href="#stdbinary">Чтение и запись полей</a> в обоих порядках байтов, <code>hex</code>, <code>try_unhex</code>, <code>join</code> и разбиение на записи фиксированной длины через <code>records</code>.</td>
 </tr>
 <tr>
 <td><a href="https://github.com/hristoforzxc/Sakust/blob/main/sakust/std/search.sak" target="_blank" rel="noopener noreferrer">std.search<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></td>
@@ -1069,6 +1073,59 @@ python tests/wasi_host.py build/merge.wasm /data/examples/metrics /data/build/va
 <p>Для обычных файлов в стабильном каталоге библиотека использует <code>rename</code> на Linux и WASI, <code>MoveFileExW</code> с <code>MOVEFILE_REPLACE_EXISTING</code> на Windows. В Windows открытый читатель может заблокировать замену. На WASI нужны права хоста на создание, переименование и удаление. При ручной сборке C на Windows добавь <code>bcrypt.lib</code>. Прежние права, жёсткие ссылки и метаданные не переносятся на новый файл. На Linux <code>mkstemp</code> создаёт его с правами не шире <code>0600</code>. При обычном завершении процесса библиотека закрывает забытые дескрипторы и пытается удалить черновики. После принудительной остановки они могут остаться. Гарантии видимости зависят от файловой системы, синхронизации с диском при потере питания нет.</p>
 <h3 id="stdbinary" tabindex="-1">std.binary</h3>
 <p>Смещение отсчитывается в байтах от начала переданного среза. Поле может начинаться с нечётного адреса. Суффикс <code>le</code> означает, что первым идёт младший байт, <code>be</code> — старший. При выходе за границы чтение завершается ошибкой исполнения.</p>
+<p>Чтение принимает <code>(data: Bytes, offset: Int)</code> и возвращает <code>Int</code>. Для записи добавь к имени функции префикс <code>pack_</code> и передай одно значение <code>Int</code>. В результате получишь отдельный неизменяемый <code>Bytes</code>. Запись значения за пределами диапазона приводит к ошибке исполнения до преобразования. Знаковые поля хранятся в дополнительном коде. В 0.3.0 доступны только четыре функции чтения беззнаковых полей.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Чтение, младший байт первым</th>
+<th>Чтение, старший байт первым</th>
+<th align="right">Размер</th>
+<th>Допустимые значения</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>u16le</code></td>
+<td><code>u16be</code></td>
+<td align="right">2</td>
+<td>от 0 до 65 535</td>
+</tr>
+<tr>
+<td><code>i16le</code></td>
+<td><code>i16be</code></td>
+<td align="right">2</td>
+<td>от −32 768 до 32 767</td>
+</tr>
+<tr>
+<td><code>u32le</code></td>
+<td><code>u32be</code></td>
+<td align="right">4</td>
+<td>от 0 до 4 294 967 295</td>
+</tr>
+<tr>
+<td><code>i32le</code></td>
+<td><code>i32be</code></td>
+<td align="right">4</td>
+<td>от −2 147 483 648 до 2 147 483 647</td>
+</tr>
+<tr>
+<td><code>i64le</code></td>
+<td><code>i64be</code></td>
+<td align="right">8</td>
+<td>весь диапазон <code>Int</code></td>
+</tr>
+</tbody></table>
+</div><figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.binary;
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">let</span> header = std.binary.pack_u16be(<span class="tok-number">513</span>) + std.binary.pack_i64le(-<span class="tok-number">2</span>);
+    print(std.binary.hex(header));
+    print(std.binary.i64le(header, <span class="tok-number">2</span>));
+}
+</code></pre></figure>
+<p>Программа выведет <code>0201feffffffffffffff</code> и <code>-2</code>. Для поля произвольного входного файла сначала проверь, что до конца среза осталось достаточно байтов.</p>
+<p><code>std.binary.hex(data)</code> возвращает по две строчные шестнадцатеричные цифры на байт. В ветке разработки <code>std.binary.try_unhex(text)</code> возвращает <code>BytesResult</code>. Допустимы пары цифр <code>0–9</code>, <code>a–f</code> и <code>A–F</code> без пробелов, разделителей или префикса <code>0x</code>. Пустая строка даёт пустые байты. При ошибке <code>ok == false</code>, <code>value</code> пусто, в <code>error</code> есть объяснение. Например, <code>std.binary.try_unhex(&quot;0041Ff&quot;).value</code> содержит байты 0, 65 и 255.</p>
 <p><code>std.binary.join(parts, separator)</code> соединяет <code>Array&lt;Bytes&gt;</code> с указанным байтовым разделителем. Пустой массив даёт пустой результат. Фрагменты могут содержать нулевые байты и части символа UTF-8. Если нужен текст, вызови <code>try_decode_utf8</code> после объединения.</p>
 <p>В ветке разработки <code>records(data, width)</code> возвращает <code>Array&lt;Bytes&gt;</code>. Ширина должна быть положительной, а длина буфера должна делиться на неё без остатка. Проверка проходит до первой итерации, в том числе при раннем <code>break</code>. Пустой буфер даёт ноль записей.</p>
 <figure  class="block"><figcaption><span>Sakust</span>
@@ -1083,6 +1140,54 @@ python tests/wasi_host.py build/merge.wasm /data/examples/metrics /data/build/va
 }
 </code></pre></figure>
 <p>Программа печатает <code>0 1</code> и <code>1 511</code>. При таком обходе компилятор не создаёт промежуточный массив. Сохранённая запись удерживает весь исходный блок. Если нужна только короткая часть большого файла, скопируй её через <code>copy_bytes</code>. В <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_events.sak" target="_blank" rel="noopener noreferrer">журнале сообщений<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> размер блока кратен 16, а длина последнего блока проверяется до вызова <code>records</code>. Для произвольных порций сохрани хвост неполной записи и добавь его в начало следующей порции.</p>
+<h3 id="stdbits" tabindex="-1">std.bits</h3>
+<p>В ветке разработки модуль работает с 64 битами значения <code>Int</code>. Все функции возвращают <code>Int</code>. Они доступны в нативной программе, WASI, библиотеке для JavaScript и рабочих потоках.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Функции</th>
+<th>Результат</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>and(a, b)</code>, <code>or(a, b)</code>, <code>xor(a, b)</code>, <code>not(x)</code></td>
+<td>Побитовое И, ИЛИ, исключающее ИЛИ и инверсия</td>
+</tr>
+<tr>
+<td><code>shl(x, n)</code>, <code>shr(x, n)</code></td>
+<td>Сдвиг влево или вправо с заполнением нулями. Вышедшие за границы разряды теряются</td>
+</tr>
+<tr>
+<td><code>sar(x, n)</code></td>
+<td>Сдвиг вправо с копированием знакового бита</td>
+</tr>
+<tr>
+<td><code>rotl(x, n)</code>, <code>rotr(x, n)</code></td>
+<td>Циклический сдвиг влево или вправо</td>
+</tr>
+<tr>
+<td><code>popcount(x)</code>, <code>leading_zeros(x)</code>, <code>trailing_zeros(x)</code></td>
+<td>Число единиц, нулей слева или нулей справа. Для нуля ответы равны 0, 64 и 64</td>
+</tr>
+<tr>
+<td><code>pack32(high, low)</code>, <code>high32(x)</code>, <code>low32(x)</code></td>
+<td>Записать два беззнаковых поля в одно слово или извлечь старшее и младшее поля</td>
+</tr>
+</tbody></table>
+</div><p>Число позиций сдвига <code>n</code> должно быть от 0 до 63, а оба поля <code>pack32</code> — от 0 до 4 294 967 295. Выход за эти границы вызывает ошибку исполнения. Упакованное число может быть отрицательным. Сравнивай порядковые номера после извлечения поля.</p>
+<figure  class="block"><figcaption><span>Sakust</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Sakust"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.bits;
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">let</span> chat = std.bits.pack32(<span class="tok-number">4294967295</span>, <span class="tok-number">6</span>);
+    print(std.bits.high32(chat));
+    print(std.bits.low32(chat));
+    print(std.bits.shr(-<span class="tok-number">1</span>, <span class="tok-number">60</span>));
+    print(std.bits.sar(-<span class="tok-number">1</span>, <span class="tok-number">60</span>));
+}
+</code></pre></figure>
+<p>Программа выводит по одному числу на строке, по порядку <code>4294967295</code>, <code>6</code>, <code>15</code> и <code>-1</code>. В <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_events.sak" target="_blank" rel="noopener noreferrer">примере обработки событий<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> на 32 768 чатов требуется 256 КиБ полезных данных массива. Учитываются только события с растущими номерами. Поэтому счётчик непрочитанных сообщений никогда не превышает последний номер события.</p>
 <h3 id="stdscan" tabindex="-1">std.scan</h3>
 <p><code>integer(data, offset)</code> читает знаковое десятичное число из <code>Bytes</code>. <code>integer_field(data, offset, separator)</code> дополнительно требует байт-разделитель сразу за числом и пропускает его. Результат содержит <code>ok</code>, <code>value</code> и абсолютное смещение <code>next</code>. При ошибке <code>ok</code> равно <code>false</code>, <code>value</code> равно нулю, <code>next</code> равно <code>-1</code>. Пример разбора полей есть в <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/history_scan.sak" target="_blank" rel="noopener noreferrer">поиске по истории<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
 <h3 id="stdsearch" tabindex="-1">std.search</h3>
@@ -1460,7 +1565,7 @@ console.log(count, hits); // 2 [[3, 'горячий чай']]
 </tbody></table>
 </div><p>Импортируй <code>SakustError</code> из того же файла <code>.mjs</code>. Поле <code>status</code> равно 1 при ошибке кодирования строки, 2 при сбое исполнения и 3 при возврате <code>Err</code>. За неверное число аргументов или их тип отвечает <code>TypeError</code>. При аварийном прерывании WebAssembly следующий вызов создаст чистый экземпляр. Данные из результата копируются до освобождения временной памяти.</p>
 <p>Повтори <code>--export</code> для каждой нужной функции. Экспорт <code>then</code> зарезервирован, иначе загрузчик принял бы библиотеку за обещание. Компилятор проверяет типы всего исходника, но включает в модуль только функции, достижимые от выбранных точек входа, в том числе обработчики массивов. Так, из <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_search/README.md" target="_blank" rel="noopener noreferrer">нативной библиотеки поиска<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> можно экспортировать <code>first</code>, даже если рядом есть функция <code>recent</code>, которая читает файл.</p>
-<p>Библиотеке доступны вычисления в памяти, включая <code>std.binary</code>, <code>std.json</code>, <code>std.scan</code> и <code>std.search</code>. Ввод и вывод, доступ к ОС, сетевые запросы и запуск потоков выполняй в JavaScript. Вызовы <code>extern</code> недоступны. Используй <code>--js</code> отдельно от <code>--link-c</code>, <code>--emit-c</code> и флагов нативных обёрток. Для долгих вычислений загружай модуль в Worker. В сборке <code>--js</code> под стек C отведён 1 МиБ, куча расширяется отдельно. Глубину рекурсии также ограничивает движок WebAssembly. Для больших файлов передавай байты частями. <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/web_search/README.md" target="_blank" rel="noopener noreferrer">Пример поиска с фоновым потоком и автономной HTML-страницей<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
+<p>Библиотеке доступны вычисления в памяти, включая <code>std.binary</code>, <code>std.bits</code>, <code>std.json</code>, <code>std.scan</code> и <code>std.search</code>. Ввод и вывод, доступ к ОС, сетевые запросы и запуск потоков выполняй в JavaScript. Вызовы <code>extern</code> недоступны. Используй <code>--js</code> отдельно от <code>--link-c</code>, <code>--emit-c</code> и флагов нативных обёрток. Для долгих вычислений загружай модуль в Worker. В сборке <code>--js</code> под стек C отведён 1 МиБ, куча расширяется отдельно. Глубину рекурсии также ограничивает движок WebAssembly. Для больших файлов передавай байты частями. <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/web_search/README.md" target="_blank" rel="noopener noreferrer">Пример поиска с фоновым потоком и автономной HTML-страницей<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
 <h2 id="комплект-исходников-sakpkg" tabindex="-1">Комплект исходников <code>.sakpkg</code></h2>
 <figure  class="block"><figcaption><span>PowerShell</span>
             <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
