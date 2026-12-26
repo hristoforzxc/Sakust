@@ -105,6 +105,7 @@ jobs:
       - name: Compile a portable library and check its JavaScript and TypeScript clients
         shell: bash
         run: |
+          python -m sakust fmt --check examples/chat_sync/sync.sak
           python -m sakust fmt --check examples/web_search/search.sak
           python -m sakust lib examples/web_search/search.sak --js --export search --export search_block
           node examples/web_search/demo.mjs
@@ -152,6 +153,9 @@ jobs:
       - name: Check message search in a worker over HTTP and offline
         if: runner.os == 'Windows'
         run: python tools/ci_check.py tools/check_web_search.py --html dist/windows-x64/academy/demos/search.html
+      - name: Check chat synchronization over HTTP and offline
+        if: runner.os == 'Windows'
+        run: python tools/ci_check.py tools/check_chat_sync.py --html dist/windows-x64/academy/demos/sync.html
       - name: Check the file reader offline with Chrome
         if: runner.os == 'Windows'
         run: python tools/ci_check.py tools/check_book.py dist/windows-x64

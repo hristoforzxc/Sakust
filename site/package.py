@@ -15,7 +15,8 @@ from check_course import chapters, examples
 GENERATED = {'index.html', 'practice.html', 'coding.html', 'lab.html', 'course.html', 'compiler.html', 'comparison.html',
              'reference.html', 'benchmarks.html', 'checkout.html', 'release.html', 'search.js', 'lab/lab.js', '.nojekyll'}
 STATIC = ('app.js', 'style.css', 'workshop.png', 'lab/lab.css', 'projects/checkout.md', 'projects/release.md')
-PLAY_GENERATED = {'play.html', 'demos/search.html', 'play/frontend.js', 'play/clang.js', 'play/editor.js', 'play/editor-NOTICES.txt'}
+PLAY_GENERATED = {'play.html', 'demos/search.html', 'demos/sync.html', 'play/frontend.js', 'play/clang.js',
+                  'play/editor.js', 'play/editor-NOTICES.txt'}
 PLAY_STATIC = ('play/editor.css', 'play/clang-NOTICES.txt', 'play/frontend-NOTICES.txt')
 ASSETS = ('assets/sakust-avatar.svg', 'assets/sakust-social-preview.png')
 

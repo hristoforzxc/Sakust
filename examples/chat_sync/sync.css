@@ -1,0 +1,89 @@
+* { box-sizing: border-box }
+:root { font: 100%/1.5 'Segoe UI', system-ui, sans-serif; color: #f1f6f4; background: #0b1721; --mint: #7fe8c1; --dim: #adc5d0; --line: #304956; --bg: #112330 }
+body { margin: 0 auto; width: min(63rem, 91%) }
+header, header strong, .bar, footer, .files, summary { display: flex; align-items: center; gap: .7rem }
+header, footer, .bar, summary { justify-content: space-between; flex-wrap: wrap }
+header { padding: 1.15rem 0; border-bottom: 1px solid var(--line) }
+header strong { font-size: 1.28rem; letter-spacing: -.03em }
+a, header svg, #reset, #total { color: var(--mint); text-underline-offset: .22em }
+header span, .bar span, summary span, footer, small, details p { font-size: .93rem; color: var(--dim); font-weight: 400 }
+main { margin: clamp(1.85rem, 4.5vw, 3.75rem) 0 2.2rem }
+h1, h2, p { margin: 0 }
+h1 { font-size: clamp(1.9rem, 4.4vw, 3.5rem); line-height: 1.13; letter-spacing: -.04em; overflow-wrap: anywhere }
+.intro { margin: .95rem 0 2rem; max-width: 40rem; font-size: 1.08rem; color: #d2e1e8 }
+.board { display: grid; grid-template-columns: minmax(0, 40fr) minmax(0, 60fr); border-radius: 1.1rem; border: 1px solid var(--line); background: var(--bg) }
+section { min-width: 0; padding: clamp(1.1rem, 3vw, 2rem) }
+.inbox { border-right: 1px solid var(--line) }
+.bar { margin-bottom: 1.05rem; min-height: 2rem }
+h2 { font-size: 1.23rem; line-height: 1.2; letter-spacing: -.02em }
+#total { margin-left: .25rem; font-size: 1.08rem }
+button, label, summary { font: inherit; color: inherit; font-weight: 600; cursor: pointer }
+button, label { padding: .75rem .85rem; border: 1px solid #486673; border-radius: .65rem; background: transparent; line-height: 1.35 }
+button:enabled:hover, label:hover { background: #1d3947; border-color: #80abbd }
+:is(a, button, summary):focus-visible, label:focus-within { outline: 2px solid var(--mint); outline-offset: 3px }
+button:disabled, label:has(input:disabled) { opacity: .55; cursor: default }
+#chats { display: grid; gap: .32rem }
+#chats button { display: grid; grid-template-columns: auto 1fr auto; align-items: center; text-align: left; gap: .85rem; padding: .83rem .9rem; border-color: transparent; min-width: 0 }
+#chats button[aria-pressed=true] { background: #1a3e40; border-color: #448678 }
+#chats strong, #chats small { display: block; overflow-wrap: anywhere }
+#chats small { margin-top: .15rem; font-size: .86rem; font-variant-numeric: tabular-nums }
+#chats b { padding: .18rem .46rem; font-size: .86rem; min-width: 1.65rem; text-align: center; border-radius: 2rem; background: var(--mint); color: #082b27 }
+#chats b[data-empty] { background: #2b4451; color: #c3d4dc }
+#chats svg { width: 2.7rem; border-radius: 50%; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; fill: none; stroke-width: 1.85; color: #caf6dd; background: #255958 }
+#chats button:nth-child(2) svg { background: #563d37; color: #ffd1a7 }
+#chats button:nth-child(3) svg { background: #383765; color: #d2c5ff }
+#reset { background: transparent; border: none; padding: .42rem 0; font-size: .92rem }
+#reset:enabled:hover { text-decoration: underline }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem }
+.actions button { min-height: 3rem }
+#receive, #repair { background: var(--mint); color: #082b27; border-color: transparent }
+#receive:enabled:hover, #repair:enabled:hover { background: #abf6dd }
+#feedback { margin-top: 1.5rem; padding-top: 1.2rem; border-top: 1px solid var(--line); overflow-wrap: anywhere }
+#status { font-size: 1.1rem; color: var(--mint) }
+#feedback[data-error] #status { color: #ffc197 }
+#reason { margin-top: .42rem; color: #c0d4df; line-height: 1.55 }
+#repair { margin-top: .8rem }
+details { margin-top: 1rem; padding: 0 .15rem }
+summary { padding: 1rem 0; justify-content: flex-start }
+summary::before { content: ''; width: .52rem; height: .52rem; border-right: 2px solid var(--mint); border-bottom: 2px solid var(--mint); transform: rotate(-45deg); margin: -.1rem .38rem 0 .08rem }
+details[open] summary::before { transform: rotate(45deg) translateY(-3px) }
+summary span { margin-left: auto }
+table { width: 100%; border-collapse: collapse; text-align: left; margin: 1rem 0 }
+th, td { padding: .68rem 0; border-bottom: 1px solid var(--line); font-size: .93rem }
+thead { color: var(--dim) }
+td { font: 1rem/1.45 Consolas, monospace; color: var(--mint) }
+.files { flex-wrap: wrap; margin: 1.3rem 0 .8rem; font-size: .94rem }
+label { position: relative; overflow: hidden }
+input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer }
+progress { width: 100%; accent-color: var(--mint) }
+#files-info { max-width: 51rem }
+footer { padding: 1.4rem 0 2rem; border-top: 1px solid var(--line) }
+[hidden] { display: none !important }
+@media (max-width: 54rem) {
+  .board { grid-template-columns: minmax(0, 1fr) }
+  .inbox { border: 0; border-bottom: 1px solid var(--line) }
+  #chats { grid-template-columns: repeat(3, minmax(0,1fr)); gap: .5rem }
+  #chats button { display: flex; flex-direction: column; text-align: center; gap: .55rem; padding: .7rem .18rem }
+  #chats b { margin-top: auto }
+  #chats b, #chats strong { overflow-wrap: anywhere; max-width: 100% }
+  #chats small { font-size: .8rem }
+  .intro { font-size: 1rem; margin-bottom: 1.3rem }
+  .bar { margin-bottom: .65rem }
+  #feedback { margin-top: 1rem; padding-top: 1rem }
+}
+@media (max-width: 32rem) {
+  body { width: 93% }
+  header { padding: .8rem 0 }
+  section { padding: .95rem .75rem }
+  h1 { font-size: clamp(1.6rem, 7vw, 2rem) }
+  .actions { gap: .55rem }
+  .actions button { padding: .58rem .3rem; font-size: .94rem }
+  #chats { gap: .15rem }
+  #chats svg { width: 2.15rem }
+  #chats strong { font-size: clamp(.78rem, 3.5vw, .95rem) }
+  #chats button { padding-inline: .08rem }
+  th, td { font-size: .8rem; overflow-wrap: anywhere; padding-right: .25rem }
+  table { table-layout: fixed }
+  summary span { font-size: .81rem }
+  .files > * { width: 100%; text-align: center }
+}

@@ -578,10 +578,25 @@ def run(browser, root, url, lab, *, offline=False):
     if (root / 'play.html').is_file():
         page.goto(url + 'index.html')
         if not offline:
-            with page.expect_download() as saved:
-                page.locator('.demo a[download]').click()
-            assert saved.value.suggested_filename == 'Sakust-search.html'
-            assert saved.value.path().read_bytes() == (root / 'demos/search.html').read_bytes()
+            for name in ('search', 'sync'):
+                with page.expect_download() as saved:
+                    page.locator(f'.demo a[download="Sakust-{name}.html"]').click()
+                assert saved.value.suggested_filename == f'Sakust-{name}.html'
+                assert saved.value.path().read_bytes() == (root / f'demos/{name}.html').read_bytes()
+        page.locator('#sync-title a').click()
+        expect(page).to_have_url(url + 'demos/sync.html')
+        expect(page.locator('#total')).to_have_text('3')
+        page.locator('#repeat').click()
+        expect(page.locator('#status')).to_contain_text('Повтор')
+        expect(page.locator('#total')).to_have_text('3')
+        page.locator('#gap').click()
+        expect(page.locator('#total')).to_have_text('3')
+        page.locator('#repair').click()
+        expect(page.locator('#total')).to_have_text('6')
+        fit(page, 320)
+        fit(page, 1366)
+        print('PASS chat delivery, retry and recovery in the packaged course')
+        page.goto(url + 'index.html')
         page.locator('#demo-title a').click()
         expect(page).to_have_url(url + 'demos/search.html')
         expect(page.locator('#summary')).to_have_text('Найдено 3 из 7')

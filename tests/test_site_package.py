@@ -82,11 +82,12 @@ class CoursePackaging(unittest.TestCase):
             for name in MODULE['PLAY_GENERATED'] | set(MODULE['PLAY_STATIC']):
                 self.assertEqual(archive.read(name), (self.site / name).read_bytes())
         self.zip.unlink()
-        demo = self.site / 'demos/search.html'
-        demo.unlink()
-        with self.assertRaisesRegex(ValueError, 'demos/search.html'):
-            package(self.site, self.checked, self.zip)
-        demo.write_bytes(b'generated')
+        for name in ('demos/search.html', 'demos/sync.html'):
+            demo = self.site / name
+            demo.unlink()
+            with self.assertRaisesRegex(ValueError, name):
+                package(self.site, self.checked, self.zip)
+            demo.write_bytes(b'generated')
         clang = self.site / 'play/clang.js'
         clang.write_bytes(b'')
         with self.assertRaisesRegex(ValueError, 'Empty editor asset'):

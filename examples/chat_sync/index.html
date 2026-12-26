@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Синхронизация чатов · Sakust</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="sync.css">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body>
+  <header><strong><svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none"><path d="M26 8H13a6 6 0 0 0 0 12h6M6 24h13a6 6 0 0 0 0-12h-6" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>Sakust</strong><span>WebAssembly</span></header>
+  <main>
+    <h1>Синхронизация чатов</h1>
+    <p class="intro">Выбери чат и прими сообщение дважды. Попробуй пропустить номер и посмотри, как восстановить порядок доставки.</p>
+    <noscript>Для запуска библиотеки Sakust нужен JavaScript.</noscript>
+    <div class="board">
+      <section class="inbox" aria-labelledby="title">
+        <div class="bar"><h2 id="title">Чаты</h2><span>Непрочитанных <b id="total">—</b></span></div>
+        <div id="chats" role="group" aria-label="Выбор чата">
+          <button disabled type="button" aria-pressed="true">
+            <svg viewBox="0 0 44 44" aria-hidden="true"><path d="M7 31 19 12l6 10 4-6 9 15H7Zm7-11 5 3 4-3"/><circle cx="31" cy="10" r="2"/></svg>
+            <span><strong>Поход</strong><small></small></span><b></b>
+          </button>
+          <button disabled type="button" aria-pressed="false">
+            <svg viewBox="0 0 44 44" aria-hidden="true"><path d="M11 15h18v8a8 8 0 0 1-8 8h-2a8 8 0 0 1-8-8zm18 1h2a4 4 0 0 1 0 8h-2M16 8v3m8-3v3M10 35h22"/></svg>
+            <span><strong>Кофейня</strong><small></small></span><b></b>
+          </button>
+          <button disabled type="button" aria-pressed="false">
+            <svg viewBox="0 0 44 44" aria-hidden="true"><path d="M17 29V14l15-4v15M17 19l15-4"/><ellipse cx="13" cy="29" rx="4" ry="3.5"/><ellipse cx="28" cy="25" rx="4" ry="3.5"/></svg>
+            <span><strong>Репетиция</strong><small></small></span><b></b>
+          </button>
+        </div>
+      </section>
+      <section class="controls" aria-labelledby="current">
+        <div class="bar"><h2 id="current">Поход</h2><button id="reset" disabled type="button">Начать заново</button></div>
+        <div class="actions">
+          <button id="receive" type="button" disabled>Принять сообщение</button>
+          <button id="read" type="button" disabled>Прочитать всё</button>
+          <button id="repeat" type="button" disabled>Повторить доставку</button>
+          <button id="gap" type="button" disabled>Пропустить номер</button>
+        </div>
+        <div id="feedback" role="status" aria-atomic="true">
+          <strong id="status">Загружаю модуль…</strong>
+          <p id="reason"></p>
+        </div>
+        <button type="button" id="repair" hidden>Доставить по порядку</button>
+      </section>
+    </div>
+    <details>
+      <summary>Байты и файлы <span>Снимок · 24 байта</span></summary>
+      <p>В каждой строке два числа U32. В обоих полях первым идёт младший байт.</p>
+      <table>
+        <thead><tr><th>Чат</th><th>Номер</th><th>Осталось прочитать</th></tr></thead>
+        <tbody id="bytes"></tbody>
+      </table>
+      <div class="files">
+        <button id="save" type="button" disabled>Скачать снимок</button>
+        <label>Открыть снимок<input type="file" id="snapshot" disabled></label>
+        <label>Открыть журнал<input type="file" id="events" disabled></label>
+        <button id="stop" type="button" hidden>Остановить</button>
+      </div>
+      <progress hidden aria-label="Прочитано байтов"></progress>
+      <p id="files-info">Снимок хранит состояние трёх чатов. Журнал состоит из записей по 16 байтов для чатов 0, 1 и 2. Он обрабатывается с нуля. Успешная загрузка заменит текущие счётчики. Файлы останутся на устройстве.</p>
+    </details>
+  </main>
+  <footer><span>Обработка событий на Sakust</span><a href="https://github.com/hristoforzxc/Sakust/tree/main/examples/chat_sync" target="_blank" rel="noreferrer">Формат и исходный код ↗</a></footer>
+</body>
+</html>

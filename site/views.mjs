@@ -86,7 +86,11 @@ export function home({chapters, groups, solutions, version, lab, play}) {
     ${play ? `<section class="demo" aria-labelledby="demo-title"><div>
     <h2 id="demo-title"><a href="demos/search.html">Поиск по переписке ${icon('arrow')}</a></h2>
     <p>Попробуй приложение на Sakust. Оно ищет сообщения в браузере и работает без сети.</p></div>
-    <a class="text-link" href="demos/search.html" download="Sakust-search.html">${icon('download')} Скачать HTML</a></section>` : ''}
+    <a class="text-link" href="demos/search.html" download="Sakust-search.html" aria-label="Скачать HTML для поиска по переписке">${icon('download')} Скачать HTML</a></section>
+    <section class="demo" aria-labelledby="sync-title"><div>
+    <h2 id="sync-title"><a href="demos/sync.html">Синхронизация чатов ${icon('arrow')}</a></h2>
+    <p>Повтори доставку, восстанови пропущенное событие и проверь счётчики в снимке.</p></div>
+    <a class="text-link" href="demos/sync.html" download="Sakust-sync.html" aria-label="Скачать HTML для синхронизации чатов">${icon('download')} Скачать HTML</a></section>` : ''}
     <section id="course" aria-labelledby="plan"><div class="section-head"><h2 id="plan">Программа курса</h2>${progress(chapters.length)}</div>
     <div class="chapters">${groups.map(({title, summary, chapters: list, art}, i) => `
     <details class="unit" ${i === 0 ? 'open' : ''} id="unit-${i+1}"><summary>
