@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Частичное обновление по JSON · Sakust</title>
+<meta name="description" content="Частичное обновление по JSON. Практический курс программирования на Sakust с исходниками, заданиями и разбором результатов.">
+<meta name="theme-color" content="#0b1721"><link rel="icon" href="assets/sakust-avatar.svg" type="image/svg+xml">
+<script>try{if(localStorage.getItem('sakust:theme')==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+
+</head>
+<body class="with-play" data-chapters="51" data-exercises="task-01 task-02 task-03 task-05 task-06 task-07 task-10 task-14 task-18 task-25 task-39 task-45 task-46 task-47 task-48 task-49 task-50 task-51 fix-29 fix-32 fix-39 fix-46 fix-47 fix-49 fix-50 fix-51">
+<a class="skip button" href="#main">К содержанию</a>
+<header class="header"><div class="bar wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a>
+<nav class="navigation" aria-label="Основное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="play.html">Редактор</a><a href="reference.html">Справочник</a></nav>
+<div class="tools"><button type="button" class="search-button" aria-label="Поиск по курсу" aria-haspopup="dialog" id="find"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><span>Поиск по курсу</span><kbd>Ctrl K</kbd></button>
+<button type="button" class="tool" id="theme" aria-label="Светлая тема" title="Светлая тема"><svg aria-hidden="true" class="icon i-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg aria-hidden="true" class="icon i-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13.1A9.2 9.2 0 1 1 10.9 3 7.2 7.2 0 0 0 21 13.1Z"/></svg></button>
+<a class="tool github" href="https://github.com/hristoforzxc/Sakust" target="_blank" rel="noopener noreferrer" aria-label="Sakust на GitHub" title="Sakust на GitHub"><svg aria-hidden="true" class="icon i-github" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 22v-3.4c-3.9 1.3-4.3-2-5.8-2.5M15 22v-3.5a3.3 3.3 0 0 0-1-2.5c3.3-.3 6.6-1.5 6.6-7.1 0-1.5-.5-2.7-1.4-3.6.3-1 .2-2.4-.3-3.5-1.7 0-3.1.8-4 1.5a14 14 0 0 0-5.8 0c-.9-.7-2.3-1.5-4-1.5-.5 1.1-.6 2.5-.3 3.5a5 5 0 0 0-1.4 3.6c0 5.6 3.3 6.8 6.6 7.1a3.3 3.3 0 0 0-1 2.5"/></svg></a>
+<button type="button" class="tool" id="menu" aria-label="Меню" aria-haspopup="dialog"><svg aria-hidden="true" class="icon i-menu" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button></div></div></header>
+<div class="reader"><aside class="sidebar"><a href="index.html#course" class="back"><svg aria-hidden="true" class="icon i-back" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m7 7-7-7 7-7"/></svg> Программа курса</a>
+    <div class="progress"><div><span>Пройдено</span> <strong data-progress>0 из 51</strong></div><progress aria-label="Пройденные главы" max="51" value="0"></progress></div><nav aria-label="Все главы"><details ><summary>Основы языка<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="01"  href="01-start.html"><span class="num">01</span><span>Первый запуск</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="02"  href="02-values.html"><span class="num">02</span><span>Значения и типы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="03"  href="03-control.html"><span class="num">03</span><span>Условия и циклы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="04"  href="04-functions.html"><span class="num">04</span><span>Функции и ошибки</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="05"  href="05-text.html"><span class="num">05</span><span>Текст</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="06"  href="06-collections.html"><span class="num">06</span><span>Массивы и словари</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="07"  href="07-types.html"><span class="num">07</span><span>Структуры и обобщения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="08"  href="08-cli.html"><span class="num">08</span><span>Командная строка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Данные и алгоритмы<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="09"  href="09-csv.html"><span class="num">09</span><span>CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="10"  href="10-json.html"><span class="num">10</span><span>JSON</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="11"  href="11-algorithms.html"><span class="num">11</span><span>Алгоритмы</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="12"  href="12-memory.html"><span class="num">12</span><span>Память</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="13"  href="13-projects.html"><span class="num">13</span><span>Пакеты и тесты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="14"  href="14-wav.html"><span class="num">14</span><span>Двоичный формат WAV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="15"  href="15-ffi.html"><span class="num">15</span><span>Вызов C</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="16"  href="16-compiler.html"><span class="num">16</span><span>Компилятор и скорость</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Первый проект<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="17"  href="17-metrics.html"><span class="num">17</span><span>Потоковая статистика</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="18"  href="18-ledger.html"><span class="num">18</span><span>Проект ledger</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="19"  href="19-reliability.html"><span class="num">19</span><span>Проверка гарантий</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="20"  href="20-release.html"><span class="num">20</span><span>Выпуск и сопровождение</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Базы данных и HTTP<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="21"  href="21-sqlite.html"><span class="num">21</span><span>Журнал на SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="22"  href="22-http.html"><span class="num">22</span><span>Остатки по HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="23"  href="23-parallel.html"><span class="num">23</span><span>Параллельная обработка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="24"  href="24-server.html"><span class="num">24</span><span>Сервер и касса</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="25"  href="25-defer.html"><span class="num">25</span><span>Выход из блока и defer</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="26"  href="26-files.html"><span class="num">26</span><span>Отчёт целиком или прошлая версия</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="27"  href="27-editor.html"><span class="num">27</span><span>VS Code и проверка изменений</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="28"  href="28-concurrent-server.html"><span class="num">28</span><span>Две кассы и последняя пачка</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Надёжность сервиса<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="29"  href="29-enums.html"><span class="num">29</span><span>Варианты и match</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="30"  href="30-bundles.html"><span class="num">30</span><span>Передать проект на другую машину</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="31"  href="31-outbox.html"><span class="num">31</span><span>Касса выключилась после продажи</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="32"  href="32-propagation.html"><span class="num">32</span><span>Передача ошибки через ? и сверка квитанций</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="33"  href="33-directories.html"><span class="num">33</span><span>Один отчёт из нескольких выгрузок</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="34"  href="34-streaming-csv.html"><span class="num">34</span><span>Потоковый CSV и перенос в JSON Lines</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="35"  href="35-csv-sqlite.html"><span class="num">35</span><span>Суммы во временной базе SQLite</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="36"  href="36-prepared-sql.html"><span class="num">36</span><span>Повторное выполнение SQL</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Инструменты разработчика<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="37"  href="37-format.html"><span class="num">37</span><span>Единый формат исходников</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="38"  href="38-environment.html"><span class="num">38</span><span>Настройки из окружения</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="39"  href="39-tasks.html"><span class="num">39</span><span>Фоновые задачи и сверка остатков</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="40"  href="40-search.html"><span class="num">40</span><span>Поиск и замена в больших файлах</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="41"  href="41-registry.html"><span class="num">41</span><span>Каталог пакетов</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>Прикладные задачи<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="42"  href="42-money.html"><span class="num">42</span><span>Комиссии и возвраты</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="43"  href="43-reconcile.html"><span class="num">43</span><span>Сверка выплат</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="44"  href="44-sort-csv.html"><span class="num">44</span><span>Сортировка выписки CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="45"  href="45-arrays.html"><span class="num">45</span><span>Задержки HTTP</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details ><summary>От требований до выпуска<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="46"  href="46-lambdas.html"><span class="num">46</span><span>Лямбды и короткое замыкание</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="47"  href="47-selection.html"><span class="num">47</span><span>Выбор столбцов CSV</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="48"  href="48-release.html"><span class="num">48</span><span>Проверка перед выпуском</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details><details open><summary>Текст и обмен данными<svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <a data-chapter="49"  href="49-interpolation.html"><span class="num">49</span><span>Строка с выражениями</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="50"  href="50-json-fields.html"><span class="num">50</span><span>Проверка полей JSON</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a><a data-chapter="51" aria-current="page" href="51-json-patch.html"><span class="num">51</span><span>Частичное обновление по JSON</span><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></a></details>
+    <div class="extras"><a href="course.html" >Контрольные работы и план курса</a><a href="coding.html" >Проверка своего кода</a><a href="checkout.html" >Протокол проверки кассы</a><a href="release.html" >Протокол выпуска отчёта</a><a href="reference.html" >Справочник</a><a href="comparison.html" >Сравнение языков</a><a href="compiler.html" >Компилятор · EN</a><a href="benchmarks.html" >Измерения · EN</a></div></nav></aside><main id="main" tabindex="-1">
+    <div class="trail"><a href="index.html#course">Курс</a><svg aria-hidden="true" class="icon i-next" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg><span>Текст и обмен данными</span><svg aria-hidden="true" class="icon i-next" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg><span>Глава 51</span></div>
+    <details class="mini-toc"><summary><svg aria-hidden="true" class="icon i-list" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13"/></svg> На странице <svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary><nav><a href="#1-реши-что-делать-с-лимитом">1. Реши, что делать с лимитом</a><a href="#2-сохрани-карточку-целиком-или-откажись-от-правки">2. Сохрани карточку целиком или откажись от правки</a><a href="#3-останови-запоздавшее-обновление">3. Останови запоздавшее обновление</a><a href="#checkpoint">Проверка навыка</a></nav></details>
+    <article><h1 id="51-как-обновить-часть-карточки-товара-по-json" tabindex="-1">Как обновить часть карточки товара по JSON</h1>
+<p>Магазин продаёт до пяти пачек чая в одни руки. Сотрудник изменил примечание к товару и нажал «Сохранить». Через минуту касса разрешила продать одному покупателю десять пачек. В запросе было только <code>{&quot;note&quot;:&quot;summer&quot;}</code>. Почему изменился лимит?</p>
+<p>В <a href="50-json-fields.html">главе 50</a> ты читал полный отчёт и требовал все обязательные поля. Теперь клиент присылает <strong>только изменения</strong>. Начни с вопроса, что именно просит клиент. Затем примени запрос к карточке в памяти и проверь, что произойдёт, если два сотрудника открыли одну версию.</p>
+<p>Все три программы можно выполнить в <a href="play.html">редакторе</a>. В полной версии курса нажми «В редактор» над исходником. Данные уже будут в поле «Ввод». Нажми Ctrl+Enter. Каждая строка ввода содержит отдельный запрос. Для работы в терминале сохрани пары блоков JSON Lines и Sakust в указанные файлы в кодировке UTF-8.</p>
+<h2 id="1-реши-что-делать-с-лимитом" tabindex="-1">1. Реши, что делать с лимитом</h2>
+<p>Сначала договоримся, как касса должна реагировать на разные значения поля <code>limit</code>.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Запрос</th>
+<th>Нужное действие</th>
+<th>Сколько пачек можно купить после запроса</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>{}</code></td>
+<td>Сохранить прежний лимит</td>
+<td>До пяти</td>
+</tr>
+<tr>
+<td><code>{&quot;limit&quot;:null}</code></td>
+<td>Снять лимит</td>
+<td>Сколько есть в наличии</td>
+</tr>
+<tr>
+<td><code>{&quot;limit&quot;:0}</code></td>
+<td>Установить ноль</td>
+<td>Ни одной</td>
+</tr>
+<tr>
+<td><code>{&quot;limit&quot;:&quot;0&quot;}</code></td>
+<td>Отклонить запрос</td>
+<td>До пяти</td>
+</tr>
+</tbody></table>
+</div><p>Во всех четырёх опытах исходный лимит равен пяти. Значение <code>null</code> снимает ограничение по договорённости с магазином. В другом сервисе такое действие могут запретить.</p>
+<p>Сохрани вход как <code>limit.jsonl</code>. До запуска реши, на каком этапе отклонить <code>1.0</code>, <code>-2</code> и повторяющийся ключ.</p>
+<figure  class="block"><figcaption><span>JSON Lines</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать JSON Lines"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>{}
+{&quot;limit&quot;:null}
+{&quot;limit&quot;:0}
+{&quot;limit&quot;:3}
+{&quot;limit&quot;:&quot;0&quot;}
+{&quot;limit&quot;:1.0}
+{&quot;limit&quot;:-2}
+[]
+{&quot;limit&quot;:1,&quot;limit&quot;:2}
+</code></pre></figure>
+<p>В <code>limit.sak</code> функция <code>action</code> только называет действие. Карточка появится во втором примере.</p>
+<figure id="example-1" tabindex="-1" class="block"><figcaption><span>51-json-patch-1.sak</span>
+            <a class="open-editor" href="play.html#sample-51-json-patch-1.sak" title="В редактор" aria-label="Открыть 51-json-patch-1.sak в редакторе"><svg aria-hidden="true" class="icon i-play" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5 20 12 6 19.5Z"/></svg><b>В редактор</b></a><a href="solutions/51-json-patch-1.sak" download title="Скачать 51-json-patch-1.sak" aria-label="Скачать 51-json-patch-1.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 51-json-patch-1.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.json;
+<span class="tok-keyword">import</span> std.json_field;
+<span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">func</span> action(row: std.json.<span class="tok-type">Value</span>) -&gt; std.result.<span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">match</span> std.json_field.optional_integer(row, <span class="tok-string">&quot;limit&quot;</span>)? {
+        <span class="tok-type">Missing</span> {
+            <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(<span class="tok-string">&quot;keep&quot;</span>);
+        }
+        <span class="tok-type">Null</span> {
+            <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(<span class="tok-string">&quot;clear&quot;</span>);
+        }
+        <span class="tok-type">Present</span>(n) {
+            <span class="tok-keyword">if</span> n &lt; <span class="tok-number">0</span> {
+                <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;negative limit&quot;</span>);
+            }
+            <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(<span class="tok-string">f&quot;</span><span class="tok-string">set </span><span class="tok-keyword">{</span>n<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">for</span> line <span class="tok-keyword">in</span> lines(read_stdin()) {
+        <span class="tok-keyword">let</span> doc = std.json.parse(line);
+        <span class="tok-keyword">if</span> !doc.ok {
+            print(<span class="tok-string">f&quot;</span><span class="tok-string">JSON byte </span><span class="tok-keyword">{</span>doc.offset<span class="tok-keyword">}</span><span class="tok-string">: </span><span class="tok-keyword">{</span>doc.error<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+            <span class="tok-keyword">continue</span>;
+        }
+        <span class="tok-keyword">match</span> action(doc.value) {
+            <span class="tok-type">Ok</span>(change) {
+                print(change);
+            }
+            <span class="tok-type">Err</span>(why) {
+                print(why);
+            }
+        }
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>keep
+clear
+set 0
+set 3
+field &quot;limit&quot;: expected number, got string
+field &quot;limit&quot;: invalid decimal Int
+negative limit
+field &quot;limit&quot;: expected object as parent, got array
+JSON byte 11: duplicate member name
+</code></pre></figure>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>Get-Content -Encoding utf8 limit.jsonl | python -m sakust run limit.sak
+</code></pre></figure>
+<p>У <code>std.json_field.optional_integer</code> два уровня результата. Снаружи <code>std.result.Result</code> сообщает об успехе или ошибке. Оператор <code>?</code> при ошибке сразу возвращает <code>Err</code> из <code>action</code>. При успехе остаётся <code>std.json_field.Field&lt;Int&gt;</code>. Его разбирает <code>match</code>.</p>
+<ul>
+<li><code>Missing</code> означает, что в объекте нет ключа <code>limit</code>.</li>
+<li><code>Null</code> сообщает, что ключ есть и клиент передал <code>null</code>.</li>
+<li><code>Present(n)</code> даёт целое число, в том числе ноль.</li>
+</ul>
+<p>В строке с повтором ключа ошибку находит уже <code>std.json.parse</code>. Число <code>11</code> указывает смещение в байтах от начала строки, с нуля. В <code>[]</code> разбор проходит, но искать именованное поле можно только в объекте. Запись <code>1.0</code> допустима в JSON, однако для <code>Int</code> требуется целая форма. Число <code>-2</code> проходит обе проверки. Его отвергает правило магазина в ветке <code>Present</code>.</p>
+<p><strong>Проверь полноту ветвления.</strong> Временно удали ветку <code>Null</code> целиком. Нажми «Проверить» или выполни <code>python -m sakust check limit.sak</code>. В сообщении <code>non-exhaustive match</code> компилятор назовёт пропущенный вариант. Верни ветку и попробуй <code>{&quot;limti&quot;:0}</code>. Получишь <code>keep</code>. Здесь программа спрашивает только про ключ <code>limit</code> и игнорирует все прочие ключи. Если опечатка должна останавливать обновление, на входе нужна отдельная проверка допустимых имён.</p>
+<h2 id="2-сохрани-карточку-целиком-или-откажись-от-правки" tabindex="-1">2. Сохрани карточку целиком или откажись от правки</h2>
+<p>В начале лимит равен пяти, примечание содержит <code>tea</code>. Теперь каждая следующая строка относится к результату предыдущей. В файле <code>card.jsonl</code> у второго запроса правильный лимит и ошибочное примечание. Запиши ожидаемые значения <strong>обоих</strong> полей после отказа.</p>
+<figure  class="block"><figcaption><span>JSON Lines</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать JSON Lines"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>{}
+{&quot;limit&quot;:0,&quot;note&quot;:false}
+{&quot;limit&quot;:0,&quot;note&quot;:&quot;&quot;}
+{&quot;note&quot;:&quot;null&quot;}
+{&quot;note&quot;:null}
+{&quot;limit&quot;:null}
+{&quot;limit&quot;:null}
+</code></pre></figure>
+<p>Для сохранённого значения достаточно <code>std.option.Option&lt;T&gt;</code>. Например, <code>Some(5)</code> означает лимит в пять пачек, а <code>None</code> означает, что лимит снят. Запросу дополнительно нужно действие «оставь как было». Попробуй до чтения решения написать функцию <code>choose</code>, которая получает прежнее значение и одну из трёх команд <code>Field&lt;T&gt;</code>.</p>
+<p>Сохрани решение как <code>card.sak</code>.</p>
+<figure id="example-2" tabindex="-1" class="block"><figcaption><span>51-json-patch-2.sak</span>
+            <a class="open-editor" href="play.html#sample-51-json-patch-2.sak" title="В редактор" aria-label="Открыть 51-json-patch-2.sak в редакторе"><svg aria-hidden="true" class="icon i-play" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5 20 12 6 19.5Z"/></svg><b>В редактор</b></a><a href="solutions/51-json-patch-2.sak" download title="Скачать 51-json-patch-2.sak" aria-label="Скачать 51-json-patch-2.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 51-json-patch-2.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.json;
+<span class="tok-keyword">import</span> std.json_field;
+<span class="tok-keyword">import</span> std.option;
+<span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">struct</span> <span class="tok-type">Card</span> {
+    limit: std.option.<span class="tok-type">Option</span>&lt;<span class="tok-type">Int</span>&gt;;
+    note: std.option.<span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;;
+}
+
+<span class="tok-keyword">func</span> choose&lt;<span class="tok-type">T</span>&gt;(old: std.option.<span class="tok-type">Option</span>&lt;<span class="tok-type">T</span>&gt;, change: std.json_field.<span class="tok-type">Field</span>&lt;<span class="tok-type">T</span>&gt;) -&gt; std.option.<span class="tok-type">Option</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">match</span> change {
+        <span class="tok-type">Missing</span> {
+            <span class="tok-keyword">return</span> old;
+        }
+        <span class="tok-type">Null</span> {
+            <span class="tok-keyword">return</span> ::<span class="tok-type">None</span>;
+        }
+        <span class="tok-type">Present</span>(value) {
+            <span class="tok-keyword">return</span> ::<span class="tok-type">Some</span>(value);
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> update(old: <span class="tok-type">Card</span>, line: <span class="tok-type">String</span>) -&gt; std.result.<span class="tok-type">Result</span>&lt;<span class="tok-type">Card</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> doc = std.json.parse(line);
+    <span class="tok-keyword">if</span> !doc.ok {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(doc.error);
+    }
+    <span class="tok-keyword">let</span> limit = choose(old.limit, std.json_field.optional_integer(doc.value, <span class="tok-string">&quot;limit&quot;</span>)?);
+    <span class="tok-keyword">if</span> std.option.unwrap_or(limit, <span class="tok-number">0</span>) &lt; <span class="tok-number">0</span> {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;negative limit&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> note = choose(old.note, std.json_field.optional_string(doc.value, <span class="tok-string">&quot;note&quot;</span>)?);
+    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(<span class="tok-type">Card</span> { limit: limit, note: note });
+}
+
+<span class="tok-keyword">func</span> show_limit(limit: std.option.<span class="tok-type">Option</span>&lt;<span class="tok-type">Int</span>&gt;) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">match</span> limit {
+        <span class="tok-type">None</span> {
+            <span class="tok-keyword">return</span> <span class="tok-string">&quot;null&quot;</span>;
+        }
+        <span class="tok-type">Some</span>(n) {
+            <span class="tok-keyword">return</span> str(n);
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> show_note(note: std.option.<span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">match</span> note {
+        <span class="tok-type">None</span> {
+            <span class="tok-keyword">return</span> <span class="tok-string">&quot;null&quot;</span>;
+        }
+        <span class="tok-type">Some</span>(s) {
+            <span class="tok-keyword">return</span> std.json.quote(s);
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> describe(card: <span class="tok-type">Card</span>) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">return</span> <span class="tok-string">f&quot;</span><span class="tok-string">limit=</span><span class="tok-keyword">{</span>show_limit(card.limit)<span class="tok-keyword">}</span><span class="tok-string"> note=</span><span class="tok-keyword">{</span>show_note(card.note)<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>;
+}
+
+<span class="tok-keyword">func</span> test_empty_note_is_present() {
+    <span class="tok-keyword">let</span> card = <span class="tok-type">Card</span> { limit: ::<span class="tok-type">Some</span>(<span class="tok-number">5</span>), note: ::<span class="tok-type">None</span> };
+    <span class="tok-keyword">match</span> update(card, <span class="tok-string">&quot;{\&quot;note\&quot;:\&quot;\&quot;}&quot;</span>) {
+        <span class="tok-type">Ok</span>(next) {
+            assert(describe(next) == <span class="tok-string">&quot;limit=5 note=\&quot;\&quot;&quot;</span>, describe(next));
+        }
+        <span class="tok-type">Err</span>(why) {
+            assert(<span class="tok-keyword">false</span>, why);
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">var</span> card = <span class="tok-type">Card</span> { limit: ::<span class="tok-type">Some</span>(<span class="tok-number">5</span>), note: ::<span class="tok-type">Some</span>(<span class="tok-string">&quot;tea&quot;</span>) };
+    <span class="tok-keyword">for</span> line <span class="tok-keyword">in</span> lines(read_stdin()) {
+        <span class="tok-keyword">match</span> update(card, line) {
+            <span class="tok-type">Ok</span>(next) {
+                card = next;
+            }
+            <span class="tok-type">Err</span>(why) {
+                print(<span class="tok-string">f&quot;</span><span class="tok-string">rejected: </span><span class="tok-keyword">{</span>why<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+            }
+        }
+        print(describe(card));
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>limit=5 note=&quot;tea&quot;
+rejected: field &quot;note&quot;: expected string, got bool
+limit=5 note=&quot;tea&quot;
+limit=0 note=&quot;&quot;
+limit=0 note=&quot;null&quot;
+limit=0 note=null
+limit=null note=null
+limit=null note=null
+</code></pre></figure>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust test card.sak
+Get-Content -Encoding utf8 card.jsonl | python -m sakust run card.sak
+</code></pre></figure>
+<p>Проследи за вторым запросом. Внутри <code>update</code> переменная <code>limit</code> уже содержит <code>Some(0)</code>. Чтение <code>note</code> возвращает ошибку, потому что <code>false</code> имеет тип <code>Bool</code>. Оператор <code>?</code> завершает функцию раньше создания новой карточки. Присваивание <code>card = next</code> находится только в ветке <code>Ok</code>. После сообщения об отказе ты видишь прежние <code>5</code> и <code>&quot;tea&quot;</code>. Эта гарантия относится к одной карточке в памяти. Предыдущие успешные запросы сохраняют силу.</p>
+<p>Функция <code>unwrap_or(limit, 0)</code> нужна лишь для сравнения с нулём. При снятом лимите проверка на отрицательное число проходит, а в саму карточку по-прежнему попадает <code>None</code>. В примечании <code>&quot;&quot;</code>, <code>&quot;null&quot;</code> и <code>null</code> тоже сохраняют разный смысл. В первых двух случаях <code>show_note</code> добавляет кавычки через <code>std.json.quote</code>.</p>
+<p><strong>Вернись к первой продаже.</strong> Запусти программу с единственной строкой <code>{&quot;note&quot;:&quot;summer&quot;}</code>. Ожидаемый ответ — <code>limit=5 note=&quot;summer&quot;</code>. Если в <code>choose</code> вернуть <code>::None</code> для <code>Missing</code>, касса потеряет лимит при любом изменении примечания. Воспроизведи ошибку и верни <code>return old;</code>. Тест <code>test_empty_note_is_present</code> тоже заметит потерю пятёрки.</p>
+<p><strong>Две проверки.</strong> Замени <code>optional_string</code> на <code>optional_boolean</code> в вызове <code>choose</code> для <code>note</code>. Компилятор определил <code>T</code> по типу <code>old.note</code> и ожидает <code>String</code>. После проверки верни <code>optional_string</code>. Затем повтори последнюю строку входа ещё раз. Повторное снятие лимита даёт то же состояние. Это свойство называется <em>идемпотентностью</em>. Оно полезно при потере ответа, но у повторного запроса есть ещё один риск.</p>
+<h2 id="3-останови-запоздавшее-обновление" tabindex="-1">3. Останови запоздавшее обновление</h2>
+<p>Два сотрудника открыли настройки самовывоза в версии 7. Первый оставил обычную выдачу и отключил ускоренную. Второй отправил старую форму с просьбой отключить самовывоз целиком. Как узнать, что он ещё не видел правку коллеги?</p>
+<p>В этом примере каждый запрос обязан содержать <code>version</code>. Успешный запрос увеличивает версию на единицу, даже если состояние осталось прежним. При отказе версия сохраняется.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Изменение</th>
+<th>Действие</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Ключ <code>pickup</code> пропущен или передан <code>&quot;pickup&quot;:{}</code></td>
+<td>Сохранить текущий режим</td>
+</tr>
+<tr>
+<td><code>&quot;pickup&quot;:null</code></td>
+<td>Отключить самовывоз</td>
+</tr>
+<tr>
+<td><code>&quot;pickup&quot;:{&quot;express&quot;:false}</code></td>
+<td>Оставить доступной только обычную выдачу</td>
+</tr>
+<tr>
+<td><code>&quot;pickup&quot;:{&quot;express&quot;:true}</code></td>
+<td>Включить обычную и ускоренную выдачу</td>
+</tr>
+<tr>
+<td><code>&quot;pickup&quot;:{&quot;express&quot;:null}</code></td>
+<td>Отклонить запрос, поскольку для скорости нужен явный выбор</td>
+</tr>
+</tbody></table>
+</div><p>Сохрани вход как <code>pickup.jsonl</code>. Перед какими запросами версия в памяти будет равна 8?</p>
+<figure  class="block"><figcaption><span>JSON Lines</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать JSON Lines"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>{&quot;version&quot;:7,&quot;pickup&quot;:{&quot;express&quot;:false}}
+{&quot;version&quot;:7,&quot;pickup&quot;:null}
+{&quot;version&quot;:8,&quot;pickup&quot;:{&quot;express&quot;:null}}
+{&quot;version&quot;:8,&quot;pickup&quot;:null}
+{&quot;version&quot;:9,&quot;pickup&quot;:{}}
+{&quot;version&quot;:10,&quot;pickup&quot;:{&quot;express&quot;:true}}
+</code></pre></figure>
+<p>В <code>pickup.sak</code> посмотри, где читается вложенное поле <code>express</code>. Какое сообщение получил бы сотрудник, если бы программа попыталась искать его внутри <code>null</code>?</p>
+<figure id="example-3" tabindex="-1" class="block"><figcaption><span>51-json-patch-3.sak</span>
+            <a class="open-editor" href="play.html#sample-51-json-patch-3.sak" title="В редактор" aria-label="Открыть 51-json-patch-3.sak в редакторе"><svg aria-hidden="true" class="icon i-play" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5 20 12 6 19.5Z"/></svg><b>В редактор</b></a><a href="solutions/51-json-patch-3.sak" download title="Скачать 51-json-patch-3.sak" aria-label="Скачать 51-json-patch-3.sak"><svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a><button type="button" data-copy title="Копировать код" aria-label="Копировать 51-json-patch-3.sak"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code><span class="tok-keyword">import</span> std.json;
+<span class="tok-keyword">import</span> std.json_field;
+<span class="tok-keyword">import</span> std.result;
+
+<span class="tok-keyword">enum</span> <span class="tok-type">Pickup</span> {
+    <span class="tok-type">Off</span>;
+    <span class="tok-type">On</span>(<span class="tok-type">Bool</span>);
+}
+
+<span class="tok-keyword">func</span> describe(pickup: <span class="tok-type">Pickup</span>) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">match</span> pickup {
+        <span class="tok-type">Off</span> {
+            <span class="tok-keyword">return</span> <span class="tok-string">&quot;off&quot;</span>;
+        }
+        <span class="tok-type">On</span>(express) {
+            <span class="tok-keyword">return</span> <span class="tok-string">f&quot;</span><span class="tok-string">on express=</span><span class="tok-keyword">{</span>express<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>;
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> accept(old: <span class="tok-type">Pickup</span>, version: <span class="tok-type">Int</span>, line: <span class="tok-type">String</span>) -&gt; std.result.<span class="tok-type">Result</span>&lt;<span class="tok-type">Pickup</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> doc = std.json.parse(line);
+    <span class="tok-keyword">if</span> !doc.ok {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(doc.error);
+    }
+    <span class="tok-keyword">let</span> expected = std.json_field.integer(doc.value, <span class="tok-string">&quot;version&quot;</span>)?;
+    <span class="tok-keyword">if</span> expected != version {
+        <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">f&quot;</span><span class="tok-string">stale version </span><span class="tok-keyword">{</span>expected<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    }
+    <span class="tok-keyword">match</span> std.json_field.optional_object(doc.value, <span class="tok-string">&quot;pickup&quot;</span>)? {
+        <span class="tok-type">Missing</span> {
+            <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(old);
+        }
+        <span class="tok-type">Null</span> {
+            <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(::<span class="tok-type">Off</span>);
+        }
+        <span class="tok-type">Present</span>(settings) {
+            <span class="tok-keyword">match</span> std.json_field.optional_boolean(settings, <span class="tok-string">&quot;express&quot;</span>)? {
+                <span class="tok-type">Missing</span> {
+                    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(old);
+                }
+                <span class="tok-type">Null</span> {
+                    <span class="tok-keyword">return</span> ::<span class="tok-type">Err</span>(<span class="tok-string">&quot;express cannot be null&quot;</span>);
+                }
+                <span class="tok-type">Present</span>(flag) {
+                    <span class="tok-keyword">return</span> ::<span class="tok-type">Ok</span>(::<span class="tok-type">On</span>(flag));
+                }
+            }
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> test_stale_request() {
+    <span class="tok-keyword">match</span> accept(::<span class="tok-type">On</span>(<span class="tok-keyword">false</span>), <span class="tok-number">8</span>, <span class="tok-string">&quot;{\&quot;version\&quot;:7,\&quot;pickup\&quot;:null}&quot;</span>) {
+        <span class="tok-type">Ok</span>(value) {
+            assert(<span class="tok-keyword">false</span>, describe(value));
+        }
+        <span class="tok-type">Err</span>(why) {
+            assert(why == <span class="tok-string">&quot;stale version 7&quot;</span>, why);
+        }
+    }
+}
+
+<span class="tok-keyword">func</span> main() {
+    <span class="tok-keyword">var</span> pickup = <span class="tok-type">Pickup</span>::<span class="tok-type">On</span>(<span class="tok-keyword">true</span>);
+    <span class="tok-keyword">var</span> version = <span class="tok-number">7</span>;
+    <span class="tok-keyword">for</span> line <span class="tok-keyword">in</span> lines(read_stdin()) {
+        <span class="tok-keyword">match</span> accept(pickup, version, line) {
+            <span class="tok-type">Ok</span>(next) {
+                pickup = next;
+                version = version + <span class="tok-number">1</span>;
+            }
+            <span class="tok-type">Err</span>(why) {
+                print(<span class="tok-string">f&quot;</span><span class="tok-string">rejected: </span><span class="tok-keyword">{</span>why<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+            }
+        }
+        print(<span class="tok-string">f&quot;</span><span class="tok-string">v</span><span class="tok-keyword">{</span>version<span class="tok-keyword">}</span><span class="tok-string"> </span><span class="tok-keyword">{</span>describe(pickup)<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    }
+}
+</code></pre></figure>
+<figure  class="block output"><figcaption><span>Результат</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Результат"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>v8 on express=false
+rejected: stale version 7
+v8 on express=false
+rejected: express cannot be null
+v8 on express=false
+v9 off
+v10 off
+v11 on express=true
+</code></pre></figure>
+<figure  class="block"><figcaption><span>PowerShell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать PowerShell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust test pickup.sak
+Get-Content -Encoding utf8 pickup.jsonl | python -m sakust run pickup.sak
+python tools/check_course.py --chapter 51
+</code></pre></figure>
+<p>Перед вторым, третьим и четвёртым запросами в памяти хранится версия 8. Второй отклонён из-за устаревшей версии 7. Третий дошёл до вложенного поля, где магазин запретил <code>null</code>. Четвёртый сбросил весь объект, поэтому до чтения <code>express</code> дело не дошло. Если искать ключ в <code>null</code>, библиотека сообщит <code>expected object as parent, got null</code>. В пятом запросе пришёл пустой объект, и самовывоз остался выключенным.</p>
+<p><strong>Проверь типы.</strong> Замени <code>return ::Ok(::On(flag));</code> на <code>return ::Ok(::On(&quot;false&quot;));</code>. Для <code>On</code> нужен <code>Bool</code>. Строку в кавычках компилятор отклонит. Верни исходную ветку и передай <code>{&quot;version&quot;:7,&quot;pickup&quot;:{&quot;express&quot;:&quot;false&quot;}}</code> единственной строкой. Теперь программа соберётся, а ошибку в документе обнаружит <code>optional_boolean</code> при запуске.</p>
+<p><strong>Самостоятельная работа.</strong> Вставь копию первой строки сразу после неё. Какой ответ получит клиент, если ответ на исходную команду потерялся? Затем попробуй тот же повтор в конце файла. Убедись, что ускоренная выдача осталась включённой. По одному сообщению <code>stale version 7</code> клиент не узнает, кто успел изменить карточку. Для точного ответа на повтор потребуется сохранять идентификатор запроса вместе с его содержимым и результатом, как в <a href="18-ledger.html">журнале операций</a>.</p>
+<p>Здесь один цикл обрабатывает строки последовательно. В сервисе два рабочих потока могут прочитать версию 7 одновременно. Проверку версии и запись нового состояния нужно выполнить одной операцией в хранилище. Для упражнения с <a href="21-sqlite.html">SQLite</a> добавь в условие <code>UPDATE</code> номер карточки и ожидаемую версию, увеличь версию в том же запросе и проверь число изменённых строк. Если оно равно нулю, возможны как минимум две причины. Карточка могла измениться или исчезнуть.</p>
+<p><a href="50-json-fields.html">Глава 50</a> · <a href="course.html">Оглавление</a> · <a href="reference.html#необязательные-поля">Справочник</a></p>
+</article>
+    <div class="source"><a href="https://github.com/hristoforzxc/Sakust/blob/main/course/51-json-patch.md" target="_blank" rel="noopener noreferrer">Исходник на GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></div>
+    <section id="checkpoint"><h2>Проверка навыка</h2><p>Проверишь, что при ошибке второго поля сохранилась вся карточка, и отклонишь запоздавший запрос.</p>
+        <button class="button" type="button" id="complete" data-number="51" aria-pressed="false"><svg aria-hidden="true" class="icon i-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg><span>Отметить главу пройденной</span></button></section>
+        <nav class="pager" aria-label="Переход между главами"><a rel="prev" href="50-json-fields.html"><svg aria-hidden="true" class="icon i-back" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m7 7-7-7 7-7"/></svg><span><small>Назад</small>Проверка полей JSON</span></a>
+        <a rel="next" href="practice.html#release"><span><small>Дальше</small>Выпуск отчёта для склада</span><svg aria-hidden="true" class="icon i-arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a></nav></main>
+    <aside class="toc"><strong>На странице</strong><nav aria-label="На странице"><a href="#1-реши-что-делать-с-лимитом">1. Реши, что делать с лимитом</a><a href="#2-сохрани-карточку-целиком-или-откажись-от-правки">2. Сохрани карточку целиком или откажись от правки</a><a href="#3-останови-запоздавшее-обновление">3. Останови запоздавшее обновление</a><a href="#checkpoint">Проверка навыка</a></nav>
+    <a class="to-library" href="practice.html#library-51"><svg aria-hidden="true" class="icon i-braces" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H7q-2 0-2 2v4q0 3-3 3 3 0 3 3v4q0 2 2 2h1m8 0h1q2 0 2-2v-4q0-3 3-3-3 0-3-3V5q0-2-2-2h-1M10 12h.1m4 0h.1"/></svg> 3 программы</a></aside></div>
+<footer class="footer"><div class="wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><span>Версия 0.3.0</span><nav aria-label="Материалы"><a href="course.html">Контрольные работы</a><a href="comparison.html">Сравнение языков</a><a href="benchmarks.html">Измерения</a><a href="https://github.com/hristoforzxc/Sakust" rel="noopener noreferrer" target="_blank">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></div></footer>
+<dialog id="navigation" aria-label="Навигация"><div class="dialog-top"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><button data-close aria-label="Закрыть меню"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<nav aria-label="Мобильное меню"><a href="index.html#course">Курс</a><a href="practice.html">Практика</a><a href="lab.html">Тренажёр</a><a href="play.html">Редактор</a><a href="reference.html">Справочник</a><a href="course.html">Контрольные работы</a><a href="https://github.com/hristoforzxc/Sakust">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></dialog>
+<dialog id="search" aria-label="Поиск по курсу"><div class="dialog-top"><svg aria-hidden="true" class="icon i-search" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 20.8l-5.5-5.5M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Z"/></svg><input id="query" aria-label="Поисковый запрос" maxlength="200" type="search" autocomplete="off" placeholder="Тема, термин или код" autofocus><button data-close aria-label="Закрыть поиск"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
+<div id="result-status" role="status"></div><nav id="results" aria-label="Результаты поиска"></nav></dialog>
+<div id="notice" role="status"></div><noscript><p class="wrap">Включи JavaScript для поиска, проверки ответов и сохранения прогресса. Все главы и исходники доступны по ссылкам.</p></noscript>
+</body></html>

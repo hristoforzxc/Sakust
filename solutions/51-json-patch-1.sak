@@ -1,0 +1,38 @@
+import std.json;
+import std.json_field;
+import std.result;
+
+func action(row: std.json.Value) -> std.result.Result<String, String> {
+    match std.json_field.optional_integer(row, "limit")? {
+        Missing {
+            return ::Ok("keep");
+        }
+        Null {
+            return ::Ok("clear");
+        }
+        Present(n) {
+            if n < 0 {
+                return ::Err("negative limit");
+            }
+            return ::Ok(f"set {n}");
+        }
+    }
+}
+
+func main() {
+    for line in lines(read_stdin()) {
+        let doc = std.json.parse(line);
+        if !doc.ok {
+            print(f"JSON byte {doc.offset}: {doc.error}");
+            continue;
+        }
+        match action(doc.value) {
+            Ok(change) {
+                print(change);
+            }
+            Err(why) {
+                print(why);
+            }
+        }
+    }
+}

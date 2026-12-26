@@ -1,0 +1,79 @@
+import std.json;
+import std.json_field;
+import std.result;
+
+enum Pickup {
+    Off;
+    On(Bool);
+}
+
+func describe(pickup: Pickup) -> String {
+    match pickup {
+        Off {
+            return "off";
+        }
+        On(express) {
+            return f"on express={express}";
+        }
+    }
+}
+
+func accept(old: Pickup, version: Int, line: String) -> std.result.Result<Pickup, String> {
+    let doc = std.json.parse(line);
+    if !doc.ok {
+        return ::Err(doc.error);
+    }
+    let expected = std.json_field.integer(doc.value, "version")?;
+    if expected != version {
+        return ::Err(f"stale version {expected}");
+    }
+    match std.json_field.optional_object(doc.value, "pickup")? {
+        Missing {
+            return ::Ok(old);
+        }
+        Null {
+            return ::Ok(::Off);
+        }
+        Present(settings) {
+            match std.json_field.optional_boolean(settings, "express")? {
+                Missing {
+                    return ::Ok(old);
+                }
+                Null {
+                    return ::Err("express cannot be null");
+                }
+                Present(flag) {
+                    return ::Ok(::On(flag));
+                }
+            }
+        }
+    }
+}
+
+func test_stale_request() {
+    match accept(::On(false), 8, "{\"version\":7,\"pickup\":null}") {
+        Ok(value) {
+            assert(false, describe(value));
+        }
+        Err(why) {
+            assert(why == "stale version 7", why);
+        }
+    }
+}
+
+func main() {
+    var pickup = Pickup::On(true);
+    var version = 7;
+    for line in lines(read_stdin()) {
+        match accept(pickup, version, line) {
+            Ok(next) {
+                pickup = next;
+                version = version + 1;
+            }
+            Err(why) {
+                print(f"rejected: {why}");
+            }
+        }
+        print(f"v{version} {describe(pickup)}");
+    }
+}

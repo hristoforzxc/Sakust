@@ -1,0 +1,89 @@
+import std.json;
+import std.json_field;
+import std.option;
+import std.result;
+
+struct Card {
+    limit: std.option.Option<Int>;
+    note: std.option.Option<String>;
+}
+
+func choose<T>(old: std.option.Option<T>, change: std.json_field.Field<T>) -> std.option.Option<T> {
+    match change {
+        Missing {
+            return old;
+        }
+        Null {
+            return ::None;
+        }
+        Present(value) {
+            return ::Some(value);
+        }
+    }
+}
+
+func update(old: Card, line: String) -> std.result.Result<Card, String> {
+    let doc = std.json.parse(line);
+    if !doc.ok {
+        return ::Err(doc.error);
+    }
+    let limit = choose(old.limit, std.json_field.optional_integer(doc.value, "limit")?);
+    if std.option.unwrap_or(limit, 0) < 0 {
+        return ::Err("negative limit");
+    }
+    let note = choose(old.note, std.json_field.optional_string(doc.value, "note")?);
+    return ::Ok(Card { limit: limit, note: note });
+}
+
+func show_limit(limit: std.option.Option<Int>) -> String {
+    match limit {
+        None {
+            return "null";
+        }
+        Some(n) {
+            return str(n);
+        }
+    }
+}
+
+func show_note(note: std.option.Option<String>) -> String {
+    match note {
+        None {
+            return "null";
+        }
+        Some(s) {
+            return std.json.quote(s);
+        }
+    }
+}
+
+func describe(card: Card) -> String {
+    return f"limit={show_limit(card.limit)} note={show_note(card.note)}";
+}
+
+func test_empty_note_is_present() {
+    let card = Card { limit: ::Some(5), note: ::None };
+    match update(card, "{\"note\":\"\"}") {
+        Ok(next) {
+            assert(describe(next) == "limit=5 note=\"\"", describe(next));
+        }
+        Err(why) {
+            assert(false, why);
+        }
+    }
+}
+
+func main() {
+    var card = Card { limit: ::Some(5), note: ::Some("tea") };
+    for line in lines(read_stdin()) {
+        match update(card, line) {
+            Ok(next) {
+                card = next;
+            }
+            Err(why) {
+                print(f"rejected: {why}");
+            }
+        }
+        print(describe(card));
+    }
+}

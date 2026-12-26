@@ -153,8 +153,8 @@ article ul, article ol, .brief { padding-left: 1.5rem }
 article li, .brief li { margin-block: .48em }
 article :is(ol,ul) li::marker, .brief li::marker { color: var(--mint) }
 article strong, .practice strong { color: var(--ink) }
-article a, .practice section a { color: var(--mint); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: var(--strong) }
-article a:hover, .practice section a:hover { text-decoration-color: currentColor }
+.hero-copy > p:not(.counts) a, article a, .practice section a { color: var(--mint); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: var(--strong) }
+.hero-copy > p:not(.counts) a:hover, article a:hover, .practice section a:hover { text-decoration-color: currentColor }
 article blockquote { margin: 1rem 0; padding-left: 1.3rem; border-left: 3px solid var(--mint) }
 .doc-image { width: 100%; height: auto; margin-block: .35rem 1rem; border-radius: .68rem }
 .table { margin: 1.3rem 0; overflow-x: auto; border: 1px solid var(--line); border-radius: .6rem }
@@ -386,3 +386,21 @@ mark { background: var(--accent); color: var(--bg); border-radius: .15rem }
 #transfer-status { color: var(--mint); overflow-wrap: anywhere }
 #transfer-status.error { color: var(--error) }
 @media print { #transfer { display:none } }
+
+/* The opt-in editor adds one course navigation item and per-program links. */
+.with-play .bar { gap: clamp(1rem, 3vw, 2.6rem) }
+.with-play .navigation { gap: clamp(1rem, 2vw, 1.85rem) }
+.with-play .block figcaption .open-editor { width: auto; display: inline-flex; gap: .38rem; padding: 0 .65rem; color: #94edc6 }
+.open-editor b { font: 600 .88rem var(--head) }
+.open-editor .i-play { fill: currentColor; width: 1rem; height: 1rem }
+.files .open-editor { margin-left: auto }
+@media (max-width: 74rem) {
+    .with-play .search-button { width: 2.55rem; margin-right: 0; padding: 0; border: 0; background: none; justify-content: center; color: inherit }
+    .with-play .search-button :is(span, kbd) { display: none }
+}
+@media (max-width: 38rem) {
+    .with-play .block figcaption .open-editor { width: 2.55rem; justify-content: center }
+    .with-play .block .open-editor b { display: none }
+    .with-play .block figcaption span { min-width: 0; overflow-wrap: anywhere }
+    .files .open-editor { margin-left: 0 }
+}
