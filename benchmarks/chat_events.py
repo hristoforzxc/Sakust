@@ -79,13 +79,19 @@ def check_inputs(commands, folder):
     path = folder / 'edges.bin'
     one = RECORD.pack(0, 8, 0, 1)
     for raw in [one + b'\0', one[:-1], RECORD.pack(2, 1, 0, 1), RECORD.pack(0, 0, 1, 0),
-                one + RECORD.pack(0, 7, 3, 0), one + RECORD.pack(0, 8, 2, 1), RECORD.pack(1, 1, 1, 16777217)]:
+                one + RECORD.pack(0, 7, 3, 0), one + RECORD.pack(0, 8, 2, 1), RECORD.pack(1, 1, 1, 16777217),
+                one * 4096 + RECORD.pack(0, 7, 2, 1)]:
         path.write_bytes(raw)
         for name, exe in commands.items():
             result = subprocess.run([exe, path, '2'], cwd=folder, capture_output=True, timeout=10)
             if result.returncode == 0 or result.stdout or path.read_bytes() != raw:
                 raise ValueError((name, 'invalid input', raw))
+    # Switch into replay mode, then back to ordered delivery. A late receipt
+    # cannot clear unread messages, and a late payload cannot add traffic.
+    ordered = b''.join(RECORD.pack(0, seq, 0, 2) for seq in range(9, 4105))
+    mixed = one * 4096 + ordered + RECORD.pack(0, 4103, 2, 0) + RECORD.pack(0, 7, 1, 100)
     for raw, want in [(b'', b'0\t0\t0\t0\t0\t0\n'),
+                      (mixed, b'4097\t4097\t1\t4097\t8193\t4104\n'),
                       (one * 4096 + RECORD.pack(1, 4294967295, 1, 16777216),
                        b'2\t4095\t2\t1\t16777217\t8589934598\n')]:
         path.write_bytes(raw)

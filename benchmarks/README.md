@@ -543,6 +543,17 @@ samples, spread, build time, and executable size; keep runtime, build time, and
 binary size as separate dimensions. Do not infer a suite-wide winner from a
 subset of arithmetic-heavy results.
 
+## Binary event replay
+
+[chat_events.py](chat_events.py) streams one million 16-byte records into 64, 1,024 or 32,768 chats. It validates each record before deduplication and compares the complete six-field output with an independent Python model. It also checks late receipts, invalid retries across a block boundary and a transition back to ordered delivery.
+
+The current [Sakust](../examples/chat_events.sak), [Rust and Rattle](events/consume.rs), and [C++17](events/consume.cpp) programs keep two signed 64-bit counters per chat. Traffic is a single running total. If more than one record in sixteen was stale in the previous block, the next block uses conditional selection to avoid an unpredictable branch. Either path handles arbitrary retries. The [earlier measurements](results/README.md) used three counters per chat and a skip branch on every block.
+
+```sh
+python benchmarks/chat_events.py --rows 1000000 --cycles 3 --output events-local.json
+python benchmarks/chat_events.py --verify events-local.json
+```
+
 ## JSON Lines on the development branch
 
 [jsonl_measure.py](jsonl_measure.py) compares two approaches on each of the

@@ -7,7 +7,6 @@ use std::io::Read;
 struct Chat {
     sequence: i64,
     unread: i64,
-    bytes: i64,
 }
 
 #[inline]
@@ -20,9 +19,10 @@ fn main() {
     let mut file = File::open(args.next().unwrap()).unwrap();
     let count: usize = args.next().unwrap().parse().unwrap();
     assert!(count > 0 && count <= 32768 && args.next().is_none());
-    let empty = Chat { sequence: 0, unread: 0, bytes: 0 };
+    let empty = Chat { sequence: 0, unread: 0 };
     let mut chats = vec![empty; count];
-    let (mut received, mut skipped) = (0_i64, 0_i64);
+    let (mut received, mut processed, mut traffic) = (0_i64, 0_i64, 0_i64);
+    let mut replay = false;
     let mut block = vec![0_u8; 65536];
     let mut carry = 0;
     loop {
@@ -32,6 +32,7 @@ fn main() {
             break;
         }
         let end = carry + n;
+        let before = received;
         let mut cursor = 0;
         while cursor + 16 <= end {
             let data = &block[cursor..cursor + 16];
@@ -42,31 +43,35 @@ fn main() {
             cursor += 16;
             assert!(chat < count && seq != 0 && kind <= 2 && bytes <= 16777216 && (kind != 2 || bytes == 0));
             let row = &mut chats[chat];
-            if seq <= row.sequence {
-                skipped += 1;
-                continue;
-            }
-            received += 1;
-            row.sequence = seq;
-            row.bytes += bytes;
-            if kind == 0 {
-                row.unread += 1;
-            } else if kind == 2 {
-                row.unread = 0;
+            if replay {
+                let fresh = seq > row.sequence;
+                let pending = (if kind == 2 { 0 } else { row.unread }) + (kind == 0) as i64;
+                received += fresh as i64;
+                traffic += if fresh { bytes } else { 0 };
+                row.sequence = if fresh { seq } else { row.sequence };
+                row.unread = if fresh { pending } else { row.unread };
+            } else if seq > row.sequence {
+                received += 1;
+                traffic += bytes;
+                row.sequence = seq;
+                row.unread = if kind < 2 { row.unread + (1 - kind) } else { 0 };
             }
         }
+        let records = (cursor / 16) as i64;
+        replay = records - (received - before) > records / 16;
+        processed += records;
         carry = end - cursor;
         for i in 0..carry {
             block[i] = block[cursor + i];
         }
     }
-    let (mut active, mut unread, mut traffic, mut watermark) = (0_i64, 0_i64, 0_i64, 0_i64);
+    let skipped = processed - received;
+    let (mut active, mut unread, mut watermark) = (0_i64, 0_i64, 0_i64);
     for (i, row) in chats.iter().enumerate() {
         if row.sequence > 0 {
             active += 1;
         }
         unread += row.unread;
-        traffic += row.bytes;
         watermark += row.sequence * (i as i64 + 1);
     }
     println!("{received}\t{skipped}\t{active}\t{unread}\t{traffic}\t{watermark}");

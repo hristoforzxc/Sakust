@@ -10,7 +10,7 @@
 #include <io.h>
 #endif
 
-struct Chat { int64_t sequence, unread, bytes; };
+struct Chat { int64_t sequence, unread; };
 
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
@@ -24,34 +24,43 @@ int main(int argc, char **argv) {
     FILE *input = std::fopen(argv[1], "rb");
     if (!input) return 1;
     std::vector<Chat> chats(count);
-    int64_t received = 0, skipped = 0;
+    int64_t received = 0, processed = 0, traffic = 0;
+    bool replay = false;
     std::array<uint32_t, 16384> data;
     for (;;) {
         auto n = std::fread(data.data(), 1, sizeof(data), input);
         if (std::ferror(input) || n % 16) return 1;
         if (!n) break;
+        auto before = received;
         for (size_t j = 0; j < n / 4; j += 4) {
             auto id = data[j], seq = data[j+1], kind = data[j+2], bytes = data[j+3];
             if (id >= count || !seq || kind > 2 || bytes > 16777216 || (kind == 2 && bytes)) return 1;
             auto &row = chats[id];
-            if (seq <= row.sequence) {
-                ++skipped;
-                continue;
+            if (replay) {
+                bool fresh = seq > row.sequence;
+                auto pending = (kind == 2 ? 0 : row.unread) + (kind == 0);
+                received += fresh;
+                traffic += fresh ? bytes : 0;
+                row.sequence = fresh ? seq : row.sequence;
+                row.unread = fresh ? pending : row.unread;
+            } else if (seq > row.sequence) {
+                ++received;
+                traffic += bytes;
+                row.sequence = seq;
+                row.unread = kind < 2 ? row.unread + (1 - kind) : 0;
             }
-            ++received;
-            row.sequence = seq;
-            row.bytes += bytes;
-            if (kind == 0) ++row.unread;
-            else if (kind == 2) row.unread = 0;
         }
+        auto records = static_cast<int64_t>(n / 16);
+        replay = records - (received - before) > records / 16;
+        processed += records;
     }
     if (std::fclose(input)) return 1;
-    int64_t active = 0, unread = 0, traffic = 0, watermark = 0;
+    auto skipped = processed - received;
+    int64_t active = 0, unread = 0, watermark = 0;
     for (size_t i = 0; i < count; ++i) {
         auto &row = chats[i];
         active += row.sequence > 0;
         unread += row.unread;
-        traffic += row.bytes;
         watermark += row.sequence * (int64_t(i) + 1);
     }
     std::printf("%lld\t%lld\t%lld\t%lld\t%lld\t%lld\n", (long long)received, (long long)skipped,

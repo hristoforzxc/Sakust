@@ -7,7 +7,6 @@ import std.result;
 struct Chat {
     sequence: Int;
     unread: Int;
-    bytes: Int;
 }
 
 func summarize(path: String, size: Int) -> Result<String, String> {
@@ -19,10 +18,12 @@ func summarize(path: String, size: Int) -> Result<String, String> {
     var chats: Array<Chat> = [];
     reserve(chats, size);
     for i in 0..size {
-        push(chats, Chat { sequence: 0, unread: 0, bytes: 0 });
+        push(chats, Chat { sequence: 0, unread: 0 });
     }
+    var traffic = 0;
     var received = 0;
     var processed = 0;
+    var replay = false;
     while true {
         let block = std.fs.read(file.value, 65536);
         if !block.ok {
@@ -35,40 +36,51 @@ func summarize(path: String, size: Int) -> Result<String, String> {
         if len(data) % 16 != 0 {
             return ::Err("incomplete event");
         }
+        let before = received;
         for index, event in std.binary.records(data, 16) {
             let chat = std.binary.u32le(event, 0);
             let seq = std.binary.u32le(event, 4);
             let kind = std.binary.u32le(event, 8);
             let bytes = std.binary.u32le(event, 12);
-            if chat >= size || seq == 0 || kind > 2 || bytes > 16777216 || kind == 2 && bytes != 0 {
+            if chat >= size || seq == 0 || kind > 2 || bytes > 16777216 || bytes != 0 && kind == 2 {
                 return ::Err(f"invalid event {processed + index + 1}");
             }
             let prev = chats[chat];
-            if seq <= prev.sequence {
-                continue;
+            // A read receipt (2) resets unread, incoming (0) adds one.
+            // With frequent retries, select the next state without a skip
+            // branch for each sequence number. Validate stale records too.
+            if replay {
+                let fresh = seq > prev.sequence;
+                let pending = if kind == 2 { 0 } else { prev.unread } + if kind == 0 { 1 } else { 0 };
+                let next = max(seq, prev.sequence);
+                let unread = if fresh { pending } else { prev.unread };
+                received = received + if fresh { 1 } else { 0 };
+                traffic = traffic + if fresh { bytes } else { 0 };
+                chats[chat] = Chat { sequence: next, unread: unread };
+            } else if seq > prev.sequence {
+                received = received + 1;
+                var pending = 0;
+                if kind < 2 {
+                    pending = prev.unread + (1 - kind);
+                }
+                traffic = traffic + bytes;
+                chats[chat] = Chat { sequence: seq, unread: pending };
             }
-            received = received + 1;
-            // A receipt (2) resets the counter. Incoming (0) adds one,
-            // outgoing (1) leaves it unchanged.
-            var pending = 0;
-            if kind < 2 {
-                pending = prev.unread + (1 - kind);
-            }
-            chats[chat] = Chat { sequence: seq, unread: pending, bytes: prev.bytes + bytes };
         }
-        processed = processed + len(data) / 16;
+        let count = len(data) / 16;
+        // The previous block is a hint only. Both paths accept any order.
+        replay = count - (received - before) > count / 16;
+        processed = processed + count;
     }
     let skipped = processed - received;
     var active = 0;
     var unread = 0;
-    var traffic = 0;
     var watermark = 0;
     for i, row in chats {
         if row.sequence > 0 {
             active = active + 1;
         }
         unread = unread + row.unread;
-        traffic = traffic + row.bytes;
         watermark = watermark + row.sequence * (i + 1);
     }
     return ::Ok(f"{received}\t{skipped}\t{active}\t{unread}\t{traffic}\t{watermark}");

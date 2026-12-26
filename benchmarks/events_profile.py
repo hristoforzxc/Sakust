@@ -37,9 +37,9 @@ def profile(folder, rows, previous=None):
     prior = folder / 'previous.c'
     configs = [(cc, label, flags, c) for cc, label, flags in variants()]
     if previous:
-        # Compile the same .sak file with an older compiler in this job. A
-        # different VM or processor can obscure backend changes of this size.
-        emitted(previous.resolve(), prior, SAK)
+        # Compare the previous program and its compiler on this same host.
+        # The new program may rely on a newer language feature.
+        emitted(previous.resolve(), prior, previous.resolve() / 'examples/chat_events.sak')
         configs.extend((cc, 'previous', ['-O2'], prior) for cc in ['gcc', 'clang'])
     for compiler, label, flags, unit in configs:
         name = f'{compiler}-{label}'
@@ -90,7 +90,7 @@ def profile(folder, rows, previous=None):
 if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--rows', type=int, default=1000000)
-    parser.add_argument('--previous', type=Path, help='optional previous compiler checkout')
+    parser.add_argument('--previous', type=Path, help='optional previous program and compiler checkout')
     args = parser.parse_args()
     if args.rows < 1:
         parser.error('--rows must be positive')
