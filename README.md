@@ -47,6 +47,14 @@ func main() {
 
 Output: `tea: 2`, then `coffee: 1`. A map iterates in first insertion order.
 
+## Try the development branch
+
+The following examples use changes after [v0.3.0](https://github.com/hristoforzxc/Sakust/releases/tag/v0.3.0). Run them from a checkout of `main` with Python 3.11+ and a native C11 toolchain.
+
+* Launch [Беседы](examples/inbox/README.md), a local message archive with a web UI, search, SQLite storage and transactional JSON Lines import. Run `python -m sakust run examples/inbox -- local.sqlite` and open the printed loopback URL.
+* Move a search operation into a [native library](examples/chat_search/README.md). Run `python -m sakust lib examples/chat_search --export first --export recent --python --rust` to generate a C header, a shared library and bindings for Python and Rust.
+* Scan a TSV history with [bounded reads](examples/history_scan.sak) and compare it against Rust, C++ and Rattle using [the same input and output checks](benchmarks/history_scan.py).
+
 ## Learn Sakust in Russian
 
 The [course](course/README.md) takes you from the first terminal command to a

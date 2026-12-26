@@ -81,6 +81,14 @@ static sk_sqlite_OpenResult sk_sqlite_connect(sk_string path, int64_t timeout, i
         return result;
     }
     bool register_shutdown = !sk_sqlite_serial;
+#ifdef SK_LIBRARY
+    register_shutdown = false;
+    if (!sqlite3_threadsafe()) {
+        result.sk_f_code = SQLITE_MISUSE;
+        result.sk_f_error = SK_LITERAL("SQLite was built without thread support");
+        return result;
+    }
+#endif
 #ifdef SK_PARALLEL
     if (sk_in_worker) {
         register_shutdown = false;
@@ -112,7 +120,10 @@ static sk_sqlite_OpenResult sk_sqlite_connect(sk_string path, int64_t timeout, i
         return result;
     }
     sk_sqlite_entry *entry = malloc(sizeof(*entry));
-    if (!entry) sk_runtime_error("out of memory");
+    if (!entry) {
+        sqlite3_close(db);
+        sk_runtime_error("out of memory");
+    }
     entry->id = ++sk_sqlite_serial;
     entry->db = db;
     entry->serial = 0;

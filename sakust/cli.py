@@ -76,6 +76,18 @@ def _parser() -> argparse.ArgumentParser:
     build.add_argument("--target", choices=("native", *CROSS_TARGETS), default="native",
                        help="build for this platform (default: native; cross builds use Zig)")
 
+    lib = commands.add_parser('lib', help='build a native library and a C header')
+    lib.add_argument('source', type=Path, help='a .sak file, library package or sakust.toml')
+    lib.add_argument('--export', action='append', required=True, metavar='NAME',
+                     help='export a public function from the library root (repeatable)')
+    lib.add_argument('--name', help='library identifier for exported symbols (default: source or package name)')
+    lib.add_argument('-o', '--output', type=Path, help='library file or .c with --emit-c')
+    lib.add_argument('--emit-c', action='store_true', help='write standalone C11 and a header without linking')
+    lib.add_argument('--link-c', type=Path, action='append', default=[], metavar='ADAPTER.c',
+                     help='compile a trusted C adapter (repeatable)')
+    lib.add_argument('--python', action='store_true', help='also write a Python ctypes module')
+    lib.add_argument('--rust', action='store_true', help='also write a Rust module with typed wrappers')
+
     emit = commands.add_parser("emit-c", help="write a self-contained C11 translation unit")
     emit.add_argument("-o", "--output", type=Path, help="C file (default: stdout)")
     emit.add_argument('--header', action='store_true', help='emit only the C adapter declarations')
@@ -160,6 +172,14 @@ def main(arguments: list[str] | None = None) -> int:
                     count = len(info['sources'])
                     unit = 'source' if count == 1 else 'sources'
                     print(f"{name} {info['version']} ({count} {unit}) -> {deps}")
+            return 0
+        if options.command == 'lib':
+            from .library import build_library
+            paths = build_library(options.source, tuple(options.export), options.output, name=options.name,
+                                  link_c=tuple(options.link_c), emit_c=options.emit_c,
+                                  python=options.python, rust=options.rust)
+            for path in paths:
+                print(f'built {path}')
             return 0
         if options.command == 'test':
             if options.timeout < 1:

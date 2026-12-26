@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -147,7 +148,7 @@ def _compiler_environment() -> dict[str, str]:
 def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
                    link_c: tuple[Path, ...] = (), header: Path | None = None,
                    libraries: tuple[str, ...] = (), threads: bool = False,
-                   cache_dir: Path | None = None) -> None:
+                   cache_dir: Path | None = None, shared: bool = False) -> None:
     adapters = []
     stems = {c_file.stem.casefold()}
     for path in link_c:
@@ -175,6 +176,8 @@ def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
             command.extend([f'/FI{header}', '/we4142', '/we4028', '/we4029'])
         command.extend([str(c_file), *adapters])
         command.extend(f'{name}.lib' for name in libraries)
+        if shared:
+            command.extend(['/LD', '/link', '/IMPLIB:' + str(output_path.with_suffix('.lib'))])
     else:
         if target == "native":
             cc = shutil.which(os.environ.get("CC", "cc"))
@@ -190,6 +193,8 @@ def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
                 command.append("-static")
         else:
             raise NativeCompilerError(f"unsupported target: {target}")
+        if shared:
+            command.extend(['-fPIC', '-fvisibility=hidden', '-dynamiclib' if sys.platform == 'darwin' else '-shared'])
         if threads and target != 'wasm32-wasi':
             command.append('-pthread')
         if header:
@@ -198,7 +203,7 @@ def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
         command.extend(f'-l{name}' for name in libraries)
         command.extend(["-lm", "-o", str(output_path)])
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    if cache_dir is not None and target == 'native' and not adapters and header is None:
+    if cache_dir is not None and target == 'native' and not adapters and header is None and not shared:
         from .build_cache import cached_build
         cached_build(cache_dir, c_file, output_path, command, environment, _invoke)
     else:

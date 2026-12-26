@@ -105,6 +105,10 @@ static void sk_fs_shutdown(void) {
 
 static sk_fs_entry *sk_fs_new(void) {
     bool register_shutdown = !sk_fs_serial;
+#ifdef SK_LIBRARY
+    // A library call owns its handles and closes them before returning.
+    register_shutdown = false;
+#endif
 #ifdef SK_PARALLEL
     if (sk_in_worker) register_shutdown = false;
 #endif
@@ -123,7 +127,9 @@ static int64_t sk_fs_register(sk_fs_entry *e) {
 
 // A regular file can fill a block without waiting for an unrelated writer.
 // Pipes, terminals and other streams retain the one-record stdio path.
+#ifndef SK_FS_BLOCK
 #define SK_FS_BLOCK ((size_t)32768)
+#endif
 #define SK_FS_PREFIX ((size_t)2048)
 // Keep at most one previously collected allocation on the active reader.
 // It is private until sk_publish registers the next immutable view. A close
@@ -362,8 +368,8 @@ static sk_line_result sk_fs_block_line(sk_fs_entry *e, size_t limit, size_t firs
             block = NULL;
             // Reclaim spent pages earlier for small streaming heaps. Leave the
             // normal geometric growth policy intact for large live datasets.
-            if (sk_gc.live < 5 * SK_FS_BLOCK && sk_gc.limit > 2 * SK_FS_BLOCK)
-                sk_gc.limit = 2 * SK_FS_BLOCK;
+            if (sk_gc.live < 5 * SK_FS_BLOCK && sk_gc.limit > SK_FS_BLOCK)
+                sk_gc.limit = SK_FS_BLOCK;
         }
         e->after_cr = ended && data.data[n] == '\r';
         e->window = sk_subview(data, n + ended, data.length - n - ended);

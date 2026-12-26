@@ -1,7 +1,9 @@
-// Keep small value-returning hot paths in the caller where MSVC can
-// eliminate temporary structs and their hidden return slots.
+// Inline the small value-returning hot paths so a caller can eliminate
+// temporary structs, hidden return slots and repeated slice checks.
 #if defined(_MSC_VER)
 #define SK_INLINE static __forceinline
+#elif (defined(__GNUC__) || defined(__clang__)) && !defined(SK_DEFAULT_INLINE)
+#define SK_INLINE static inline __attribute__((always_inline))
 #else
 #define SK_INLINE static inline
 #endif
@@ -33,7 +35,7 @@ typedef struct {
     size_t live, limit;
 } sk_heap;
 
-#if !defined(SK_PARALLEL) || defined(__wasi__)
+#if (!defined(SK_PARALLEL) && !defined(SK_LIBRARY)) || defined(__wasi__)
 #define SK_LOCAL
 #elif defined(_WIN32)
 #define SK_LOCAL __declspec(thread)

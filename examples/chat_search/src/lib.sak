@@ -1,0 +1,57 @@
+// A host application can replace one search operation at a time.
+import std.fs;
+import std.json;
+import std.result;
+import std.search;
+
+// Byte offset in the original UTF-8 message. A missing literal returns -1.
+pub func first(message: String, query: String) -> Int {
+    return std.search.find(message, query);
+}
+
+// Read a UTF-8 transcript with one message per line. Retain at most the last
+// limit matches and copy each selected message out of the file window.
+pub func recent(path: String, query: String, limit: Int) -> std.result.Result<String, String> {
+    if limit < 1 || limit > 100 {
+        return ::Err("expected a limit in 1..100");
+    }
+    let opened = std.fs.open(path);
+    if !opened.ok {
+        return ::Err(opened.error);
+    }
+    defer std.fs.close(opened.value);
+    var matches: Array<String> = [];
+    var count = 0;
+    var line = 0;
+    while true {
+        let row = std.fs.line(opened.value, 65536);
+        if !row.ok {
+            return ::Err(f"line {line + 1}: {row.error}");
+        }
+        if row.done {
+            break;
+        }
+        line = line + 1;
+        if first(row.value, query) < 0 {
+            continue;
+        }
+        let message = copy_text(row.value);
+        if count < limit {
+            push(matches, message);
+        } else {
+            matches[count % limit] = message;
+        }
+        count = count + 1;
+    }
+    var out: Array<String> = [];
+    for i in 0..len(matches) {
+        let slot = (count - i - 1) % limit;
+        push(out, std.json.quote(matches[slot]));
+    }
+    return ::Ok("[" + join(out, ",") + "]");
+}
+
+func test_offsets() {
+    assert(first("☕ в 17:00", "17") == 7, "offset counts UTF-8 bytes");
+    assert(first("сегодня", "завтра") == -1, "missing");
+}

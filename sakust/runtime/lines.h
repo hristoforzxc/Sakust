@@ -1,6 +1,6 @@
 // Do not block waiting for a second byte when a pipe delivers a bare CR.
 // Each input owns a cursor shared by its line and bulk reads.
-static bool sk_stdin_after_cr;
+static SK_LOCAL bool sk_stdin_after_cr;
 
 static void sk_finish_cr(FILE *stream, bool *after_cr) {
     if (!*after_cr) return;

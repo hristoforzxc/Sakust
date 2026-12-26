@@ -15,21 +15,17 @@ from process_sample import sample
 def profile(folder, rows):
     c = folder / 'history.c'
     emitted(ROOT, c)
-    source = c.read_text('ascii')
-    marker = '#define SK_INLINE static inline\n'
-    if source.count(marker) != 1:
-        raise ValueError('expected one default inlining policy')
-    inline = folder / 'inline.c'
-    inline.write_text(source.replace(marker, '#define SK_INLINE static inline __attribute__((always_inline))\n'),
-                      'ascii')
     commands = {}
     zig = [os.environ.get('SAKUST_ZIG', 'zig'), 'cc', '-target', 'x86_64-linux-musl', '-static']
     for compiler, cc in [('gcc', ['gcc']), ('clang', ['clang']), ('zig-musl', zig)]:
-        for label, src, opt in [('O2', c, '-O2'), ('inline', inline, '-O2'), ('O3', c, '-O3'),
-                                ('inline-O3', inline, '-O3')]:
+        variants = [('O2', ['-O2', '-DSK_DEFAULT_INLINE']), ('inline', ['-O2']),
+                    ('O3', ['-O3', '-DSK_DEFAULT_INLINE']), ('inline-O3', ['-O3'])]
+        if cc == zig:
+            variants.extend((f'{k}K', ['-O2', f'-DSK_FS_BLOCK={k*1024}']) for k in (16, 64, 128, 256))
+        for label, flags in variants:
             name = f'{compiler}-{label}'
             exe = folder / name
-            subprocess.run([*cc, '-std=c11', opt, src, '-lm', '-o', exe], check=True, timeout=300)
+            subprocess.run([*cc, '-std=c11', *flags, c, '-lm', '-o', exe], check=True, timeout=300)
             commands[name] = exe
     table = defaultdict(list)
     path = folder / 'input.tsv'

@@ -1,0 +1,280 @@
+"""Exercise an exported library in independent C, C++, Rust and Python hosts."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from sakust.library import SUFFIX, build_library
+from sakust.native import NativeCompilerError, _compiler_environment
+from sakust.project import ProjectError
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = '''
+    import std.fs;
+    import std.result;
+    import std.sqlite;
+    import std.search;
+    pub func add(a: Int, b: Int) -> Int { return a + b; }
+    pub func enabled() -> Bool { return true; }
+    pub func ping() {}
+    pub func ratio(a: Float, b: Int) -> Float {
+        assert(b != 0, "деление на ноль");
+        return a / to_float(b);
+    }
+    pub func raw(data: Bytes) -> Bytes { return slice(data, 1, len(data)); }
+    pub func message(text: String, use_prefix: Bool) -> std.result.Result<String, String> {
+        if len(text) == 0 { return ::Err("пустая строка"); }
+        if use_prefix { return ::Ok(f"Привет, {text}!"); }
+        return ::Ok(text);
+    }
+    pub func fail(message: String) -> std.result.Result<Int, String> { return ::Err(message); }
+    pub func find(data: Bytes, needle: Bytes) -> Int { return std.search.find_bytes(data, needle, 0); }
+    pub func abandoned(path: String, crash: Bool) -> String {
+        let db = std.sqlite.open("data.sqlite");
+        assert(db.ok, db.error);
+        assert(std.sqlite.begin(db.value).ok, "transaction");
+        let opened = std.fs.open(path);
+        assert(opened.ok, opened.error);
+        let row = std.fs.line(opened.value, 65536);
+        let stage = std.fs.stage("pending");
+        assert(stage.ok, stage.error);
+        assert(std.fs.text(stage.value, "uncommitted").ok, "temporary write");
+        assert(!crash, "cancelled");
+        return row.value;
+    }
+    pub func hidden() -> Int {return 0;}
+    func private() -> Int {return 0;}
+'''
+PUBLIC = ('add', 'enabled', 'ping', 'ratio', 'raw', 'message', 'fail', 'find', 'abandoned')
+
+
+class LibraryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(prefix='sakust library ')
+        cls.addClassCleanup(tmp.cleanup)
+        cls.folder = Path(tmp.name)
+        cls.src = cls.folder / 'messages.sak'
+        cls.src.write_text(SOURCE, 'utf-8')
+        cls.binary = cls.folder / (('' if os.name == 'nt' else 'lib') + 'messages' + SUFFIX)
+        args = [a for name in PUBLIC for a in ['--export', name]]
+        subprocess.run([sys.executable, '-B', '-m', 'sakust', 'lib', cls.src, *args, '--python', '--rust',
+                        '-o', cls.binary], cwd=ROOT, check=True, timeout=120)
+        cls.env = (dict(_compiler_environment()) if os.name == 'nt' else dict(os.environ))
+        cls.env.update(PYTHONUTF8='1', LD_LIBRARY_PATH=str(cls.folder), DYLD_LIBRARY_PATH=str(cls.folder))
+
+    def host(self, *args, expected=b''):
+        r = subprocess.run(args, cwd=self.folder, env=self.env, capture_output=True, timeout=90)
+        self.assertEqual((r.returncode, r.stdout.replace(b'\r\n', b'\n'), r.stderr), (0, expected, b''))
+
+    def python(self, script):
+        # Do not keep a loaded DLL open in the unittest process on Windows.
+        self.host(sys.executable, '-B', '-c', 'import messages as m\n' + script)
+
+    def test_python_data_errors_thread_isolation_and_recovery(self):
+        self.python(r'''
+from concurrent.futures import ThreadPoolExecutor
+import ctypes as c
+import threading
+assert m.add(-(2**63), 1) == -(2**63) + 1
+assert m.enabled() is True and m.ping() is None and m.ratio(6.5, 2) == 3.25
+assert m.raw(b'\xff\x00\x01') == b'\x00\x01'
+assert m.raw(b'A') == b'' and m.find(b'\xff\0a', b'\0') == 1
+assert m.message('привет 🍵', True) == 'Привет, привет 🍵!'
+for fn, args, status, reason in [
+    (m.add, (2**63 - 1, 1), 2, 'overflow'),
+    (m.message, ('\0', False), 1, 'UTF-8'),
+    (m.raw, (b'',), 2, 'out of bounds'),
+    (m.ratio, (3.0, 0), 2, 'деление на ноль'),
+    (m.message, ('', False), 3, 'пустая строка'),
+    (m.fail, ('🚃' * 1024,), 3, '🚃' * 255),
+]:
+    try: fn(*args)
+    except m.SakustError as e: assert e.status == status and reason in str(e), e
+    else: raise AssertionError('missing failure')
+    assert m.add(21, 21) == 42 and m._error() == b''
+for fn, args, error in [(m.add, (2**63, 0), OverflowError), (m.add, (True, 1), TypeError),
+                        (m.message, ('text', 1), TypeError), (m.raw, ('text',), TypeError)]:
+    try: fn(*args)
+    except error: pass
+    else: raise AssertionError('missing argument error')
+assert not hasattr(m._lib, 'sakust_messages_hidden')
+assert not hasattr(m._lib, 'sakust_messages_private')
+barrier = threading.Barrier(8, timeout=20)
+def run(i):
+    for j in range(120):
+        value = f'{i} 🚲 {j}'
+        try: m.fail(value)
+        except m.SakustError as e: assert str(e) == value
+        barrier.wait()
+        assert m._error() == value.encode()
+        assert m.message(value, True) == 'Привет, ' + value + '!'
+        assert m._error() == b''
+with ThreadPoolExecutor(max_workers=8) as pool:
+    list(pool.map(run, range(8)))
+''')
+
+    def test_cleanup_after_return_and_assertion(self):
+        self.python(r'''
+from pathlib import Path
+import sqlite3
+path = Path('вход 🐈.txt')
+path.write_bytes('сохранить 🐈\r\n'.encode() + b'abc\n' * 20000)
+for _ in range(20):
+    try: m.abandoned(str(path), True)
+    except m.SakustError as e: assert 'cancelled' in str(e)
+    else: raise AssertionError('runtime assertion lost')
+    assert m.abandoned(str(path), False) == 'сохранить 🐈'
+    assert not list(Path('.').glob('pending*'))
+    db = sqlite3.connect('data.sqlite', timeout=0)
+    db.execute('BEGIN IMMEDIATE')
+    db.close()
+path.unlink()
+Path('data.sqlite').unlink()
+''')
+
+    def test_cpp_abi_slices_bounds_and_buffer_lifetime(self):
+        header = self.binary.with_suffix('.h').name
+        code = f'#include "{header}"\n#include "{header}"\n' + r'''
+#include <cassert>
+#include <cstring>
+int main() {
+    int64_t n = 99;
+    assert(sakust_messages_add(1, 3, nullptr) == SAKUST_BAD_ARGUMENT);
+    assert(sakust_messages_add(INT64_MAX, 1, &n) == SAKUST_RUNTIME_ERROR && !n);
+    assert(strstr(sakust_messages_last_error(), "overflow"));
+    assert(sakust_messages_find(nullptr, 0, nullptr, 0, &n) == SAKUST_OK && n == 0);
+    assert(sakust_messages_find(nullptr, 1, nullptr, 0, &n) == SAKUST_BAD_ARGUMENT);
+    const uint8_t b[] = {0xff, 0x00, 0x61, 0xff};
+    assert(sakust_messages_find(b, SIZE_MAX, b, 0, &n) == SAKUST_BAD_ARGUMENT);
+    sakust_buffer reply = {};
+    assert(sakust_messages_message("\xc0\x80", 2, 0, &reply) == SAKUST_BAD_ARGUMENT);
+    assert(sakust_messages_message("x", 1, 2, &reply) == SAKUST_BAD_ARGUMENT);
+    char text[] = {'x', 'a', 'b', 'c', 'd'};
+    assert(sakust_messages_message(text + 1, 3, 0, &reply) == SAKUST_OK);
+    memset(text, 0, sizeof(text));
+    assert(sakust_messages_ping() == SAKUST_OK);
+    assert(reply.length == 3 && !memcmp(reply.data, "abc\0", 4));
+    sakust_messages_buffer_free(&reply);
+    assert(!reply.data && !reply.length);
+    sakust_messages_buffer_free(&reply);
+    sakust_messages_buffer_free(nullptr);
+    assert(sakust_messages_raw(b, sizeof(b), &reply) == SAKUST_OK);
+    assert(reply.length == 3 && !memcmp(reply.data, b + 1, 3));
+    sakust_messages_buffer_free(&reply);
+}
+'''
+        (self.folder / 'host.cpp').write_text(code, 'ascii')
+        if os.name == 'nt':
+            cmd = [shutil.which('cl.exe', path=self.env['PATH']), '/nologo', '/std:c++17', '/EHsc',
+                   'host.cpp', 'messages.lib', '/Fe:host.exe']
+        else:
+            cmd = [os.environ.get('CXX', 'c++'), '-std=c++17', 'host.cpp', '-L.', '-lmessages', '-o', 'host.exe']
+        subprocess.run(cmd, cwd=self.folder, env=self.env, timeout=90, check=True)
+        self.host(self.folder / 'host.exe')
+
+    @unittest.skipUnless(shutil.which('rustc'), 'requires rustc')
+    def test_rust_checked_bindings(self):
+        (self.folder / 'client.rs').write_text('#[path="messages.rs"]\n' + r'''
+#[allow(dead_code)] mod chat;
+fn main() {
+    assert_eq!(chat::message("мир", true).unwrap(), "Привет, мир!");
+    assert_eq!(chat::message("", false).unwrap_err(), "пустая строка");
+    assert_eq!(chat::raw(b"\xff\x00ab").unwrap(), b"\x00ab");
+    assert!(chat::raw(b"").is_err());
+    assert_eq!(chat::ratio(9.0, 2).unwrap(), 4.5);
+    assert!(chat::ratio(3.5, 0).unwrap_err().contains("деление на ноль"));
+    assert_eq!(chat::add(i64::MAX, 1).unwrap_err(), "Int addition overflow");
+    assert_eq!(chat::add(4, 7).unwrap(), 11);
+    assert!(chat::enabled().unwrap());
+    assert_eq!(chat::ping(), Ok(()));
+    assert_eq!(chat::find(b"ABC", b"AB").unwrap(), 0);
+}
+''', 'utf-8')
+        subprocess.run([shutil.which('rustc'), '--edition=2021', 'client.rs', '-L', 'native=.', '-l',
+                        'dylib=messages', '-o', 'client.exe'], cwd=self.folder, env=self.env, check=True, timeout=120)
+        self.host(self.folder / 'client.exe')
+
+    def test_package_and_bounded_transcript(self):
+        path = self.folder / (('' if os.name == 'nt' else 'lib') + 'chat_search' + SUFFIX)
+        build_library(ROOT / 'examples/chat_search', ('first', 'recent'), path, python=True)
+        self.host(sys.executable, '-B', '-c', r'''
+import chat_search as s, json
+from pathlib import Path
+assert s.first('📩: ABC', 'ABC') == 6
+p = Path('messages.log')
+texts = [f'item {i}: "🐈"\t{chr(65+i%20)}' for i in range(45000)]
+p.write_bytes('\r\n'.join(texts).encode())
+assert json.loads(s.recent(str(p), 'item', 7)) == texts[-7:][::-1]
+assert json.loads(s.recent(str(p), 'not here', 1)) == []
+p.write_bytes(b'first\n\xff')
+for count, expected in [(1, 'line 2'), (0, 'limit'), (101, 'limit')]:
+    try: s.recent(str(p), '', count)
+    except s.SakustError as e: assert e.status == 3 and expected in str(e)
+    else: raise AssertionError('missing diagnostic')
+''')
+
+    def test_errored_calls_release_all_allocations_in_c_host(self):
+        path = self.folder / 'memory.sak'
+        path.write_text('''pub func convert(x: Int) -> Bytes {return bytes_from([1, 3, x]);}''', 'ascii')
+        c, header = build_library(path, ('convert',), path.with_suffix('.c'), emit_c=True)
+        self.assertNotIn('int main(', c.read_text('ascii'))
+        self.assertIn('sakust_memory_convert', header.read_text('ascii'))
+        # The C host links the emitted translation unit directly, with a live
+        # allocation meter. Both runtime errors and successful calls must clean up.
+        unit = self.folder / 'measured.c'
+        unit.write_text((ROOT / 'tests/heap_meter.h').read_text('ascii') + '\n' + c.read_text('ascii') + r'''
+int main(void) {
+    for (int i = 0; i < 50000; ++i) {
+        sakust_buffer out = {0};
+        if (sakust_memory_convert(256, &out) != SAKUST_RUNTIME_ERROR || out.data || meter_live) return 1;
+        if (sakust_memory_convert(255, &out) || out.length != 3 || out.data[2] != 255) return 2;
+        sakust_memory_buffer_free(&out);
+        if (meter_live) return 3;
+    }
+    return 0;
+}
+''', 'ascii')
+        from sakust.native import compile_c_file
+        exe = self.folder / 'meter.exe'
+        compile_c_file(unit, exe)
+        p = subprocess.run([exe], capture_output=True, cwd=self.folder, timeout=20)
+        self.assertEqual((p.returncode, p.stdout), (0, b''), p.stderr)
+        self.assertRegex(p.stderr, rb'^heap peak=\d+ live=0\s*$')
+
+    def test_explicit_selection_and_unsupported_signatures(self):
+        path = self.folder / 'invalid.sak'
+        for source, exports, message in [
+            ('func f() {}', ('f',), 'public'), ('pub func f() {}', (), 'select'),
+            ('pub func f() {}', ('f', 'f'), 'duplicate'),
+            ('pub func f<T>(x: T) -> T {return x;}', ('f',), 'concrete'),
+            ('pub func f(data: Array<Int>) {}', ('f',), 'parameter'),
+            ('pub func f() -> Array<Int> {return [];}', ('f',), 'return'),
+            ('import std.http; pub func f() {}', ('f',), 'std.http'),
+            ('pub func last_error() {}', ('last_error',), 'reserved'),
+            ('import std.result; pub func f() -> Result<Int, Int> {return ::Ok(0);}', ('f',), 'return'),
+        ]:
+            path.write_text(source, 'ascii')
+            with self.subTest(source=source), self.assertRaisesRegex(NativeCompilerError, message):
+                build_library(path, exports)
+        with self.assertRaisesRegex(NativeCompilerError, '--name'):
+            build_library(self.src, ('ping',), name='bad-name')
+        with self.assertRaisesRegex(ProjectError, 'src/lib.sak'):
+            build_library(ROOT / 'examples/inbox', ('main',))
+
+    def test_failed_build_does_not_replace_source_or_previous_outputs(self):
+        old = {f: f.read_bytes() for f in self.folder.glob(self.binary.stem + '.*')}
+        with patch('sakust.compiler.compile_c_file', side_effect=NativeCompilerError('link failed')):
+            with self.assertRaisesRegex(NativeCompilerError, 'link failed'):
+                build_library(self.src, ('add',), self.binary)
+        self.assertEqual({f: f.read_bytes() for f in old}, old)
+        with self.assertRaisesRegex(NativeCompilerError, 'expected a'):
+            build_library(self.src, ('add',), self.src)
+        self.assertEqual(self.src.read_text('utf-8'), SOURCE)
+        self.assertEqual(list(self.folder.glob('.sakust-lib-*')), [])

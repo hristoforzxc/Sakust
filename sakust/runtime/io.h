@@ -8,7 +8,10 @@ static sk_string sk_bytes_from(const sk_array *values) {
     sk_buffer *buffer = sk_text_buffer(values->length);
     const int64_t *items = (const int64_t *)values->data;
     for (size_t i = 0; i < values->length; ++i) {
-        if ((uint64_t)items[i] > 255) sk_runtime_error("byte must be in 0..255");
+        if ((uint64_t)items[i] > 255) {
+            free(buffer);
+            sk_runtime_error("byte must be in 0..255");
+        }
         ((unsigned char *)buffer->data)[i] = (unsigned char)items[i];
     }
     return sk_publish(buffer, values->length, values->length);

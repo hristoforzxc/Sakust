@@ -75,9 +75,13 @@ static void sk_eprint(sk_string value) {
 
 static void sk_assert(bool condition, sk_string message, const char *location) {
     if (condition) return;
+#ifdef SK_LIBRARY
+    sk_lib_assertion(location, message.data, message.length);
+#else
     fprintf(stderr, "%s: assertion failed: ", location);
     sk_eprint(message);
     sk_runtime_exit();
+#endif
 }
 
 static void sk_print_string(sk_string value) {

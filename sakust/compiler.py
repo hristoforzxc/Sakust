@@ -33,7 +33,7 @@ class Compilation:
         return CEmitter(self.checked).ffi_header()
 
     def link(self, c_file: Path, output: Path, target: str, link_c: tuple[Path, ...], *,
-             cache_dir: Path | None = None) -> None:
+             cache_dir: Path | None = None, shared: bool = False) -> None:
         header = None
         libraries = []
         for module in self.program.modules:
@@ -55,7 +55,7 @@ class Compilation:
         elif link_c:
             raise NativeCompilerError('--link-c requires at least one extern declaration')
         compile_c_file(c_file, output, target, link_c=link_c, header=header, libraries=tuple(libraries),
-                       threads=self.checked.threaded, cache_dir=cache_dir)
+                       threads=self.checked.threaded, cache_dir=cache_dir, shared=shared)
 
     def output_path(self, path: Path) -> Path:
         output = path.resolve()
@@ -70,13 +70,16 @@ class Compilation:
         return output
 
 
-def compile_source_file(path: Path, *, check_library: bool = False, testing: bool = False) -> Compilation:
+def compile_source_file(path: Path, *, check_library: bool = False, testing: bool = False,
+                        library: bool = False) -> Compilation:
     project = None
     if path.is_dir() or path.name == 'sakust.toml':
         project = Project(path)
         project.verify_lock()
-        if project.library:
-            if not (check_library or testing):
+        if project.library or library:
+            if library and project.root.directory / 'src/lib.sak' not in project.root.sources:
+                raise ProjectError(f'{path}: library build requires src/lib.sak')
+            if not (check_library or testing or library):
                 raise ProjectError(f'{path}: library package has no src/main.sak entry point')
             # Check a library in its own namespace, just as a consumer sees it.
             root_path = project.root.directory / 'sakust.toml'
@@ -88,7 +91,7 @@ def compile_source_file(path: Path, *, check_library: bool = False, testing: boo
         root_path = path.resolve()
         root_source = _read_source_file(path)
     program = _load_program(root_path, root_source, project, {})
-    checked = TypeChecker(root_source).check(program, require_main=not testing)
+    checked = TypeChecker(root_source).check(program, require_main=not (testing or library))
     return Compilation(root_source, program, checked, project)
 
 

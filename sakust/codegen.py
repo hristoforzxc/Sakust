@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .library import Library
 
 from . import ast
 from .checker import ARRAY_BUILTIN_NAMES, MAP_BUILTIN_NAMES, CheckedProgram, map_types
@@ -70,7 +74,7 @@ class CEmitter:
         return '\n'.join(['#ifndef SAKUST_FFI_H', '#define SAKUST_FFI_H', *self._feature_macros(), '#include <stdbool.h>',
                           '#include <stddef.h>', '#include <stdint.h>', *declarations.values(), '#endif', ''])
 
-    def emit(self, *, tests: tuple[ast.FunctionDecl, ...] = ()) -> str:
+    def emit(self, *, tests: tuple[ast.FunctionDecl, ...] = (), library: Library | None = None) -> str:
         self.unused_roots.clear()
         self.temporary_count = 0
         self.needs_interpolation = False
@@ -106,23 +110,26 @@ class CEmitter:
             "",
             "static int64_t sk_program_argc = 0;",
             "",
+            *(["#define SK_LIBRARY 1"] if library else []),
             *(["#define SK_PARALLEL 1"] if self.checked.threaded else []),
             *(['static unsigned sk_task_count;'] if self.tasks else []),
             (RUNTIME / "heap.h").read_text(encoding="ascii"),
-            "static void sk_runtime_exit(void) {",
-            "#ifdef SK_PARALLEL",
-            "    // Global shutdown handlers must never race another worker.",
-            "    if (sk_in_worker) { fflush(stderr); _Exit(70); }",
-            *(['    if (sk_task_count) { fflush(stderr); _Exit(70); }'] if self.tasks else []),
-            "#endif",
-            "    exit(70);",
-            "}",
-            "",
-            "static void sk_runtime_error(const char *message) {",
-            '    fprintf(stderr, "Sakust runtime error: %s\\n", message);',
-            "    sk_runtime_exit();",
-            "}",
-            "",
+            *([library.header(types_only=True), (RUNTIME / 'library.h').read_text(encoding='ascii')] if library else [
+                "static void sk_runtime_exit(void) {",
+                "#ifdef SK_PARALLEL",
+                "    // Global shutdown handlers must never race another worker.",
+                "    if (sk_in_worker) { fflush(stderr); _Exit(70); }",
+                *(['    if (sk_task_count) { fflush(stderr); _Exit(70); }'] if self.tasks else []),
+                "#endif",
+                "    exit(70);",
+                "}",
+                "",
+                "static void sk_runtime_error(const char *message) {",
+                '    fprintf(stderr, "Sakust runtime error: %s\\n", message);',
+                "    sk_runtime_exit();",
+                "}",
+                "",
+            ]),
             "SK_INLINE int64_t sk_add(int64_t left, int64_t right) {",
             "    int64_t result;",
             "    if (SK_ADD_OVERFLOW(left, right, &result)) {",
@@ -209,6 +216,7 @@ class CEmitter:
             "    array->element_size = element_size;",
             "    array->data = length == 0 ? NULL : (unsigned char *)malloc(length * element_size);",
             "    if (length != 0 && array->data == NULL) {",
+            "        free(array);",
             '        sk_runtime_error("out of memory");',
             "    }",
             "    sk_track(&array->header, SK_ARRAY, sizeof(*array) + length * element_size);",
@@ -439,6 +447,27 @@ class CEmitter:
             self._emit_function(function)
             self.lines.append("")
 
+        if library:
+            self.lines.extend(library.wrappers(self))
+        else:
+            self._emit_main(tests)
+        unused = {index for _, index in self.unused_roots.values()}
+        lines = [line for i, line in enumerate(self.lines) if i not in unused]
+        if self.large_literals:
+            # Use static storage to avoid C literal length limits on MSVC.
+            # Append the same trailing zero as a C string and exclude it from len.
+            arrays = []
+            for data, symbol in self.large_literals.items():
+                arrays.append(f'static const unsigned char {symbol}[] = {{')
+                for pos in range(0, len(data), 32):
+                    arrays.append('    ' + ','.join(map(str, data[pos:pos + 32])) + ',')
+                arrays.append('    0};')
+            lines[runtime_end:runtime_end] = arrays
+        if self.needs_interpolation:
+            lines.insert(runtime_end, (RUNTIME / 'interpolate.h').read_text(encoding='ascii'))
+        return "\n".join(lines) + "\n"
+
+    def _emit_main(self, tests: tuple[ast.FunctionDecl, ...]) -> None:
         self.lines.extend(
             [
                 "#ifdef _WIN32",
@@ -500,21 +529,6 @@ class CEmitter:
             self.lines.append('    sk_task_shutdown();')
         self.lines.extend(['    sk_collect_heap(NULL);', '    sk_free_program_arguments();',
                            f'    return {result};', '}'])
-        unused = {index for _, index in self.unused_roots.values()}
-        lines = [line for i, line in enumerate(self.lines) if i not in unused]
-        if self.large_literals:
-            # Use static storage to avoid C literal length limits on MSVC.
-            # Append the same trailing zero as a C string and exclude it from len.
-            arrays = []
-            for data, symbol in self.large_literals.items():
-                arrays.append(f'static const unsigned char {symbol}[] = {{')
-                for pos in range(0, len(data), 32):
-                    arrays.append('    ' + ','.join(map(str, data[pos:pos + 32])) + ',')
-                arrays.append('    0};')
-            lines[runtime_end:runtime_end] = arrays
-        if self.needs_interpolation:
-            lines.insert(runtime_end, (RUNTIME / 'interpolate.h').read_text(encoding='ascii'))
-        return "\n".join(lines) + "\n"
 
     def _emit_native_module(self, path: tuple[str, ...]) -> None:
         # Let the compiler own layout and tracing. Headers use readable aliases
