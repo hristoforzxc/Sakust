@@ -9,7 +9,7 @@ on:
       - 'benchmarks/rattle/report.py'
       - 'benchmarks/history/**'
       - 'benchmarks/history_scan.py'
-      - 'benchmarks/process_sample.py'
+      - 'benchmarks/process_sample.*'
       - 'benchmarks/run_benchmarks.py'
       - 'examples/history_scan.sak'
       - 'sakust/**'
@@ -57,4 +57,4 @@ jobs:
       - if: failure()
         name: Show diagnostics
         run: |
-          tail -24 "$RUNNER_TEMP/compare.log" | cut -c1-800 | sed 's/^/::error::/'
+          tail -9 "$RUNNER_TEMP/compare.log" | cut -c1-800 | sed 's/^/::error::/'

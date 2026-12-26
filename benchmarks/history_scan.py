@@ -27,6 +27,7 @@ HISTORY = RUST.parent
 COMPAT = HISTORY / 'compat/history_scan.sak'
 DRIVER = ROOT / 'benchmarks/rattle/program.sh'
 SOURCES = (SAK, COMPAT, RUST, DRIVER, Path(__file__).resolve(), ROOT / 'benchmarks/process_sample.py',
+           ROOT / 'benchmarks/process_sample.c',
            *(HISTORY / x for x in ('fast.rs', 'Cargo.toml', 'Cargo.lock', 'scan.cpp', 'scan.py')))
 RELEASE_C = 'ce3993572f77187bd917bc609909750dac78b96739e406c36a87d096fd5cc202'
 RATTLE = '3237c1496bb7566637d2bacf51c67d8c984d4e56'

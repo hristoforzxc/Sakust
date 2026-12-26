@@ -50,43 +50,65 @@ if sys.platform == 'win32':
             raise RuntimeError('missing Windows memory counters')
         return Sample(wall, (ticks(kernel) + ticks(user)) * 100, m.peak_ws, m.peak_commit)
 
-elif sys.platform == 'linux':
-    import select
-
-    def measure(child, start, timeout):
-        # Wait for exit, then reap this particular child exactly once with wait4.
-        fd = os.pidfd_open(child.pid)
-        try:
-            if not select.select([fd], [], [], timeout)[0]:
-                raise subprocess.TimeoutExpired(child.args, timeout)
-        finally:
-            os.close(fd)
-        _, status, usage = os.wait4(child.pid, 0)
-        child.returncode = os.waitstatus_to_exitcode(status)
-        return Sample(perf_counter_ns() - start, round((usage.ru_stime + usage.ru_utime) * 1e9),
-                      usage.ru_maxrss * 1024 or None, None)
-
-
-def sample(command: list[Path | str], expected: bytes, *, timeout=120) -> Sample:
-    if sys.platform not in ('win32', 'linux'):
-        raise RuntimeError('peak memory measurement requires Windows or Linux with pidfd_open')
-    if sys.platform == 'linux' and not os.path.isabs(command[0]):
-        raise ValueError('use the absolute path of the executable')
-    # File capture avoids a pipe filling before wait4. Spawn directly on Linux to
-    # avoid inheriting a copy of the Python harness heap in a forked process.
-    with TemporaryFile() as out, TemporaryFile() as err:
+    def run(command, out, err, timeout):
         start = perf_counter_ns()
-        with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                              close_fds=sys.platform == 'win32') as child:
+        with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=err) as child:
             try:
-                metrics = measure(child, start, timeout)
+                return measure(child, start, timeout), child.returncode
             except BaseException:
                 child.kill()
                 child.wait()
                 raise
+
+elif sys.platform == 'linux':
+    import atexit
+    from functools import cache
+    import signal
+    from tempfile import TemporaryDirectory
+
+    @cache
+    def launcher():
+        work = TemporaryDirectory(prefix='sakust-sampler-')
+        atexit.register(work.cleanup)
+        binary = Path(work.name).resolve() / 'measure'
+        subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra', '-O2',
+                        Path(__file__).with_suffix('.c'), '-o', binary], check=True, timeout=60)
+        return binary
+
+    def run(command, out, err, timeout):
+        if not os.path.isabs(command[0]):
+            raise ValueError('use the absolute path of the executable')
+        with TemporaryFile() as counters:
+            fd = counters.fileno()
+            with subprocess.Popen([launcher(), str(fd), *command], stdin=subprocess.DEVNULL, stdout=out,
+                                  stderr=err, pass_fds=(fd,), start_new_session=True) as child:
+                try:
+                    status = child.wait(timeout=timeout)
+                except BaseException:
+                    try:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    child.wait()
+                    raise
+            counters.seek(0)
+            result = counters.read(128).split()
+            if len(result) != 3:
+                err.seek(0)
+                raise RuntimeError(('Linux measurement failed', status, err.read(512)))
+            wall, cpu, rss_kib = map(int, result)
+            return Sample(wall, cpu, rss_kib * 1024 or None, None), status
+
+
+def sample(command: list[Path | str], expected: bytes, *, timeout=120) -> Sample:
+    if sys.platform not in ('win32', 'linux'):
+        raise RuntimeError('peak memory measurement requires Windows or Linux')
+    # File capture prevents a blocked pipe from changing the child's timing.
+    with TemporaryFile() as out, TemporaryFile() as err:
+        metrics, status = run(command, out, err, timeout)
         out.seek(0)
         err.seek(0)
         actual, error = out.read(len(expected) + 1), err.read(512)
-        if child.returncode or error or actual != expected:
-            raise RuntimeError((Path(command[0]).name, child.returncode, error, actual[:120], expected[:120]))
+        if status or error or actual != expected:
+            raise RuntimeError((Path(command[0]).name, status, error, actual[:120], expected[:120]))
     return metrics
