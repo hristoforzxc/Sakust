@@ -26,6 +26,27 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.decode('utf-8')
 
+    def test_small_array_records_preserve_padding_fields_snapshot_and_index_effects(self):
+        code = '''
+            struct Row<T> { enabled: Bool; cost: T; left: Int; seen: Bool; }
+            func once() -> Int { print("index"); return parse_int(arg_at(0)); }
+            func main() {
+                var rows = [Row<Float> {enabled: true, cost: 1.25, left: -8, seen: false}];
+                let saved = rows[once()];
+                rows[0] = Row<Float> {enabled: false, cost: 2.5, left: 3, seen: true};
+                print(saved.enabled); print(saved.cost); print(saved.left); print(saved.seen);
+                print(rows[0].cost);
+            }
+        '''
+        app = self.compile(code)
+        self.assertIn('offsetof(', app.emit_c())
+        exe = build_executable(app, self.root / 'main.exe')
+        self.assertEqual(self.output(exe, '0'), 'index\ntrue\n1.25\n-8\nfalse\n2.5\n')
+        for i in ('-1', '1', '9223372036854775807'):
+            p = subprocess.run([exe, i], capture_output=True, timeout=10)
+            self.assertEqual((p.returncode, p.stdout), (70, b'index\n'))
+            self.assertIn(b'out of bounds', p.stderr)
+
     def test_slice_length_equality_and_io_use_the_view_only(self):
         exe = self.build(r'''
             func main() {

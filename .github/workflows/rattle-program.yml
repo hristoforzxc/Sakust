@@ -61,7 +61,7 @@ jobs:
             bash benchmarks/rattle/get.sh
             python3 -B -u benchmarks/history_scan.py --baseline baseline \
               --rattle rattle-bin --rattle-sources upstream \
-              --static --rows 300000 --cycles 1 --output history-linux.json
+              --static --clang --rows 300000 --cycles 1 --output history-linux.json
             python3 -B benchmarks/history_scan.py --verify history-linux.json
           ) 2>&1 | tee "$RUNNER_TEMP/compare.log"
       - name: Report times and memory
@@ -82,7 +82,7 @@ jobs:
             set -e
             python3 -B -u benchmarks/chat_events.py --baseline baseline \
               --rattle rattle-bin --rattle-sources upstream \
-              --static --rows 1000000 --cycles 1 --output events-linux.json
+              --static --clang --rows 1000000 --cycles 1 --output events-linux.json
             python3 -B benchmarks/chat_events.py --verify events-linux.json
           ) 2>&1 | tee "$RUNNER_TEMP/compare.log"
       - name: Report event times, memory and samples

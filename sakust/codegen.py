@@ -93,6 +93,7 @@ class CEmitter:
             "#include <limits.h>",
             "#include <math.h>",
             "#include <stdarg.h>",
+            "#include <stddef.h>",
             "#include <stdint.h>",
             "#include <stdio.h>",
             "#include <stdlib.h>",
@@ -880,6 +881,26 @@ class CEmitter:
             return "sk_len"
         return "sk_map_len" if map_types(type_name) else "sk_array_len"
 
+    def _array_load(self, target: str, index: str, value: str, type_name: str) -> None:
+        """Keep small numeric records in registers, even with a byte-backed array."""
+        layout = self.structs.get(type_name)
+        c_type = self._c_type(type_name)
+        if (not layout or layout.is_enum or not 2 <= len(layout.fields) <= 4
+                or any(f.resolved_type not in ('Int', 'Float', 'Bool') for f in layout.fields)):
+            self._line(f"sk_array_get({target}, {index}, &{value}, sizeof({c_type}));")
+            return
+        # Compute the checked address once. Use the actual C layout, never
+        # alignment assumptions or a type-punning cast. No expression runs
+        # between these copies, so a later store cannot change the snapshot.
+        addr = self._new_temp_name()
+        self._line(f"sk_array_check_element_size({target}, sizeof({c_type}));")
+        self._line(f"const unsigned char *{addr} = {target}->data + "
+                   f"sk_array_index({target}, {index}) * sizeof({c_type});")
+        for field in layout.fields:
+            member = f'sk_f_{field.name}'
+            self._line(f"memcpy(&{value}.{member}, {addr} + offsetof({c_type}, {member}), "
+                       f"sizeof({value}.{member}));")
+
     def _emit_store(self, target: str, index: ast.Expr, value: ast.Expr, is_map: bool) -> None:
         key = self._temporary(index.inferred_type, self._emit_expression(index))
         item = self._temporary(value.inferred_type, self._emit_expression(value))
@@ -1519,7 +1540,7 @@ class CEmitter:
             if map_types(expression.target.inferred_type):
                 self._line(f"sk_map_get({target}, &{index}, &{value}, sizeof({c_type}));")
             else:
-                self._line(f"sk_array_get({target}, {index}, &{value}, sizeof({c_type}));")
+                self._array_load(target, index, value, value_type)
             self._root_slot(value_type, value)
             return value
         if isinstance(expression, ast.FieldExpr):

@@ -14,7 +14,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from history_scan import (DRIVER, RATTLE, RATTLE_SHA, RELEASE, ROOT, compiler, cpu_name, digest, emitted,
+from history_scan import (DRIVER, RATTLE, RATTLE_SHA, RELEASE, ROOT, compile_clang, compiler, cpu_name, digest, emitted,
                           flags, schedule, summary)
 from process_sample import sample
 from run_benchmarks import _find_rustc
@@ -107,6 +107,8 @@ def prepare(folder, args):
     names = [*REQUIRED]
     if args.baseline:
         names.extend(('Sakust compat', 'Sakust 0.3.0'))
+    if args.clang:
+        names.append('Sakust clang')
     if args.static:
         names.extend(STATIC)
     if args.rattle:
@@ -125,7 +127,10 @@ def prepare(folder, args):
                 command.extend(['--target', 'linux-x64'])
                 zig = os.environ.get('SAKUST_ZIG', 'zig')
                 build['version'] = 'Zig ' + subprocess.check_output([zig, 'version'], text=True).strip()
-            subprocess.run(command, cwd=source, check=True, timeout=300)
+            if name == 'Sakust clang':
+                build['version'] = compile_clang(program, exe)
+            else:
+                subprocess.run(command, cwd=source, check=True, timeout=300)
         elif name.startswith('Rust'):
             build['version'] = rust_version
             subprocess.run([rustc, *options, RUST, '-o', exe], cwd=folder, check=True, timeout=180)
@@ -166,7 +171,8 @@ def verify(report, folder):
             and valid_number(report['logical_cpus']), 'host')
     require(valid_number(report['rows']) and report['rows'] <= 2**32 - 1 and valid_number(report['cycles']), 'size')
     names = list(report['builds'])
-    require(set(REQUIRED) <= set(names) <= set((*REQUIRED, *STATIC, 'Sakust 0.3.0', 'Sakust compat', 'Rattle')), 'implementations')
+    require(set(REQUIRED) <= set(names) <= set((*REQUIRED, *STATIC, 'Sakust 0.3.0', 'Sakust compat',
+                                             'Sakust clang', 'Rattle')), 'implementations')
     require(('Sakust 0.3.0' in names) == ('Sakust compat' in names), 'baseline pair')
     if set(names) & set(STATIC):
         require(system == 'linux' and set(STATIC) <= set(names), 'static set')
@@ -189,6 +195,8 @@ def verify(report, folder):
             if name == 'Sakust compat':
                 expected = emitted(ROOT, folder / 'compat.c', COMPAT)
             require(build['emitted_c_sha256'] == expected, (name, 'emitted C'))
+        if name == 'Sakust clang':
+            require(system == 'linux' and 'clang' in build['version'].lower(), 'Clang identity')
         if name.startswith('Rust'):
             require(build['version'] == report['builds']['Rust release']['version'], 'mixed Rust versions')
     for key, case in report['cases'].items():
@@ -250,6 +258,7 @@ def main():
     parser.add_argument('--baseline', type=Path)
     parser.add_argument('--rattle', type=Path)
     parser.add_argument('--rattle-sources', type=Path)
+    parser.add_argument('--clang', action='store_true', help='also compile with Clang on Linux')
     parser.add_argument('--static', action='store_true')
     args = parser.parse_args()
     if not 1 <= args.rows < 2**32 or args.cycles < 1:

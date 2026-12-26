@@ -18,7 +18,7 @@ typedef struct {
 // A regular file can fill a block without waiting for an unrelated writer.
 // Pipes, terminals and other streams retain the one-record stdio path.
 #ifndef SK_FS_BLOCK
-#define SK_FS_BLOCK ((size_t)32768)
+#define SK_FS_BLOCK ((size_t)65536)
 #endif
 #define SK_FS_PREFIX ((size_t)2048)
 

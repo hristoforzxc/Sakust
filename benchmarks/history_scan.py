@@ -35,7 +35,7 @@ RATTLE_SHA = 'f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0'
 MANDATORY = ('Sakust', 'Rust release', 'Rust checked', 'Rust memchr', 'C++17')
 STATIC = ('Sakust musl', 'Rust musl', 'Rust memchr musl', 'C++17 static')
 RUST_MUSL = 'x86_64-unknown-linux-musl'
-OPTIONAL = ('Sakust 0.3.0', 'Sakust compat', 'Rattle', 'Python', *STATIC)
+OPTIONAL = ('Sakust clang', 'Sakust 0.3.0', 'Sakust compat', 'Rattle', 'Python', *STATIC)
 SCENARIOS = ('short', 'international', 'long', 'absent')
 
 
@@ -162,6 +162,17 @@ def source_hashes():
             for p in SOURCES}
 
 
+def compile_clang(source, output):
+    """An extra host compiler, keeping cc and the user's CC unchanged."""
+    clang = shutil.which('clang')
+    if not clang or sys.platform != 'linux':
+        raise ValueError('--clang requires Clang on Linux')
+    version = subprocess.check_output([clang, '--version'], text=True).splitlines()[0]
+    subprocess.run([sys.executable, '-B', '-m', 'sakust', 'build', source, '-o', output],
+                   cwd=ROOT, env=dict(os.environ, CC=clang), check=True, timeout=180)
+    return version
+
+
 def compile_all(args, folder):
     commands = {}
     builds = {}
@@ -183,6 +194,11 @@ def compile_all(args, folder):
                        cwd=project, check=True, timeout=180)
         commands[name] = [exe]
         builds[name] = dict(emitted_c_sha256=c_hash, version=c_version)
+    if args.clang:
+        exe = folder / 'sakust-clang'
+        builds['Sakust clang'] = dict(version=compile_clang(SAK, exe),
+                                      emitted_c_sha256=builds['Sakust']['emitted_c_sha256'])
+        commands['Sakust clang'] = [exe]
     rustc, version = _find_rustc()
     for kind in ('release', 'checked'):
         name = f'Rust {kind}'
@@ -297,6 +313,8 @@ def verify(report, folder):
             expected = RELEASE_C if lang == 'Sakust 0.3.0' else emitted(
                 ROOT, folder / 'check.c', COMPAT if lang == 'Sakust compat' else SAK)
             require(build['emitted_c_sha256'] == expected, (lang, 'compiler output'))
+        if lang == 'Sakust clang':
+            require(system == 'linux' and 'clang' in build['version'].lower(), 'Clang identity')
         if lang == 'Rattle':
             require(system == 'linux' and build['version'] == RATTLE and build['compiler_sha256'] == RATTLE_SHA
                     and build['mode'] == 'Rust dialect, unproved',
@@ -333,6 +351,7 @@ def main():
     ap.add_argument('--rows', type=int, default=400_000)
     ap.add_argument('--cycles', type=int, default=3)
     ap.add_argument('--baseline', type=Path, help='checkout of Sakust v0.3.0')
+    ap.add_argument('--clang', action='store_true', help='also compile with Clang on Linux')
     ap.add_argument('--static', action='store_true', help='also build static programs for x86-64 Linux')
     ap.add_argument('--python', action='store_true', help='include CPython and interpreter startup')
     ap.add_argument('--rattle', type=Path, help='path to the pinned Rattle compiler for x86-64 Linux')
