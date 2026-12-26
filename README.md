@@ -54,6 +54,7 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 * Launch [Беседы](examples/inbox/README.md), a local message archive with a web UI, search, SQLite storage and transactional imports from [Telegram Desktop JSON](examples/inbox/telegram-example.json) or JSON Lines. Run `python -m sakust run examples/inbox -- local.sqlite` and open the printed loopback URL.
 * Move a search operation into a [native library](examples/chat_search/README.md). Run `python -m sakust lib examples/chat_search --export first --export recent --python --rust --java` to generate a C/C++ header, a shared library and bindings for Python, Rust and Java (64-bit JDK 22+).
 * Read [binary delivery events](examples/chat_events.sak) with `for event in std.binary.records(data, 16)`. The loop checks the frame size and reads unaligned fields without allocating a list of records.
+* Extract one field from each JSON line with [jsonl_select](examples/jsonl_select.sak). Both `std.json.extract` and `extract_compact` validate the entire document, including skipped fields. Use [std.json_stream](docs/reference.ru.md#stdjson_stream) to read a large file one object at a time.
 * Scan a TSV history with [bounded reads](examples/history_scan.sak) and compare it against Rust, C++ and Rattle using [the same input and output checks](benchmarks/history_scan.py).
 
 ## Learn Sakust in Russian

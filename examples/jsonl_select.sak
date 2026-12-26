@@ -1,0 +1,93 @@
+// Select a JSON Pointer from each record. Publish only the valid prefix,
+// including when parsing an early line fails before a later input error.
+import std.json;
+
+struct Job {
+    line: String;
+    path: String;
+}
+
+func pick(job: Job) -> IoResult {
+    let part = std.json.extract_compact(job.line, job.path);
+    if !part.ok {
+        var kind = "JSON";
+        if part.in_pointer {
+            kind = "pointer";
+        }
+        return IoResult { ok: false, value: "", error: f"{kind} byte {part.offset}: {part.error}" };
+    }
+    return IoResult { ok: true, value: part.value, error: "" };
+}
+
+func usage() -> Int {
+    eprint("usage: jsonl_select WORKERS [POINTER] < records.jsonl");
+    return 2;
+}
+
+func main() -> Int {
+    if arg_count() < 1 || arg_count() > 2 {
+        return usage();
+    }
+    let workers = try_parse_int(arg_at(0));
+    if !workers.ok || workers.value < 1 || workers.value > 64 {
+        return usage();
+    }
+    var path = "";
+    if arg_count() == 2 {
+        path = arg_at(1);
+    }
+    var published = 0;
+    if workers.value == 1 {
+        while true {
+            let line = try_read_line_limit(65536);
+            if !line.ok {
+                eprint("line " + str(published + 1) + ": " + line.error);
+                return 1;
+            }
+            if line.done {
+                return 0;
+            }
+            let row = pick(Job { line: line.value, path: path });
+            if !row.ok {
+                eprint("line " + str(published + 1) + ": " + row.error);
+                return 1;
+            }
+            print(row.value);
+            published = published + 1;
+        }
+    }
+    var batch: Array<Job> = [];
+    while true {
+        clear(batch);
+        var input_error = "";
+        var bytes = 0;
+        while len(batch) < 512 && bytes < 2097152 {
+            let line = try_read_line_limit(65536);
+            if !line.ok {
+                input_error = line.error;
+                break;
+            }
+            if line.done {
+                break;
+            }
+            push(batch, Job { line: line.value, path: path });
+            bytes = bytes + len(line.value);
+        }
+        for row in parallel_map(batch, workers.value, pick) {
+            if !row.ok {
+                eprint("line " + str(published + 1) + ": " + row.error);
+                return 1;
+            }
+            print(row.value);
+            published = published + 1;
+        }
+        if input_error != "" {
+            eprint("line " + str(published + 1) + ": " + input_error);
+            return 1;
+        }
+        if len(batch) == 0 {
+            return 0;
+        }
+    }
+    return 0;
+}

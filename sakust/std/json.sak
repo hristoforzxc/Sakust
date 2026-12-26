@@ -40,35 +40,10 @@ func skip_space(s: String, start: Int) -> Int {
 
 func digit(c: Int) -> Bool { return c >= 48 && c <= 57; }
 
-func number(s: String, start: Int) -> Token {
-    var i = start;
-    if peek(s, i) == 45 { i = i + 1; }
-    if !digit(peek(s, i)) { return fail(i, "expected decimal digit"); }
-    if peek(s, i) == 48 { i = i + 1; }
-    else { while digit(peek(s, i)) { i = i + 1; } }
-    if peek(s, i) == 46 {
-        i = i + 1;
-        if !digit(peek(s, i)) { return fail(i, "expected fraction digits"); }
-        while digit(peek(s, i)) { i = i + 1; }
-    }
-    if peek(s, i) == 69 || peek(s, i) == 101 {
-        i = i + 1;
-        if peek(s, i) == 43 || peek(s, i) == 45 { i = i + 1; }
-        if !digit(peek(s, i)) { return fail(i, "expected exponent digits"); }
-        while digit(peek(s, i)) { i = i + 1; }
-    }
-    return token(slice(s, start, i), i);
-}
-
-// The tokenizer borrows unescaped strings and decodes escapes into one buffer.
+// Both the document parser and the selector use the same scalar grammar.
+extern func number(s: String, start: Int) -> Token;
+extern func literal(s: String, start: Int, expected: String) -> Token;
 extern func quoted(s: String, start: Int) -> Token;
-
-func literal(s: String, start: Int, expected: String) -> Token {
-    for i in 0..len(expected) {
-        if peek(s, start + i) != byte_at(expected, i) { return fail(start + i, "invalid literal"); }
-    }
-    return token(expected, start + len(expected));
-}
 
 func append_scalar(tree: Array<Node>, tag: String, key: String, item: Token) -> Token {
     if item.error == "" {
@@ -281,3 +256,19 @@ pub func stringify(v: Value) -> String {
     emit(v.tree, v.index, out);
     return join(out, "");
 }
+
+// Extract a view of exactly one value after checking the entire document.
+// Offset is the start of the selected value or the position of an error.
+// On pointer errors only, the offset is relative to path instead of s.
+pub struct Selection {
+    ok: Bool;
+    value: String;
+    offset: Int;
+    error: String;
+    in_pointer: Bool;
+}
+
+pub extern func extract(s: String, path: String) -> Selection;
+
+// Match stringify(pointer(parse(s), path)) without materializing siblings.
+pub extern func extract_compact(s: String, path: String) -> Selection;

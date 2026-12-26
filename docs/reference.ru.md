@@ -237,6 +237,7 @@ python -m sakust test examples/series --cache-dir $cache --filter summary
 | [std.csv_stream](../sakust/std/csv_stream.sak) | `stdin()`, `from_file(file)`, `next(reader, fields, limit)` читают CSV по одной записи. [Практикум](../course/34-streaming-csv.md). |
 | [std.csv_sort](../sakust/std/csv_sort.sak) | `file(source, target, column)`, `stdin(target, column)` сортируют записи стабильно через временную SQLite (`native`). [Практикум](../course/44-sort-csv.md). |
 | [std.json](../sakust/std/json.sak) | `parse(text)`, `get(v,key)`, `at(v,i)`, `pointer(v,path)` возвращают `Result {ok,value,offset,error}`. `kind(v)` даёт `object`, `array`, `string`, `number`, `bool`, `null` или `invalid`. `text(v)` даёт текст скаляра. `elements(v)` перечисляет элементы массива. `stringify(v)` сериализует поддерево, `quote(s)` кодирует строку. `Value` удерживает общее дерево. До 64 вложенных контейнеров; повторные имена, NUL и непарные суррогаты отклоняются. |
+| [std.json_stream](../sakust/std/json_stream.sak) | Читает большой документ по [событиям или поддеревьям](#stdjson_stream). Для поля из готовой строки подойдёт [выборка по JSON Pointer](#stdjson). |
 | [std.json_field](../sakust/std/json_field.sak) | Читает обязательные и необязательные поля объекта по имени, проверяет тип и различает отсутствие поля и `null`. [Вложенные поля и ошибки](#stdjson_field). |
 | [std.sort](../sakust/std/sort.sak) | `indices(xs)` возвращает стабильную перестановку индексов. `sorted(xs)` создаёт новый массив, `sort(xs)` записывает в исходный. `lower_bound(xs,x)` ищет место вставки в отсортированном массиве. Для `Float` NaN после всех чисел. |
 | [std.queue](../sakust/std/queue.sak) | `empty<T>()`, `from_array(xs)` создают FIFO. `add(q,x)`, `size(q)`, `take(q)` добавляют, считают, забирают старейший элемент. Перед `take` исключи пустую очередь. Копии `Queue<T>` разделяют два стека. |
@@ -258,6 +259,37 @@ python -m sakust test examples/series --cache-dir $cache --filter summary
 | [std.money](../sakust/std/money.sak) | `Amount`, `parse`, `format`, `add`, `subtract`, `multiply`, `basis_points`. [Комиссии по операциям](../course/42-money.md). |
 | [std.time](../sakust/std/time.sak) | Системные и монотонные часы, паузы и сроки на всех целях. |
 | [std.datetime](../sakust/std/datetime.sak) | Перевод между Unix-миллисекундами и календарными датами. [Задания с ответами](../course/31-outbox.md). |
+
+### std.json
+
+Для одного значения в готовой строке используй `extract(text, path)`. Она возвращает исходное представление значения, включая кавычки, пробелы внутри контейнера и запись числа. `extract_compact(text, path)` выдаёт тот же JSON, что и последовательный вызов `parse`, `pointer` и `stringify`. Обе функции проверяют документ до конца. Если после найденного значения встретится повторный ключ или другая ошибка, функция вернёт ошибку документа.
+
+```sakust
+import std.json;
+
+func main() {
+    let text = "{\"messages\":[{\"flags\": [ true, false ]}]}";
+    let raw = std.json.extract(text, "/messages/0/flags");
+    let compact = std.json.extract_compact(text, "/messages/0/flags");
+    assert(raw.ok && compact.ok, "missing flags");
+    print(raw.value);
+    print(compact.value);
+}
+```
+
+Программа печатает `[ true, false ]` и `[true,false]`. В `Selection` есть `ok`, `value`, `offset`, `error` и `in_pointer`. При успехе `offset` указывает на первый байт значения в исходном тексте. При отказе `value` пусто, а `offset` указывает на ошибку в документе или, если `in_pointer` равно `true`, в пути. Все позиции отсчитываются от нуля в байтах UTF-8. Пустой путь выбирает весь документ. В названиях полей используй `~1` для `/` и `~0` для `~`. Массивы индексируются с нуля без ведущих нулей.
+
+Обе функции могут оставить результат срезом исходной строки. Если долго хранишь одно короткое поле, `copy_text` позволяет освободить большой исходный буфер. Для нескольких обращений к разным полям одного объекта удобнее разобрать его один раз через `parse`. [Пример для JSON Lines](../examples/jsonl_select.sak) принимает число исполнителей от 1 до 64, путь и строки до 65 536 байт из стандартного ввода. При первой ошибке в выводе останутся только предшествующие записи.
+
+### std.json_stream
+
+Для массива, который целиком не помещается в память, создай `from_file(file, limit)`. Файл остаётся у вызывающего кода. Закрой его через `defer std.fs.close(file);` и до завершения разбора читай только через полученный `Reader`. Для готового `Bytes`, например тела HTTP-запроса, есть `from_bytes(data, limit)`. Копии `Reader` разделяют одну позицию и первую ошибку разбора.
+
+* `next(reader)` возвращает `std.result.Result<Item, String>`. В `Item` находятся имя поля `key`, смещение `offset` в байтах и событие `part`. Открывающие события называются `StartObject` и `StartArray`, закрывающие — `EndObject` и `EndArray`. Скаляр приходит как `Value(v)`.
+* `read(reader)` возвращает значение вместе со всеми дочерними элементами в `Value(v)`. В конце контейнера приходит закрывающее событие. Для большого массива вызови `next` один раз перед циклом и затем `read` для каждого элемента.
+* `skip_rest(reader)` проверяет остаток открытого контейнера и поглощает его закрывающее событие. После закрытия корневого значения обязательно дочитай до `Done`, чтобы проверить остаток файла.
+
+Допустимый `limit` от 1 до 16 777 216 байт ограничивает одно собираемое значение и отдельно сумму размеров исходных имён полей каждого открытого объекта. Массив может содержать произвольное число таких элементов. Глубина ограничена 64 контейнерами, начальный UTF-8 BOM допустим. Пример чтения по частям есть в [импорте Telegram Desktop](../examples/inbox/src/telegram.sak).
 
 ### std.json_field
 
@@ -542,6 +574,8 @@ python tests/wasi_host.py build/merge.wasm /data/examples/metrics /data/build/va
 ### std.binary
 
 Смещение отсчитывается в байтах от начала переданного среза. Поле может начинаться с нечётного адреса. Суффикс `le` означает, что первым идёт младший байт, `be` — старший. При выходе за границы чтение завершается ошибкой исполнения.
+
+`std.binary.join(parts, separator)` соединяет `Array<Bytes>` с указанным байтовым разделителем. Пустой массив даёт пустой результат. Фрагменты могут содержать нулевые байты и части символа UTF-8. Если нужен текст, вызови `try_decode_utf8` после объединения.
 
 В ветке разработки `records(data, width)` возвращает `Array<Bytes>`. Ширина должна быть положительной, а длина буфера должна делиться на неё без остатка. Проверка проходит до первой итерации, в том числе при раннем `break`. Пустой буфер даёт ноль записей.
 

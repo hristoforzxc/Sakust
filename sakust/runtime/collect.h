@@ -15,6 +15,21 @@ static void sk_trace_map(const void *slot) {
 static bool sk_fs_recycle(sk_header *h);
 #endif
 
+// Release an unlinked object. Temporary objects use the collector's usual
+// cleanup without making short-lived allocations reusable file windows.
+static void sk_release_object(sk_header *h, bool recycle) {
+    sk_gc.live -= h->bytes;
+    if (h->kind == SK_ARRAY) free(((sk_array *)h)->data);
+    if (h->kind == SK_MAP) free(((sk_map *)h)->buckets);
+#ifdef SK_FS_WINDOWS
+    // An escaped view (even one held by a nested collection) marks its owner.
+    if (recycle && h->kind == SK_TEXT && sk_fs_recycle(h)) return;
+#else
+    (void)recycle;
+#endif
+    free(h);
+}
+
 static void sk_collect_heap(const sk_root *roots) {
     for (const sk_root *r = roots; r; r = r->parent) r->trace(r->slot);
 #ifdef SK_FS_WINDOWS
@@ -46,15 +61,7 @@ static void sk_collect_heap(const sk_root *roots) {
             link = &h->next;
         } else {
             *link = h->next;
-            sk_gc.live -= h->bytes;
-            if (h->kind == SK_ARRAY) free(((sk_array *)h)->data);
-            if (h->kind == SK_MAP) free(((sk_map *)h)->buckets);
-#ifdef SK_FS_WINDOWS
-            // Only an unlinked and unmarked buffer may be reused. An escaped
-            // view (even one held by a nested collection) marks its owner.
-            if (roots && h->kind == SK_TEXT && sk_fs_recycle(h)) continue;
-#endif
-            free(h);
+            sk_release_object(h, roots != NULL);
         }
     }
     sk_gc.limit = sk_gc.live > SIZE_MAX / 2 ? SIZE_MAX : 2 * sk_gc.live;
