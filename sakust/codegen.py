@@ -539,6 +539,8 @@ class CEmitter:
             else:
                 self.lines.append(f"    {main_call};")
                 result = '0'
+        if self.transforms:
+            self.lines.extend(['#ifndef __wasi__', '    sk_parallel_shutdown();', '#endif'])
         if self.tasks:
             self.lines.append('    sk_task_shutdown();')
         self.lines.extend(['    sk_collect_heap(NULL);', '    sk_free_program_arguments();',

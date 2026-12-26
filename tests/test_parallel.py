@@ -233,6 +233,43 @@ class ParallelTests(unittest.TestCase):
         ''', stress=True)
         self.assertEqual(self.output(exe), ''.join(f'node {i}\n' for i in range(8, 0, -1)).encode())
 
+    def test_pool_reuses_slots_after_partial_launch_and_joins_on_return(self):
+        # Fail the second launch once, then alternate batch widths, callbacks
+        # and output layouts. The next large batch must fill all seven slots.
+        program = self.compile('''
+            func inc(n: Int) -> Int { return n + 1; }
+            func label(n: Int) -> String { return "n=" + str(n); }
+            func main() -> Int {
+                var xs = [1, 2, 3, 4, 5, 6, 7, 8];
+                let keep = parallel_map(xs, 8, label);
+                for round in 0..240 {
+                    let n = round % 8 + 1;
+                    xs = parallel_map(xs, n, inc);
+                    let labels = parallel_map(xs, 9 - n, label);
+                    for i in 0..8 {
+                        assert(labels[i] == label(i + 2 + round), "wrong range or worker");
+                    }
+                    assert(len(parallel_map([], 64, label)) == 0, "empty");
+                }
+                print(join(keep, " "));
+                return 0;
+            }
+        ''')
+        source = program.emit_c()
+        for needle, replacement in [
+            ('static bool sk_pool_stopping;', 'static bool sk_pool_stopping; static int tries, joins;'),
+            ('if (!sk_thread_launch(&slot->thread', 'if (++tries == 2 || !sk_thread_launch(&slot->thread'),
+            ('if (!sk_thread_join(sk_pool_slots[i].thread))', '++joins; if (!sk_thread_join(sk_pool_slots[i].thread))'),
+            ('    sk_parallel_shutdown();', '    sk_parallel_shutdown(); printf("%d %d\\n", tries, joins);'),
+        ]:
+            self.assertEqual(source.count(needle), 1)
+            source = source.replace(needle, replacement)
+        c = self.root / 'pool.c'
+        c.write_text('#define SK_GC_STRESS 1\n' + source, 'ascii')
+        exe = self.root / 'pool.exe'
+        program.link(c, exe, 'native', ())
+        self.assertEqual(self.output(exe), b'n=1 n=2 n=3 n=4 n=5 n=6 n=7 n=8\n8 7\n')
+
     def test_jsonl_command_keeps_the_valid_prefix_across_batch_boundaries(self):
         exe = build_executable(compile_source_file(ROOT / 'examples/jsonl_get.sak'), self.root / 'select.exe')
         def encode(v):
