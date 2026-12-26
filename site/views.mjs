@@ -83,6 +83,10 @@ export function home({chapters, groups, solutions, version, lab, play}) {
     <div class="actions"><a class="button" id="resume" href="${chapters[0].href}"><span>Начать обучение</span> ${icon('arrow')}</a>${lab ? `<a href="lab.html" class="text-link">${icon('terminal')} Тренажёр</a>` : `<a href="#course" class="text-link">Все главы ${icon('down')}</a>`}</div>
     <p class="counts">${icon('book')} <a href="#course">${chapterCount(chapters.length)}</a> <i></i> ${icon('braces')} <a href="practice.html#library">${solutionsCount(solutions.size)}</a> <i></i> <a href="#projects">2 проекта</a></p>
     </div><img class="hero-art" src="workshop.png" width="364" height="248" alt="" fetchpriority="high"></section>
+    ${play ? `<section class="demo" aria-labelledby="demo-title"><div>
+    <h2 id="demo-title"><a href="demos/search.html">Поиск по переписке ${icon('arrow')}</a></h2>
+    <p>Попробуй приложение на Sakust. Оно ищет сообщения в браузере и работает без сети.</p></div>
+    <a class="text-link" href="demos/search.html" download="Sakust-search.html">${icon('download')} Скачать HTML</a></section>` : ''}
     <section id="course" aria-labelledby="plan"><div class="section-head"><h2 id="plan">Программа курса</h2>${progress(chapters.length)}</div>
     <div class="chapters">${groups.map(({title, summary, chapters: list, art}, i) => `
     <details class="unit" ${i === 0 ? 'open' : ''} id="unit-${i+1}"><summary>

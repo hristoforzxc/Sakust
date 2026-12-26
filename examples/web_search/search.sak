@@ -1,0 +1,57 @@
+// One call per transcript. The source stays in a single byte buffer and only
+// the last limit matching lines need descriptors. Line numbers start at one.
+import std.json;
+import std.result;
+import std.search;
+
+struct Hit {
+    line: Int;
+    message: String;
+}
+
+pub func search(data: Bytes, query: String, limit: Int) -> std.result.Result<String, String> {
+    if limit < 1 || limit > 100 {
+        return ::Err("Выбери от 1 до 100 результатов.");
+    }
+    if len(query) == 0 {
+        return ::Err("Введи текст для поиска.");
+    }
+    let decoded = try_decode_utf8(data);
+    if !decoded.ok {
+        return ::Err("Нужен файл UTF-8 без нулевых байтов.");
+    }
+    let needle = encode_utf8(query);
+    var saved: Array<Hit> = [];
+    var count = 0;
+    var line = 0;
+    var start = 0;
+    if len(data) >= 3 && byte_at(data, 0) == 239 && byte_at(data, 1) == 187 && byte_at(data, 2) == 191 {
+        start = 3;
+    }
+    while start < len(data) {
+        line = line + 1;
+        let lf = std.search.byte(data, 10, start);
+        let stop = if lf < 0 { len(data) } else { lf };
+        let cr = stop > start && byte_at(data, stop - 1) == 13;
+        let end = if cr { stop - 1 } else { stop };
+        if end - start > 65536 {
+            return ::Err(f"Строка {line} длиннее 65 536 байт.");
+        }
+        if std.search.find_bytes(slice(data, start, end), needle, 0) >= 0 {
+            let hit = Hit { line: line, message: slice(decoded.value, start, end) };
+            if count < limit {
+                push(saved, hit);
+            } else {
+                saved[count % limit] = hit;
+            }
+            count = count + 1;
+        }
+        start = stop + 1;
+    }
+    var rows: Array<String> = [];
+    for i in 0..len(saved) {
+        let hit = saved[(count - 1 - i) % limit];
+        push(rows, "[" + str(hit.line) + "," + std.json.quote(hit.message) + "]");
+    }
+    return ::Ok("{\"lines\":" + str(line) + ",\"count\":" + str(count) + ",\"hits\":[" + join(rows, ",") + "]}");
+}

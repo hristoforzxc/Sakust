@@ -1,0 +1,51 @@
+* { box-sizing: border-box }
+:root { font: 100%/1.5 'Segoe UI', system-ui, sans-serif; color: #f1f6f4; background: #0b1721; --mint: #7fe8c1; --dim: #a5bfcb; --line: #2c4654; --bg: #112330 }
+body { margin: 0 auto; width: min(66rem, 91%) }
+header, header strong, .heading, footer, form, .file, .file label { display: flex; align-items: center; gap: .65rem }
+header, footer, .file, .heading { justify-content: space-between; flex-wrap: wrap }
+header { padding: 1.25rem 0; border-bottom: 1px solid var(--line) }
+header strong { font-size: 1.28rem; letter-spacing: -.03em }
+header svg, .file label, a, #reset { color: var(--mint) }
+header span, .hint, footer, .file span, #time { font-size: .9rem; color: var(--dim) }
+main { margin: clamp(2rem, 5vw, 4.35rem) 0 }
+h1, h2, p, ol { margin: 0 }
+h1 { font-size: clamp(1.92rem, 4.4vw, 3.5rem); line-height: 1.11; letter-spacing: -.04em }
+.intro { margin: 1rem 0 1.9rem; max-width: 40rem; font-size: 1.05rem; color: #ccdde4 }
+form { border-radius: .9rem; padding: .45rem .45rem .45rem 1.15rem; border: 1px solid #52717f; background: var(--bg); color: var(--dim) }
+input, button, textarea { font: inherit; color: inherit }
+button, .file label { border: 0; cursor: pointer; font-weight: 600 }
+#query { flex: 1; min-width: 0; font-size: 1.17rem; color: white; background: transparent; border: 0; outline: none }
+form:focus-within, textarea:focus, .file label:focus-within, :is(a, button):focus-visible { outline: 2px solid var(--mint); outline-offset: 3px }
+#run { padding: .72rem 1.65rem; border-radius: .6rem; background: var(--mint); color: #082b27 }
+#run:hover { background: #a1f5d5 }
+#run:disabled { opacity: .6; cursor: wait }
+.columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(1.6rem, 4vw, 3.6rem); margin-top: 2.3rem }
+.heading { min-height: 2.5rem; margin-bottom: .8rem }
+h2 { font-size: 1.2rem; line-height: 1.25; letter-spacing: -.02em }
+#reset { padding: .35rem 0; background: none; font-size: .9rem }
+#reset:hover, .file label:hover { text-decoration: underline }
+textarea { resize: vertical; display: block; width: 100%; padding: .85rem 1.1rem; border: 1px solid var(--line); border-radius: .8rem; color: #e2edf1; background: #10212d; font-size: 1rem; line-height: 1.8; min-height: 9rem }
+[hidden] { display: none !important }
+.file { margin: .8rem 0 0 }
+.file label { position: relative; overflow: hidden; padding: .55rem .85rem; border: 1px solid #385465; font-size: .92rem; border-radius: .55rem }
+.file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer }
+#filename:not(:empty) { padding: 1.1rem; border: 1px dashed var(--line); border-radius: .8rem; overflow-wrap: anywhere }
+ol { list-style: none; padding: 0; max-height: 25rem; overflow: auto }
+li { display: flex; gap: 1rem; padding: 1.05rem 0; border-top: 1px solid var(--line) }
+li span, #time { font: .88rem/1.75 Consolas, monospace; color: var(--dim); white-space: nowrap }
+li div { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0 }
+mark { color: #c4ffeb; background: #18594d; border-radius: .2rem; padding: 0 .13rem }
+.hint { margin: .95rem 0 0; max-width: 28rem }
+.error { color: #ffc096 }
+footer { padding: 1.5rem 0 2rem; border-top: 1px solid var(--line) }
+a { text-underline-offset: .2em }
+@media (max-width: 46rem) {
+  .columns { grid-template-columns: minmax(0, 1fr); margin-top: 1.4rem }
+  .columns section:last-child { order: -1 }
+  #run { padding-inline: 1.15rem }
+  .intro { font-size: 1rem; margin-bottom: 1.3rem }
+  ol { max-height: 17rem }
+  li { padding: .8rem 0 }
+  textarea { height: 16rem }
+  main { margin-bottom: 2.5rem }
+}

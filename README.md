@@ -4,7 +4,7 @@
 
 **[Открыть учебный сайт](https://hristoforzxc.github.io/Sakust/)** · [Скачать Sakust](https://github.com/hristoforzxc/Sakust/releases) · [Первая программа в редакторе](https://hristoforzxc.github.io/Sakust/play.html#sample-01-start-1.sak) · [Курс в GitHub](course/README.md) · [VS Code](course/27-editor.md) · [Справочник](docs/reference.ru.md) · [Сравнение с 50 языками](docs/comparison.ru.md) · [Измерения](benchmarks/README.md)
 
-Sakust is a statically typed language for native libraries, CLI tools and local services. Its Python
+Sakust is a statically typed language for native and WebAssembly libraries, CLI tools and local services. Its Python
 compiler checks `.sak` source, specializes generic functions and types, and
 emits a C11 translation unit with the Sakust runtime included. Native programs run
 without Python. The standard library includes CSV, JSON, binary readers,
@@ -53,6 +53,7 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 
 * Launch [Беседы](examples/inbox/README.md), a local message archive with a web UI, search, SQLite storage and transactional imports from [Telegram Desktop JSON](examples/inbox/telegram-example.json) or JSON Lines. Run `python -m sakust run examples/inbox -- local.sqlite` and open the printed loopback URL.
 * Move a search operation into a [native library](examples/chat_search/README.md). Run `python -m sakust lib examples/chat_search --export first --export recent --python --rust --java` to generate a C/C++ header, a shared library and bindings for Python, Rust and Java (64-bit JDK 22+).
+* [Search messages in your browser](https://hristoforzxc.github.io/Sakust/demos/search.html) or [use the same code in Node.js](examples/web_search/README.md). With Zig 0.14.1, run `python -m sakust lib examples/web_search/search.sak --js --export search` and then `node examples/web_search/demo.mjs`. The compiler generates a WebAssembly module, a JavaScript loader and TypeScript declarations. Run `python examples/web_search/standalone.py` to build one HTML file that works offline.
 * Read [binary delivery events](examples/chat_events.sak) with `for event in std.binary.records(data, 16)`. The loop checks the frame size and reads unaligned fields without allocating a list of records.
 * Extract one field from each JSON line with [jsonl_select](examples/jsonl_select.sak). Both `std.json.extract` and `extract_compact` validate the entire document, including skipped fields. Use [std.json_stream](docs/reference.ru.md#stdjson_stream) to read a large file one object at a time.
 * Scan a TSV history with [bounded reads](examples/history_scan.sak) and compare it against Rust, C++ and Rattle using [the same input and output checks](benchmarks/history_scan.py).
@@ -189,7 +190,7 @@ py -3.12 tools/check_wheel.py dist/sakust-0.3.0-py3-none-any.whl
 `tools/check_wheel.py` checks packaged runtime headers and library modules,
 installs into a fresh environment and builds programs outside the repository.
 It also packs the inventory service, removes the original project copies and
-builds the restored service to query a real SQLite database.
+builds the restored service to query a real SQLite database. With Zig 0.14.1 and Node.js 22 available, add `--with-js` to compile the search library from the installed wheel and check its output.
 
 ## Edit Sakust in VS Code
 
@@ -449,7 +450,7 @@ into place. Repacking preserves the archive bytes even at a different path.
 
 The bundle carries Sakust sources. Supply the compiler, input files, database
 and any C adapters separately. The [CI artifact](https://github.com/hristoforzxc/Sakust/actions/workflows/check.yml)
-includes seven `.sakpkg` examples in `dist/`, the offline `registry/`, the wheel, VSIX and `SHA256SUMS`.
+includes nine `.sakpkg` examples in `dist/`, the offline `registry/`, the wheel, VSIX and `SHA256SUMS`.
 See [chapter 30](course/30-bundles.md) for standalone libraries and a worked
 example of checking a delivery before using it.
 

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Поиск по переписке · Sakust</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="search.css">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body>
+  <header><strong><svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none"><path d="M26 8H13a6 6 0 0 0 0 12h6M6 24h13a6 6 0 0 0 0-12h-6" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>Sakust</strong><span>WebAssembly</span></header>
+  <main>
+    <h1>Поиск по переписке</h1>
+    <p class="intro">Вставь сообщения по одному на строку или выбери текстовый файл. Поиск учитывает регистр. Всё останется в браузере.</p>
+    <form id="search">
+      <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <input type="search" id="query" value="чай" placeholder="Что ищем?" aria-label="Текст для поиска" autocomplete="off" spellcheck="false" maxlength="4096">
+      <button id="run" type="submit">Найти</button>
+    </form>
+    <div class="columns">
+      <section>
+        <div class="heading"><h2>Сообщения</h2><button type="button" id="reset">Вернуть пример</button></div>
+        <p id="filename"></p>
+        <textarea id="messages" aria-label="Сообщения" rows="10" spellcheck="false" maxlength="8388608">Вера, захватишь чай с мятой?
+Я уже в кофейне у парка.
+Кто хотел какао?
+Для меня зелёный чай, спасибо!
+Сейчас принесу заказ.
+За дальним столиком есть места.
+А мой чай уже готов? 🍵</textarea>
+        <div class="file"><label for="file"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6v13h18V8H11L9 5H3z"/></svg>Выбрать файл<input id="file" type="file" accept=".txt,.log,text/plain"></label><span>UTF-8 · до 8 МиБ</span></div>
+      </section>
+      <section>
+        <div class="heading"><h2 id="summary" role="status">Загружаю модуль…</h2><span id="time" title="Вызов Sakust, копирование данных и разбор ответа"></span></div>
+        <ol id="hits"></ol>
+        <p class="hint">Последние 20 совпадений, начиная с конца файла. Слева указан номер строки.</p>
+      </section>
+    </div>
+    <noscript>Включи JavaScript, чтобы запустить библиотеку Sakust.</noscript>
+  </main>
+  <footer><span>Поиск на Sakust в фоновом потоке</span><a href="https://github.com/hristoforzxc/Sakust/tree/main/examples/web_search" target="_blank" rel="noreferrer">Исходный код ↗</a></footer>
+</body>
+</html>

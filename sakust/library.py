@@ -1,4 +1,4 @@
-"""Build explicitly selected Sakust entry points as a native C ABI library."""
+"""Build selected Sakust entry points for native hosts or WebAssembly."""
 
 from __future__ import annotations
 
@@ -45,9 +45,10 @@ class Export:
 class Library:
     prefix: str
     exports: tuple[Export, ...]
+    wasm: bool = False
 
     @classmethod
-    def select(cls, app: Compilation, name: str, names: tuple[str, ...]) -> Library:
+    def select(cls, app: Compilation, name: str, names: tuple[str, ...], *, wasm: bool = False) -> Library:
         if not re.fullmatch('[A-Za-z][A-Za-z0-9_]*', name):
             raise NativeCompilerError('use --name with a C identifier starting with a letter')
         if not names:
@@ -73,6 +74,9 @@ class Library:
             if result not in (*SCALARS, *VIEWS, 'Unit'):
                 raise NativeCompilerError(f'{export}: unsupported library return type {sig.return_type}')
             exports.append(Export(export, sig, result, fallible))
+        if wasm:
+            # The web builder checks the transitive dependencies of the exports.
+            return cls(f'sakust_{name}', tuple(exports), wasm=True)
         for module in app.program.modules:
             if module.module_path in (('std', 'server'), ('std', 'http'), ('std', 'task')):
                 raise NativeCompilerError(f'{".".join(module.module_path)} is not available in library builds')
@@ -110,6 +114,7 @@ class Library:
 
     def wrappers(self, emitter: CEmitter) -> list[str]:
         lines = [
+            *(['static const char *sk_js_detail;', 'static size_t sk_js_detail_length;'] if self.wasm else []),
             f'SK_EXPORT const char *{self.prefix}_last_error(void) {{ return sk_lib_error; }}',
             f'SK_EXPORT void {self.prefix}_buffer_free(sakust_buffer *buffer) {{',
             '    if (!buffer) return;',
@@ -125,7 +130,7 @@ class Library:
         if ('std', 'sqlite') in emitter.sources:
             lines.extend(['    sk_sqlite_shutdown();', '    sk_sqlite_serial = 0;'])
         lines.extend([
-            '    sk_collect_heap(NULL);',
+            *([] if self.wasm else ['    sk_collect_heap(NULL);']),
             '    sk_lib_active = false;',
             '    return status;',
             '}', '',
@@ -138,11 +143,12 @@ class Library:
             fn = exp.signature.declaration
             key = (fn.module_path, fn.name)
             lines.extend([
-                'SK_EXPORT ' + exp.prototype(self.prefix) + ' {',
+                (f'__attribute__((export_name("fn_{exp.name}"))) ' if self.wasm else 'SK_EXPORT ')
+                + exp.prototype(self.prefix) + ' {',
                 '    if (sk_lib_active) return SAKUST_BUSY;',
                 '    sk_lib_active = true;',
                 '    sk_lib_error[0] = 0;',
-                '    if (setjmp(sk_lib_return)) return sk_lib_finish(SAKUST_RUNTIME_ERROR);',
+                *([] if self.wasm else ['    if (setjmp(sk_lib_return)) return sk_lib_finish(SAKUST_RUNTIME_ERROR);']),
             ])
             if exp.result != 'Unit':
                 lines.append('    if (!result) return sk_lib_invalid("missing result pointer");')
@@ -176,7 +182,8 @@ class Library:
                     f'    {emitter._c_type(exp.signature.return_type)} outcome = {call};',
                     f'    if (outcome.sk_tag == {tag}) {{',
                     '        sk_string error = outcome.sk_data.sk_f_Err;',
-                    '        sk_lib_message(0, error.data, error.length);',
+                    *(['        sk_js_detail = error.data;', '        sk_js_detail_length = error.length;']
+                      if self.wasm else ['        sk_lib_message(0, error.data, error.length);']),
                     '        return sk_lib_finish(SAKUST_ERR);',
                     '    }',
                 ])
@@ -185,7 +192,12 @@ class Library:
                 lines.append(f'    {call};')
             else:
                 lines.append(f'    {emitter._c_type(exp.result)} value = {call};')
-            if exp.result in VIEWS:
+            if self.wasm and exp.result in VIEWS:
+                # The JS host copies the view before ending the call. The heap
+                # and the input frame both stay live until sk_js_end().
+                lines.extend([f'    result->data = (uint8_t *){value}.data;',
+                              f'    result->length = {value}.length;'])
+            elif exp.result in VIEWS:
                 # Copy before releasing the heap. The value can alias an input,
                 # an immutable literal, or an interior slice of a file window.
                 lines.extend([
@@ -206,13 +218,15 @@ class Library:
 def build_library(source: Path, exports: tuple[str, ...], output: Path | None = None, *,
                   name: str | None = None, link_c: tuple[Path, ...] = (),
                   emit_c: bool = False, python: bool = False, rust: bool = False, java: bool = False,
-                  java_package: str | None = None) -> tuple[Path, ...]:
+                  java_package: str | None = None, js: bool = False) -> tuple[Path, ...]:
     app = compile_source_file(source, library=True)
     default = app.project.root.name if app.project else source.stem
-    abi = Library.select(app, name or default, exports)
-    stem = ('' if os.name == 'nt' else 'lib') + (name or default)
+    if js and (emit_c or link_c or python or rust or java or java_package is not None):
+        raise NativeCompilerError('--js builds a separate WebAssembly library. Omit native binding and C options')
+    abi = Library.select(app, name or default, exports, wasm=js)
+    stem = ('' if js or os.name == 'nt' else 'lib') + (name or default)
     parent = app.project.root.directory if app.project else source.resolve().parent
-    suffix = '.c' if emit_c else SUFFIX
+    suffix = '.wasm' if js else '.c' if emit_c else SUFFIX
     output = output or parent / 'build' / (stem + suffix)
     if output.suffix != suffix:
         raise NativeCompilerError(f'expected a {suffix} output for this library build')
@@ -220,8 +234,13 @@ def build_library(source: Path, exports: tuple[str, ...], output: Path | None = 
         raise NativeCompilerError('--java-package requires --java')
     if emit_c and (link_c or python or rust or java):
         raise NativeCompilerError('--emit-c only writes C and a header; omit --link-c, --python, --rust and --java')
-    outputs = [output, output.with_suffix('.h')]
-    if os.name == 'nt' and not emit_c:
+    if js:
+        from .javascript import portable_application, write_bindings
+        portable = portable_application(app, abi)
+        outputs = [output, output.with_suffix('.mjs'), output.with_suffix('.d.mts')]
+    else:
+        outputs = [output, output.with_suffix('.h')]
+    if os.name == 'nt' and not emit_c and not js:
         outputs.append(output.with_suffix('.lib'))
     # CPython imports a same-stem .so before a .py module. Strip the usual
     # Unix lib prefix, or give a custom unprefixed .so a distinct host name.
@@ -254,11 +273,14 @@ def build_library(source: Path, exports: tuple[str, ...], output: Path | None = 
         stage = Path(tmp)
         binary = stage / output.name
         unit = binary if emit_c else stage / 'sakust_module.c'
-        unit.write_text(CEmitter(app.checked).emit(library=abi) + extra_c, 'ascii', newline='\n')
-        binary.with_suffix('.h').write_text(abi.header(), 'ascii', newline='\n')
+        if js:
+            write_bindings(portable, abi, unit, binary)
+        else:
+            unit.write_text(CEmitter(app.checked).emit(library=abi) + extra_c, 'ascii', newline='\n')
+            binary.with_suffix('.h').write_text(abi.header(), 'ascii', newline='\n')
         if java:
             (stage / filename).write_text(java_source, 'utf-8', newline='\n')
-        if not emit_c:
+        if not emit_c and not js:
             app.link(unit, binary, 'native', link_c, shared=True)
         if python or rust:
             from .bindings import python_module, rust_module

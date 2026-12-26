@@ -17,7 +17,7 @@ if (!process.argv[2] || process.argv[2].startsWith('--') || process.argv.length 
 const lab = process.argv[3] !== '--skip-lab', play = process.argv[3] === '--play';
 const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const dest = resolve(process.argv[2]);
-if (!play && ['play', 'play.html'].some(path => existsSync(resolve(dest, path)))) {
+if (!play && ['play', 'play.html', 'demos/search.html'].some(path => existsSync(resolve(dest, path)))) {
     throw Error('Use a separate directory to avoid mixing a --play build with a lightweight course');
 }
 if (!lab && existsSync(resolve(dest, 'lab.html'))) {
@@ -75,7 +75,7 @@ function localTarget(file, path) {
 }
 const textOf = html => html.replace(/<[^>]*>/g, ' ').replace(/&(lt|gt|amp|quot|#39);/g,
     (_, t) => ({ lt: '<', gt: '>', amp: '&', quot: '"', '#39': "'" })[t]).replace(/\s+/g, ' ').trim();
-const languages = { text: 'Результат', powershell: 'PowerShell', bash: 'Bash', json: 'JSON', jsonl: 'JSON Lines',
+const languages = { text: 'Результат', powershell: 'PowerShell', bash: 'Bash', json: 'JSON', jsonl: 'JSON Lines', js: 'JavaScript',
     csv: 'CSV', python: 'Python', sh: 'Shell', sql: 'SQL', sakust: 'Sakust', toml: 'TOML', yaml: 'YAML' };
 function render(page) {
     const { file, href, title, headings, examples, num } = page;
@@ -99,7 +99,7 @@ function render(page) {
         if (url.startsWith(published)) {
             const local = url.slice(published.length) || 'index.html';
             const page = local.split('#')[0];
-            if ((page === 'lab.html' && !lab) || (page === 'play.html' && !play)) return text;
+            if ((page === 'lab.html' && !lab) || (['play.html', 'demos/search.html'].includes(page) && !play)) return text;
             return `<a href="${esc(local)}">${text}</a>`;
         }
         if (!/^https?:\/\//.test(url)) {
@@ -207,7 +207,10 @@ if (play) {
     await bundleEditor(root, dest, python, read, samples);
     outputs.set('play.html', layout(data, 'play.html', 'Редактор', editorPage(version, samples)));
     staticFiles.push('play/editor.css');
-    editorFiles = playFiles;
+    const demo = 'demos/search.html';
+    execFileSync(python, ['-B', 'examples/web_search/standalone.py', resolve(dest, demo)], {cwd: root, stdio: 'inherit'});
+    editorFiles = [...playFiles, demo];
+    search.push([demo, 'Поиск по переписке', 'Пример приложения', 'JavaScript, TypeScript, поиск сообщений в файле UTF-8 локально в браузере, WebAssembly']);
     search.push(['play.html', 'Редактор', 'Запустить свой код', 'Sakust в браузере, проверка, форматирование и WebAssembly']);
 }
 images.add('assets/sakust-avatar.svg');

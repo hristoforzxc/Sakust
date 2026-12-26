@@ -20,7 +20,7 @@ from local_server import overlap, running
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(wheel: Path) -> None:
+def check(wheel: Path, *, with_js=False) -> None:
     with ZipFile(wheel) as archive:
         for directory, extension in [('.', 'py'), ('runtime', 'h'), ('std', 'sak')]:
             expected = {p.relative_to(ROOT).as_posix(): p.read_bytes()
@@ -45,6 +45,21 @@ def check(wheel: Path) -> None:
             if result.returncode or result.stderr:
                 raise RuntimeError((args, result.returncode, result.stdout, result.stderr))
             return result.stdout.replace(b'\r\n', b'\n')
+
+        if with_js:
+            # Force the installed compiler and runtime to build outside the checkout.
+            for filename in ('search.sak', 'demo.mjs'):
+                shutil.copyfile(ROOT / 'examples/web_search' / filename, cwd / filename)
+            run('lib', 'search.sak', '--js', '--export', 'search')
+            for suffix in ('.mjs', '.wasm', '.d.mts'):
+                if not (cwd / 'build' / ('search' + suffix)).stat().st_size:
+                    raise ValueError('empty generated library file ' + suffix)
+            result = subprocess.run(['node', 'demo.mjs'], cwd=cwd, env=env, capture_output=True,
+                                    timeout=30, check=True)
+            if result.stderr or json.loads(result.stdout) != {
+                    'lines': 3, 'count': 2, 'hits': [[3, 'чай 🍵'], [1, 'чай с мятой']]}:
+                raise ValueError(('installed WebAssembly search', result.stdout, result.stderr))
+            print('PASS JS/TypeScript bindings, WebAssembly and Node search from the installed wheel')
 
         for name in ('series', 'metrics'):
             shutil.copytree(ROOT / 'examples' / name, cwd / name, ignore=shutil.ignore_patterns('build'))
@@ -319,4 +334,6 @@ def check(wheel: Path) -> None:
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('wheel', type=Path)
-    check(parser.parse_args().wheel.resolve())
+    parser.add_argument('--with-js', action='store_true', help='also build a WebAssembly library with Zig and run Node.js')
+    args = parser.parse_args()
+    check(args.wheel.resolve(), with_js=args.with_js)

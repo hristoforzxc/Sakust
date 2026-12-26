@@ -193,7 +193,9 @@ def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
                 command.append("-static")
         else:
             raise NativeCompilerError(f"unsupported target: {target}")
-        if shared:
+        if shared and target == 'wasm32-wasi':
+            command.extend(['-mexec-model=reactor', '-Wl,--strip-all'])
+        elif shared:
             command.extend(['-fPIC', '-fvisibility=hidden', '-dynamiclib' if sys.platform == 'darwin' else '-shared'])
         if threads and target != 'wasm32-wasi':
             command.append('-pthread')

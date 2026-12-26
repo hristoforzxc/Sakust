@@ -43,6 +43,11 @@ jobs:
         run: |
           python -m pip install ziglang==0.14.1 wasmtime==51.0.0
           python -c "from pathlib import Path; import os, ziglang; p = Path(ziglang.__file__).parent / ('zig.exe' if os.name == 'nt' else 'zig'); assert p.is_file(); print('SAKUST_ZIG=' + str(p))" >> "$GITHUB_ENV"
+      - name: Install the TypeScript checker for generated declarations
+        shell: bash
+        run: |
+          npm --prefix build/js-check install --ignore-scripts --no-audit --no-fund --no-save typescript@5.9.3
+          python -c "from pathlib import Path; print('SAKUST_TSC=' + str(Path('build/js-check/node_modules/typescript/bin/tsc').resolve(strict=True)))" >> "$GITHUB_ENV"
       - run: python -m unittest discover -s tests -v
       - run: python tools/check_registry.py
       - run: python tools/check_course.py --export build/solutions
@@ -94,10 +99,17 @@ jobs:
       - run: python -m sakust fmt --check examples/inbox
       - run: python -m sakust fmt --check examples/chat_search
       - run: python -m sakust test examples/chat_search
+      - name: Compile a portable library and check its JavaScript and TypeScript clients
+        shell: bash
+        run: |
+          python -m sakust fmt --check examples/web_search/search.sak
+          python -m sakust lib examples/web_search/search.sak --js --export search
+          node examples/web_search/demo.mjs
+          node "$SAKUST_TSC" --strict --noEmit --module NodeNext --target ES2022 examples/web_search/client.mts
       - run: python benchmarks/verify.py
       - run: python benchmarks/check_results.py
       - run: python -m pip wheel . --no-deps --wheel-dir dist
-      - run: python tools/check_wheel.py dist/sakust-0.3.0-py3-none-any.whl
+      - run: python tools/check_wheel.py dist/sakust-0.3.0-py3-none-any.whl --with-js
       - name: Package the VS Code client
         shell: bash
         run: |
@@ -130,6 +142,12 @@ jobs:
       - name: Install Playwright for browser checks
         if: runner.os == 'Windows'
         run: python -m pip install playwright==1.65.0
+      - name: Check JS bindings, memory reuse and recovery in Chrome
+        if: runner.os == 'Windows'
+        run: python tools/ci_browser.py tools/check_javascript.py
+      - name: Check message search in a worker over HTTP and offline
+        if: runner.os == 'Windows'
+        run: python tools/ci_browser.py tools/check_web_search.py --html dist/windows-x64/academy/demos/search.html
       - name: Check the file reader offline with Chrome
         if: runner.os == 'Windows'
         run: python tools/ci_browser.py tools/check_book.py dist/windows-x64

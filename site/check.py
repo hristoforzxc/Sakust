@@ -543,7 +543,7 @@ def run(browser, root, url, lab, *, offline=False):
     page.on('pageerror', lambda exc: errors.append(str(exc)))
     page.on('request', lambda req: errors.append(req.url) if not req.url.startswith((url, 'blob:')) else None)
     page.on('response', lambda res: errors.append(f'{res.status} {res.url}') if res.status >= 400 else None)
-    page.on('console', lambda msg: errors.append(msg.text) if msg.type == 'error' else None)
+    page.on('console', lambda msg: errors.append((msg.location, msg.text)) if msg.type == 'error' else None)
     chapters = sorted((ROOT / 'course').glob('[0-9][0-9]-*.md'))
     if not offline:
         content(page, root, url, chapters, lab)
@@ -556,6 +556,20 @@ def run(browser, root, url, lab, *, offline=False):
     else:
         page.goto(url + 'practice.html')
         repairs(page, url, chapters)
+    if (root / 'play.html').is_file():
+        page.goto(url + 'index.html')
+        if not offline:
+            with page.expect_download() as saved:
+                page.locator('.demo a[download]').click()
+            assert saved.value.suggested_filename == 'Sakust-search.html'
+            assert saved.value.path().read_bytes() == (root / 'demos/search.html').read_bytes()
+        page.locator('#demo-title a').click()
+        expect(page).to_have_url(url + 'demos/search.html')
+        expect(page.locator('#summary')).to_have_text('Найдено 3 из 7')
+        expect(page.locator('#hits li span')).to_have_text(['07', '04', '01'])
+        fit(page, 320)
+        fit(page, 1366)
+        print('PASS local message search in the packaged course')
     projects(page, root, url)
     coding(page, root, url)
     search(page, url)

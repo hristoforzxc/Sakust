@@ -1,0 +1,78 @@
+import std.binary;
+import std.json;
+import std.result;
+import std.search;
+
+pub func add(a: Int, b: Int) -> Int {
+    return a + b;
+}
+
+pub func ratio(a: Float, b: Int) -> Float {
+    assert(b != 0, "деление на ноль");
+    return a / to_float(b);
+}
+
+pub func negate(value: Bool) -> Bool {
+    return !value;
+}
+
+pub func ping() {}
+
+pub func sub(data: Bytes, start: Int) -> Bytes {
+    return slice(data, start, len(data));
+}
+
+pub func label(text: String, prefix: Bool) -> std.result.Result<String, String> {
+    if len(text) == 0 {
+        return ::Err("пусто");
+    }
+    return ::Ok(if prefix { f"📬 {text}" } else { text });
+}
+
+pub func fail(text: String) -> std.result.Result<Int, String> {
+    return ::Err(text);
+}
+
+pub func field(data: Bytes, offset: Int) -> Int {
+    return std.binary.u32le(data, offset);
+}
+
+pub func locate(data: Bytes, needle: Bytes) -> Int {
+    return std.search.find_bytes(data, needle, 0);
+}
+
+pub func pick(text: String, path: String) -> std.result.Result<String, String> {
+    let item = std.json.extract_compact(text, path);
+    if !item.ok {
+        return ::Err(item.error);
+    }
+    return ::Ok(item.value);
+}
+
+func twice(n: Int) -> Int {
+    return n * 2;
+}
+
+pub func combine(n: Int) -> Int {
+    let values = array_map([n, n + 1], twice);
+    return array_fold(values, 0, (a, b) => a + b);
+}
+
+pub func wrapper<T>(value: T) -> T {
+    return value;
+}
+
+pub func repeat(text: String) -> String {
+    return wrapper(text + text);
+}
+
+pub func depth(n: Int) -> Int {
+    if n <= 0 {
+        return 0;
+    }
+    return depth(n - 1) + 2;
+}
+
+pub func hidden() -> Int {
+    return 1;
+}
