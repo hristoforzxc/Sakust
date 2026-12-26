@@ -95,6 +95,7 @@ jobs:
       - run: python -m sakust fmt --check examples/chat_search
       - run: python -m sakust test examples/chat_search
       - run: python benchmarks/verify.py
+      - run: python benchmarks/check_results.py
       - run: python -m pip wheel . --no-deps --wheel-dir dist
       - run: python tools/check_wheel.py dist/sakust-0.3.0-py3-none-any.whl
       - name: Package the VS Code client

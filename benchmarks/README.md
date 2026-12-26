@@ -2,6 +2,12 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## Message workloads after 0.3.0
+
+[Raw Linux and Windows reports with checksums](results/README.md) · [Results in Russian](../docs/comparison.ru.md#поиск-и-обработка-сообщений)
+
+On revision `84bafb7` the default Linux build scanned 300,000 short messages in 6.801 ms, compared with 14.495 ms for Rust with memchr and 16.618 ms for Rattle. The reconnect test favored Rattle at 8.252 ms and Rust release at 8.429 ms over Sakust at 9.727 ms. These are medians for entire commands. Use `python benchmarks/check_results.py` to check the archived samples and `--replay` in a full Git clone to regenerate each revision's reference data.
+
 ## Sakust 0.3.0 on Windows x64
 
 [Raw word counts](sakust-0.3.0-words.json) · [Raw compute samples](sakust-0.3.0-benchmarks.json) · [Russian analysis](../docs/comparison.ru.md#результаты-sakust-030)
