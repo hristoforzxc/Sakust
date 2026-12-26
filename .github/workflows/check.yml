@@ -110,8 +110,8 @@ jobs:
           node examples/web_search/demo.mjs
           node tests/web_search.mjs
           node "$SAKUST_TSC" --strict --noEmit --module NodeNext --target ES2022 examples/web_search/client.mts
-      - run: python benchmarks/verify.py
-      - run: python benchmarks/check_results.py
+      - run: python tools/ci_check.py benchmarks/verify.py
+      - run: python tools/ci_check.py benchmarks/check_results.py
       - run: python -m pip wheel . --no-deps --wheel-dir dist
       - run: python tools/check_wheel.py dist/sakust-0.3.0-py3-none-any.whl --with-js
       - name: Package the VS Code client
