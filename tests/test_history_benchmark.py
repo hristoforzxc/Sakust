@@ -162,7 +162,7 @@ class HistoryBenchmarkTests(unittest.TestCase):
 
         source = b'1\n'
         info = dict(rows=1, bytes=2, sha256=jsonl.sha256(source).hexdigest(), output_sha256='e' * 64)
-        names = list(jsonl.legacy.NAMES + jsonl.BASE)
+        names = list(jsonl.NAMES + jsonl.BASE)
         builds = {}
         for name in names:
             row = dict(executable_bytes=100, executable_sha256='a' * 64, version='version',
@@ -182,6 +182,8 @@ class HistoryBenchmarkTests(unittest.TestCase):
             for change in [('sources', {}), ('order', []), ('cycles', 0), ('cases', 'wide', 'input', 'rows', 7),
                            ('builds', 'Sakust 1', 'emitted_c_sha256', 'a' * 64),
                            ('builds', 'Rust 4', 'executable_sha256', '0' * 64),
+                           ('builds', 'Rust typed 4', 'executable_sha256', '0' * 64),
+                           ('builds', 'Sakust select 1', 'emitted_c_sha256', 'a' * 64),
                            ('builds', 'Sakust 0.3.0 1', 'emitted_c_sha256', 'c' * 64),
                            ('cases', 'wide', 'results', 'Rust 4', 'samples', 0, 'peak_rss_bytes', 0),
                            ('cases', 'small', 'results', 'Node', 'samples', 0, 'output_sha256', 'b' * 64),

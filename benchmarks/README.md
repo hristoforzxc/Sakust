@@ -537,6 +537,40 @@ samples, spread, build time, and executable size; keep runtime, build time, and
 binary size as separate dimensions. Do not infer a suite-wide winner from a
 subset of arithmetic-heavy results.
 
+## JSON Lines on the development branch
+
+[jsonl_measure.py](jsonl_measure.py) compares two approaches on each of the
+same 16,384-row files as the archived experiment below. The general readers
+build a tree in [Sakust](../examples/jsonl_get.sak) and [Rust](jsonl/src/main.rs).
+The [selective Sakust reader](../examples/jsonl_select.sak) accepts a runtime
+JSON Pointer and checks the entire document including duplicate keys in
+unselected objects. The [typed Rust program](jsonl_typed/src/main.rs) knows
+that `payload.value` is a string, ignores other fields with serde, borrows
+unescaped strings, reuses buffers and enables fat LTO. These programs agree
+on the valid benchmark inputs. Their policies for malformed data differ.
+Only Sakust supports changing the pointer without recompilation in this test.
+
+Each measured command reads redirected stdin and writes the full ordered JSON
+Lines result to a temporary file. An independent oracle encodes the original
+values before the input rows are serialized. The runner compares every byte,
+checks stderr, exit status and input integrity, and records wall time, CPU
+and the OS peak resident size. The launch schedule reverses adjacent rounds
+and balances each position. Windows CPU accounting can round a short run to
+zero. Compare machines and worker counts separately. A worker count of four
+includes the caller for Sakust and requests four Rayon workers for Rust.
+
+```sh
+cargo fetch --locked --manifest-path benchmarks/jsonl/Cargo.toml
+cargo fetch --locked --manifest-path benchmarks/jsonl_typed/Cargo.toml
+python benchmarks/jsonl_measure.py --output local-jsonl.json
+python benchmarks/jsonl_measure.py --verify local-jsonl.json
+```
+
+Pass `--baseline PATH` during measurement to include a clean checkout of
+`v0.3.0`. Run the verifier from the measured revision because it regenerates
+both C files and checks the benchmark sources, input hashes and all summaries.
+The archived driver below and its source hashes are unchanged.
+
 ## JSON Lines: ordered selection
 
 Each command reads 16,384 LF-delimited UTF-8 documents from a redirected file,

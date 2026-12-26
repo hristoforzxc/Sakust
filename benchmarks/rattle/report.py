@@ -27,7 +27,7 @@ def rows(data):
 def main():
     raw = Path(sys.argv[1]).read_bytes()
     data = json.loads(raw)
-    label = {'events/1': 'events', 'jsonl/1': 'jsonl', 2: 'history'}[data['schema']]
+    label = {'events/1': 'events', 'jsonl/1': 'jsonl', 'jsonl/2': 'jsonl', 2: 'history'}[data['schema']]
     if len(sys.argv) == 3:
         # One check annotation accepts up to 4096 characters. Keep each
         # section under the per-step limit, even on high sample counts.

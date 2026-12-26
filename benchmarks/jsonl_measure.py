@@ -21,7 +21,12 @@ from process_sample import sample
 
 BASE_C = '741804834c27ab929b4b6a41adf68b0bdc13eb5414748f7270c147d65f1528b4'
 BASE = ('Sakust 0.3.0 1', 'Sakust 0.3.0 4')
-SOURCES = (*legacy.SOURCES, Path(__file__).resolve(), *(ROOT / 'benchmarks' / name for name in
+SELECT = ROOT / 'examples/jsonl_select.sak'
+TYPED = ROOT / 'benchmarks/jsonl_typed'
+SELECTIVE = ('Sakust select 1', 'Rust typed 1', 'Sakust select 4', 'Rust typed 4')
+NAMES = legacy.NAMES + SELECTIVE
+SOURCES = (*legacy.SOURCES, SELECT, *(TYPED / name for name in ('Cargo.toml', 'Cargo.lock', 'src/main.rs')),
+           Path(__file__).resolve(), *(ROOT / 'benchmarks' / name for name in
            ('history_scan.py', 'process_sample.py', 'process_sample.c', 'run_benchmarks.py')))
 
 
@@ -48,7 +53,22 @@ def options(name, system):
 def prepare(folder, baseline):
     commands, env, current = legacy.prepare(folder)
     commands['Node'][0] = shutil.which('node')
-    cc = compiler()[2]
+    cc_env, cc = compiler()[1:]
+    rustc, version = legacy._find_rustc()
+    if env['rust'] != version:
+        raise ValueError('different Rust compilers')
+    cc_env['PATH'] = str(rustc.parent) + os.pathsep + cc_env['PATH']
+    cargo = shutil.which('cargo', path=cc_env['PATH'])
+    subprocess.run([cargo, 'build', '--release', '--offline', '--locked',
+                    '--target-dir', folder], cwd=TYPED, env=cc_env, check=True, timeout=240)
+    typed = folder / 'release' / ('jsonl-typed.exe' if os.name == 'nt' else 'jsonl-typed')
+    select_c = emitted(ROOT, folder / 'select.c', SELECT)
+    select_exe = folder / 'selective.exe'
+    subprocess.run([sys.executable, '-B', '-m', 'sakust', 'build', SELECT, '-o', select_exe],
+                   cwd=ROOT, check=True, timeout=180)
+    for name in SELECTIVE:
+        commands[name] = ([select_exe, name[-1], '/payload/value'] if name.startswith('Sakust') else
+                          [typed, name[-1]])
     if baseline:
         if subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=baseline, text=True).strip() != RELEASE or (
                 subprocess.check_output(['git', 'status', '--porcelain', '--', 'sakust'], cwd=baseline)):
@@ -61,12 +81,13 @@ def prepare(folder, baseline):
         for name in BASE:
             commands[name] = [exe, name[-1], '/payload/value']
     builds = {}
-    for name in [*legacy.NAMES, *(BASE if baseline else ())]:
+    for name in [*NAMES, *(BASE if baseline else ())]:
         path = Path(commands[name][0])
         build = dict(executable_bytes=path.stat().st_size, executable_sha256=digest(path),
                      flags=options(name, sys.platform))
         if name.startswith('Sakust'):
-            build.update(version=cc, emitted_c_sha256=BASE_C if name in BASE else current)
+            fingerprint = BASE_C if name in BASE else select_c if name in SELECTIVE else current
+            build.update(version=cc, emitted_c_sha256=fingerprint)
         else:
             build['version'] = env[name.split()[0].lower()]
         builds[name] = build
@@ -81,25 +102,29 @@ def verify(report, folder):
     def positive(n):
         return type(n) is int and n > 0
 
-    require(report['schema'] == 'jsonl/1' and report['sources'] == sources(), 'schema or sources')
+    require(report['schema'] == 'jsonl/2' and report['sources'] == sources(), 'schema or sources')
     system = report['system']
     require(system in ('win32', 'linux') and positive(report['logical_cpus']) and report['cpu']
             and report['python'] and report['platform'], 'host')
     names = list(report['builds'])
-    require(tuple(names) in (legacy.NAMES, legacy.NAMES + BASE), 'implementations')
+    require(tuple(names) in (NAMES, NAMES + BASE), 'implementations')
     require(positive(report['cycles']), 'cycles')
     runs = 2 * len(names) * report['cycles']
     require(report['runs'] == runs and report['warmups'] == schedule(names, 2)
             and report['order'] == schedule(names, runs), 'launch order')
     current = emitted(ROOT, folder / 'current.c', legacy.PROGRAM)
+    select_c = emitted(ROOT, folder / 'select.c', SELECT)
     for name, build in report['builds'].items():
         require(positive(build['executable_bytes']) and re.fullmatch('[0-9a-f]{64}', build['executable_sha256'])
                 and build['version'] and build['flags'] == options(name, system), (name, 'build'))
         if name.endswith(' 4'):
             require(report['builds'][name[:-1] + '1'] == build, 'one executable for both worker counts')
         if name.startswith('Sakust'):
-            require(build['emitted_c_sha256'] == (BASE_C if name in BASE else current), (name, 'compiler output'))
+            expected = BASE_C if name in BASE else select_c if name in SELECTIVE else current
+            require(build['emitted_c_sha256'] == expected, (name, 'compiler output'))
             require(build['version'] == report['builds']['Sakust 1']['version'], 'mixed C compilers')
+        elif name.startswith('Rust'):
+            require(build['version'] == report['builds']['Rust 1']['version'], 'mixed Rust compilers')
     require(list(report['cases']) == ['small', 'wide'], 'cases')
     for key, info, _, _ in inputs():
         case = report['cases'][key]
@@ -124,7 +149,7 @@ def measure(folder, args):
     names = list(builds)
     runs = 2 * args.cycles * len(names)
     order, warmups = schedule(names, runs), schedule(names, 2)
-    report = dict(schema='jsonl/1', system=sys.platform, python=platform.python_version(),
+    report = dict(schema='jsonl/2', system=sys.platform, python=platform.python_version(),
                   cpu=cpu_name(), logical_cpus=os.cpu_count(), platform=platform.platform(),
                   generated_at_utc=datetime.now(timezone.utc).isoformat(), cycles=args.cycles,
                   sources=sources(), builds=builds, runs=runs, order=order, warmups=warmups, cases={})
