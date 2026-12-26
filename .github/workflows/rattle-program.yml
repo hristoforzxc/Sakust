@@ -1,0 +1,43 @@
+name: Compare the same Rust source under Rattle
+on:
+  push:
+    branches: [bench/rattle-linux]
+    paths: ['.github/workflows/rattle-program.yml', 'benchmarks/rattle/program.sh', 'benchmarks/rattle/get.sh', 'benchmarks/history/scan.rs']
+permissions:
+  contents: read
+jobs:
+  dialect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: anthropics/rattle
+          ref: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+          path: upstream
+          persist-credentials: false
+      - name: Check the toolchain and compile the same program with both compilers
+        run: |
+          set -eo pipefail
+          (
+            set -e
+            bash benchmarks/rattle/get.sh
+            bash benchmarks/rattle/program.sh rattle-bin upstream benchmarks/history/scan.rs rattle-scan
+            rustc --edition=2021 -C opt-level=3 -C overflow-checks=on benchmarks/history/scan.rs -o rust-scan
+            printf '1\t14\t1\tвстреча в 17:15\n2\t42\t0\tother\r\n22\t45\t1\tвстреча 📚' > sample.tsv
+            printf '3\t2\t2\t2\n22\t45\tвстреча 📚\n' > expected
+            ./rattle-scan sample.tsv встреча > actual
+            ./rust-scan sample.tsv встреча > rust
+            diff -u expected actual
+            diff -u rust actual
+            echo "::notice title=identical sample::$(sha256sum actual)"
+          ) >"$RUNNER_TEMP/compare.log" 2>&1
+          cat "$RUNNER_TEMP/compare.log"
+      - if: failure()
+        name: Show diagnostics
+        run: |
+          head -c 9200 "$RUNNER_TEMP/compare.log" | sed 's/^/::error::/'
+          tail -10 "$RUNNER_TEMP/compare.log" | cut -c1-800 | sed 's/^/::error::/'
