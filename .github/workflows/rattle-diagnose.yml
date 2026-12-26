@@ -1,0 +1,25 @@
+name: Review failed Rattle bootstrap
+on:
+  push:
+    branches: [bench/rattle-linux]
+    paths: ['.github/workflows/rattle-diagnose.yml']
+permissions:
+  actions: read
+jobs:
+  diagnosis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Summarize end of the reference build log
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh api repos/hristoforzxc/Sakust/actions/jobs/160363645598/logs > "$RUNNER_TEMP/compile.log"
+          python - "$RUNNER_TEMP/compile.log" <<'PY'
+          import pathlib, sys
+          lines = pathlib.Path(sys.argv[1]).read_text(errors='replace').splitlines()
+          errors = [s.split('##[error]', 1)[1] for s in lines if '##[error]' in s]
+          for s in errors[-9:]:
+              print('::notice::' + s[:1500].replace('%', '%25'))
+          PY
