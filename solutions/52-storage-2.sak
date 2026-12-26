@@ -1,0 +1,31 @@
+struct Chat {
+    last: U32;
+    unread: U32;
+}
+
+func receive(chat: Chat, seq: U32) -> Chat {
+    if seq <= chat.last {
+        return chat;
+    }
+    return Chat { last: seq, unread: chat.unread + 1 };
+}
+
+func test_full_counter() {
+    let full = Chat { last: 4294967295, unread: 4294967295 };
+    assert(receive(full, 4294967295).unread == full.unread, "duplicate");
+}
+
+func main() {
+    var chats = array_filled(3, Chat { last: 0, unread: 0 });
+    chats[1] = receive(chats[1], 8);
+    chats[1] = receive(chats[1], 8);
+    chats[1] = receive(chats[1], 10);
+    print(chats[1].unread);
+    chats[1] = Chat { last: chats[1].last, unread: 0 };
+    chats[1] = receive(chats[1], 9);
+    print(chats[1].unread);
+    chats[1] = receive(chats[1], 11);
+    for i, chat in chats {
+        print(f"{i} {chat.last} {chat.unread}");
+    }
+}

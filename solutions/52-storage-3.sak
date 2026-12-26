@@ -1,0 +1,12 @@
+import std.binary;
+
+func main() {
+    let original = encode_utf8("MSG") + bytes_from([1]);
+    var data = byte_array(original);
+    data[3] = 2;
+    let saved = bytes_from(data);
+    data[3] = 255;
+    print(std.binary.hex(original));
+    print(std.binary.hex(saved));
+    print(data[3]);
+}
