@@ -11,7 +11,6 @@ import unittest
 
 from sakust.compiler import build_executable, compile_source_file
 from sakust.library import Library
-from sakust.native import NativeCompilerError
 from sakust.source import CompileError
 
 
@@ -411,11 +410,14 @@ class IntegerStorageTests(unittest.TestCase):
             self.assertEqual((p.returncode, p.stdout), (70, b''), p.stderr)
             self.assertIn(b'Array', p.stderr)
 
-    def test_public_abi_does_not_silently_change(self):
-        with self.assertRaisesRegex(CompileError, 'unsupported extern parameter type U16'):
-            self.compile('extern func add(x: U16) -> Int; func main() {}')
-        for param, result, body in [('U8', 'Int', 'to_int(x)'), ('Int', 'I16', 'to_i16(x)')]:
-            app = self.compile(f'pub func f(x: {param}) -> {result} {{ return {body}; }}', library=True)
-            for wasm in (False, True):
-                with self.assertRaisesRegex(NativeCompilerError, 'unsupported library'):
-                    Library.select(app, 'lib', ('f',), wasm=wasm)
+    def test_public_abi_uses_exact_widths_and_keeps_int_and_bool_layouts(self):
+        for kind, name in [('U8', 'uint8_t'), ('I8', 'int8_t'), ('U16', 'uint16_t'), ('I16', 'int16_t'),
+                           ('U32', 'uint32_t'), ('I32', 'int32_t'), ('Int', 'int64_t'), ('Bool', 'uint8_t')]:
+            with self.subTest(kind=kind):
+                app = self.compile(f'pub func echo(x: {kind}) -> {kind} {{ return x; }}', library=True)
+                for wasm in (False, True):
+                    abi = Library.select(app, 'lib', ('echo',), wasm=wasm)
+                    self.assertIn(f'int32_t sakust_lib_echo({name} arg0, {name} *result);', abi.header())
+                native = 'bool' if kind == 'Bool' else name
+                adapter = self.compile(f'extern func echo(x: {kind}) -> {kind}; func main() {{}}')
+                self.assertIn(f'extern {native} sakust_ffi_echo({native});', adapter.emit_header())

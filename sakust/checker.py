@@ -327,7 +327,7 @@ class TypeChecker:
                         self._fail(location, "'main' cannot be extern")
                     if function.type_parameters:
                         self._fail(location, 'extern functions cannot be generic')
-                    scalar = ('Int', 'Float', 'Bool')
+                    scalar = (*INTEGERS, 'Float', 'Bool')
                     for parameter in function.parameters:
                         if parameter.type_name not in (*scalar, 'String', 'Bytes'):
                             self._fail(parameter.span, f'unsupported extern parameter type {parameter.type_name}')

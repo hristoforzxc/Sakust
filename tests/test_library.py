@@ -51,8 +51,39 @@ SOURCE = '''
     }
     pub func hidden() -> Int {return 0;}
     func private() -> Int {return 0;}
+    pub func echo_u8(x: U8) -> U8 {
+        return x;
+    }
+
+    pub func echo_i8(x: I8) -> I8 {
+        return x;
+    }
+
+    pub func echo_u16(x: U16) -> U16 {
+        return x;
+    }
+
+    pub func echo_i16(x: I16) -> I16 {
+        return x;
+    }
+
+    pub func echo_u32(x: U32) -> U32 {
+        return x;
+    }
+
+    pub func echo_i32(x: I32) -> I32 {
+        return x;
+    }
+
+    pub func adjust(seq: U32, delta: I16, accept: Bool) -> std.result.Result<U32, String> {
+        if !accept {
+            return ::Err("rejected");
+        }
+        return ::Ok(to_u32(to_int(seq) + to_int(delta)));
+    }
 '''
-PUBLIC = ('add', 'enabled', 'ping', 'ratio', 'raw', 'message', 'fail', 'find', 'abandoned')
+PUBLIC = ('add', 'enabled', 'ping', 'ratio', 'raw', 'message', 'fail', 'find', 'abandoned',
+          'echo_u8', 'echo_i8', 'echo_u16', 'echo_i16', 'echo_u32', 'echo_i32', 'adjust')
 
 
 class LibraryTests(unittest.TestCase):
@@ -121,6 +152,27 @@ with ThreadPoolExecutor(max_workers=8) as pool:
     list(pool.map(run, range(8)))
 ''')
 
+    def test_python_fixed_width_limits_before_ctypes_and_fallible_widening(self):
+        self.python(r'''
+for signed in (False, True):
+    for bits in (8, 16, 32):
+        echo = getattr(m, 'echo_' + ('i' if signed else 'u') + str(bits))
+        low, high = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
+        for n in (low, 0, 1, high):
+            result = echo(n)
+            assert type(result) is int and result == n
+        for value, failure in [(low - 1, OverflowError), (high + 1, OverflowError), (2**120, OverflowError),
+                               (True, TypeError), (1.0, TypeError), ('1', TypeError)]:
+            try: echo(value)
+            except failure: pass
+            else: raise AssertionError((echo, value, failure))
+for args, status in [((1, 0, False), 3), ((0, -1, True), 2), ((4294967295, 1, True), 2)]:
+    try: m.adjust(*args)
+    except m.SakustError as e: assert e.status == status
+    else: raise AssertionError(('expected error', args))
+    assert m.adjust(4294967295, -1, True) == 4294967294
+''')
+
     def test_cleanup_after_return_and_assertion(self):
         self.python(r'''
 from pathlib import Path
@@ -147,6 +199,12 @@ Path('data.sqlite').unlink()
 #include <cstring>
 int main() {
     int64_t n = 99;
+    uint32_t id = 0;
+    int8_t delta = 0;
+    assert(sakust_messages_echo_i8(INT8_MIN, &delta) == SAKUST_OK && delta == INT8_MIN);
+    assert(sakust_messages_adjust(UINT32_MAX, -1, 1, &id) == SAKUST_OK && id == UINT32_MAX - 1);
+    assert(sakust_messages_adjust(UINT32_MAX, 1, 1, &id) == SAKUST_RUNTIME_ERROR && !id);
+    assert(sakust_messages_adjust(1, 1, 0, &id) == SAKUST_ERR && !id);
     assert(sakust_messages_add(1, 3, nullptr) == SAKUST_BAD_ARGUMENT);
     assert(sakust_messages_add(INT64_MAX, 1, &n) == SAKUST_RUNTIME_ERROR && !n);
     assert(strstr(sakust_messages_last_error(), "overflow"));
@@ -195,6 +253,15 @@ fn main() {
     assert_eq!(chat::add(4, 7).unwrap(), 11);
     assert!(chat::enabled().unwrap());
     assert_eq!(chat::ping(), Ok(()));
+    assert_eq!(chat::echo_u8(u8::MAX), Ok(u8::MAX));
+    assert_eq!(chat::echo_i8(i8::MIN), Ok(i8::MIN));
+    assert_eq!(chat::echo_u16(u16::MAX), Ok(u16::MAX));
+    assert_eq!(chat::echo_i16(i16::MIN), Ok(i16::MIN));
+    assert_eq!(chat::echo_u32(u32::MAX), Ok(u32::MAX));
+    assert_eq!(chat::echo_i32(i32::MIN), Ok(i32::MIN));
+    assert_eq!(chat::adjust(u32::MAX, -1, true), Ok(u32::MAX - 1));
+    assert!(chat::adjust(0, -1, true).is_err());
+    assert_eq!(chat::adjust(0, 1, false).unwrap_err(), "rejected");
     assert_eq!(chat::find(b"ABC", b"AB").unwrap(), 0);
 }
 ''', 'utf-8')
@@ -226,6 +293,14 @@ fn main() {
         results = build_library(path, ('show',), name='my_tools', java=True, java_package='test.demo')
         self.assertEqual(results[-1].name, 'SakustMyTools.java')
         self.assertIn('package test.demo;', results[-1].read_text('utf-8'))
+
+    def test_java_checks_public_and_native_argument_slot_limits(self):
+        path = self.folder / 'wide.sak'
+        for kind, count in [('U32', 128), ('String', 85)]:
+            args = ', '.join(f'x{i}: {kind}' for i in range(count))
+            path.write_text(f'pub func many({args}) {{}}', 'ascii')
+            with self.subTest(kind=kind), self.assertRaisesRegex(NativeCompilerError, 'too many Java'):
+                build_library(path, ('many',), java=True)
 
     def test_package_and_bounded_transcript(self):
         path = self.folder / (('' if os.name == 'nt' else 'lib') + 'chat_search' + SUFFIX)

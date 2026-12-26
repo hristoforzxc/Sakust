@@ -13,11 +13,33 @@ public final class Host {
         }
     }
 
+    static void invalid(Runnable work, String type) {
+        try { work.run(); throw new AssertionError("expected range check for " + type); }
+        catch (IllegalArgumentException e) { check(e.getMessage().contains(type)); }
+    }
+
     public static void main(String[] args) throws Exception {
         var m = new SakustMessages(Path.of(args[0]));
         try (m) {
             check(m.add(Long.MIN_VALUE, 1) == Long.MIN_VALUE + 1);
             m.ping();
+            check(m.echo_u8(255) == 255 && m.echo_i8(-128) == -128);
+            check(m.echo_u16(65535) == 65535 && m.echo_i16(-32768) == -32768);
+            check(m.echo_i32(Integer.MIN_VALUE) == Integer.MIN_VALUE);
+            check(m.echo_u32(4294967295L) == 4294967295L);
+            invalid(() -> m.echo_u8(256), "U8");
+            invalid(() -> m.echo_u8(-1), "U8");
+            invalid(() -> m.echo_i8(128), "I8");
+            invalid(() -> m.echo_i8(-129), "I8");
+            invalid(() -> m.echo_u16(65536), "U16");
+            invalid(() -> m.echo_u16(-1), "U16");
+            invalid(() -> m.echo_i16(-32769), "I16");
+            invalid(() -> m.echo_i16(32768), "I16");
+            invalid(() -> m.echo_u32(-1), "U32");
+            invalid(() -> m.echo_u32(4294967296L), "U32");
+            failure(() -> m.adjust(4294967295L, 1, true), 2, "U32");
+            failure(() -> m.adjust(1, -1, false), 3, "rejected");
+            check(m.adjust(4294967295L, -32768, true) == 4294934527L);
             check(m.enabled() && m.ratio(9.0, 2) == 4.5);
             check(Arrays.equals(m.raw(new byte[]{0, -1, 0}), new byte[]{-1, 0}));
             check(m.raw(new byte[]{0}).length == 0);

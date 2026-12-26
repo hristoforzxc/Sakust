@@ -10,6 +10,7 @@ from . import ast
 from .checker import SERIAL_BUILTINS, CheckedProgram
 from .codegen import CEmitter
 from .compiler import Compilation
+from .integers import NARROW, NARROW_C_TYPES
 from .library import Library
 from .native import NativeCompilerError
 from .stdlib import NATIVE_MODULES, PORTABLE_MODULES
@@ -19,7 +20,7 @@ HOST_BUILTINS = SERIAL_BUILTINS | {
     'read_text', 'try_read_text', 'read_bytes', 'try_read_bytes', 'arg_count', 'arg_at',
 }
 TYPES = {'Int': 'bigint', 'Float': 'number', 'Bool': 'boolean', 'String': 'string',
-         'Bytes': 'Uint8Array', 'Unit': 'void'}
+         'Bytes': 'Uint8Array', 'Unit': 'void', **dict.fromkeys(NARROW, 'number')}
 
 
 def portable_application(app: Compilation, abi: Library) -> Compilation:
@@ -67,12 +68,15 @@ def portable_application(app: Compilation, abi: Library) -> Compilation:
 
 
 # One allocation covers the output descriptor and every input. The 8-byte
-# return slot holds an i64, f64, byte or {pointer, byte length} on wasm32.
+# return slot holds a scalar or {pointer, byte length} on wasm32.
 # Numeric-only calls need no allocation. Return data can alias an input, a
 # heap object, or static storage until JS has copied it out of linear memory.
 BRIDGE = '''
 _Static_assert(sizeof(sakust_buffer) == 8, "expected wasm32 buffer layout");
-static union { int64_t integer; double real; uint8_t flag; sakust_buffer view; } sk_js_scalar;
+static union {
+    int64_t integer; double real; uint8_t flag; sakust_buffer view;
+    int8_t i8; uint16_t u16; int16_t i16; uint32_t u32; int32_t i32;
+} sk_js_scalar;
 
 __attribute__((export_name("@BEGIN@"))) void *sk_js_begin(size_t size) {
     sk_js_detail = NULL;
@@ -113,7 +117,7 @@ function argument(type, value, index) {
       if (value < -9223372036854775808n || value > 9223372036854775807n)
         throw new RangeError('Int outside signed 64-bit range at argument ' + index);
       return value;
-    case 'Float': if (typeof value === 'number') return value; break;
+@INTEGER_ARGUMENTS@    case 'Float': if (typeof value === 'number') return value; break;
     case 'Bool': if (typeof value === 'boolean') return Number(value); break;
     case 'String':
       if (typeof value !== 'string') break;
@@ -139,7 +143,7 @@ function result(wasm, frame, type) {
   if (type === 'Int') return slot.getBigInt64(0, true);
   if (type === 'Float') return slot.getFloat64(0, true);
   if (type === 'Bool') return slot.getUint8(0) !== 0;
-  const data = new Uint8Array(memory, slot.getUint32(0, true), slot.getUint32(4, true));
+@INTEGER_RESULTS@  const data = new Uint8Array(memory, slot.getUint32(0, true), slot.getUint32(4, true));
   return type === 'String' ? decoder.decode(data) : data.slice();
 }
 
@@ -216,6 +220,25 @@ export async function loadSakust(url = new URL(@FILENAME@, import.meta.url)) {
 '''
 
 
+def integer_bindings(abi: Library) -> tuple[str, str]:
+    inputs = {t for exp in abi.exports for t in exp.signature.parameters}
+    outputs = {exp.result for exp in abi.exports}
+    arguments, results = [], []
+    for t, (low, high) in NARROW.items():
+        if t in inputs:
+            arguments.append(f"""    case '{t}':
+      if (typeof value !== 'number') break;
+      if (!Number.isInteger(value) || value < {low} || value > {high})
+        throw new RangeError('{t} out of range at argument ' + index);
+      return value;
+""")
+        if t in outputs:
+            width = NARROW_C_TYPES[t].removesuffix('_t').capitalize()
+            args = '0' if t in ('I8', 'U8') else '0, true'
+            results.append(f"  if (type === '{t}') return slot.get{width}({args});\n")
+    return ''.join(arguments), ''.join(results)
+
+
 def write_bindings(app: Compilation, abi: Library, unit: Path, binary: Path) -> None:
     signatures = [[e.name, e.signature.parameters, e.result] for e in abi.exports]
     spec = json.dumps(signatures, separators=(',', ':'))
@@ -224,7 +247,9 @@ def write_bindings(app: Compilation, abi: Library, unit: Path, binary: Path) -> 
     unit.write_text(CEmitter(app.checked).emit(library=abi) + BRIDGE.replace('@BEGIN@', begin),
                     'ascii', newline='\n')
     app.link(unit, binary, 'wasm32-wasi', (), shared=True)
+    arguments, results = integer_bindings(abi)
     js = MODULE.replace('@SIGNATURES@', spec).replace('@BEGIN@', begin)
+    js = js.replace('@INTEGER_ARGUMENTS@', arguments).replace('@INTEGER_RESULTS@', results)
     binary.with_suffix('.mjs').write_text(js.replace('@FILENAME@', json.dumps('./' + quote(binary.name))),
                                           'utf-8', newline='\n')
     lines = [

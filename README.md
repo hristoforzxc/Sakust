@@ -1322,11 +1322,34 @@ py -3.12 -m sakust build examples/pcm/main.sak --link-c examples/pcm/peak.c -o b
 `--link-c` is repeatable. With `run`, put it **before** the entry file. The
 driver forces the generated prototypes into each translation unit. `Int`,
 `Float`, `Bool`, and a `Unit` result map to `int64_t`, `double`, `bool` and
-`void`. Input-only `String` and `Bytes` expand to a borrowed `const char *`
+`void`. For fixed-width integers the adapter and the generated library header
+both use the corresponding `<stdint.h>` type. For example,
+`extern func delta(id: U32) -> I16;` calls `int16_t sakust_ffi_delta(uint32_t)`.
+Input-only `String` and `Bytes` expand to a borrowed `const char *`
 or `const uint8_t *` followed by a `size_t` byte count. Read only within
 that count, keep no pointer after return and do not call back into Sakust.
 The C adapter runs with the program's privileges, outside Sakust's runtime
 checks. See [the interop lab](course/15-ffi.md) for ownership and tests.
+
+## Sharing integer values with an existing application
+
+The development compiler accepts the same six fixed-width types for exported
+arguments, results and the success value of `std.result.Result<T, String>`.
+
+| Sakust | C and C++ | Rust | Python | Java | JS and TypeScript |
+|---|---|---|---|---|---|
+| `U8`, `I8` | `uint8_t`, `int8_t` | `u8`, `i8` | `int` | `int` | `number` |
+| `U16`, `I16` | `uint16_t`, `int16_t` | `u16`, `i16` | `int` | `int` | `number` |
+| `U32` | `uint32_t` | `u32` | `int` | `long` | `number` |
+| `I32` | `int32_t` | `i32` | `int` | `int` | `number` |
+| `Int` | `int64_t` | `i64` | `int` | `long` | `bigint` |
+
+Python, Java and JavaScript bindings reject out-of-range inputs before the
+call. JavaScript accepts integer `number` values through `4294967295` for
+`U32`. Use `4294967295n` for `Int`. In C and C++, check values before
+narrowing them. The callee receives only the converted bits. See the
+[library contract](docs/reference.ru.md#нативные-библиотеки) for error codes
+and buffer ownership.
 
 ## Compiler layout
 

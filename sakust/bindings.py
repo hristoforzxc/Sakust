@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from keyword import iskeyword
 
+from .integers import NARROW, NARROW_C_TYPES
 from .library import Library, VIEWS
 from .native import NativeCompilerError
 
 
-PYTHON = {'Int': 'int', 'Bool': 'bool', 'Float': 'float', 'String': 'str', 'Bytes': 'bytes', 'Unit': 'None'}
+PYTHON = {'Int': 'int', 'Bool': 'bool', 'Float': 'float', 'String': 'str', 'Bytes': 'bytes', 'Unit': 'None',
+          **dict.fromkeys(NARROW, 'int')}
 CTYPES = {'Int': '_ct.c_int64', 'Bool': '_ct.c_uint8', 'Float': '_ct.c_double',
-          'String': '_Buffer', 'Bytes': '_Buffer'}
+          'String': '_Buffer', 'Bytes': '_Buffer',
+          **{t: '_ct.c_' + name.removesuffix('_t') for t, name in NARROW_C_TYPES.items()}}
 
 
 def python_module(abi: Library, filename: str) -> str:
@@ -54,11 +57,11 @@ def _take(buffer):
         _free(_ct.byref(buffer))
 
 
-def _int64(n):
+def _integer(n, lo, hi, message):
     if _b.type(n) is not _b.int:
         raise _b.TypeError('expected int')
-    if not -(1 << 63) <= n < (1 << 63):
-        raise _b.OverflowError('Int is outside the signed 64-bit range')
+    if not lo <= n <= hi:
+        raise _b.OverflowError(message)
     return n
 ''']
     for k, exp in enumerate(abi.exports):
@@ -79,7 +82,12 @@ def _int64(n):
                 types.append(CTYPES[t])
                 if t == 'Bool':
                     prepare.extend([f'    if _b.type({x}) is not _b.bool:', '        raise _b.TypeError("expected bool")'])
-                converted.append(f'_int64({x})' if t == 'Int' else x)
+                if t in NARROW:
+                    low, high = NARROW[t]
+                    x = f'_integer({x}, {low}, {high}, "{t} is outside {low}..{high}")'
+                elif t == 'Int':
+                    x = f'_integer({x}, -(1 << 63), (1 << 63) - 1, "Int is outside the signed 64-bit range")'
+                converted.append(x)
         r = exp.result
         if r != 'Unit':
             types.append(f'_ct.POINTER({CTYPES[r]})')
@@ -97,8 +105,9 @@ def _int64(n):
     return '\n'.join(lines)
 
 
-RUST = {'Int': 'i64', 'Float': 'f64', 'Bool': 'bool', 'String': 'String', 'Bytes': 'Vec<u8>', 'Unit': '()'}
-RUST_ABI = {'Int': 'i64', 'Float': 'f64', 'Bool': 'u8', 'String': 'SkBuffer', 'Bytes': 'SkBuffer'}
+RUST_INTEGERS = {t: t.lower() for t in NARROW}
+RUST = {**RUST_INTEGERS, 'Int': 'i64', 'Float': 'f64', 'Bool': 'bool', 'String': 'String', 'Bytes': 'Vec<u8>', 'Unit': '()'}
+RUST_ABI = {**RUST_INTEGERS, 'Int': 'i64', 'Float': 'f64', 'Bool': 'u8', 'String': 'SkBuffer', 'Bytes': 'SkBuffer'}
 RUST_RESERVED = frozenset('''as break const continue crate else enum extern false fn for if impl in let loop match mod
     move mut pub ref return self Self static struct super trait true type unsafe use where while async await dyn abstract
     become box do final macro override priv typeof unsized virtual yield try gen _ Ok Err sk_free sk_error sk_check'''.split())

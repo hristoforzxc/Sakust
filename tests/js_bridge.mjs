@@ -57,6 +57,22 @@ export async function exercise(data) {
   check(api.ping() === undefined && !api.negate(true) && api.negate(false), 'Unit and Bool');
   check(api.ratio(-7.5, 2n) === -3.75, 'Float');
   check(Object.is(api.ratio(-0, 1n), -0) && Number.isNaN(api.ratio(NaN, 1n)), 'IEEE Floats');
+  for (const signed of [false, true]) {
+    for (const bits of [8, 16, 32]) {
+      const type = (signed ? 'I' : 'U') + bits;
+      const echo = api['echo_' + type.toLowerCase()];
+      const low = signed ? -(2 ** (bits - 1)) : 0;
+      const high = signed ? 2 ** (bits - 1) - 1 : 2 ** bits - 1;
+      for (const n of [low, 0, 1, high]) check(echo(n) === n, type + ' boundary');
+      for (const n of [low - 1, high + 1, 1.5, NaN, Infinity, -Infinity]) {
+        fails(() => echo(n), RangeError, undefined, type);
+      }
+      for (const n of [null, true, '1', 1n]) fails(() => echo(n), TypeError, undefined, type);
+    }
+  }
+  fails(() => api.adjust(0, -1, true), SakustError, 2, 'U32');
+  fails(() => api.adjust(42, -1, false), SakustError, 3, 'rejected');
+  check(api.adjust(4294967295, -1, true) === 4294967294, 'unsigned 32-bit result after trap');
   check(api.repeat('') === '' && api.sub(new Uint8Array(), 0n).length === 0, 'empty views');
   fails(() => api.fail(''), SakustError, 3);
   check(api.add(-(2n ** 63n), 3n) === -(2n ** 63n) + 3n, 'minimum Int');

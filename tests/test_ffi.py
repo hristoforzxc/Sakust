@@ -69,6 +69,29 @@ class AdapterTests(unittest.TestCase):
         self.cli('build', self.src, *self.links, '-o', self.output)
         self.assertEqual(subprocess.check_output([self.output, 'hi'], timeout=10), b'24.5\n1\nhi\n')
 
+    def test_fixed_width_c_arguments_and_results_check_signedness(self):
+        self.src.write_text('''
+            extern func packet(a: U8, b: I8, c: U16, d: I16, e: U32, f: I32) -> U32;
+            extern func delta(x: U32) -> I16;
+            func main() {
+                let n = packet(255, -128, 65535, -32768, 4294967295, -2147483648);
+                print(n); print(delta(n));
+            }
+        ''', encoding='ascii')
+        source = '''
+            uint32_t sakust_ffi_packet(uint8_t a, int8_t b, uint16_t c, int16_t d, uint32_t e, int32_t f) {
+                return a == UINT8_MAX && b == INT8_MIN && c == UINT16_MAX && d == INT16_MIN &&
+                       f == INT32_MIN ? e : 0;
+            }
+            int16_t sakust_ffi_delta(uint32_t x) { return x == UINT32_MAX ? INT16_MIN : 0; }
+        '''
+        self.c.write_text(source, encoding='ascii')
+        self.assertEqual(self.cli('run', '--link-c', self.c, self.src).stdout, b'4294967295\n-32768\n')
+        self.c.write_text(source.replace('uint8_t a', 'int8_t a'), encoding='ascii')
+        refusal = self.cli('build', self.src, '--link-c', self.c, '-o', self.output, code=1)
+        self.assertIn(self.c.name.encode('ascii'), refusal.stderr)
+        self.assertFalse(self.output.exists())
+
     def test_generated_header_rejects_mismatched_c_definition(self):
         header = self.cli('emit-c', '--header', self.src).stdout
         self.assertIn(b'sakust_ffi_match', header)

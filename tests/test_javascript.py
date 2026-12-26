@@ -15,7 +15,8 @@ from sakust.native import NativeCompilerError
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'tests/js_bridge.sak'
-EXPORTS = ('add', 'ratio', 'negate', 'ping', 'sub', 'label', 'fail', 'field', 'locate', 'pick', 'combine', 'repeat', 'depth')
+EXPORTS = ('add', 'ratio', 'negate', 'ping', 'sub', 'label', 'fail', 'field', 'locate', 'pick', 'combine', 'repeat', 'depth',
+           'echo_u8', 'echo_i8', 'echo_u16', 'echo_i16', 'echo_u32', 'echo_i32', 'adjust')
 NODE = shutil.which('node')
 ZIG = shutil.which(os.environ.get('SAKUST_ZIG', 'zig'))
 TSC = os.environ.get('SAKUST_TSC')

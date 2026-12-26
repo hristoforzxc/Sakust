@@ -9,13 +9,12 @@ if TYPE_CHECKING:
 from . import ast
 from .checker import ARRAY_BUILTIN_NAMES, MAP_BUILTIN_NAMES, CheckedProgram, map_types
 from .heap_effects import collecting_functions, effects
-from .integers import INTEGERS, NARROW
+from .integers import INTEGERS, NARROW, NARROW_C_TYPES
 from .stdlib import NATIVE_MODULES
 
 
 LOOP_UNROLL_FACTOR = 4
 RUNTIME = Path(__file__).with_name("runtime")
-NARROW_C_TYPES = {t: ('u' if t[0] == 'U' else '') + 'int' + t[1:] + '_t' for t in NARROW}
 SCALAR_TYPES = INTEGERS | {'Float', 'Bool'}
 
 

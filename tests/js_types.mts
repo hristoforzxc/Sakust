@@ -3,6 +3,11 @@ import {createSakust, loadSakust, SakustError, type SakustLibrary} from './messa
 const api: SakustLibrary = await loadSakust(new URL('./messages.wasm', import.meta.url));
 const i: bigint = api.add(-1n, 0n);
 const f: number = api.ratio(1.25, i);
+const compact: number = api.adjust(api.echo_u32(4294967295), api.echo_i16(-1), true);
+// @ts-expect-error A fixed-width integer uses number, even for U32.
+api.echo_u32(42n);
+// @ts-expect-error The result is a number.
+const bigintId: bigint = api.echo_u8(255);
 const b: boolean = api.negate(f > 0);
 const text: string = api.label('чай', b);
 const bytes: Uint8Array = api.sub(new TextEncoder().encode(text), 2n);

@@ -12,10 +12,11 @@ from tempfile import TemporaryDirectory
 from .checker import FunctionSignature, _type_parts
 from .codegen import CEmitter
 from .compiler import Compilation, compile_source_file
+from .integers import NARROW_C_TYPES
 from .native import NativeCompilerError
 
 
-SCALARS = {'Int': 'int64_t', 'Float': 'double', 'Bool': 'uint8_t'}
+SCALARS = {'Int': 'int64_t', 'Float': 'double', 'Bool': 'uint8_t', **NARROW_C_TYPES}
 VIEWS = {'String': 'char', 'Bytes': 'uint8_t'}
 SUFFIX = '.dll' if os.name == 'nt' else '.dylib' if sys.platform == 'darwin' else '.so'
 

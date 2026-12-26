@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import re
 
+from .integers import NARROW
 from .library import Export, Library, VIEWS
 from .native import NativeCompilerError
 
 
-TYPES = {'Int': 'long', 'Float': 'double', 'Bool': 'boolean', 'Bytes': 'byte[]', 'String': 'String', 'Unit': 'void'}
-LAYOUT = {'Int': 'JAVA_LONG', 'Float': 'JAVA_DOUBLE', 'Bool': 'JAVA_BYTE', 'String': 'BUFFER', 'Bytes': 'BUFFER'}
+TYPES = {'Int': 'long', 'Float': 'double', 'Bool': 'boolean', 'Bytes': 'byte[]', 'String': 'String', 'Unit': 'void',
+         **{t: 'long' if t == 'U32' else 'int' for t in NARROW}}
+LAYOUT = {'Int': 'JAVA_LONG', 'Float': 'JAVA_DOUBLE', 'Bool': 'JAVA_BYTE', 'String': 'BUFFER', 'Bytes': 'BUFFER',
+          'U8': 'JAVA_BYTE', 'I8': 'JAVA_BYTE', 'U16': 'JAVA_SHORT', 'I16': 'JAVA_SHORT',
+          'U32': 'JAVA_INT', 'I32': 'JAVA_INT'}
+UNSIGNED = {'U8': 'Byte.toUnsignedInt', 'U16': 'Short.toUnsignedInt', 'U32': 'Integer.toUnsignedLong'}
 KEYWORDS = frozenset('''abstract assert boolean break byte case catch char class const continue default do double else
     enum extends final finally float for goto if implements import instanceof int interface long native new package
     private protected public return short static strictfp super switch synchronized this throw throws transient try
@@ -59,7 +64,17 @@ def method(exp: Export, index: int) -> tuple[str, str]:
             values.extend([f'in{i}', f'in{i}.byteSize()'])
         else:
             layouts.append(LAYOUT[t])
-            values.append(f'(byte) ({name} ? 1 : 0)' if t == 'Bool' else name)
+            if t in NARROW and t != 'I32':
+                low, high = NARROW[t]
+                suffix = 'L' if t == 'U32' else ''
+                prepare.extend([
+                    f'            if ({name} < {low}{suffix} || {name} > {high}{suffix})',
+                    f'                throw new IllegalArgumentException("{t} out of range at argument {i + 1}");',
+                ])
+                carrier = LAYOUT[t].removeprefix('JAVA_').lower()
+                values.append(f'({carrier}) {name}')
+            else:
+                values.append(f'(byte) ({name} ? 1 : 0)' if t == 'Bool' else name)
     r = exp.result
     # A single aligned native block holds either the result or owned error
     # and the inputs. Preserve the original byte counts for every view.
@@ -76,7 +91,9 @@ def method(exp: Export, index: int) -> tuple[str, str]:
             prepare.append(f'            offset += {arg}.byteSize();')
     layouts.append('ADDRESS')
     values.append('result')
-    if sum(2 if x in ('JAVA_LONG', 'JAVA_DOUBLE') else 1 for x in layouts) > 253:
+    # U32 uses two slots in the public method and only one for the downcall.
+    slots = sum(2 if TYPES[t] in ('long', 'double') else 1 for t in exp.signature.parameters)
+    if slots > 254 or sum(2 if x in ('JAVA_LONG', 'JAVA_DOUBLE') else 1 for x in layouts) > 253:
         raise NativeCompilerError(f'{exp.name}: too many Java method handle arguments')
     code = [f'    public {TYPES[r]} {exp.name}({", ".join(args)}) {{',
             '        lock.readLock().lock();',
@@ -89,7 +106,12 @@ def method(exp: Export, index: int) -> tuple[str, str]:
         code.extend(['            byte[] data = sk$take(result);',
                      '            return ' + ('new String(data, UTF_8);' if r == 'String' else 'data;')])
     elif r != 'Unit':
-        code.append(f'            return result.get({LAYOUT[r]}, 0)' + (' != 0;' if r == 'Bool' else ';'))
+        value = f'result.get({LAYOUT[r]}, 0)'
+        if r in UNSIGNED:
+            value = f'{UNSIGNED[r]}({value})'
+        elif r == 'Bool':
+            value += ' != 0'
+        code.append(f'            return {value};')
     code.extend(['        } catch (RuntimeException | Error e) {', '            throw e;',
                  '        } catch (Throwable e) {', '            throw new AssertionError(e);',
                  '        } finally {', '            lock.readLock().unlock();', '        }', '    }', ''])
