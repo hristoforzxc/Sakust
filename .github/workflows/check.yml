@@ -49,7 +49,7 @@ jobs:
           npm --prefix build/js-check install --ignore-scripts --no-audit --no-fund --no-save typescript@5.9.3
           python -c "from pathlib import Path; print('SAKUST_TSC=' + str(Path('build/js-check/node_modules/typescript/bin/tsc').resolve(strict=True)))" >> "$GITHUB_ENV"
       - run: python tools/ci_check.py -m unittest discover -s tests -v
-      - run: python tools/check_registry.py
+      - run: python tools/ci_check.py tools/check_registry.py
       - run: python tools/check_course.py --export build/solutions
       - run: python -m sakust fmt --check build/solutions/37-format-1.sak
       - run: python -m sakust fmt --check build/solutions/38-environment-1.sak
