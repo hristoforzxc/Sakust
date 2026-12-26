@@ -264,6 +264,10 @@ python -m sakust test examples/series --cache-dir $cache --filter summary
 <td><code>Int</code>: число элементов массива, пар словаря либо байтов строки или <code>Bytes</code>.</td>
 </tr>
 <tr>
+<td><code>copy_into(dest, at, source, start, count)</code></td>
+<td>Перезаписывает <code>count</code> элементов с позиции <code>at</code> в изменяемом массиве <code>dest</code>, начиная с элемента <code>start</code> в <code>source</code>. Типы обоих массивов совпадают. Для <code>Array&lt;U8&gt;</code> источником могут служить и <code>Bytes</code>. Возвращает <code>Unit</code>.</td>
+</tr>
+<tr>
 <td><code>array_filled(n, value)</code></td>
 <td>Создаёт <code>Array&lt;T&gt;</code> из <code>n</code> копий значения типа <code>T</code>. Длина <code>Int</code> неотрицательна. Оба аргумента вычисляются по одному разу слева направо даже при нуле. Вложенные коллекции имеют общее хранилище.</td>
 </tr>
@@ -284,7 +288,8 @@ python -m sakust test examples/series --cache-dir $cache --filter summary
 <td><code>Bool, String → Unit</code>. При нарушении печатает координаты и сообщение, завершает процесс с кодом 70.</td>
 </tr>
 </tbody></table>
-</div><h3 id="перечисления-и-match" tabindex="-1">Перечисления и <code>match</code></h3>
+</div><p>У <code>copy_into</code> позиции и число элементов имеют тип <code>Int</code>. Они неотрицательны, обе области должны целиком помещаться в текущие длины. Нулевое число элементов разрешает позицию сразу за последним элементом. Программа проверяет границы перед первой записью. Ошибка диапазона завершает её с кодом 70. Массив не меняет длину. Если диапазоны перекрываются, результат совпадает с копированием через временный массив. Вложенные массивы и словари сохраняют общие ссылки. <a href="52-storage.html">Пример со сдвигом данных</a>.</p>
+<h3 id="перечисления-и-match" tabindex="-1">Перечисления и <code>match</code></h3>
 <p><code>enum Reading { Missing; Value(Int); Invalid(String); }</code> объявляет закрытый тип. Список вариантов непустой, имена внутри него уникальны. Вариант хранит ноль или одно значение. Для нескольких полей передай структуру. Пустой вариант записывай без скобок, явный <code>Unit</code> запрещён. Конструкторы: <code>Reading::Missing</code>, <code>Reading::Value(0)</code>, <code>Reading::Invalid(&quot;ошибка&quot;)</code>. В полной записи обобщённого типа укажи все аргументы, например <code>std.option.Option&lt;Int&gt;::None</code> после <code>import std.option;</code>.</p>
 <p>Если тип перечисления уже известен, пиши <code>let r: Reading = ::Value(0);</code>. Тип задают аннотация, левая часть присваивания, объявленный результат функции, известный тип параметра, поля, элемента коллекции или данных внешнего варианта. В <code>[Reading::Missing, ::Value(2)]</code> первый элемент задаёт тип второго. В <code>[::Missing, Reading::Value(2)]</code> без аннотации компилятор остановится на первом <code>::</code>. По одному имени варианта он тип не ищет. Для <code>id&lt;T&gt;(x: T) -&gt; T</code> укажи <code>id&lt;Reading&gt;(::Missing)</code> или <code>id(Reading::Missing)</code>: в <code>id(::Missing)</code> тип параметра ещё неизвестен.</p>
 <p><code>match r { Missing {} Value(n) { print(n); } Invalid(s) { eprint(s); } }</code> выполняет одну ветку. Это оператор, его нельзя присвоить переменной. Выражение <code>r</code> вычисляется один раз, до выбора ветки. Укажи каждый вариант ровно один раз без имени типа. Общей ветки, условий на ветках и вложенных образцов нет. Для разбора вложенного значения напиши второй <code>match</code>. Если каждая ветка возвращает результат, компилятор учитывает это при проверке <code>return</code>.</p>
@@ -452,6 +457,10 @@ python -m sakust test examples/series --cache-dir $cache --filter summary
 <td>Остаток stdin как <code>Bytes</code> либо <code>BytesResult</code>.</td>
 </tr>
 <tr>
+<td><code>try_read_chunk(n)</code></td>
+<td><code>BytesResult</code>. Читает из stdin до получения <code>n</code> байт, конца ввода или ошибки. Размер от 1 до 16 777 216. При неверном размере позиция не меняется.</td>
+</tr>
+<tr>
 <td><code>try_read_line()</code>, <code>try_read_line_limit(n)</code></td>
 <td><code>LineResult</code>; CR, LF и CRLF не входят в значение. EOF без записи даёт <code>ok &amp;&amp; done</code>. После превышения лимита в байтах остаток строки пропускается. Отрицательный предел отвергается до чтения.</td>
 </tr>
@@ -464,7 +473,9 @@ python -m sakust test examples/series --cache-dir $cache --filter summary
 <td>То же для двоичных данных; результат <code>try_</code> также <code>IoResult</code>.</td>
 </tr>
 </tbody></table>
-</div><h2 id="текст-и-числа" tabindex="-1">Текст и числа</h2>
+</div><p>Проверяй <code>ok</code> у результата <code>try_read_chunk</code>. При ошибке пояснение находится в <code>error</code>. При успехе <code>value</code> содержит <code>Bytes</code>. Последняя порция может оказаться короче запрошенной, пустая порция означает конец ввода. На открытом канале вызов ждёт недостающие байты. Если размер сообщения заранее неизвестен, договорись с отправителем о заголовке с длиной. Не запрашивай сразу весь буфер, пока другая сторона ждёт ответа. Используй <code>flush_stdout()</code> после каждого ответа. <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_sync/worker.sak" target="_blank" rel="noopener noreferrer">Пример с заголовком из восьми байт<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
+<p><code>try_read_chunk</code>, чтение строк и чтение остатка stdin используют одну позицию. После строки с CRLF следующая порция начнётся за LF. При двоичном чтении сохраняются нулевые байты и переводы строк. Граница блока может разрезать символ UTF-8. Операция доступна в нативной программе и WASI. Внутри параллельного исполнителя и в библиотеках <code>--js</code> доступ к stdin запрещён.</p>
+<h2 id="текст-и-числа" tabindex="-1">Текст и числа</h2>
 <div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
 <thead>
 <tr>
@@ -483,6 +494,10 @@ python -m sakust test examples/series --cache-dir $cache --filter summary
 <tr>
 <td><code>byte_array(data)</code></td>
 <td>Создаёт независимую изменяемую копию <code>Bytes</code> типа <code>Array&lt;U8&gt;</code>.</td>
+</tr>
+<tr>
+<td><code>take_bytes(xs)</code></td>
+<td>Возвращает содержимое переменной типа <code>Array&lt;U8&gt;</code> как неизменяемые <code>Bytes</code> и опустошает массив для всех ссылок на него. Нужна переменная <code>var</code> или параметр с изменяемыми элементами.</td>
 </tr>
 <tr>
 <td><code>bytes_from(xs)</code></td>
@@ -1211,7 +1226,8 @@ python tests/wasi_host.py build/merge.wasm /data/examples/metrics /data/build/va
     print(std.binary.hex(bytes_from(data)));
 }
 </code></pre></figure>
-<p>Здесь первый байт остаётся нулевым. Программа выводит <code>-2</code>, <code>4294967295</code>, <code>00fffe00000000</code> и <code>00fffeffffffff</code>. Снимок <code>saved</code> хранит прежние байты. Если передать сам массив другой функции, её изменения будут видны и снаружи. В <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_sync/README.md" target="_blank" rel="noopener noreferrer">примере синхронизации чатов<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> библиотека сначала создаёт рабочую копию прежнего состояния через <code>byte_array</code> и передаёт новый снимок приложению после проверки всей партии.</p>
+<p>Здесь первый байт остаётся нулевым. Программа выводит <code>-2</code>, <code>4294967295</code>, <code>00fffe00000000</code> и <code>00fffeffffffff</code>. Снимок <code>saved</code> хранит прежние байты. Если передать сам массив другой функции, её изменения будут видны и снаружи. В <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_sync/README.md" target="_blank" rel="noopener noreferrer">примере синхронизации чатов<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> библиотека сначала создаёт рабочую копию прежнего состояния через <code>byte_array</code> и передаёт новый снимок приложению через <code>take_bytes(state)</code> после проверки всей партии.</p>
+<p>Когда большой резерв нужен лишь для нескольких байтов, среда выполнения может скопировать короткий результат и освободить резерв. В остальных случаях она передаёт память массива результату. После вызова первый <code>push</code> в пустой массив создаёт новый буфер. Срез <code>Bytes</code> остаётся действительным, пока им пользуется программа. В нативном интерфейсе C результат по-прежнему нужно освобождать вызовом <code>buffer_free</code> соответствующей библиотеки.</p>
 <p><code>std.binary.hex(data)</code> возвращает по две строчные шестнадцатеричные цифры на байт. В ветке разработки <code>std.binary.try_unhex(text)</code> возвращает <code>BytesResult</code>. Допустимы пары цифр <code>0–9</code>, <code>a–f</code> и <code>A–F</code> без пробелов, разделителей или префикса <code>0x</code>. Пустая строка даёт пустые байты. При ошибке <code>ok == false</code>, <code>value</code> пусто, в <code>error</code> есть объяснение. Например, <code>std.binary.try_unhex(&quot;0041Ff&quot;).value</code> содержит байты 0, 65 и 255.</p>
 <p><code>std.binary.join(parts, separator)</code> соединяет <code>Array&lt;Bytes&gt;</code> с указанным байтовым разделителем. Пустой массив даёт пустой результат. Фрагменты могут содержать нулевые байты и части символа UTF-8. Если нужен текст, вызови <code>try_decode_utf8</code> после объединения.</p>
 <p>В ветке разработки <code>records(data, width)</code> возвращает <code>Array&lt;Bytes&gt;</code>. Ширина должна быть положительной, а длина буфера должна делиться на неё без остатка. Проверка проходит до первой итерации, в том числе при раннем <code>break</code>. Пустой буфер даёт ноль записей.</p>

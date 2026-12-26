@@ -918,7 +918,7 @@ for name in ('good', 'changed', 'missing', 'extra'):
     <p>Успешная проверка завершается с кодом 0. В отчёте заголовок <code>sku,id,qty,note</code>, три записи в исходном порядке и шесть единиц товара. Номера, количество в исходной записи, запятые и переводы строк в полях сохранены.</p>
     <p>Во всех трёх отрицательных сценариях код равен 1, стандартный вывод пуст, причина и номер логической записи идут в stderr. Подмена и пропажа последнего заказа обнаруживаются на записи 4 с учётом заголовка, лишний заказ на записи 5. Прежний файл во всех трёх случаях совпадает с копией побайтно.</p>
     <p>Проверка передачи пройдена, если другой разработчик воспроизвёл результаты из чистой копии, вернул прошлую версию и смог объяснить, какие записи останутся за границами проверки. Например, сравнение двух файлов не обнаружит заказ, который изначально не попал ни в один из них.</p></details></section>
-    <section id="library"><h2>Все решения</h2><p>В курсе 134 программы. В браузере можно запустить 90 программ. Перейди к разбору для входных данных и команд запуска или скачай файл <code>.sak</code>. Примеры с импортом <code>order_release</code> запускай в проекте с манифестом из <a href="48-release.html">главы 48</a>.</p>
+    <section id="library"><h2>Все решения</h2><p>В курсе 135 программ. В браузере можно запустить 91 программа. Перейди к разбору для входных данных и команд запуска или скачай файл <code>.sak</code>. Примеры с импортом <code>order_release</code> запускай в проекте с манифестом из <a href="48-release.html">главы 48</a>.</p>
     <label class="filter"><span>Найти решение</span><input type="search" id="filter" placeholder="Название главы, файла или темы"></label>
     <p id="filter-status" role="status"></p><details class="files" id="library-01"><summary><span class="num">01</span>Первый запуск <svg aria-hidden="true" class="icon i-more" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary><ul>
     <li><a href="01-start.html#example-1">1. Первая программа</a><a class="open-editor" aria-label="Открыть 01-start-1.sak в редакторе" href="play.html#sample-01-start-1.sak"><svg aria-hidden="true" class="icon i-play" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5 20 12 6 19.5Z"/></svg> В редактор</a><a href="solutions/01-start-1.sak" download data-source="func main() {
@@ -4357,9 +4357,41 @@ func main() {
     data[3] = 255;
     print(std.binary.hex(original));
     print(std.binary.hex(saved));
-    print(data[3]);
+    let alias = data;
+    let packet = take_bytes(data);
+    print(byte_at(packet, 3));
+    print(len(alias));
+    push(data, 7);
+    print(byte_at(packet, 3));
 }
-">52-storage-3.sak <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a></li></ul></details></section></main>
+">52-storage-3.sak <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a></li><li><a href="52-storage.html#example-4">4. Сохрани последние семь байт потока</a><a class="open-editor" aria-label="Открыть 52-storage-4.sak в редакторе" href="play.html#sample-52-storage-4.sak"><svg aria-hidden="true" class="icon i-play" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5 20 12 6 19.5Z"/></svg> В редактор</a><a href="solutions/52-storage-4.sak" download data-source="func main() -&gt; Int {
+    var tail: Array&lt;U8&gt; = array_filled(7, 0);
+    var used = 0;
+    while true {
+        let part = try_read_chunk(3);
+        if !part.ok {
+            eprint(part.error);
+            return 1;
+        }
+        let n = len(part.value);
+        if n == 0 {
+            break;
+        }
+        let keep = min(used, len(tail) - n);
+        copy_into(tail, 0, tail, used - keep, keep);
+        copy_into(tail, keep, part.value, 0, n);
+        used = keep + n;
+    }
+    let end = slice(take_bytes(tail), 0, used);
+    let text = try_decode_utf8(end);
+    if !text.ok {
+        eprint(text.error);
+        return 1;
+    }
+    print(text.value);
+    return 0;
+}
+">52-storage-4.sak <svg aria-hidden="true" class="icon i-download" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></a></li></ul></details></section></main>
 <footer class="footer"><div class="wrap"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><span>Версия 0.3.0</span><nav aria-label="Материалы"><a href="course.html">Контрольные работы</a><a href="comparison.html">Сравнение языков</a><a href="benchmarks.html">Измерения</a><a href="https://github.com/hristoforzxc/Sakust" rel="noopener noreferrer" target="_blank">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></div></footer>
 <dialog id="navigation" aria-label="Навигация"><div class="dialog-top"><a class="brand" href="index.html"><img width="40" height="40" src="assets/sakust-avatar.svg" alt="">Sakust</a><button data-close aria-label="Закрыть меню"><svg aria-hidden="true" class="icon i-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
 <nav aria-label="Мобильное меню"><a href="index.html#course">Курс</a><a href="practice.html" aria-current="page">Практика</a><a href="lab.html">Тренажёр</a><a href="play.html">Редактор</a><a href="reference.html">Справочник</a><a href="course.html">Контрольные работы</a><a href="https://github.com/hristoforzxc/Sakust">GitHub <svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></nav></dialog>

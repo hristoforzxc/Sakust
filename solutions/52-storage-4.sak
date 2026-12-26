@@ -1,0 +1,27 @@
+func main() -> Int {
+    var tail: Array<U8> = array_filled(7, 0);
+    var used = 0;
+    while true {
+        let part = try_read_chunk(3);
+        if !part.ok {
+            eprint(part.error);
+            return 1;
+        }
+        let n = len(part.value);
+        if n == 0 {
+            break;
+        }
+        let keep = min(used, len(tail) - n);
+        copy_into(tail, 0, tail, used - keep, keep);
+        copy_into(tail, keep, part.value, 0, n);
+        used = keep + n;
+    }
+    let end = slice(take_bytes(tail), 0, used);
+    let text = try_decode_utf8(end);
+    if !text.ok {
+        eprint(text.error);
+        return 1;
+    }
+    print(text.value);
+    return 0;
+}

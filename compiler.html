@@ -79,7 +79,7 @@ and <code>return ::Ok(value);</code> when the signature already specifies the re
 <li>Launch <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/inbox/README.md" target="_blank" rel="noopener noreferrer">Беседы<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>, a local message archive with a web UI, search, SQLite storage and transactional imports from <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/inbox/telegram-example.json" target="_blank" rel="noopener noreferrer">Telegram Desktop JSON<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> or JSON Lines. Run <code>python -m sakust run examples/inbox -- local.sqlite</code> and open the printed loopback URL.</li>
 <li>Move a search operation into a <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_search/README.md" target="_blank" rel="noopener noreferrer">native library<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>. Run <code>python -m sakust lib examples/chat_search --export first --export recent --python --rust --java</code> to generate a C/C++ header, a shared library and bindings for Python, Rust and Java (64-bit JDK 22+).</li>
 <li><a href="demos/search.html">Search messages in your browser</a> or <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/web_search/README.md" target="_blank" rel="noopener noreferrer">use the same code in Node.js<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>. With Zig 0.14.1, run <code>python -m sakust lib examples/web_search/search.sak --js --export search --export search_block</code> and then <code>node examples/web_search/demo.mjs</code>. The compiler generates a WebAssembly module, a JavaScript loader and TypeScript declarations. Run <code>python examples/web_search/standalone.py</code> to build one HTML file that works offline.</li>
-<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_sync/README.md" target="_blank" rel="noopener noreferrer">Synchronize chat counters<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> in a native SQLite host or in <a href="demos/sync.html">your browser</a>. The same Sakust library handles retries, detects missing events and returns a new snapshot only on success. Use <code>std.binary.get_u32le</code> and <code>std.binary.put_u32le</code> on <code>Array&lt;U8&gt;</code> to update individual fields in place.</li>
+<li><a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_sync/README.md" target="_blank" rel="noopener noreferrer">Synchronize chat counters<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> in a native SQLite host or in <a href="demos/sync.html">your browser</a>. The same Sakust library handles retries, detects missing events and returns a new snapshot only on success. For repeated updates, start a <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_sync/worker.sak" target="_blank" rel="noopener noreferrer">local worker<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> and drive it with the <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_sync/live.py" target="_blank" rel="noopener noreferrer">Python client<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>. It keeps the state between requests and rolls back a rejected batch.</li>
 <li>Read <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_events.sak" target="_blank" rel="noopener noreferrer">binary delivery events<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> with <code>for event in std.binary.records(data, 16)</code>. The loop checks the frame size and reads unaligned fields without allocating a list of records. Two <code>U32</code> fields store the sequence and unread count in eight bytes per chat. The example widens the count before processing retries, then checks the selected value before storing it.</li>
 <li>Use <a href="52-storage.html">fixed-width integers</a> in structs, arrays and map keys. Initialize an entire buffer with <code>var pixels: Array&lt;U8&gt; = array_filled(4096, 0);</code>. Use <code>try_to_u8(n)</code> for untrusted numbers, <code>byte_array(data)</code> for a mutable copy and <code>bytes_from(pixels)</code> for an immutable snapshot.</li>
 <li>Extract one field from each JSON line with <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/jsonl_select.sak" target="_blank" rel="noopener noreferrer">jsonl_select<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>. Both <code>std.json.extract</code> and <code>extract_compact</code> validate the entire document, including skipped fields. Use <a href="reference.html#stdjson_stream">std.json_stream</a> to read a large file one object at a time.</li>
@@ -88,9 +88,9 @@ and <code>return ::Ok(value);</code> when the signature already specifies the re
 <h2 id="learn-sakust-in-russian" tabindex="-1">Learn Sakust in Russian</h2>
 <p>The <a href="course.html">course</a> takes you from the first terminal command to a
 warehouse service, incident recovery and a verified release. The <a href="index.html">interactive
-edition</a> includes 52 chapters, 134 downloadable examples,
+edition</a> includes 52 chapters, 135 downloadable examples,
 19 output questions and nine compiler diagnostics to repair. Open the
-<a href="play.html">browser editor</a> to run 90 examples in the
+<a href="play.html">browser editor</a> to run 91 examples in the
 development build (the 0.3.0 download has 51 chapters, 131 sources and 85 runnable examples) or write your own program. It provides completions, signature help,
 typo fixes, formatting and five assignments with 50 tests. Download the source
 or the compiled WebAssembly module. Both compilation and execution work offline
@@ -576,7 +576,20 @@ runtime error.</p>
 once, from left to right, even when <code>n</code> is zero. Each element gets a copy
 of the value. Nested arrays and maps still share their backing storage.
 For example, <code>var data: Array&lt;U8&gt; = array_filled(4096, 0);</code> gives you a
-mutable 4 KiB buffer. Use <code>bytes_from(data)</code> to take an immutable snapshot.</p>
+mutable 4 KiB buffer. Use <code>bytes_from(data)</code> for an independent snapshot.
+When you are done writing, <code>take_bytes(data)</code> returns immutable bytes and
+empties that same array, including all aliases. You can reuse the array
+immediately. The runtime can transfer its storage to the result, or copy a
+small payload to avoid retaining a large unused reservation.</p>
+<p>Use <code>copy_into(dest, at, source, start, count)</code> to replace existing elements
+without resizing. It checks both ranges before writing. Offsets and counts are
+in elements. Nested arrays and maps retain their shared storage. For example,
+<code>copy_into(data, 1, data, 0, len(data) - 1)</code> shifts a nonempty array one
+place to the right. The first element remains in place.</p>
+<p>For a binary request on a pipe, call <code>try_read_chunk(n)</code> with the exact number
+of bytes expected. Check <code>ok</code> before using <code>value</code>, then check its length to
+detect a truncated request. Reply with <code>write_stdout_bytes</code> and <code>flush_stdout()</code>
+before waiting for the next request. See the <a href="52-storage.html">streaming exercise</a>.</p>
 <p><code>Map&lt;K,V&gt;</code> takes <code>String</code>, <code>Bool</code> or any integer type as its key. A literal such as <code>{&quot;tea&quot;: 2}</code>
 infers both types. Supply a type for <code>{}</code>. <code>m[k]</code> fails on a missing key;
 <code>has(m,k)</code> tests for presence and <code>get_or(m,k,default)</code> evaluates the default
@@ -882,6 +895,21 @@ language wrapper:</p>
 <td><code>bytes_from(xs)</code></td>
 <td><code>Array&lt;U8&gt;</code> or <code>Array&lt;Int&gt;</code> → <code>Bytes</code></td>
 <td>Copies the bytes. Each <code>Int</code> must be in 0…255.</td>
+</tr>
+<tr>
+<td><code>copy_into(dest, at, source, start, count)</code></td>
+<td><code>Array&lt;T&gt;, Int, Array&lt;T&gt;, Int, Int → Unit</code></td>
+<td>Overwrite a checked range of a mutable array. Overlap is safe. A destination of type <code>Array&lt;U8&gt;</code> also accepts <code>Bytes</code> as the source.</td>
+</tr>
+<tr>
+<td><code>try_read_chunk(n)</code></td>
+<td><code>Int → BytesResult</code></td>
+<td>Wait for 1 to 16,777,216 bytes from stdin, EOF or an error. A short final chunk is valid. A successful empty chunk means EOF.</td>
+</tr>
+<tr>
+<td><code>take_bytes(xs)</code></td>
+<td>mutable <code>Array&lt;U8&gt;</code> variable → <code>Bytes</code></td>
+<td>Returns its contents and empties the shared array.</td>
 </tr>
 <tr>
 <td><code>byte_array(data)</code></td>

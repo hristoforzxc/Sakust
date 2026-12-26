@@ -8,5 +8,10 @@ func main() {
     data[3] = 255;
     print(std.binary.hex(original));
     print(std.binary.hex(saved));
-    print(data[3]);
+    let alias = data;
+    let packet = take_bytes(data);
+    print(byte_at(packet, 3));
+    print(len(alias));
+    push(data, 7);
+    print(byte_at(packet, 3));
 }

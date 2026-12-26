@@ -32,7 +32,7 @@
     <article><h1 id="где-sakust-может-заменить-другую-программу" tabindex="-1">Где Sakust может заменить другую программу</h1>
 <p>В репозитории есть команды для подсчёта слов, обработки CSV, выбора значений JSON и потоковой статистики. Складской журнал можно загрузить из файла и запросить остаток у локального HTTP-сервиса на Sakust. Для публичного веб-сервиса, мобильного интерфейса или ядра базы данных этих примеров недостаточно.</p>
 <h2 id="поиск-и-обработка-сообщений" tabindex="-1">Поиск и обработка сообщений</h2>
-<p><a href="https://github.com/hristoforzxc/Sakust/commit/ff88d972f453ff0b1fe88af2966ff13ae3d6d379" target="_blank" rel="noopener noreferrer">Сборка ff88d97<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> из ветки разработки после 0.3.0 обрабатывает три вида данных из мессенджера. <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/results/README.md" target="_blank" rel="noopener noreferrer">Архив пяти серий измерений<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> содержит 21 590 запусков. В таблицах ниже приведена <a href="https://github.com/hristoforzxc/Sakust/actions/runs/51942837337" target="_blank" rel="noopener noreferrer">пятая серия<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>. На Linux работал Intel Xeon 6975P-C, на Windows — AMD EPYC 9V45. Сравнивай программы на одном входе и одной машине. Между сериями менялись машины и нагрузка на них.</p>
+<p><a href="https://github.com/hristoforzxc/Sakust/commit/25342f55e5800cfb4f64d18fd99bf220c5ab276b" target="_blank" rel="noopener noreferrer">Сборка 25342f5<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> из ветки разработки после 0.3.0 прошла <a href="https://github.com/hristoforzxc/Sakust/actions/runs/51985631979" target="_blank" rel="noopener noreferrer">измерения на Linux и Windows<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>. В таблицах приведены данные этой серии, 5 598 запусков. <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/results/README.md" target="_blank" rel="noopener noreferrer">Архив семи серий<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> содержит 52 отчёта и 32 402 измерения. На Linux работал Intel Xeon 6975P-C, на Windows — AMD EPYC 7763. Сравнивай программы на одном входе и одной машине. Между сериями менялись машины и нагрузка на них.</p>
 <p>В каждой ячейке указаны <strong>медиана времени команды в мс / медиана пиков памяти в КиБ</strong>. Время включает запуск процесса, чтение и вывод. На Linux измерен пиковый RSS, на Windows — пиковый рабочий набор. В RSS динамической программы входят страницы библиотек. Для сравнения статических исполняемых файлов на Linux смотри строки с musl, C++17 static и Rattle. После двух прогревов стенд чередовал порядок запуска и каждый раз сверял ответ побайтно. В полных отчётах доступны все измерения, 95-й процентиль и время CPU.</p>
 <h3 id="поиск-текста" tabindex="-1">Поиск текста</h3>
 <p>В каждом файле 300 000 сообщений, кроме длинных, которых 9 375. Программа считает строки, совпадения, непрочитанные сообщения и возвращает последнее совпадение.</p>
@@ -48,66 +48,66 @@
 </thead>
 <tbody><tr>
 <td>Sakust GCC</td>
-<td align="right">6,394 / 1 720</td>
-<td align="right">9,205 / 1 720</td>
-<td align="right">3,179 / 1 720</td>
-<td align="right">7,521 / 1 592</td>
+<td align="right">6,325 / 1 720</td>
+<td align="right">9,370 / 1 720</td>
+<td align="right">3,912 / 1 720</td>
+<td align="right">8,016 / 1 592</td>
 </tr>
 <tr>
 <td>Sakust Clang</td>
-<td align="right">6,259 / 2 048</td>
-<td align="right">10,120 / 2 056</td>
-<td align="right">3,019 / 2 064</td>
-<td align="right">7,375 / 1 968</td>
+<td align="right">6,093 / 2 040</td>
+<td align="right">10,300 / 2 084</td>
+<td align="right">3,787 / 2 068</td>
+<td align="right">7,729 / 1 968</td>
 </tr>
 <tr>
 <td>Rust release</td>
-<td align="right">21,152 / 2 252</td>
-<td align="right">31,114 / 2 250</td>
-<td align="right">5,068 / 2 242</td>
-<td align="right">22,358 / 2 244</td>
+<td align="right">21,223 / 2 248</td>
+<td align="right">31,277 / 2 238</td>
+<td align="right">5,852 / 2 244</td>
+<td align="right">23,039 / 2 236</td>
 </tr>
 <tr>
 <td>Rust memchr</td>
-<td align="right">14,043 / 2 160</td>
-<td align="right">22,035 / 2 172</td>
-<td align="right">3,502 / 2 164</td>
-<td align="right">15,072 / 2 162</td>
+<td align="right">14,092 / 2 160</td>
+<td align="right">22,227 / 2 174</td>
+<td align="right">4,132 / 2 168</td>
+<td align="right">15,737 / 2 172</td>
 </tr>
 <tr>
 <td>C++17</td>
-<td align="right">18,086 / 4 208</td>
-<td align="right">23,987 / 4 196</td>
-<td align="right">17,145 / 4 200</td>
-<td align="right">51,681 / 4 170</td>
+<td align="right">18,174 / 4 132</td>
+<td align="right">24,353 / 4 198</td>
+<td align="right">17,918 / 4 212</td>
+<td align="right">52,658 / 4 210</td>
 </tr>
 <tr>
 <td>Sakust musl</td>
-<td align="right">6,265 / 128</td>
-<td align="right">10,397 / 128</td>
-<td align="right">3,519 / 128</td>
-<td align="right">6,937 / 128</td>
+<td align="right">6,263 / 128</td>
+<td align="right">10,542 / 128</td>
+<td align="right">4,107 / 128</td>
+<td align="right">7,482 / 128</td>
 </tr>
 <tr>
 <td>Rust memchr musl</td>
-<td align="right">15,220 / 278</td>
-<td align="right">22,774 / 272</td>
-<td align="right">3,353 / 276</td>
-<td align="right">14,875 / 288</td>
+<td align="right">15,322 / 274</td>
+<td align="right">23,130 / 268</td>
+<td align="right">4,040 / 280</td>
+<td align="right">15,487 / 284</td>
 </tr>
 <tr>
 <td>C++17 static</td>
-<td align="right">14,879 / 656</td>
-<td align="right">20,430 / 656</td>
-<td align="right">16,565 / 784</td>
-<td align="right">48,940 / 656</td>
+<td align="right">14,959 / 656</td>
+<td align="right">20,753 / 656</td>
+<td align="right">17,247 / 784</td>
+<td align="right">49,756 / 656</td>
 </tr>
 <tr>
 <td>Rattle</td>
-<td align="right">16,153 / 292</td>
-<td align="right">21,318 / 292</td>
-<td align="right">3,813 / 2 636</td>
-<td align="right">24,304 / 292</td>
+<td align="right">16,189 / 292</td>
+<td align="right">21,649 / 292</td>
+<td align="right">4,483 / 2 636</td>
+<td align="right">24,944 / 292</td>
 </tr>
 </tbody></table>
 </div><div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
@@ -122,31 +122,31 @@
 </thead>
 <tbody><tr>
 <td>Sakust MSVC</td>
-<td align="right">18,847 / 2 804</td>
-<td align="right">21,584 / 2 804</td>
-<td align="right">9,884 / 2 804</td>
-<td align="right">20,219 / 2 804</td>
+<td align="right">23,175 / 2 824</td>
+<td align="right">27,336 / 2 824</td>
+<td align="right">9,040 / 2 824</td>
+<td align="right">24,597 / 2 824</td>
 </tr>
 <tr>
 <td>Rust release</td>
-<td align="right">25,256 / 3 100</td>
-<td align="right">35,199 / 3 096</td>
-<td align="right">13,439 / 3 118</td>
-<td align="right">27,040 / 3 092</td>
+<td align="right">35,238 / 3 136</td>
+<td align="right">52,700 / 3 124</td>
+<td align="right">14,371 / 3 140</td>
+<td align="right">37,418 / 3 112</td>
 </tr>
 <tr>
 <td>Rust memchr</td>
-<td align="right">17,265 / 3 080</td>
-<td align="right">23,210 / 3 080</td>
-<td align="right">11,503 / 3 076</td>
-<td align="right">18,723 / 3 084</td>
+<td align="right">20,793 / 3 100</td>
+<td align="right">31,976 / 3 100</td>
+<td align="right">11,142 / 3 096</td>
+<td align="right">22,050 / 3 110</td>
 </tr>
 <tr>
 <td>C++17</td>
-<td align="right">18,598 / 2 888</td>
-<td align="right">23,083 / 2 888</td>
-<td align="right">16,256 / 2 888</td>
-<td align="right">24,920 / 2 888</td>
+<td align="right">23,761 / 2 908</td>
+<td align="right">30,906 / 2 908</td>
+<td align="right">19,750 / 2 908</td>
+<td align="right">31,223 / 2 908</td>
 </tr>
 </tbody></table>
 </div><p>На Linux у Sakust с GCC ниже медиана времени по всем четырём файлам, чем у Rust memchr и Rattle. При статической линковке с musl Rust memchr быстрее на длинных сообщениях. В Windows Rust memchr быстрее на коротких сообщениях и при отсутствии совпадений. Пик рабочего набора Sakust на Windows по медиане ниже, чем у Rust memchr и C++17, во всех четырёх случаях.</p>
@@ -163,51 +163,51 @@
 </thead>
 <tbody><tr>
 <td>Sakust GCC</td>
-<td align="right">4,673 / 1 584</td>
-<td align="right">9,082 / 1 584</td>
-<td align="right">4,864 / 1 836</td>
+<td align="right">4,406 / 1 584</td>
+<td align="right">9,119 / 1 584</td>
+<td align="right">4,675 / 1 836</td>
 </tr>
 <tr>
 <td>Sakust Clang</td>
-<td align="right">4,121 / 1 952</td>
-<td align="right">4,715 / 1 910</td>
-<td align="right">4,081 / 2 168</td>
+<td align="right">4,307 / 1 910</td>
+<td align="right">4,964 / 1 932</td>
+<td align="right">4,443 / 2 184</td>
 </tr>
 <tr>
 <td>Rust release</td>
-<td align="right">3,808 / 2 162</td>
-<td align="right">7,056 / 2 176</td>
-<td align="right">3,694 / 2 292</td>
+<td align="right">3,863 / 2 184</td>
+<td align="right">7,580 / 2 174</td>
+<td align="right">3,985 / 2 292</td>
 </tr>
 <tr>
 <td>C++17</td>
-<td align="right">4,460 / 4 088</td>
-<td align="right">7,809 / 4 082</td>
-<td align="right">4,020 / 4 104</td>
+<td align="right">4,307 / 4 088</td>
+<td align="right">8,365 / 4 088</td>
+<td align="right">4,457 / 4 104</td>
 </tr>
 <tr>
 <td>Sakust musl</td>
-<td align="right">4,037 / 128</td>
-<td align="right">4,285 / 128</td>
-<td align="right">3,836 / 512</td>
+<td align="right">4,189 / 128</td>
+<td align="right">4,796 / 128</td>
+<td align="right">4,110 / 512</td>
 </tr>
 <tr>
 <td>Rust musl</td>
-<td align="right">3,421 / 280</td>
-<td align="right">6,603 / 408</td>
-<td align="right">3,347 / 568</td>
+<td align="right">3,665 / 280</td>
+<td align="right">7,437 / 408</td>
+<td align="right">3,648 / 570</td>
 </tr>
 <tr>
 <td>C++17 static</td>
-<td align="right">3,507 / 756</td>
-<td align="right">7,279 / 884</td>
-<td align="right">3,413 / 1 140</td>
+<td align="right">3,655 / 756</td>
+<td align="right">7,687 / 884</td>
+<td align="right">3,631 / 1 140</td>
 </tr>
 <tr>
 <td>Rattle</td>
-<td align="right">3,486 / 280</td>
-<td align="right">6,696 / 280</td>
-<td align="right">3,303 / 536</td>
+<td align="right">3,495 / 280</td>
+<td align="right">7,240 / 280</td>
+<td align="right">3,518 / 536</td>
 </tr>
 </tbody></table>
 </div><div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
@@ -221,25 +221,25 @@
 </thead>
 <tbody><tr>
 <td>Sakust MSVC</td>
-<td align="right">9,175 / 2 804</td>
-<td align="right">10,164 / 2 788</td>
-<td align="right">9,899 / 2 976</td>
+<td align="right">9,747 / 2 828</td>
+<td align="right">10,487 / 2 808</td>
+<td align="right">10,475 / 2 996</td>
 </tr>
 <tr>
 <td>Rust release</td>
-<td align="right">9,985 / 3 104</td>
-<td align="right">14,400 / 3 104</td>
-<td align="right">10,475 / 3 100</td>
+<td align="right">9,599 / 3 124</td>
+<td align="right">13,239 / 3 124</td>
+<td align="right">10,350 / 3 128</td>
 </tr>
 <tr>
 <td>C++17</td>
-<td align="right">8,692 / 2 856</td>
-<td align="right">13,634 / 2 856</td>
-<td align="right">9,350 / 2 860</td>
+<td align="right">8,658 / 2 876</td>
+<td align="right">12,537 / 2 876</td>
+<td align="right">9,224 / 2 880</td>
 </tr>
 </tbody></table>
-</div><p>При переподключении на Linux Sakust с Clang и статическая сборка с musl обогнали Rust и Rattle. Сборка с GCC уступила обоим. На уведомлениях быстрее всех оказался Rust musl, при 32 768 чатах — Rattle. У Sakust с musl наименьшая медиана пиков RSS на всех трёх входах. По времени отдельные запуски заметно различались. Например, на уведомлениях у Sakust musl 95-й процентиль составил 8,536 мс, у Rust musl — 6,440 мс. На Windows у Sakust ниже медианы времени и памяти, чем у Rust release на всех трёх входах. C++17 быстрее на уведомлениях и при большом числе чатов.</p>
-<p>Для <a href="https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56" target="_blank" rel="noopener noreferrer">Rattle<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> собрали компилятор из исходников и сверили его контрольную сумму. На Linux запускали вариант на диалекте Rust с <code>--unproved -O3</code>. Для этих программ нет формального доказательства корректности. Место в таблице не показывает качество верификации, скорость сборки или энергопотребление.</p>
+</div><p>При переподключении на Linux Sakust с Clang и статическая сборка с musl обогнали Rust и Rattle. Сборка с GCC уступила обоим. На уведомлениях и при 32 768 чатах быстрее всех оказался Rattle. У Sakust с musl наименьшая медиана пиков RSS на всех трёх входах. На Windows Sakust пришёл первым при переподключении и третьим в остальных случаях. По памяти он опередил Rust на всех трёх входах. У C++17 на 32 768 чатах пиковый рабочий набор меньше, чем у Sakust.</p>
+<p>Для <a href="https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56" target="_blank" rel="noopener noreferrer">Rattle<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> стенд получает готовый компилятор из выпуска CS21B043/rattle-bench. <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/rattle/get.sh" target="_blank" rel="noopener noreferrer">Сценарий загрузки<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> сверяет SHA-256 архива и исполняемого файла. На Linux запускали вариант на диалекте Rust с <code>--unproved -O3</code>. Для этих программ нет формального доказательства корректности. Место в таблице не показывает качество верификации, скорость сборки или энергопотребление.</p>
 <h3 id="выбор-поля-из-json-lines" tabindex="-1">Выбор поля из JSON Lines</h3>
 <p>По 16 384 записи и 24 запуска каждого варианта. Sakust использует <code>std.json.extract_compact</code>, принимает путь во время запуска и проверяет повторяющиеся ключи во всём документе. В программе Rust с типизированным чтением serde путь известен при сборке. Вывод совпадает на корректных данных стенда. Политика обработки повреждённых документов различается.</p>
 <div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
@@ -254,35 +254,197 @@
 </thead>
 <tbody><tr>
 <td>Linux, 1</td>
-<td align="right">2,862 / 1 604</td>
-<td align="right">2,718 / 2 340</td>
-<td align="right">10,898 / 1 604</td>
-<td align="right">18,489 / 2 328</td>
+<td align="right">2,977 / 1 604</td>
+<td align="right">2,774 / 2 354</td>
+<td align="right">11,098 / 1 604</td>
+<td align="right">19,018 / 2 352</td>
 </tr>
 <tr>
 <td>Linux, 4</td>
-<td align="right">3,374 / 2 116</td>
-<td align="right">3,221 / 2 442</td>
-<td align="right">10,069 / 2 756</td>
-<td align="right">13,615 / 3 104</td>
+<td align="right">3,465 / 2 116</td>
+<td align="right">3,370 / 2 438</td>
+<td align="right">10,535 / 2 756</td>
+<td align="right">13,947 / 3 080</td>
 </tr>
 <tr>
 <td>Windows, 1</td>
-<td align="right">7,373 / 2 832</td>
-<td align="right">7,168 / 3 136</td>
-<td align="right">17,375 / 2 836</td>
-<td align="right">29,442 / 3 144</td>
+<td align="right">8,702 / 2 852</td>
+<td align="right">8,402 / 3 156</td>
+<td align="right">22,162 / 2 852</td>
+<td align="right">35,076 / 3 162</td>
 </tr>
 <tr>
 <td>Windows, 4</td>
-<td align="right">8,860 / 3 164</td>
-<td align="right">8,258 / 3 424</td>
-<td align="right">21,204 / 4 064</td>
-<td align="right">20,804 / 4 280</td>
+<td align="right">10,128 / 3 182</td>
+<td align="right">10,054 / 3 442</td>
+<td align="right">23,974 / 4 080</td>
+<td align="right">25,654 / 4 308</td>
 </tr>
 </tbody></table>
-</div><p>В этой серии медиана времени Sakust ниже в пяти из восьми пар. На Windows у Rust преимущество на коротких записях и на широких при четырёх потоках. Медиана пиков памяти у выборочного чтения Sakust ниже во всех восьми парах. Для сравнения целого мессенджера потребуются также измерения синхронизации, отрисовки, хранения, звонков и работы в фоне.</p>
-<h2 id="результаты-sakust-030" tabindex="-1">Результаты Sakust 0.3.0</h2>
+</div><p>На широких записях Sakust быстрее во всех четырёх парах. На коротких записях все четыре раза быстрее Rust. Медиана пиков памяти у выборочного чтения Sakust ниже во всех восьми парах. Для сравнения целого мессенджера потребуются также измерения отрисовки, хранения, звонков и работы в фоне.</p>
+<h3 id="как-обновлять-счётчики-чатов" tabindex="-1">Как обновлять счётчики чатов</h3>
+<p>Следующие три опыта сравнивают варианты кода внутри Sakust. В каждом по 24 запуска после двух прогревов. Формат ячеек тот же, мс / КиБ. В первой колонке после числа чатов указаны количество партий и размер каждой партии. За каждую принятую запись отвечает одно и то же правило, дубликаты ничего не меняют. Все восемь байт состояния каждого чата сверяются с отдельной моделью на Python.</p>
+<p><a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/buffers/README.md#incremental-chat-sessions" target="_blank" rel="noopener noreferrer">Первый опыт<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> сравнивает две нативные программы на Sakust. Одна проверяет и заменяет полный снимок после каждой партии, другая хранит данные между вызовами <code>sync.apply</code>. Обе читают двоичный поток из стандартного ввода и выводят итоговый снимок. Время обмена с Python, записи в SQLite и передачи по сети сюда не входит.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Чаты и партии</th>
+<th align="right">Linux, снимки</th>
+<th align="right">Linux, сессия</th>
+<th align="right">Windows, снимки</th>
+<th align="right">Windows, сессия</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>64 чата, 65 536 × 1</td>
+<td align="right">8,969 / 2 092</td>
+<td align="right">2,188 / 1 584</td>
+<td align="right">37,008 / 3 108</td>
+<td align="right">6,511 / 2 828</td>
+</tr>
+<tr>
+<td>32 768 чатов, 1 024 × 1</td>
+<td align="right">33,698 / 2 736</td>
+<td align="right">0,949 / 1 968</td>
+<td align="right">129,001 / 3 808</td>
+<td align="right">4,252 / 3 040</td>
+</tr>
+<tr>
+<td>32 768 чатов, 1 024 × 64</td>
+<td align="right">19,330 / 2 900</td>
+<td align="right">1,865 / 2 224</td>
+<td align="right">118,144 / 3 860</td>
+<td align="right">5,530 / 3 072</td>
+</tr>
+<tr>
+<td>32 768 чатов, 16 × 65 536</td>
+<td align="right">12,193 / 2 972</td>
+<td align="right">12,707 / 2 864</td>
+<td align="right">16,315 / 3 996</td>
+<td align="right">16,479 / 4 004</td>
+</tr>
+</tbody></table>
+</div><p>При 1 024 одиночных обновлениях для 32 768 чатов медиана времени снизилась в 35,5 раза на Linux и в 30,3 раза на Windows. При 16 крупных партиях снимки оказались быстрее на обеих системах. Сессия держит резервную копию для отката плотной партии, а для разреженной сохраняет прежние значения только изменённых чатов. <a href="https://github.com/hristoforzxc/Sakust/blob/main/tests/test_chat_worker.py" target="_blank" rel="noopener noreferrer">Тесты<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> отдельно проверяют ошибку в конце партии, откат и восстановление после перезапуска.</p>
+<p>У <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/buffers/totals.h" target="_blank" rel="noopener noreferrer">счётчика выделений<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> другая область измерения. На Windows в случае 1 024 одиночных обновлений зафиксирован следующий расход в сгенерированной программе. Сумма учитывает размер каждого нового запроса при перераспределении. Пик показывает, сколько запрошенной памяти одновременно оставалось занято. Стеки, кеш ОС и внутренние выделения системных библиотек сюда не входят.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Вариант</th>
+<th align="right">Выделений</th>
+<th align="right">Сумма запросов, байт</th>
+<th align="right">Пик кучи, байт</th>
+<th align="right">Осталось, байт</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Снимки</td>
+<td align="right">3 079</td>
+<td align="right">268 910 825</td>
+<td align="right">1 376 993</td>
+<td align="right">0</td>
+</tr>
+<tr>
+<td>Сессия</td>
+<td align="right">9</td>
+<td align="right">590 162</td>
+<td align="right">590 162</td>
+<td align="right">0</td>
+</tr>
+</tbody></table>
+</div><h3 id="передача-результата-библиотекой" tabindex="-1">Передача результата библиотекой</h3>
+<p>Во <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/buffers/sync_host.c" target="_blank" rel="noopener noreferrer">втором опыте<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> программа на C вызывает библиотеку Sakust, собранную вместе с ней. Оба варианта передают полный снимок при каждом вызове. <code>bytes_from</code> копирует байты, а <code>take_bytes</code> передаёт буфер и опустошает локальный массив. Предыдущий снимок остаётся доступен до успешной замены.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Чаты и партии</th>
+<th align="right">Linux, копия</th>
+<th align="right">Linux, передача</th>
+<th align="right">Windows, копия</th>
+<th align="right">Windows, передача</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>64 чата, 65 536 × 1</td>
+<td align="right">8,118 / 2 652</td>
+<td align="right">7,335 / 2 652</td>
+<td align="right">24,385 / 3 868</td>
+<td align="right">20,841 / 3 864</td>
+</tr>
+<tr>
+<td>32 768 чатов, 1 024 × 1</td>
+<td align="right">26,857 / 2 780</td>
+<td align="right">15,767 / 2 268</td>
+<td align="right">101,374 / 5 004</td>
+<td align="right">94,337 / 4 480</td>
+</tr>
+<tr>
+<td>32 768 чатов, 1 024 × 64</td>
+<td align="right">28,099 / 3 788</td>
+<td align="right">17,040 / 3 272</td>
+<td align="right">101,884 / 5 004</td>
+<td align="right">94,951 / 4 480</td>
+</tr>
+<tr>
+<td>32 768 чатов, 16 × 65 536</td>
+<td align="right">12,864 / 3 788</td>
+<td align="right">12,108 / 3 272</td>
+<td align="right">17,588 / 5 004</td>
+<td align="right">16,856 / 4 480</td>
+</tr>
+</tbody></table>
+</div><h3 id="размер-элементов-массива" tabindex="-1">Размер элементов массива</h3>
+<p>В <a href="https://github.com/hristoforzxc/Sakust/blob/main/benchmarks/buffers/README.md#integer-storage" target="_blank" rel="noopener noreferrer">третьем опыте<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> программа резервирует место, записывает <code>i % 251</code> и суммирует значения в <code>Int</code>. Все значения помещаются в <code>U8</code>. Менять тип можно только после проверки диапазона данных.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Linux, элементов</th>
+<th align="right">Int</th>
+<th align="right">U32</th>
+<th align="right">U16</th>
+<th align="right">U8</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1 000 000</td>
+<td align="right">6,483 / 9 320</td>
+<td align="right">5,307 / 5 480</td>
+<td align="right">4,236 / 3 560</td>
+<td align="right">3,907 / 2 536</td>
+</tr>
+<tr>
+<td>4 000 000</td>
+<td align="right">26,048 / 32 744</td>
+<td align="right">22,063 / 17 128</td>
+<td align="right">16,375 / 9 320</td>
+<td align="right">14,764 / 5 480</td>
+</tr>
+</tbody></table>
+</div><div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Windows, элементов</th>
+<th align="right">Int</th>
+<th align="right">U32</th>
+<th align="right">U16</th>
+<th align="right">U8</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1 000 000</td>
+<td align="right">7,295 / 10 252</td>
+<td align="right">6,542 / 6 344</td>
+<td align="right">6,437 / 4 392</td>
+<td align="right">6,418 / 3 428</td>
+</tr>
+<tr>
+<td>4 000 000</td>
+<td align="right">19,020 / 33 688</td>
+<td align="right">15,925 / 18 064</td>
+<td align="right">15,522 / 10 252</td>
+<td align="right">14,805 / 6 344</td>
+</tr>
+</tbody></table>
+</div><h2 id="результаты-sakust-030" tabindex="-1">Результаты Sakust 0.3.0</h2>
 <p>При подсчёте слов в файле на 7 077 888 байт команда Sakust отработала за 25,697 мс по медиане. Реализации на Rust и Python заняли 36,028 и 187,744 мс. Все три прочитали одни и те же 1 572 864 слова и напечатали одинаковые восемь строк. Другой файл проверяет случай, когда таблица растёт до 100 000 ключей.</p>
 <div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
 <thead>
