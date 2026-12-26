@@ -1,0 +1,113 @@
+// One chat or message per line. Keep a single snapshot for the entire export.
+import inbox.store;
+import std.fs;
+import std.result;
+import std.sqlite;
+
+func load(db: std.sqlite.Database, file: std.fs.Reader, batch: inbox.store.Batch) -> std.result.Result<Int, String> {
+    var count = 0;
+    while true {
+        let line = std.fs.line(file, 65536);
+        if !line.ok {
+            return ::Err(f"line {count + 1}: {line.error}");
+        }
+        if line.done {
+            break;
+        }
+        count = count + 1;
+        match inbox.store.put(batch, line.value) {
+            Err(reason) {
+                return ::Err(f"line {count}: {reason}");
+            }
+            Ok(accepted) {}
+        }
+    }
+    if count == 0 {
+        return ::Err("empty archive");
+    }
+    let done = std.sqlite.commit(db);
+    if !done.ok {
+        return ::Err(done.error);
+    }
+    return ::Ok(count);
+}
+
+pub func restore(db: std.sqlite.Database, path: String) -> std.result.Result<Int, String> {
+    let file = std.fs.open(path);
+    if !file.ok {
+        return ::Err(file.error);
+    }
+    defer std.fs.close(file.value);
+    let start = std.sqlite.begin(db);
+    if !start.ok {
+        return ::Err(start.error);
+    }
+    defer inbox.store.rollback(db);
+    let batch = inbox.store.prepare(db)?;
+    defer inbox.store.finish(batch);
+    return load(db, file.value, batch);
+}
+
+func save_rows(db: std.sqlite.Database, file: std.fs.Writer, chats: Bool) -> std.result.Result<Int, String> {
+    var sql = inbox.store.columns() + "ORDER BY seq";
+    if chats {
+        sql = "SELECT key,title FROM chats ORDER BY id";
+    }
+    let opened = std.sqlite.cursor(db, sql, []);
+    if !opened.ok {
+        return ::Err(opened.error);
+    }
+    defer std.sqlite.finish(opened.value);
+    var count = 0;
+    while true {
+        let row = std.sqlite.next(opened.value);
+        if !row.ok {
+            return ::Err(row.error);
+        }
+        if row.done {
+            return ::Ok(count);
+        }
+        var line = "";
+        if chats {
+            line = inbox.store.chat_json(row.values[0].text, row.values[1].text);
+        } else {
+            line = inbox.store.message_json(row.values, false);
+        }
+        if !std.fs.text(file, line).ok || !std.fs.text(file, "\n").ok {
+            return ::Err("could not write archive");
+        }
+        count = count + 1;
+    }
+    return ::Ok(count);
+}
+
+pub func backup(db: std.sqlite.Database, path: String) -> std.result.Result<Int, String> {
+    let start = std.sqlite.begin_read(db);
+    if !start.ok {
+        return ::Err(start.error);
+    }
+    defer inbox.store.rollback(db);
+    let invalid = inbox.store.schema(db, false);
+    if invalid != "" {
+        return ::Err(invalid);
+    }
+    let pending = std.fs.stage(path);
+    if !pending.ok {
+        return ::Err(pending.error);
+    }
+    defer std.fs.discard(pending.value);
+    let chats = save_rows(db, pending.value, true)?;
+    let messages = save_rows(db, pending.value, false)?;
+    if chats == 0 {
+        return ::Err("no chats to export");
+    }
+    let committed = std.sqlite.commit(db);
+    if !committed.ok {
+        return ::Err(committed.error);
+    }
+    let published = std.fs.commit_new(pending.value);
+    if !published.ok {
+        return ::Err(published.error);
+    }
+    return ::Ok(chats + messages);
+}

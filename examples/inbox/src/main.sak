@@ -1,0 +1,166 @@
+import inbox.api;
+import inbox.archive;
+import inbox.client;
+import inbox.mark;
+import inbox.page;
+import inbox.sample;
+import inbox.store;
+import inbox.style;
+import std.result;
+import std.server;
+import std.sqlite;
+import std.utf8;
+
+func usage() -> Int {
+    eprint("usage: inbox DATABASE [PORT [CONNECTIONS]] | inbox DATABASE import|export ARCHIVE.jsonl");
+    return 2;
+}
+
+func archive(db: std.sqlite.Database, action: String, path: String) -> std.result.Result<Int, String> {
+    if action == "import" {
+        return inbox.archive.restore(db, path);
+    }
+    return inbox.archive.backup(db, path);
+}
+
+func process(db: std.sqlite.Database, action: String, path: String) -> Int {
+    defer std.sqlite.close(db);
+    if action == "import" {
+        let problem = inbox.store.initialize(db);
+        if problem != "" {
+            eprint(problem);
+            return 1;
+        }
+    }
+    match archive(db, action, path) {
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+        Ok(n) {
+            print(f"{n} records");
+            return 0;
+        }
+    }
+}
+
+struct Context {
+    database: String;
+    host: String;
+}
+
+func handle(r: std.server.Request, ctx: Context) -> std.server.Reply {
+    let origin = "http://" + ctx.host;
+    if get_or(r.headers, "host", "") != ctx.host || get_or(r.headers, "origin", origin) != origin ||
+        get_or(r.headers, "sec-fetch-site", "") == "cross-site" {
+        return inbox.api.problem(403, "expected this local origin");
+    }
+    let route = std.server.path(r);
+    if r.method == "GET" || r.method == "HEAD" {
+        if route == "/" {
+            return std.server.Reply { status: 200, content_type: "text/html; charset=utf-8",
+                body: encode_utf8(inbox.page.content()) };
+        }
+        if route == "/inbox.css" {
+            return std.server.Reply { status: 200, content_type: "text/css; charset=utf-8",
+                body: encode_utf8(inbox.style.content()) };
+        }
+        if route == "/inbox.js" {
+            return std.server.Reply { status: 200, content_type: "text/javascript; charset=utf-8",
+                body: encode_utf8(inbox.client.content()) };
+        }
+        if route == "/mark.svg" {
+            return std.server.Reply { status: 200, content_type: "image/svg+xml",
+                body: encode_utf8(inbox.mark.content()) };
+        }
+        if route == "/sample.jsonl" {
+            return std.server.Reply { status: 200, content_type: "application/x-ndjson; charset=utf-8",
+                body: encode_utf8(inbox.sample.content()) };
+        }
+    }
+    return inbox.api.handle(r, route, ctx.database);
+}
+
+func serve(path: String, port: Int, limit: Int) -> Int {
+    let opened = std.sqlite.open_timeout(path, 3000);
+    if !opened.ok {
+        eprint(opened.error);
+        return 1;
+    }
+    let problem = inbox.store.initialize(opened.value);
+    let closed = std.sqlite.close(opened.value);
+    if problem != "" || !closed.ok {
+        eprint(problem + closed.error);
+        return 1;
+    }
+    let server = std.server.listen(port);
+    if !server.ok {
+        eprint(server.error);
+        return 1;
+    }
+    defer std.server.close(server);
+    let ctx = Context { database: path, host: f"127.0.0.1:{server.port}" };
+    print("http://" + ctx.host);
+    flush_stdout();
+    let report = parallel_serve(server, 4, 2097152, 10000, limit, ctx, handle);
+    if !report.ok {
+        eprint(report.error);
+        return 1;
+    }
+    if report.failed > 0 {
+        eprint(f"failed HTTP replies: {report.failed}");
+    }
+    return 0;
+}
+
+func open_archive(path: String, action: String) -> std.sqlite.OpenResult {
+    if action == "export" {
+        return std.sqlite.open_readonly(path, 3000);
+    }
+    return std.sqlite.open_timeout(path, 3000);
+}
+
+func main() -> Int {
+    if arg_count() < 1 || arg_count() > 3 {
+        return usage();
+    }
+    let path = arg_at(0);
+    if path == "" || path == ":memory:" || std.utf8.starts_with(path, "file:") {
+        return usage();
+    }
+    var port = 0;
+    var limit = 0;
+    if arg_count() > 1 {
+        let action = arg_at(1);
+        if action == "import" || action == "export" {
+            if arg_count() != 3 {
+                return usage();
+            }
+            // Keep archive output away from SQLite's transient -wal, -shm and
+            // -journal files even when none of them currently exists.
+            let target = arg_at(2);
+            if !(std.utf8.ends_with(target, ".jsonl") || std.utf8.ends_with(target, ".ndjson")) {
+                return usage();
+            }
+            let opened = open_archive(path, action);
+            if !opened.ok {
+                eprint(opened.error);
+                return 1;
+            }
+            return process(opened.value, action, target);
+        }
+        let n = try_parse_int(action);
+        if !n.ok || n.value < 0 || n.value > 65535 {
+            return usage();
+        }
+        port = n.value;
+    }
+    if arg_count() > 2 {
+        let n = try_parse_int(arg_at(2));
+        if !n.ok || n.value < 1 {
+            return usage();
+        }
+        limit = n.value;
+    }
+    return serve(path, port, limit);
+}

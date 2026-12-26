@@ -1,0 +1,233 @@
+// All writes, including a whole archive import, happen inside one transaction.
+import std.json;
+import std.json_field;
+import std.result;
+import std.sqlite;
+
+pub func rollback(db: std.sqlite.Database) {
+    if std.sqlite.in_transaction(db) {
+        std.sqlite.rollback(db);
+    }
+}
+
+pub func schema(db: std.sqlite.Database, create: Bool) -> String {
+    if !std.sqlite.in_transaction(db) {
+        return "expected a transaction";
+    }
+    let tag = std.sqlite.query(db, "PRAGMA application_id", [], 1);
+    let version = std.sqlite.query(db, "PRAGMA user_version", [], 1);
+    if !tag.ok || !version.ok || len(tag.rows) != 1 || len(version.rows) != 1 {
+        return "cannot read database metadata";
+    }
+    let code = tag.rows[0][0].i;
+    let v = version.rows[0][0].i;
+    if code == 1396785737 && v == 1 {
+        return "";
+    }
+    if !create || code != 0 || v != 0 {
+        return "not an Inbox v1 database";
+    }
+    let tables = std.sqlite.query(db, "SELECT count(*) FROM sqlite_master", [], 1);
+    if !tables.ok || len(tables.rows) != 1 || tables.rows[0][0].i != 0 {
+        return "refusing to initialize an unrelated database";
+    }
+    for sql in [
+        """CREATE TABLE chats(
+            id INTEGER PRIMARY KEY,
+            key TEXT UNIQUE NOT NULL,
+            title TEXT NOT NULL
+        )""",
+        """CREATE TABLE messages(
+            seq INTEGER PRIMARY KEY,
+            key TEXT UNIQUE NOT NULL,
+            chat TEXT NOT NULL REFERENCES chats(key),
+            who TEXT NOT NULL,
+            body TEXT NOT NULL,
+            stamp INTEGER NOT NULL,
+            mine INTEGER NOT NULL CHECK(mine IN (0,1)),
+            unread INTEGER NOT NULL CHECK(unread IN (0,1) AND mine + unread <= 1)
+        )""",
+        "CREATE INDEX history ON messages(chat,seq)",
+        "CREATE INDEX unread_messages ON messages(chat,seq) WHERE unread=1",
+        "PRAGMA application_id=1396785737",
+        "PRAGMA user_version=1"
+    ] {
+        let step = std.sqlite.exec(db, sql, []);
+        if !step.ok {
+            return step.error;
+        }
+    }
+    return "";
+}
+
+pub func initialize(db: std.sqlite.Database) -> String {
+    let start = std.sqlite.begin(db);
+    if !start.ok {
+        return start.error;
+    }
+    defer rollback(db);
+    let error = schema(db, true);
+    if error != "" {
+        return error;
+    }
+    let probe = std.sqlite.query(db, """
+        SELECT c.id,c.key,c.title,m.seq,m.key,m.chat,m.who,m.body,m.stamp,m.mine,m.unread
+        FROM chats c, messages m LIMIT 0
+    """, [], 0);
+    if !probe.ok {
+        return probe.error;
+    }
+    return std.sqlite.commit(db).error;
+}
+
+pub func valid_key(key: String) -> Bool {
+    if len(key) < 1 || len(key) > 80 {
+        return false;
+    }
+    for i in 0..len(key) {
+        let c = byte_at(key, i);
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 95) {
+            return false;
+        }
+    }
+    return true;
+}
+
+func key_of(v: std.json.Value, field: String) -> std.result.Result<String, String> {
+    let key = std.json_field.string(v, field)?;
+    if !valid_key(key) {
+        return ::Err("invalid key in " + field);
+    }
+    return ::Ok(key);
+}
+
+func field_text(v: std.json.Value, field: String, max_bytes: Int) -> std.result.Result<String, String> {
+    let value = std.json_field.string(v, field)?;
+    if len(value) > max_bytes || trim(value) == "" {
+        return ::Err("empty or oversized " + field);
+    }
+    return ::Ok(value);
+}
+
+func bit(flag: Bool) -> std.sqlite.Value {
+    if flag {
+        return std.sqlite.integer(1);
+    }
+    return std.sqlite.integer(0);
+}
+
+pub struct Batch {
+    chats: std.sqlite.Statement;
+    messages: std.sqlite.Statement;
+}
+
+pub func prepare(db: std.sqlite.Database) -> std.result.Result<Batch, String> {
+    if !std.sqlite.in_transaction(db) {
+        return ::Err("expected a transaction");
+    }
+    // Skip an identical replay. A reused key with different content still
+    // reaches the UNIQUE constraint. Read state is local and never rewound.
+    let chat = std.sqlite.prepare_exec(db, """
+        INSERT INTO chats(key,title) SELECT ?1,?2
+        WHERE NOT EXISTS (SELECT 1 FROM chats WHERE key=?1 AND title=?2)
+    """);
+    if !chat.ok {
+        return ::Err(chat.error);
+    }
+    let message = std.sqlite.prepare_exec(db, """
+        INSERT INTO messages(key,chat,who,body,stamp,mine,unread)
+        SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS (
+            SELECT 1 FROM messages WHERE key=?1 AND chat=?2 AND who=?3
+            AND body=?4 AND stamp=?5 AND mine=?6
+        )
+    """);
+    if !message.ok {
+        std.sqlite.finalize(chat.value);
+        return ::Err(message.error);
+    }
+    return ::Ok(Batch { chats: chat.value, messages: message.value });
+}
+
+pub func finish(batch: Batch) {
+    std.sqlite.finalize(batch.chats);
+    std.sqlite.finalize(batch.messages);
+}
+
+func inserted(step: std.sqlite.Status) -> std.result.Result<Bool, String> {
+    if step.ok {
+        return ::Ok(true);
+    }
+    if step.code == 19 {
+        return ::Err("conflicting key or missing chat");
+    }
+    return ::Err("database write failed");
+}
+
+pub func put(batch: Batch, line: String) -> std.result.Result<Bool, String> {
+    if len(line) > 65536 {
+        return ::Err("record exceeds 65536 bytes");
+    }
+    let parsed = std.json.parse(line);
+    if !parsed.ok {
+        return ::Err(f"invalid JSON at byte {parsed.offset}");
+    }
+    let v = parsed.value;
+    let kind = std.json_field.string(v, "kind")?;
+    let key = key_of(v, "key")?;
+    if kind == "chat" {
+        let title = field_text(v, "title", 180)?;
+        return inserted(std.sqlite.execute(batch.chats, [std.sqlite.text(key), std.sqlite.text(title)]));
+    }
+    if kind != "message" {
+        return ::Err("unknown record kind");
+    }
+    let chat = key_of(v, "chat")?;
+    let author = field_text(v, "who", 180)?;
+    let text = field_text(v, "text", 8192)?;
+    let stamp = std.json_field.integer(v, "at")?;
+    let mine = std.json_field.boolean(v, "mine")?;
+    let unread = std.json_field.boolean(v, "unread")?;
+    if stamp < 0 || stamp > 253402300799999 || mine && unread {
+        return ::Err("invalid timestamp or unread flag");
+    }
+    return inserted(std.sqlite.execute(batch.messages, [std.sqlite.text(key), std.sqlite.text(chat),
+                std.sqlite.text(author), std.sqlite.text(text), std.sqlite.integer(stamp), bit(mine), bit(unread)]));
+}
+
+pub func mark_read(db: std.sqlite.Database, body: String) -> std.result.Result<Bool, String> {
+    let doc = std.json.parse(body);
+    if !doc.ok {
+        return ::Err("invalid read marker");
+    }
+    let chat = key_of(doc.value, "chat")?;
+    let through = std.json_field.integer(doc.value, "through")?;
+    let args = [std.sqlite.text(chat), std.sqlite.integer(through)];
+    let known = std.sqlite.query(db, "SELECT 1 FROM messages WHERE chat=? AND seq=?", args, 1);
+    if !known.ok {
+        return ::Err("database read failed");
+    }
+    if len(known.rows) == 0 {
+        return ::Err("unknown read marker");
+    }
+    return inserted(std.sqlite.exec(db, "UPDATE messages SET unread=0 WHERE chat=? AND seq<=? AND unread=1", args));
+}
+
+pub func chat_json(key: String, title: String) -> String {
+    return "{\"kind\":\"chat\",\"key\":" + std.json.quote(key) + ",\"title\":" + std.json.quote(title) + "}";
+}
+
+// All readers use these columns. seq is a local cursor, never the identity
+// used to reconcile a record with a backup created on another machine.
+pub func columns() -> String {
+    return "SELECT seq,key,chat,who,body,stamp,mine,unread FROM messages ";
+}
+
+pub func message_json(row: Array<std.sqlite.Value>, with_seq: Bool) -> String {
+    var local = "";
+    if with_seq {
+        local = ",\"seq\":" + str(row[0].i);
+    }
+    return join(["{\"kind\":\"message\",\"key\":", std.json.quote(row[1].text), ",\"chat\":", std.json.quote(row[2].text),
+            ",\"who\":", std.json.quote(row[3].text), ",\"text\":", std.json.quote(row[4].text), ",\"at\":", str(row[5].i),
+            ",\"mine\":", str(row[6].i == 1), ",\"unread\":", str(row[7].i == 1), local, "}"], "");
+}

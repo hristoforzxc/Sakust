@@ -1,0 +1,406 @@
+pub func content() -> String {
+    return """'use strict';
+const $ = id => document.getElementById(id);
+const mobile = matchMedia('(max-width:720px)');
+const encoder = new TextEncoder();
+const clock = new Intl.DateTimeFormat('ru-RU', {hour:'2-digit', minute:'2-digit'});
+const calendar = new Intl.DateTimeFormat('ru-RU', {day:'numeric', month:'long', year:'numeric'});
+const shortDate = new Intl.DateTimeFormat('ru-RU', {day:'numeric', month:'short'});
+const drafts = new Map();
+const sends = new Map();
+const pending = new Set();
+let chats = [], active = '', rows = [], onlyChats = false, onlyRows = false;
+let requestId = 0, listId = 0, navigation = 0, searchTimer, noticeTimer, dialogMode, modalRecord;
+let paging = false, refreshing = false, connected = true, pinned = true, loading = 0;
+
+function make(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+function toast(text) {
+  clearTimeout(noticeTimer);
+  $('notice').textContent = text;
+  $('notice').hidden = false;
+  noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 4500);
+}
+function failed(error) { toast(error.message || 'Не удалось выполнить запрос'); }
+function status(online) {
+  if (connected === online) return;
+  connected = online;
+  $('connection').classList.toggle('offline', !online);
+  $('state').textContent = online ? 'Локально' : 'Нет связи';
+}
+async function request(path, data, raw = false) {
+  const options = {cache:'no-store', credentials:'omit', redirect:'error'};
+  if (data !== undefined) {
+    options.method = 'POST';
+    options.headers = {'X-Inbox':'1', 'Content-Type':typeof data === 'string' ? 'application/x-ndjson' : 'application/json'};
+    options.body = typeof data === 'string' ? data : JSON.stringify(data);
+  }
+  let response;
+  try { response = await fetch(path, options); }
+  catch { status(false); throw new Error('Нет связи с приложением. Проверьте, запущен ли Inbox.'); }
+  status(true);
+  if (!response.ok) {
+    let detail = '';
+    try { detail = (await response.json()).error; } catch {}
+    if (response.status === 413) throw new Error('Архив больше 2 МиБ. Используйте команду inbox в терминале.');
+    if (response.status === 409) throw new Error('Запись уже существует с другим содержимым или отсутствует её чат.');
+    if (response.status === 503) throw new Error('База занята. Повторите через несколько секунд.');
+    const match = /^line (\d+)/.exec(detail);
+    if (match) throw new Error('Проверьте строку ' + match[1] + ' в архиве. Изменения отменены.');
+    throw new Error('Ошибка запроса (' + response.status + '). Обновите страницу.');
+  }
+  return raw ? response.blob() : response.json();
+}
+function face(node, chat) {
+  const names = chat.title.trim().split(/\s+/u);
+  node.className = 'face t' + ((chat.id - 1) % 6);
+  node.textContent = names.slice(0,2).map(name => Array.from(name)[0]).join('').toLocaleUpperCase('ru').slice(0,4);
+  node.setAttribute('aria-hidden','true');
+}
+function current() { return chats.find(c => c.key === active); }
+function chatTime(t) {
+  const date = new Date(t);
+  return date.toDateString() === new Date().toDateString() ? clock.format(t) : shortDate.format(t).replace('.', '');
+}
+function findChat() {
+  const needle = $('filter').value.trim().toLocaleLowerCase('ru');
+  const list = $('chats');
+  list.replaceChildren();
+  const sum = chats.reduce((s,c) => s+c.unread, 0);
+  $('count').textContent = sum || '';
+  $('all').setAttribute('aria-pressed', String(!onlyChats));
+  $('unread').setAttribute('aria-pressed', String(onlyChats));
+  for (const chat of chats) {
+    if ((onlyChats && !chat.unread) || !chat.title.toLocaleLowerCase('ru').includes(needle)) continue;
+    const button = make('button','room');
+    const photo = make('span');
+    face(photo,chat);
+    const info = make('span','label');
+    info.append(make('strong','',chat.title), make('time','',chat.last ? chatTime(chat.at) : ''));
+    info.append(make('span','preview' + (chat.unread ? ' has-unread' : ''), chat.preview || 'Пока нет сообщений'));
+    if (chat.unread) info.append(make('span','badge',chat.unread));
+    button.setAttribute('aria-current', String(active === chat.key));
+    button.append(photo,info);
+    button.onclick = () => openChat(chat.key, true).catch(failed);
+    list.append(button);
+  }
+  if (!list.childElementCount) {
+    list.append(make('p','blank',!chats.length ? 'Создайте первый чат или импортируйте архив JSONL.' : needle ? 'Чат не найден' : 'Всё прочитано'));
+    if (!chats.length && mobile.matches) {
+      const example = make('button','empty','Открыть пример');
+      example.onclick = () => $('example').click();
+      list.append(example);
+    }
+  }
+}
+function header() {
+  const chat = current();
+  if (!chat) return;
+  face($('face'),chat);
+  $('title').textContent = chat.title;
+  document.title = chat.title + ' · Беседы';
+  $('summary').textContent = chat.unread ? 'Непрочитанных сообщений — ' + chat.unread : chat.last ? 'Все сообщения прочитаны' : 'Новый чат';
+  const newer = chat.last > (rows.at(-1)?.seq || 0);
+  $('latest').hidden = !newer || !$('tools').hidden || paging;
+  $('read').hidden = newer || !chat.unread || !rows.length || !$('tools').hidden;
+  $('send').disabled = pending.has(active) || !$('draft').value.trim();
+}
+function highlight(node, text, term) {
+  if (!term) { node.textContent = text; return; }
+  let pos = 0, at;
+  while ((at = text.indexOf(term, pos)) >= 0) {
+    node.append(text.slice(pos, at), make('mark','',term));
+    pos = at + term.length;
+  }
+  node.append(text.slice(pos));
+}
+function draw(term, more, older) {
+  const content = $('content');
+  const distance = content.scrollHeight - content.scrollTop;
+  const list = $('messages');
+  list.replaceChildren();
+  $('older').hidden = !more;
+  let day = '', unread = false;
+  if (!rows.length) list.append(make('p','blank',term || onlyRows ? 'Совпадений нет' : 'Сохраните первое сообщение в этом чате.'));
+  for (const row of rows) {
+    const stamp = calendar.format(row.at);
+    if (stamp !== day) {
+      day = stamp;
+      list.append(make('div','day',day));
+    }
+    if (row.unread && !unread && !term && !onlyRows) {
+      unread = true;
+      list.append(make('div','separator','Непрочитанные'));
+    }
+    const item = make('article','bubble' + (row.mine ? ' mine' : ''));
+    item.setAttribute('role','listitem');
+    if (!row.mine) {
+      const author = make('span','author');
+      highlight(author, row.who, term);
+      item.append(author);
+    }
+    const body = make('span','body');
+    body.dir='auto';
+    highlight(body, row.text, term);
+    const stampNode = make('time','',clock.format(row.at));
+    stampNode.dateTime = new Date(row.at).toISOString();
+    item.append(body, stampNode);
+    list.append(item);
+  }
+  pinned = !older;
+  header();
+  content.scrollTop = older ? content.scrollHeight - distance : content.scrollHeight;
+}
+async function historyPage(older = false) {
+  if (!active || (older && (paging || !rows.length))) return;
+  const id = ++requestId;
+  paging = true;
+  $('older').disabled = true;
+  const term = $('query').value;
+  const query = new URLSearchParams({chat:active, before:older ? rows[0].seq : 0, q:term, unread:onlyRows ? 1 : 0});
+  try {
+    const data = await request('/api/messages?' + query);
+    if (id !== requestId) return;
+    rows = data.items.reverse().concat(older ? rows : []);
+    draw(term, data.more, older);
+  } finally {
+    if (id === requestId) { paging = false; $('older').disabled = false; header(); }
+  }
+}
+function resetSearch() {
+  clearTimeout(searchTimer);
+  $('tools').hidden = true;
+  $('query').value = '';
+  onlyRows = false;
+  $('only').setAttribute('aria-pressed','false');
+  $('search').setAttribute('aria-expanded','false');
+}
+function sizeDraft() {
+  const field = $('draft');
+  field.style.height = 'auto';
+  field.style.height = Math.min(155,field.scrollHeight) + 'px';
+  $('send').disabled = pending.has(active) || !field.value.trim();
+}
+async function openChat(key, enter) {
+  ++navigation;
+  if (active) drafts.set(active, $('draft').value);
+  active = key;
+  rows = [];
+  resetSearch();
+  $('draft').value = drafts.get(active) || '';
+  $('thread').hidden = false;
+  $('welcome').hidden = true;
+  $('older').hidden = true;
+  $('messages').replaceChildren();
+  if (enter) $('app').classList.add('inside');
+  sizeDraft();
+  header();
+  findChat();
+  await historyPage();
+}
+async function refresh(preferred, force = false, view = navigation) {
+  ++loading;
+  try { await loadChats(preferred, force, view); }
+  finally { --loading; }
+}
+async function loadChats(preferred, force, view) {
+  const id = ++listId;
+  const all = [];
+  let page;
+  do {
+    page = await request('/api/chats?after=' + (all.length ? all.at(-1).id : 0));
+    if (id !== listId) return;
+    all.push(...page.items);
+  } while (page.more);
+  all.sort((a,b) => b.last - a.last || b.id - a.id);
+  const previous = current();
+  const changed = JSON.stringify(chats) !== JSON.stringify(all);
+  chats = all;
+  if (!chats.length) { active = ''; findChat(); $('welcome').hidden = false; $('thread').hidden = true; return; }
+  if (view !== navigation) { preferred = null; force = false; }
+  if (preferred && chats.some(c => c.key === preferred)) return openChat(preferred,true);
+  if (!current()) return openChat(chats[0].key,false);
+  if (changed || force) { findChat(); header(); }
+  const affected = previous && (previous.last !== current().last || previous.unread !== current().unread);
+  const nearBottom = $('content').scrollHeight - $('content').scrollTop - $('content').clientHeight < 90;
+  if (force || (affected && nearBottom && !paging && $('tools').hidden)) await historyPage();
+}
+function uuid() { return crypto.randomUUID(); }
+function valid(value,max) { return value.trim() && encoder.encode(value).length <= max; }
+function dialog(mode) {
+  dialogMode = mode;
+  modalRecord = null;
+  const chat = mode === 'chat';
+  $('details').reset();
+  $('issue').hidden = true;
+  $('body-label').hidden = chat;
+  $('body').required = !chat;
+  $('modal-title').textContent = chat ? 'Создать чат' : 'Входящее сообщение';
+  $('prompt').textContent = chat ? 'Название чата' : 'Автор';
+  $('confirm').textContent = chat ? 'Создать' : 'Добавить';
+  $('modal').showModal();
+}
+$('details').onsubmit = async e => {
+  e.preventDefault();
+  if ($('confirm').disabled) return;
+  const title = $('name').value.trim(), body = $('body').value;
+  const view = navigation;
+  const isChat = dialogMode === 'chat';
+  $('confirm').disabled = true;
+  $('issue').hidden = true;
+  try {
+    if (!valid(title,180)) throw new Error('Укажите имя длиной до 180 байт.');
+    if (!isChat && !valid(body,8192)) throw new Error('Укажите текст длиной до 8192 байт.');
+    if (!modalRecord || modalRecord.title !== title || modalRecord.body !== body) {
+      const record = isChat ? {kind:'chat', key:uuid(), title} :
+        {kind:'message', key:uuid(), chat:active, who:title, text:body, at:Date.now(), mine:false, unread:true};
+      modalRecord = {title,body,record};
+    }
+    const record = modalRecord.record;
+    await request('/api/records',record);
+    $('modal').close();
+    $('filter').value = '';
+    onlyChats = false;
+    await refresh(isChat ? record.key : record.chat, true, view);
+    if (!mobile.matches && active === (isChat ? record.key : record.chat)) $('draft').focus();
+  } catch (error) {
+    if ($('modal').open) { $('issue').textContent = error.message; $('issue').hidden = false; }
+    else failed(error);
+  } finally { $('confirm').disabled = false; }
+};
+$('compose').onsubmit = async e => {
+  e.preventDefault();
+  const chat = active, text = $('draft').value;
+  if (!chat || pending.has(chat) || !text.trim()) return;
+  if (!valid(text,8192)) return toast('Сообщение длиннее 8192 байт. Разделите его на части.');
+  if (sends.get(chat)?.text !== text) {
+    sends.set(chat, {kind:'message',key:uuid(),chat,who:'Я',text,at:Date.now(),mine:true,unread:false});
+  }
+  pending.add(chat);
+  sizeDraft();
+  try {
+    await request('/api/records',sends.get(chat));
+    sends.delete(chat);
+    if (drafts.get(chat) === text) drafts.delete(chat);
+    if (active === chat) {
+      if ($('draft').value === text) $('draft').value = '';
+      resetSearch();
+      $('draft').focus();
+    }
+    await refresh(null, active === chat);
+  } catch (error) { failed(error); }
+  finally { pending.delete(chat); sizeDraft(); }
+};
+$('read').onclick = async () => {
+  if (!rows.length) return;
+  const chat = active, through = rows.at(-1).seq;
+  try {
+    await request('/api/read',{chat,through});
+    await refresh(null,active === chat);
+  } catch (error) { failed(error); }
+};
+async function importText(data, view) {
+  const info = await request('/api/records',data);
+  onlyChats = false;
+  $('filter').value = '';
+  const first = JSON.parse(data.split('\n',1)[0]);
+  await refresh(first.kind === 'chat' ? first.key : first.chat, true, view);
+  toast('Записей обработано — ' + info.records);
+}
+$('download').onclick = async () => {
+  const key = active;
+  try {
+    const file = await request('/api/archive?chat=' + encodeURIComponent(key), undefined, true);
+    const link = make('a');
+    link.href = URL.createObjectURL(file);
+    link.download = 'inbox-' + key + '.jsonl';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  } catch (error) { failed(error); }
+};
+$('import').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const view = navigation;
+  const file = $('file').files[0];
+  $('file').value = '';
+  if (!file) return;
+  try {
+    if (file.size > 2097152) throw new Error('Для файлов больше 2 МиБ используйте inbox в терминале.');
+    const data = new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
+    await importText(data, view);
+  } catch (error) { failed(error); }
+};
+$('example').onclick = async () => {
+  const view = navigation;
+  try { await importText(await (await request('/sample.jsonl',undefined,true)).text(), view); }
+  catch (error) { failed(error); }
+};
+$('new').onclick = $('create').onclick = () => dialog('chat');
+$('incoming').onclick = () => dialog('incoming');
+$('close').onclick = () => $('modal').close();
+$('back').onclick = () => { ++navigation; $('app').classList.remove('inside'); };
+$('all').onclick = () => { onlyChats = false; findChat(); };
+$('unread').onclick = () => { onlyChats = true; findChat(); };
+$('filter').oninput = findChat;
+$('draft').oninput = () => { drafts.set(active, $('draft').value); sizeDraft(); };
+$('draft').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !mobile.matches) {
+    e.preventDefault();
+    $('compose').requestSubmit();
+  }
+};
+$('older').onclick = () => historyPage(true).catch(failed);
+$('latest').onclick = () => historyPage().catch(failed);
+$('content').onscroll = () => {
+  const el = $('content');
+  if (el.clientHeight) pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 2;
+};
+new ResizeObserver(() => {
+  const el = $('content');
+  if (pinned && el.clientHeight) el.scrollTop = el.scrollHeight;
+}).observe($('content'));
+$('query').oninput = () => {
+  ++requestId;
+  clearTimeout(searchTimer);
+  $('older').hidden = true;
+  searchTimer = setTimeout(() => historyPage().catch(failed),150);
+};
+$('only').onclick = () => {
+  clearTimeout(searchTimer);
+  onlyRows = !onlyRows;
+  $('only').setAttribute('aria-pressed', String(onlyRows));
+  historyPage().catch(failed);
+};
+$('cancel').onclick = () => { resetSearch(); historyPage().catch(failed); $('search').focus(); };
+$('search').onclick = () => {
+  if (!$('tools').hidden) return $('cancel').click();
+  $('tools').hidden = false;
+  $('read').hidden = true;
+  $('latest').hidden = true;
+  $('search').setAttribute('aria-expanded','true');
+  $('query').focus();
+};
+document.addEventListener('keydown', e => {
+  if ($('modal').open || !active || !$('thread').getClientRects().length) return;
+  if (e.key === 'Escape' && !$('tools').hidden) $('cancel').click();
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    if ($('tools').hidden) $('search').click();
+    $('query').select();
+  }
+});
+mobile.addEventListener('change', () => { findChat(); sizeDraft(); });
+refresh().catch(failed);
+setInterval(async () => {
+  if (document.hidden || refreshing || loading || $('modal').open || pending.size || paging) return;
+  refreshing = true;
+  try { await refresh(); } catch (error) { if (connected) failed(error); }
+  finally { refreshing = false; }
+}, 5000);""";
+}

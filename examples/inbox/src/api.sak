@@ -1,0 +1,268 @@
+import inbox.store;
+import std.json;
+import std.result;
+import std.search;
+import std.server;
+import std.sqlite;
+
+pub func problem(status: Int, detail: String) -> std.server.Reply {
+    return std.server.reply_json(status, "{\"error\":" + std.json.quote(detail) + "}");
+}
+
+func database_error(code: Int) -> std.server.Reply {
+    if code == 5 || code == 6 {
+        return problem(503, "database busy");
+    }
+    return problem(500, "database error");
+}
+
+func page(items: Array<String>, more: Bool) -> std.server.Reply {
+    return std.server.reply_json(200, join(["{\"items\":[", join(items, ","), "],\"more\":", str(more), "}"], ""));
+}
+
+func number(r: std.server.Request, name: String) -> Int {
+    let param = std.server.param(r, name);
+    if param.ok {
+        let n = try_parse_int(param.value);
+        if n.ok && n.value >= 0 && n.value <= 9007199254740991 {
+            return n.value;
+        }
+    }
+    return -1;
+}
+
+func chats(db: std.sqlite.Database, r: std.server.Request) -> std.server.Reply {
+    let after = number(r, "after");
+    if after < 0 {
+        return problem(400, "invalid chat cursor");
+    }
+    let result = std.sqlite.query(db, """
+        SELECT c.id, c.key, c.title,
+               COALESCE(m.seq,0), COALESCE(m.stamp,0), COALESCE(substr(m.body,1,120),''),
+               (SELECT count(*) FROM messages n WHERE n.chat=c.key AND n.unread=1)
+        FROM chats c LEFT JOIN messages m ON m.seq=(
+            SELECT seq FROM messages x WHERE x.chat=c.key ORDER BY seq DESC LIMIT 1
+        )
+        WHERE c.id>? ORDER BY c.id LIMIT 65
+    """, [std.sqlite.integer(after)], 65);
+    if !result.ok {
+        return database_error(result.code);
+    }
+    var items: Array<String> = [];
+    for row in result.rows {
+        if len(items) == 64 {
+            return page(items, true);
+        }
+        push(items, join(["{\"id\":", str(row[0].i), ",\"key\":", std.json.quote(row[1].text),
+                    ",\"title\":", std.json.quote(row[2].text), ",\"last\":", str(row[3].i), ",\"at\":", str(row[4].i),
+                    ",\"preview\":", std.json.quote(row[5].text), ",\"unread\":", str(row[6].i), "}"], ""));
+    }
+    return page(items, false);
+}
+
+func messages(db: std.sqlite.Database, r: std.server.Request, chat: String) -> std.server.Reply {
+    let before = number(r, "before");
+    let unread = number(r, "unread");
+    let term = std.server.param(r, "q");
+    if before < 0 || unread < 0 || unread > 1 || !term.ok || len(term.value) > 512 {
+        return problem(400, "invalid message query");
+    }
+    var sql = inbox.store.columns() + "WHERE chat=?";
+    var args = [std.sqlite.text(chat)];
+    if before > 0 {
+        sql = sql + " AND seq<?";
+        push(args, std.sqlite.integer(before));
+    }
+    if unread == 1 {
+        sql = sql + " AND unread=1";
+    }
+    if term.value != "" {
+        sql = sql + " AND (instr(body,?)>0 OR instr(who,?)>0)";
+        push(args, std.sqlite.text(term.value));
+        push(args, std.sqlite.text(term.value));
+    }
+    let result = std.sqlite.query(db, sql + " ORDER BY seq DESC LIMIT 41", args, 41);
+    if !result.ok {
+        return database_error(result.code);
+    }
+    var items: Array<String> = [];
+    for row in result.rows {
+        if len(items) == 40 {
+            return page(items, true);
+        }
+        push(items, inbox.store.message_json(row, true));
+    }
+    return page(items, false);
+}
+
+// The HTTP archive is small enough to import in one request. The command-line
+// path streams arbitrary histories in one transaction without holding all rows.
+func download(db: std.sqlite.Database, chat: String, title: String) -> std.server.Reply {
+    let sql = inbox.store.columns() + "WHERE chat=? ORDER BY seq";
+    let opened = std.sqlite.cursor(db, sql, [std.sqlite.text(chat)]);
+    if !opened.ok {
+        return database_error(opened.code);
+    }
+    defer std.sqlite.finish(opened.value);
+    var parts = [inbox.store.chat_json(chat, title), "\n"];
+    var size = len(parts[0]) + 1;
+    while true {
+        let row = std.sqlite.next(opened.value);
+        if !row.ok {
+            return database_error(row.code);
+        }
+        if row.done {
+            break;
+        }
+        let line = inbox.store.message_json(row.values, false);
+        size = size + len(line) + 1;
+        if size > 2097152 {
+            return problem(413, "use the command-line archive for more than 2 MiB");
+        }
+        push(parts, line);
+        push(parts, "\n");
+    }
+    return std.server.Reply { status: 200, content_type: "application/x-ndjson; charset=utf-8",
+        body: encode_utf8(join(parts, "")) };
+}
+
+func read_page(db: std.sqlite.Database, r: std.server.Request, path: String) -> std.server.Reply {
+    if path == "/api/chats" {
+        return chats(db, r);
+    }
+    let chat = std.server.param(r, "chat");
+    if !chat.ok || !inbox.store.valid_key(chat.value) {
+        return problem(400, "invalid chat key");
+    }
+    let result = std.sqlite.query(db, "SELECT title FROM chats WHERE key=?", [std.sqlite.text(chat.value)], 1);
+    if !result.ok {
+        return database_error(result.code);
+    }
+    if len(result.rows) == 0 {
+        return problem(404, "unknown chat");
+    }
+    if path == "/api/archive" {
+        return download(db, chat.value, result.rows[0][0].text);
+    }
+    return messages(db, r, chat.value);
+}
+
+func rejected(line: Int, reason: String) -> std.server.Reply {
+    if reason == "database write failed" || reason == "database read failed" {
+        return database_error(1);
+    }
+    var status = 400;
+    if reason == "conflicting key or missing chat" {
+        status = 409;
+    }
+    return problem(status, f"line {line}: {reason}");
+}
+
+func apply(db: std.sqlite.Database, body: String, path: String) -> std.server.Reply {
+    if path == "/api/read" {
+        if len(body) > 1024 {
+            return problem(413, "read marker too long");
+        }
+        match inbox.store.mark_read(db, body) {
+            Err(reason) {
+                return rejected(1, reason);
+            }
+            Ok(accepted) {
+                return std.server.reply_json(200, "{\"ok\":true}");
+            }
+        }
+    }
+    if len(body) == 0 {
+        return problem(400, "empty archive");
+    }
+    match inbox.store.prepare(db) {
+        Err(reason) {
+            return database_error(1);
+        }
+        Ok(batch) {
+            defer inbox.store.finish(batch);
+            let bytes = encode_utf8(body);
+            var start = 0;
+            var count = 0;
+            while start < len(body) {
+                var end = std.search.byte(bytes, 10, start);
+                if end < 0 {
+                    end = len(body);
+                }
+                count = count + 1;
+                var stop = end;
+                if stop > start && byte_at(bytes, stop - 1) == 13 {
+                    stop = stop - 1;
+                }
+                match inbox.store.put(batch, slice(body, start, stop)) {
+                    Err(reason) {
+                        return rejected(count, reason);
+                    }
+                    Ok(accepted) {}
+                }
+                start = end + 1;
+            }
+            return std.server.reply_json(200, "{\"records\":" + str(count) + "}");
+        }
+    }
+}
+
+func transaction(db: std.sqlite.Database, r: std.server.Request, path: String, write: Bool) -> std.server.Reply {
+    var sql = "BEGIN DEFERRED";
+    if write {
+        sql = "BEGIN IMMEDIATE";
+    }
+    let started = std.sqlite.exec(db, sql, []);
+    if !started.ok {
+        return database_error(started.code);
+    }
+    defer inbox.store.rollback(db);
+    if inbox.store.schema(db, false) != "" {
+        return database_error(1);
+    }
+    if !write {
+        return read_page(db, r, path);
+    }
+    let body = try_decode_utf8(r.body);
+    if !body.ok {
+        return problem(400, "expected UTF-8");
+    }
+    let reply = apply(db, body.value, path);
+    if reply.status != 200 {
+        return reply;
+    }
+    let done = std.sqlite.commit(db);
+    if !done.ok {
+        return database_error(done.code);
+    }
+    return reply;
+}
+
+pub func handle(r: std.server.Request, path: String, database: String) -> std.server.Reply {
+    let write = r.method == "POST";
+    if write {
+        if path != "/api/records" && path != "/api/read" {
+            return problem(404, "unknown route");
+        }
+        let media = trim(split(get_or(r.headers, "content-type", ""), ";")[0]);
+        if get_or(r.headers, "x-inbox", "") != "1" {
+            return problem(403, "expected X-Inbox header");
+        }
+        if media != "application/json" && media != "application/x-ndjson" {
+            return problem(415, "expected JSON or NDJSON");
+        }
+    } else if !(r.method == "GET" || r.method == "HEAD") ||
+        !(path == "/api/chats" || path == "/api/messages" || path == "/api/archive") {
+        return problem(404, "unknown route");
+    }
+    let opened = std.sqlite.open_existing(database, 3000);
+    if !opened.ok {
+        return database_error(opened.code);
+    }
+    let reply = transaction(opened.value, r, path, write);
+    let closed = std.sqlite.close(opened.value);
+    if !closed.ok {
+        return database_error(closed.code);
+    }
+    return reply;
+}

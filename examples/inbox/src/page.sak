@@ -1,0 +1,92 @@
+pub func content() -> String {
+    return """<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Беседы · Sakust</title>
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/inbox.css">
+<script src="/inbox.js" defer></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-find" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5m-13 7v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m2 12 5 5L17 6m-6 9 2 2 9-10"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M2 20h20"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-in" viewBox="0 0 24 24"><path d="M19 5 5 19m0-11v11h11"/></symbol>
+</svg>
+<main id="app">
+  <aside id="rail" aria-label="Мои чаты">
+    <header class="rail-head"><img src="/mark.svg" width="36" height="36" alt=""><h1>Беседы</h1>
+      <button id="new" class="icon primary" aria-label="Создать чат" title="Создать чат"><svg><use href="#i-plus"/></svg></button>
+    </header>
+    <div class="filters">
+      <label class="field"><svg><use href="#i-find"/></svg><input type="search" id="filter" placeholder="Найти чат" aria-label="Найти чат" autocomplete="off"></label>
+      <div class="tabs"><button id="all" aria-pressed="true">Все</button><button id="unread" aria-pressed="false">Непрочитанные <span id="count"></span></button></div>
+    </div>
+    <nav id="chats" aria-label="Чаты"></nav>
+    <footer>
+      <button id="import" class="flat" title="Импортировать JSON Lines"><svg><use href="#i-upload"/></svg>Импорт</button>
+      <input id="file" type="file" accept=".jsonl,.ndjson,application/x-ndjson" hidden>
+      <span id="connection" title="Данные хранятся в локальной базе SQLite"><i></i><span id="state">Локально</span></span>
+    </footer>
+  </aside>
+  <section id="welcome" aria-labelledby="start-title">
+    <div class="welcome-copy"><img src="/mark.svg" width="60" height="60" alt="">
+      <h2 id="start-title">Ваши беседы под рукой</h2>
+      <p>Создайте чат или откройте архив JSONL. Все записи останутся на этом компьютере.</p>
+      <div class="actions"><button class="primary" id="create">Создать чат</button><button id="example">Открыть пример</button></div>
+    </div>
+  </section>
+  <section id="thread" hidden aria-labelledby="title">
+    <header class="top">
+      <button class="icon mobile" id="back" aria-label="К чатам"><svg><use href="#i-back"/></svg></button>
+      <div id="face" class="face"></div><div class="identity"><h2 id="title"></h2><span id="summary"></span></div>
+      <button class="icon" id="search" title="Поиск в чате (Ctrl+F)" aria-label="Поиск в чате" aria-expanded="false"><svg><use href="#i-find"/></svg></button>
+      <button class="icon" id="download" title="Скачать чат в JSONL" aria-label="Скачать чат"><svg><use href="#i-download"/></svg></button>
+    </header>
+    <div id="tools" hidden>
+      <label class="field"><svg><use href="#i-find"/></svg><input id="query" type="search" maxlength="128" placeholder="Текст или автор" aria-label="Текст или автор" autocomplete="off"></label>
+      <button id="only" aria-pressed="false">Непрочитанные</button>
+      <button id="cancel" class="icon" aria-label="Закрыть поиск"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="content" id="content" tabindex="0" aria-label="История сообщений">
+      <div id="timeline">
+        <button id="older" hidden><svg><use href="#i-up"/></svg>Показать предыдущие</button>
+        <div id="messages" role="list"></div>
+      </div>
+    </div>
+    <div class="bottom">
+      <button id="latest" class="small" hidden>К новым сообщениям</button>
+      <button id="read" class="small" hidden><svg><use href="#i-check"/></svg>Отметить прочитанными</button>
+      <form id="compose">
+        <button type="button" id="incoming" class="icon" aria-label="Добавить входящее сообщение" title="Добавить входящее сообщение"><svg><use href="#i-in"/></svg></button>
+        <textarea id="draft" rows="1" maxlength="8192" aria-label="Новое сообщение" placeholder="Написать сообщение…"></textarea>
+        <button type="submit" class="icon primary" id="send" aria-label="Сохранить сообщение" title="Сохранить в этом чате"><svg><use href="#i-save"/></svg></button>
+      </form>
+      <div class="hint"><svg><use href="#i-laptop"/></svg>Сохраняется только на этом компьютере</div>
+    </div>
+  </section>
+</main>
+<dialog id="modal" aria-labelledby="modal-title"><form id="details">
+  <div class="dialog-head"><h2 id="modal-title">Создать чат</h2><button type="button" class="icon" id="close" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></div>
+  <label><span id="prompt">Название</span><input id="name" maxlength="180" required autocomplete="off" autofocus></label>
+  <label id="body-label" hidden>Сообщение<textarea id="body" maxlength="8192" rows="4"></textarea></label>
+  <p id="issue" role="alert" hidden></p>
+  <button class="primary" type="submit" id="confirm">Создать</button>
+</form></dialog>
+<div id="notice" role="status" hidden></div>
+</body>
+</html>""";
+}
