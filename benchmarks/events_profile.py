@@ -2,6 +2,7 @@
 
 from argparse import ArgumentParser
 import os
+import re
 from pathlib import Path
 from statistics import median
 import subprocess
@@ -29,14 +30,21 @@ def report(title, body):
         print(f'::notice title={title}::' + body.replace('%', '%25').replace('\n', '%0A'))
 
 
-def profile(folder, rows):
+def profile(folder, rows, previous=None):
     c = folder / 'events.c'
     emitted(ROOT, c, SAK)
     commands = {}
-    for compiler, label, flags in variants():
+    prior = folder / 'previous.c'
+    configs = [(cc, label, flags, c) for cc, label, flags in variants()]
+    if previous:
+        # Compile the same .sak file with an older compiler in this job. A
+        # different VM or processor can obscure backend changes of this size.
+        emitted(previous.resolve(), prior, SAK)
+        configs.extend((cc, 'previous', ['-O2'], prior) for cc in ['gcc', 'clang'])
+    for compiler, label, flags, unit in configs:
         name = f'{compiler}-{label}'
         exe = folder / name
-        subprocess.run([compiler, '-std=c11', *flags, c, '-lm', '-o', exe], check=True, timeout=90)
+        subprocess.run([compiler, '-std=c11', *flags, unit, '-lm', '-o', exe], check=True, timeout=90)
         commands[name] = exe
     check_inputs(commands, folder)
     order = schedule(list(commands), len(commands))
@@ -57,22 +65,34 @@ def profile(folder, rows):
     header = f'{rows} events, median ms over {len(order)} runs, ' + ', '.join(CASES)
     report('Event optimizer comparison', '\n'.join([header, *(f'{name:28} ' + ' '.join(t)
                                                            for name, t in times.items())]))
-    for compiler in ('gcc', 'clang'):
-        assembly = folder / f'{compiler}.s'
-        subprocess.run([compiler, '-std=c11', '-O2', '-S', '-masm=intel', c, '-o', assembly],
+    for compiler, label, flags, unit in configs:
+        if label not in ('O2', 'previous'):
+            continue
+        assembly = folder / f'{compiler}-{label}.s'
+        subprocess.run([compiler, '-std=c11', '-O2', '-S', '-masm=intel', unit, '-o', assembly],
                        check=True, timeout=90)
         lines = assembly.read_text().splitlines()
         # Show the loop near the payload size test in the CI trace, if retained.
         hit = next((i for i, line in enumerate(lines) if '16777216' in line or '16777217' in line), None)
         if hit is not None:
-            report(compiler + ' event loop', '\n'.join(lines[max(0, hit - 35):hit + 65]))
+            # GCC sometimes splits the body into another basic block several
+            # hundred lines below its header. Include its continuation as well.
+            report(compiler + '-' + label + ' event loop', '\n'.join(lines[max(0, hit - 10):hit + 67]))
+            if compiler == 'gcc':
+                targets = set(re.findall(r'\b(?:jb|je|ja|jne|jbe|jae|jle|jg)\s+(\.L\d+)',
+                                         '\n'.join(lines[hit:hit + 22])))
+                for i, line in enumerate(lines[hit + 67:], hit + 67):
+                    if line.rstrip(':') in targets and any('add\t' in part or 'add ' in part for part in lines[i:i+22]):
+                        report(compiler + '-' + label + ' continuation', '\n'.join(lines[i:i + 42]))
+                        break
 
 
 if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--rows', type=int, default=1000000)
+    parser.add_argument('--previous', type=Path, help='optional previous compiler checkout')
     args = parser.parse_args()
     if args.rows < 1:
         parser.error('--rows must be positive')
     with TemporaryDirectory(prefix='events-profile-') as td:
-        profile(Path(td).resolve(), args.rows)
+        profile(Path(td).resolve(), args.rows, args.previous)

@@ -47,6 +47,33 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual((p.returncode, p.stdout), (70, b'index\n'))
             self.assertIn(b'out of bounds', p.stderr)
 
+    def test_record_write_computes_the_offset_after_rhs_resize_and_checks_the_new_bounds(self):
+        program = """
+            struct Row { n: Int; flag: Bool; }
+            func index() -> Int { print("index"); return parse_int(arg_at(0)); }
+            func grow(data: Array<Row>) -> Row {
+                print("value");
+                var items = data;
+                for i in 0..100 { push(items, Row {n: i, flag: false}); }
+                return Row {n: 1234, flag: true};
+            }
+            func main() {
+                var a: Array<Row> = [];
+                a[index()] = grow(a);
+                print(a[99].flag);
+                print(a[99].n);
+                print(a[0].n);
+            }
+        """
+        app = self.compile(program)
+        self.assertRegex(app.emit_c(), r'memcpy\(sk_tmp_\d+ \+ offsetof\(')
+        exe = build_executable(app, self.root / 'update.exe')
+        self.assertEqual(self.output(exe, '99'), 'index\nvalue\ntrue\n1234\n0\n')
+        for bad in ['-1', '100', '9223372036854775807']:
+            p = subprocess.run([exe, bad], capture_output=True, timeout=10)
+            self.assertEqual((p.returncode, p.stdout), (70, b'index\nvalue\n'))
+            self.assertIn(b'out of bounds', p.stderr)
+
     def test_slice_length_equality_and_io_use_the_view_only(self):
         exe = self.build(r'''
             func main() {

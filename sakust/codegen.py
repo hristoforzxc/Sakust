@@ -881,32 +881,39 @@ class CEmitter:
             return "sk_len"
         return "sk_map_len" if map_types(type_name) else "sk_array_len"
 
-    def _array_load(self, target: str, index: str, value: str, type_name: str) -> None:
-        """Keep small numeric records in registers, even with a byte-backed array."""
+    def _array_transfer(self, target: str, index: str, value: str, type_name: str, *, store: bool) -> None:
+        """Use individual checked field copies for small, pointer-free records."""
         layout = self.structs.get(type_name)
         c_type = self._c_type(type_name)
         if (not layout or layout.is_enum or not 2 <= len(layout.fields) <= 4
                 or any(f.resolved_type not in ('Int', 'Float', 'Bool') for f in layout.fields)):
-            self._line(f"sk_array_get({target}, {index}, &{value}, sizeof({c_type}));")
+            if store:
+                self._line(f"sk_array_set({target}, {index}, &{value}, sizeof({value}));")
+            else:
+                self._line(f"sk_array_get({target}, {index}, &{value}, sizeof({c_type}));")
             return
-        # Compute the checked address once. Use the actual C layout, never
-        # alignment assumptions or a type-punning cast. No expression runs
-        # between these copies, so a later store cannot change the snapshot.
+        # The index and the complete RHS have already been evaluated. They can
+        # have effects, including resizing this very array. Take the address
+        # here, once, and never keep it across an expression or a GC point.
         addr = self._new_temp_name()
+        qualifier = '' if store else 'const '
         self._line(f"sk_array_check_element_size({target}, sizeof({c_type}));")
-        self._line(f"const unsigned char *{addr} = {target}->data + "
+        self._line(f"{qualifier}unsigned char *{addr} = {target}->data + "
                    f"sk_array_index({target}, {index}) * sizeof({c_type});")
         for field in layout.fields:
             member = f'sk_f_{field.name}'
-            self._line(f"memcpy(&{value}.{member}, {addr} + offsetof({c_type}, {member}), "
-                       f"sizeof({value}.{member}));")
+            slot = f'{addr} + offsetof({c_type}, {member})'
+            local = f'&{value}.{member}'
+            dest, src = (slot, local) if store else (local, slot)
+            self._line(f"memcpy({dest}, {src}, sizeof({value}.{member}));")
 
     def _emit_store(self, target: str, index: ast.Expr, value: ast.Expr, is_map: bool) -> None:
         key = self._temporary(index.inferred_type, self._emit_expression(index))
         item = self._temporary(value.inferred_type, self._emit_expression(value))
-        helper = "sk_map_set" if is_map else "sk_array_set"
-        key_arg = f"&{key}" if is_map else key
-        self._line(f"{helper}({target}, {key_arg}, &{item}, sizeof({item}));")
+        if is_map:
+            self._line(f"sk_map_set({target}, &{key}, &{item}, sizeof({item}));")
+        else:
+            self._array_transfer(target, key, item, value.inferred_type, store=True)
 
     @staticmethod
     def _accumulation(statement: ast.Stmt) -> tuple[ast.Expr, ast.Expr] | None:
@@ -1540,7 +1547,7 @@ class CEmitter:
             if map_types(expression.target.inferred_type):
                 self._line(f"sk_map_get({target}, &{index}, &{value}, sizeof({c_type}));")
             else:
-                self._array_load(target, index, value, value_type)
+                self._array_transfer(target, index, value, value_type, store=False)
             self._root_slot(value_type, value)
             return value
         if isinstance(expression, ast.FieldExpr):
