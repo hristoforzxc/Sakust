@@ -6,7 +6,7 @@
 
 [Raw Linux and Windows reports with checksums](results/README.md) · [Results in Russian](../docs/comparison.ru.md#поиск-и-обработка-сообщений)
 
-On revision `84bafb7` the default Linux build scanned 300,000 short messages in 6.801 ms, compared with 14.495 ms for Rust with memchr and 16.618 ms for Rattle. The reconnect test favored Rattle at 8.252 ms and Rust release at 8.429 ms over Sakust at 9.727 ms. These are medians for entire commands. Use `python benchmarks/check_results.py` to check the archived samples and `--replay` in a full Git clone to regenerate each revision's reference data.
+On revision `65e86ce` the default Linux build scanned 300,000 short messages in 7.399 ms, compared with 13.700 ms for Rust with memchr and 16.089 ms for Rattle. In the replay test, Sakust took 8.665 ms with GCC, 5.098 ms with Clang and 4.837 ms with Zig targeting musl. Rust release took 7.916 ms and Rattle took 7.230 ms. Rattle and Rust release both finished sooner than all three Sakust builds on the other two event streams. These are medians for entire commands on one runner. Use `python benchmarks/check_results.py` to check the archived samples and `--replay` in a full Git clone to regenerate each revision's reference data.
 
 ## Sakust 0.3.0 on Windows x64
 
