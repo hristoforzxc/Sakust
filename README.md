@@ -613,7 +613,11 @@ runtime error.
 once, from left to right, even when `n` is zero. Each element gets a copy
 of the value. Nested arrays and maps still share their backing storage.
 For example, `var data: Array<U8> = array_filled(4096, 0);` gives you a
-mutable 4 KiB buffer. Use `bytes_from(data)` to take an immutable snapshot.
+mutable 4 KiB buffer. Use `bytes_from(data)` for an independent snapshot.
+When you are done writing, `take_bytes(data)` returns immutable bytes and
+empties that same array, including all aliases. You can reuse the array
+immediately. The runtime can transfer its storage to the result, or copy a
+small payload to avoid retaining a large unused reservation.
 
 `Map<K,V>` takes `String`, `Bool` or any integer type as its key. A literal such as `{"tea": 2}`
 infers both types. Supply a type for `{}`. `m[k]` fails on a missing key;
@@ -872,6 +876,7 @@ language wrapper:
 | `flush_stdout()` | `() → Unit` | Flushes buffered output before waiting for a peer. A flush failure is a runtime error. |
 | `len(value)` | `String`, `Bytes`, `Array<T>` or `Map<K,V>` → `Int` | Bytes or element count. |
 | `bytes_from(xs)` | `Array<U8>` or `Array<Int>` → `Bytes` | Copies the bytes. Each `Int` must be in 0…255. |
+| `take_bytes(xs)` | mutable `Array<U8>` variable → `Bytes` | Returns its contents and empties the shared array. |
 | `byte_array(data)` | `Bytes` → `Array<U8>` | Copies the bytes into a mutable array. |
 | `byte_at(value, index)` | `String` or `Bytes`, `Int` → `Int` | Unsigned byte at a checked zero-based index. |
 | `arg_count()` | `() → Int` | Returns the count of command-line arguments passed to the program. |

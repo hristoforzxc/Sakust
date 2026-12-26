@@ -199,17 +199,7 @@ class Library:
                 lines.extend([f'    result->data = (uint8_t *){value}.data;',
                               f'    result->length = {value}.length;'])
             elif exp.result in VIEWS:
-                # Copy before releasing the heap. The value can alias an input,
-                # an immutable literal, or an interior slice of a file window.
-                lines.extend([
-                    f'    if ({value}.length == SIZE_MAX) sk_runtime_error("result too large");',
-                    f'    uint8_t *copy = malloc({value}.length + 1);',
-                    '    if (!copy) sk_runtime_error("out of memory");',
-                    f'    memcpy(copy, {value}.data, {value}.length);',
-                    f'    copy[{value}.length] = 0;',
-                    '    result->data = copy;',
-                    f'    result->length = {value}.length;',
-                ])
+                lines.append(f'    *result = sk_lib_buffer({value});')
             elif exp.result != 'Unit':
                 lines.append(f'    *result = {value};')
             lines.extend(['    return sk_lib_finish(SAKUST_OK);', '}', ''])

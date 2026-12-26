@@ -22,12 +22,23 @@ def rows(data):
             peak = s['median_peak_rss_bytes']
             rss = 'n/a' if peak is None else f'{peak/1024:g}'
             yield f"| {key} | {program} | {s['median_ms']} | {s['p95_ms']} | {s['median_cpu_ms']} | {rss} |"
+    if data['schema'] == 'buffers/1':
+        yield ''
+        yield '| Input | Program | Requests | Total requested bytes | Peak heap bytes |'
+        yield '| --- | --- | ---: | ---: | ---: |'
+        for key, case in data['cases'].items():
+            for program, result in case['results'].items():
+                h = result['heap']
+                yield f"| {key} | {program} | {h['calls']} | {h['requested_bytes']} | {h['peak_bytes']} |"
 
 
 def main():
     raw = Path(sys.argv[1]).read_bytes()
     data = json.loads(raw)
-    label = {'events/1': 'events', 'jsonl/1': 'jsonl', 'jsonl/2': 'jsonl', 2: 'history'}[data['schema']]
+    if data['schema'] == 'buffers/1':
+        label = data['suite']
+    else:
+        label = {'events/1': 'events', 'jsonl/1': 'jsonl', 'jsonl/2': 'jsonl', 2: 'history'}[data['schema']]
     if len(sys.argv) == 3:
         # One check annotation accepts up to 4096 characters. Keep each
         # section under the per-step limit, even on high sample counts.

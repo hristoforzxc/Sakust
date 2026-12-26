@@ -47,7 +47,7 @@ pub func apply_batch(snapshot: Bytes, events: Bytes, chats: U16, contiguous: Boo
             std.binary.put_u32le(state, p + 4, 0);
         }
     }
-    return ::Ok(bytes_from(state));
+    return ::Ok(take_bytes(state));
 }
 
 pub func unread(snapshot: Bytes, chat: U16) -> std.result.Result<U32, String> {

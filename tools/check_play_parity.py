@@ -65,6 +65,9 @@ def cases():
     yield 'mutable fields', ('import std.binary; func main() { var a: Array<U8> = array_filled(7, 0); '
                              'std.binary.put_i16be(a, 1, -2); std.binary.put_u32le(a, 3, 4294967295); '
                              'print(std.binary.get_i16be(a, 1)); print(std.binary.get_u32le(a, 3)); }'), 'c'
+    yield 'transfer', ('func main() { var a: Array<U8> = [0, 255]; let alias = a; '
+                       'let b = take_bytes(a); print(len(alias)); print(byte_at(b, 1)); }'), 'c'
+    yield 'immutable transfer', 'func main() { let a: Array<U8> = [11]; take_bytes(a); }', 'source'
     yield 'wrong buffer type', ('import std.binary; func main() { let a: Array<Int> = [1, 2]; '
                                 'std.binary.put_u16be(a, 0, 3); }'), 'source'
     yield 'fixed widths', ('func main() { var a: Array<U8> = array_filled(17, 255); '
@@ -204,6 +207,7 @@ def signature_cases():
     from sakust.signature_help import signature_help
     from sakust.source import SourceFile
     docs = {
+        'transfer': ('func main() { var xs: Array<U8> = []; take_bytes(|', 'take_bytes', 0),
         'filled': ('func main() { let a: Array<U8> = array_filled(3, |', 'array_filled', 1),
         'convert': ('func main() { print(try_to_i32(|', 'try_to_i32', 0),
         'nested': ('func main() { print("🧪"); replace(join(["a,b", "b"], |", "), "a", "b"); }', 'join', 1),

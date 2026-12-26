@@ -193,6 +193,7 @@ class LanguageServerTests(unittest.TestCase):
             ('func main(){let a: Array<I16> = array_filled(3, §', 'array_filled(length: Int, value: T) -> Array<T>', 1),
             ('func main(){try_to_u8(§', 'try_to_u8(value: Int) -> U8Result', 0),
             ('func main(){to_i32(§', 'to_i32(value: Int) -> I32', 0),
+            ('func main(){take_bytes(§', 'take_bytes(items: Array<U8>) -> Bytes', 0),
             ('func main(){byte_array(§', 'byte_array(value: Bytes) -> Array<U8>', 0),
             ('func main(){bytes_from(§', 'bytes_from(value: Array<Int> | Array<U8>) -> Bytes', 0),
         ])
@@ -206,7 +207,7 @@ class LanguageServerTests(unittest.TestCase):
             changed(p, bad, 3) + changed(p, src, 4) + STOP)
         self.assertIn('digits: Array<U8>', replies[1]['result']['contents']['value'])
         labels = [v['label'] for v in replies[2]['result']]
-        for label in ('I32', 'U8', 'I16Result', 'array_filled', 'try_to_u32', 'byte_array'):
+        for label in ('I32', 'U8', 'I16Result', 'array_filled', 'try_to_u32', 'byte_array', 'take_bytes'):
             self.assertEqual(labels.count(label), 1, label)
         self.assertEqual({v['label']: v['detail'] for v in replies[3]['result']},
                          {'ok': 'Bool', 'value': 'I16', 'error': 'String'})

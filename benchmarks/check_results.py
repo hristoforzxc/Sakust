@@ -16,6 +16,7 @@ from history_scan import schedule, summary
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / 'benchmarks/results'
 DRIVERS = {'history': 'history_scan.py', 'events': 'chat_events.py', 'jsonl': 'jsonl_measure.py'}
+EXTRA = {'sync': 'buffers.py', 'storage': 'buffers.py'}
 SYSTEMS = {'linux': 'linux', 'windows': 'win32'}
 
 
@@ -24,6 +25,9 @@ def check(path, digest, system):
     if sha256(raw).hexdigest() != digest:
         raise ValueError(f'{path}: SHA-256 mismatch')
     data = json.loads(raw)
+    suite = path.stem.split('-')[0]
+    if suite in EXTRA and (data.get('schema') != 'buffers/1' or data.get('suite') != suite):
+        raise ValueError(f'{path}: inconsistent buffer workload')
     builds = list(data['builds'])
     count = data['runs']
     order = schedule(builds, count)
@@ -52,7 +56,7 @@ def replay(commit, reports):
     with TemporaryDirectory(prefix='sakust-verify-') as tmp:
         archive = Path(tmp) / 'measured.zip'
         subprocess.run(['git', 'archive', '--format=zip', '-o', archive, commit,
-                        'sakust', 'benchmarks', 'examples'], cwd=ROOT, check=True)
+                        'sakust', 'benchmarks', 'examples', 'tests/heap_meter.h'], cwd=ROOT, check=True)
         with ZipFile(archive) as z:
             z.extractall(tmp)
         for report, driver in reports.items():
@@ -70,8 +74,11 @@ def main():
         commit = run['commit']
         if not re.fullmatch('[0-9a-f]{40}', commit) or folder != commit[:7] or set(run['jobs']) != set(SYSTEMS):
             raise ValueError(f'invalid run metadata for {folder}')
+        drivers = DRIVERS if 'suites' not in run else {**DRIVERS, **EXTRA}
+        if list(run.get('suites', DRIVERS)) != list(drivers):
+            raise ValueError(f'incomplete suites for {folder}')
         reports = {RESULTS / folder / f'{case}-{system}.json': driver
-                   for case, driver in DRIVERS.items() for system in SYSTEMS}
+                   for case, driver in drivers.items() for system in SYSTEMS}
         if set(run['sha256']) != {p.name for p in reports}:
             raise ValueError(f'incomplete manifest for {folder}')
         count = sum(check(p, run['sha256'][p.name], p.stem.split('-')[-1]) for p in reports)

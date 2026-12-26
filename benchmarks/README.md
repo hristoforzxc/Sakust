@@ -2,6 +2,10 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## Storage and native buffer transfers
+
+[Compare array widths and chat snapshot handoffs](buffers/README.md) with the same inputs, alternating order, separate allocation counters and full output checks. Run `python benchmarks/buffers.py --suite sync --output sync.json` for the native component and `python benchmarks/buffers.py --suite storage --output storage.json` for compact arrays.
+
 ## Message workloads after 0.3.0
 
 [Raw Linux and Windows reports with checksums](results/README.md) · [Results in Russian](../docs/comparison.ru.md#поиск-и-обработка-сообщений)

@@ -1013,11 +1013,14 @@ class CEmitter:
             # exactly len(source), so no product in the loop can overflow.
             data, width = (self._capture(arg) for arg in collection.arguments)
             count = self._temporary('Int', f'sk_binary_count({data}, {width})')
-            self._line(f'for (int64_t sk_i = 0; sk_i < {count}; ++sk_i) {{')
+            # A validated record is never empty. Keep its width and owner
+            # loop-invariant, and advance on continue as well. Captures of
+            # the view copy all three fields before the cursor moves.
+            self._line(f'sk_string {name} = {{{data}.data, (size_t){width}, {data}.owner}};')
+            self._line(f'for (int64_t sk_i = 0; sk_i < {count}; ++sk_i, {name}.data += (size_t){width}) {{')
             self.indent += 1
             if indexed:
                 self._line(f'int64_t sk_v_{statement.name} = sk_i;')
-            self._line(f'sk_string {name} = sk_subview({data}, (size_t)(sk_i * {width}), (size_t){width});')
         elif (isinstance(collection, ast.CallExpr) and not collection.module_path
                 and collection.name in ("words", "lines")):
             # The fresh array cannot be aliased. Produce one view at a time.

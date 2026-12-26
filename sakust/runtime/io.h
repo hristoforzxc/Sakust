@@ -29,7 +29,14 @@ static sk_string sk_copy_bytes(sk_string bytes) { return sk_copy_text(bytes); }
 
 // Mutable arrays and immutable byte strings must never share writable storage.
 static sk_array *sk_byte_array(sk_string bytes) {
-    sk_array *array = sk_array_allocate(sizeof(uint8_t), NULL, bytes.length);
+    uint64_t capacity = bytes.length;
+#if defined(SK_LIBRARY) && !defined(__wasm__)
+    // A native result needs a trailing NUL. Reserve it up front for a
+    // subsequent take_bytes, without exposing it as an array element.
+    if (capacity) ++capacity;
+#endif
+    sk_array *array = sk_array_allocate(sizeof(uint8_t), NULL, capacity);
+    array->length = bytes.length;
     if (bytes.length) memcpy(array->data, bytes.data, bytes.length);
     return array;
 }
@@ -39,6 +46,66 @@ static sk_string sk_bytes_from_u8(const sk_array *values) {
     if (!values->length) return SK_LITERAL("");
     return sk_copy_bytes(sk_view((const char *)values->data, values->length));
 }
+
+// Move the backing store, never the public array handle. Every alias sees
+// the same empty array. Only immutable views can reach the new owner.
+static sk_string sk_array_take_bytes(sk_array *values) {
+    sk_array_check_element_size(values, sizeof(uint8_t));
+    sk_string result;
+    size_t length = values->length, capacity = values->capacity;
+    if (!length || (capacity - length > length && capacity - length > 4096)) {
+        // A short result should not pin a large reservation indefinitely.
+        result = sk_bytes_from_u8(values);
+        free(values->data);
+        sk_backing(&values->header, capacity, 0);
+#ifdef SK_FS_WINDOWS
+        // The last collection may have counted this pointer-free store.
+        // Keep the streaming budget conservative until the next collection.
+        sk_gc.untraced -= capacity < sk_gc.untraced ? capacity : sk_gc.untraced;
+#endif
+    } else {
+        result = sk_view((const char *)values->data, length);
+        sk_array *owner = sk_array_allocate(1, NULL, 0);
+        owner->data = values->data;
+        owner->length = length;
+        owner->capacity = capacity;
+        result.owner = &owner->header;
+        // No change to the heap total when transferring the reservation.
+        owner->header.bytes += capacity;
+        values->header.bytes -= capacity;
+    }
+    values->data = NULL;
+    values->length = values->capacity = 0;
+    return result;
+}
+
+#if defined(SK_LIBRARY) && !defined(__wasm__)
+// Called once after the exported function and all deferred actions return.
+// Export only a complete detached byte store. Literals, borrowed buffers,
+// ordinary strings and interior views still need their own terminated copy.
+static sakust_buffer sk_lib_buffer(sk_string value) {
+    size_t n = value.length;
+    if (n == SIZE_MAX) sk_runtime_error("result too large");
+    uint8_t *data = NULL;
+    if (value.owner && value.owner->kind == SK_ARRAY) {
+        sk_array *a = (sk_array *)value.owner;
+        if ((const char *)a->data == value.data && a->length == n) {
+            // On a failed resize the collector still owns the original block.
+            data = a->capacity > n ? a->data : realloc(a->data, n + 1);
+            if (!data) sk_runtime_error("out of memory");
+            a->data = NULL; // collection still accounts for the original allocation
+        }
+    }
+    if (!data) {
+        data = malloc(n + 1);
+        if (!data) sk_runtime_error("out of memory");
+        memcpy(data, value.data, n);
+    }
+    data[n] = 0;
+    sakust_buffer result = {data, n};
+    return result;
+}
+#endif
 
 static sk_string sk_bytes_from(const sk_array *values) {
     sk_array_check_element_size(values, sizeof(int64_t));

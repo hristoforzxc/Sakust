@@ -30,6 +30,7 @@ _NAMES = {
 # The checker types these operations from the arguments, not a fixed tuple.
 _OPERATIONS = {
     'push': ('Unit', 'items: Array<T>', 'value: T'), 'pop': ('T', 'items: Array<T>'),
+    'take_bytes': ('Bytes', 'items: Array<U8>'),
     'clear': ('Unit', 'items: Array<T>'), 'reserve': ('Unit', 'items: Array<T>', 'capacity: Int'),
     'has': ('Bool', 'map: Map<K, V>', 'key: K'), 'get_or': ('V', 'map: Map<K, V>', 'key: K', 'fallback: V'),
     'array_filled': ('Array<T>', 'length: Int', 'value: T'),

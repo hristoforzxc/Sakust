@@ -356,9 +356,10 @@ def limits(page):
             let saved = bytes_from(a);
             std.binary.put_u32le(a, 3, 4294967295);
             print(std.binary.get_i16be(a, 1)); print(std.binary.get_u32le(a, 3));
-            print(std.binary.hex(saved)); print(std.binary.hex(bytes_from(a)));
+            print(std.binary.hex(saved)); print(std.binary.hex(take_bytes(a)));
+            print(len(a));
         }""")
-    expect_run(page, '-2\n4294967295\n00fffe00000000\n00fffeffffffff\n')
+    expect_run(page, '-2\n4294967295\n00fffe00000000\n00fffeffffffff\n0\n')
     source(page, 'import std.binary; func main() { std.binary.put_u32le(byte_array(encode_utf8("x")), 0, 1); }')
     _, out, err = command(page)
     assert not out and 'binary field out of bounds' in err, (out, err)

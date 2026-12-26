@@ -77,7 +77,7 @@ BUILTIN_SIGNATURES = {
     "max": ("Int", ("Int", "Int")),
     "sqrt": ("Float", ("Float",)),
 }
-ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear"))
+ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear", "take_bytes"))
 ARRAY_OPERATIONS = frozenset(("array_map", "array_filter", "array_fold", "array_any", "array_all"))
 MAP_BUILTIN_NAMES = frozenset(("has", "get_or"))
 BUILTIN_NAMES = frozenset(("print", "str", "array_filled", "parallel_map", "parallel_serve", "task_start", *BUILTIN_SIGNATURES,
@@ -1058,7 +1058,7 @@ class TypeChecker:
                 if len(parameters) == arity:
                     yield name
             if arity == 1:
-                yield from ('print', 'str', 'pop', 'clear')
+                yield from ('print', 'str', 'pop', 'clear', 'take_bytes')
             elif arity == 2:
                 yield from ('push', 'reserve', 'has', 'array_filled', 'array_map', 'array_filter', 'array_any', 'array_all')
                 if {('std', 'task'), ('std', 'result')} <= self.imports[target]:
@@ -1517,7 +1517,7 @@ class TypeChecker:
     def _check_array_builtin(
         self, expression: ast.CallExpr, argument_types: list[str]
     ) -> str:
-        expected_count = 1 if expression.name in ("pop", "clear") else 2
+        expected_count = 1 if expression.name in ("pop", "clear", "take_bytes") else 2
         if len(argument_types) != expected_count:
             self._fail(
                 expression.name_span,
@@ -1539,6 +1539,9 @@ class TypeChecker:
             result_type = "Unit"
         elif expression.name == "pop":
             result_type = element_type
+        elif expression.name == "take_bytes":
+            self._require_same_type(first_argument.span, "Array<U8>", argument_types[0])
+            result_type = "Bytes"
         elif expression.name == "clear":
             result_type = "Unit"
         else:
