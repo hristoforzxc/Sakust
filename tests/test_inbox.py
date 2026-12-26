@@ -17,6 +17,7 @@ from tools.local_server import running
 
 APP = Path(__file__).resolve().parents[1] / 'examples/inbox'
 SAMPLE = APP / 'sample.jsonl'
+TELEGRAM = APP / 'telegram-example.json'
 CHAT = {'kind': 'chat', 'key': 'a', 'title': 'Заметки 📬'}
 MESSAGE = {'kind': 'message', 'key': 'm1', 'chat': 'a', 'who': 'Аня', 'text': 'Чай?\nВ 10:30.',
            'at': 4123, 'mine': False, 'unread': True}
@@ -71,6 +72,141 @@ class InboxTests(unittest.TestCase):
     def api(self, count):
         return running(self.exe, self.db, '0', str(count), cwd=self.folder)
 
+    def test_telegram_single_chat_formatted_fragments_and_explicit_owner(self):
+        source = self.folder / 'Тестовый экспорт.json'
+        text = 'Встреча 📎\nу {дома} "А", [1]'
+        first = {'id': 7, 'type': 'message', 'from': 'Ира', 'from_id': 'user84',
+                 'text': ['Встр', {'text': 'еча 📎', 'type': 'bold'}, '\nу {дома} ',
+                          {'type': 'text_link', 'text': '"А"', 'href': 'https://example.invalid/'}, ', [1]'],
+                 'text_entities': [{'text': 'duplicate', 'type': 'plain'}], 'date_unixtime': '1504234789'}
+        second = {'id': 8, 'type': 'message', 'from': None, 'from_id': 'user42', 'date_unixtime': 1,
+                  'text_entities': [{'type': 'italic', 'text': 'Я на месте'}]}
+        data = {'messages': [{'id': 1, 'type': 'service'}, first, {'type': 'unsupported'},
+                             dict(first, id=5, text='', photo='../../file-does-not-exist'), second,
+                             {'type': 'message', 'rich_message': {'blocks': []}}],
+                'name': 'Встречи', 'id': 84, 'type': 'personal_chat'}
+        wire = b'\xef\xbb\xbf' + json.dumps(data, indent=2, ensure_ascii=False).encode()
+        source.write_bytes(wire)
+        for _ in range(2):
+            self.assertEqual(self.run_app('import-telegram', source, '42'), b'1 chats, 2 messages, 4 skipped\n')
+        self.assertEqual(source.read_bytes(), wire)
+        self.run_app('export', self.backup)
+        chat = {'kind': 'chat', 'key': 'tg_user_84', 'title': 'Встречи'}
+        a = dict(MESSAGE, key='tg_user_84_7', chat=chat['key'], who='Ира', text=text, at=1504234789000, unread=False)
+        b = dict(a, key='tg_user_84_8', who='user42', text='Я на месте', at=1000, mine=True)
+        self.assertEqual(self.backup.read_bytes(), lines(chat, a, b))
+        with self.api(2) as url:
+            q = urlencode(dict(chat=chat['key'], before=0, unread=0, q='у {дома}'))
+            self.assertEqual(fetch(url, '/api/messages?' + q)[1]['items'][0]['text'], text)
+            self.assertEqual(fetch(url, '/api/archive?chat=' + chat['key'])[1], self.backup.read_bytes())
+
+    def test_telegram_full_export_late_account_id_distinct_namespaces_and_left_chats(self):
+        source = self.folder / 'result.json'
+        msg = {'type': 'message', 'id': 1, 'date_unixtime': '0', 'text': 'ok', 'from_id': 'user6789'}
+        row = {'id': 75, 'messages': [msg], 'name': None, 'type': 'private_group'}
+        other = dict(row, type='public_supergroup', name='📌', messages=[dict(msg, from_id='channel75', author='Саша')])
+        data = {'chats': {'about': 'archive', 'list': [row, other]},
+                'contacts': {'list': [{'user_id': i, 'unknown': ['a', ['x', None]]} for i in range(1600)]},
+                'left_chats': {'list': [dict(row, type='personal_chat', messages=[dict(msg, id=-1)])]},
+                'personal_information': {'user_id': 6789}}
+        source.write_bytes(lines(data))
+        self.assertEqual(self.run_app('import-telegram', source), b'3 chats, 3 messages, 0 skipped\n')
+        self.assertEqual(self.run_app('import-telegram', source, '6789'), b'3 chats, 3 messages, 0 skipped\n')
+        self.assertIn(b'account ID', self.run_app('import-telegram', source, '777', code=1))
+        self.run_app('export', self.backup)
+        records = [json.loads(x) for x in self.backup.read_bytes().splitlines()]
+        self.assertEqual([r['key'] for r in records], ['tg_chat_75', 'tg_channel_75', 'tg_user_75',
+                                                      'tg_chat_75_1', 'tg_channel_75_1', 'tg_user_75_-1'])
+        self.assertEqual([r['mine'] for r in records[3:]], [True, False, True])
+        self.assertEqual([r['who'] for r in records[3:]], ['user6789', 'Саша', 'user6789'])
+        self.assertEqual(records[0]['title'], 'Telegram 75')
+        self.db = self.folder / 'restored.db'
+        self.run_app('import', self.backup)
+        copy = self.folder / 'copy.jsonl'
+        self.run_app('export', copy)
+        self.assertEqual(copy.read_bytes(), self.backup.read_bytes())
+
+    def test_telegram_missing_owner_saved_messages_and_cli_contract(self):
+        source = self.folder / 'result.json'
+        for args in [(source, '0'), (source, '-1'), (source, '004'), (source, '34x'),
+                     (self.backup,), (), (source, '42', 'more')]:
+            self.run_app('import-telegram', *args, code=2)
+        self.assertFalse(self.db.exists())
+        message = dict(type='message', id=9, date_unixtime='9876', text='заметка', from_id='user42')
+        source.write_bytes(lines(dict(type='saved_messages', id=42, messages=[message])))
+        self.run_app('import-telegram', source)
+        source.write_bytes(lines(dict(type='personal_chat', id=7, messages=[message])))
+        self.run_app('import-telegram', source)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT title FROM chats ORDER BY id').fetchall(), [('Избранное',), ('Telegram 7',)])
+            self.assertEqual(db.execute('SELECT mine FROM messages ORDER BY seq').fetchall(), [(1,), (0,)])
+
+    def test_telegram_late_errors_and_conflicts_roll_back_every_row(self):
+        path = self.folder / 'result.json'
+        msg = dict(type='message', id=1, date_unixtime='343', text='test', from_id='user5')
+        row = dict(type='personal_chat', id=84, name='Ира', messages=[msg])
+        path.write_bytes(lines(row))
+        self.run_app('import-telegram', path)
+        other = dict(row, id=101, name='Новая беседа')
+        wrong = [dict(row, name='Новое имя'), dict(row, messages=[dict(msg, text='changed')]),
+                 dict(row, messages={}), dict(row, messages=[msg, msg], id=444),
+                 dict(row, name='Я' * 91), dict(row, id=0), dict(row, id=1.2), dict(row, type='x')]
+        for args in [dict(id=0), dict(date_unixtime='253402300800'), dict(date_unixtime=-1),
+                     dict(text=['x', 7]), dict(text=[{'type': 'bold'}]), dict(text=None),
+                     dict(text='x' * 8193), dict(type='???'), {'from': 14}]:
+            wrong.append(dict(row, messages=[dict(msg, **args)]))
+        cases = [lines({'chats': {'list': [other, bad]}}) for bad in wrong]
+        cases += [b'', b'{}', b'[{}]', b'{"chats":{"list":[]}}', b'{"chats":{}}',
+                  lines(other) + b'{}', lines(other)[:-3], lines(other)[:-2], lines(other)[:-2] + b',"bad":"\xff"}',
+                  lines(other)[:-2] + b',"extra":{"a":1,"a":2}}', lines(dict(other, messages=[dict(msg, text='x' * 1048576)]))]
+        for raw in cases:
+            path.write_bytes(raw)
+            with self.subTest(raw=raw[:200]):
+                self.run_app('import-telegram', path, code=1)
+                with closing(sqlite3.connect(self.db)) as db:
+                    self.assertEqual(db.execute('SELECT key FROM chats').fetchall(), [('tg_user_84',)])
+                    self.assertEqual(db.execute('SELECT key,body FROM messages').fetchall(), [('tg_user_84_1', 'test')])
+                self.assertEqual(path.read_bytes(), raw)
+
+    def test_browser_and_cli_accept_the_same_telegram_file_and_reject_a_bad_tail(self):
+        data = TELEGRAM.read_bytes()
+        original = json.loads(data)
+        header = {'Content-Type': 'application/json', 'X-Inbox-Owner': '42'}
+        expected = {'chats': 1, 'messages': 3, 'skipped': 1, 'first': 'tg_chat_718'}
+        other = dict(original, id=719)
+        changed = dict(original, messages=[dict(original['messages'][1], text='changed')])
+        bad = [(data, {'X-Inbox': '0'}, 403), (data, {'Content-Type': 'application/x-ndjson'}, 415),
+               (data, {'X-Inbox-Owner': '0042'}, 400), (data, {'X-Inbox-Owner': '7'}, 409),
+               (lines(other)[:-2], {}, 400), (lines(other) + b'{}', {}, 400), (b'\xff', {}, 400),
+               (lines({'chats': {'list': [other, changed]}}), {}, 409)]
+        with self.api(len(bad) + 4) as url:
+            for wire in [data, b'\xef\xbb\xbf' + data]:
+                self.assertEqual(fetch(url, '/api/telegram', wire, **header), (200, expected, 'application/json'))
+            for wire, overrides, status in bad:
+                with self.subTest(wire=wire[:80], headers=overrides):
+                    self.assertEqual(fetch(url, '/api/telegram', wire, **(header | overrides))[0], status)
+            self.assertEqual([v['key'] for v in fetch(url, '/api/chats?after=0')[1]['items']], [expected['first']])
+            saved = fetch(url, '/api/archive?chat=tg_chat_718')[1]
+        self.db = self.folder / 'cli.db'
+        self.run_app('import-telegram', TELEGRAM, '42')
+        self.run_app('export', self.backup)
+        self.assertEqual(self.backup.read_bytes(), saved)
+        self.assertEqual([json.loads(v)['mine'] for v in saved.splitlines()[1:]], [False, True, False])
+
+    def test_telegram_rollback_includes_new_schema_after_thousands_of_valid_messages(self):
+        data = json.loads(TELEGRAM.read_bytes())
+        msg = data['messages'][1]
+        data['messages'] = [dict(msg, id=i + 1) for i in range(4096)]
+        path = self.folder / 'result.json'
+        path.write_bytes(lines(data) + b'x')
+        self.assertIn(b'trailing input', self.run_app('import-telegram', path, code=1))
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('PRAGMA application_id').fetchone(), (0,))
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone(), (0,))
+            self.assertEqual(db.execute('SELECT * FROM sqlite_master').fetchall(), [])
+        path.write_bytes(lines(data))
+        self.assertEqual(self.run_app('import-telegram', path), b'1 chats, 4096 messages, 0 skipped\n')
+
     def test_assets_are_embedded_and_head_has_no_body(self):
         with self.api(7) as url:
             for path, media in [('/', 'text/html'), ('/inbox.css', 'text/css'), ('/inbox.js', 'text/javascript'),
@@ -103,6 +239,7 @@ class InboxTests(unittest.TestCase):
             db.execute('create table unrelated(x)')
         before = self.db.read_bytes()
         self.run_app('import', SAMPLE, code=1)
+        self.run_app('import-telegram', TELEGRAM, code=1)
         self.run_app('export', self.backup, code=1)
         self.assertEqual(self.db.read_bytes(), before)
         self.assertFalse(self.backup.exists())

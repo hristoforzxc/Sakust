@@ -37,15 +37,15 @@ pub func content() -> String {
     </div>
     <nav id="chats" aria-label="Чаты"></nav>
     <footer>
-      <button id="import" class="flat" title="Импортировать JSON Lines"><svg><use href="#i-upload"/></svg>Импорт</button>
-      <input id="file" type="file" accept=".jsonl,.ndjson,application/x-ndjson" hidden>
+      <button id="import" class="flat" title="Открыть экспорт Telegram или архив JSONL"><svg><use href="#i-upload"/></svg>Импорт</button>
+      <input id="file" type="file" accept=".json,.jsonl,.ndjson,application/json,application/x-ndjson" hidden>
       <span id="connection" title="Данные хранятся в локальной базе SQLite"><i></i><span id="state">Локально</span></span>
     </footer>
   </aside>
   <section id="welcome" aria-labelledby="start-title">
     <div class="welcome-copy"><img src="/mark.svg" width="60" height="60" alt="">
       <h2 id="start-title">Ваши беседы под рукой</h2>
-      <p>Создайте чат или откройте архив JSONL. Все записи останутся на этом компьютере.</p>
+      <p>Создайте чат или откройте экспорт Telegram в JSON. Переписка останется на этом компьютере.</p>
       <div class="actions"><button class="primary" id="create">Создать чат</button><button id="example">Открыть пример</button></div>
     </div>
   </section>
@@ -85,6 +85,15 @@ pub func content() -> String {
   <label id="body-label" hidden>Сообщение<textarea id="body" maxlength="8192" rows="4"></textarea></label>
   <p id="issue" role="alert" hidden></p>
   <button class="primary" type="submit" id="confirm">Создать</button>
+</form></dialog>
+<dialog id="telegram" aria-labelledby="tg-title"><form id="tg-form">
+  <div class="dialog-head"><h2 id="tg-title">Импорт из Telegram</h2><button type="button" class="icon" id="tg-close" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></div>
+  <p id="tg-file"></p>
+  <p class="note">Из архива сохранятся текст и подписи к медиа. Все сообщения будут отмечены прочитанными.</p>
+  <label>Ваш ID в Telegram<input id="tg-id" inputmode="numeric" maxlength="19" autocomplete="off" placeholder="Необязательно" aria-describedby="tg-help"></label>
+  <p class="note" id="tg-help">Если в файле нет данных аккаунта или «Избранного», укажите числовой ID. Без него все сообщения будут входящими.</p>
+  <p id="tg-issue" role="alert" hidden></p>
+  <button class="primary" type="submit" id="tg-confirm">Импортировать</button>
 </form></dialog>
 <div id="notice" role="status" hidden></div>
 </body>

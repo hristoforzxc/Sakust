@@ -11,6 +11,7 @@ const sends = new Map();
 const pending = new Set();
 let chats = [], active = '', rows = [], onlyChats = false, onlyRows = false;
 let requestId = 0, listId = 0, navigation = 0, searchTimer, noticeTimer, dialogMode, modalRecord;
+let telegramFile = null;
 let paging = false, refreshing = false, connected = true, pinned = true, loading = 0;
 
 function make(tag, className, text) {
@@ -32,12 +33,13 @@ function status(online) {
   $('connection').classList.toggle('offline', !online);
   $('state').textContent = online ? 'Локально' : 'Нет связи';
 }
-async function request(path, data, raw = false) {
+async function request(path, data, raw = false, owner = '') {
   const options = {cache:'no-store', credentials:'omit', redirect:'error'};
   if (data !== undefined) {
     options.method = 'POST';
     options.headers = {'X-Inbox':'1', 'Content-Type':typeof data === 'string' ? 'application/x-ndjson' : 'application/json'};
-    options.body = typeof data === 'string' ? data : JSON.stringify(data);
+    if (owner) options.headers['X-Inbox-Owner'] = owner;
+    options.body = typeof data === 'string' || data instanceof File ? data : JSON.stringify(data);
   }
   let response;
   try { response = await fetch(path, options); }
@@ -49,6 +51,11 @@ async function request(path, data, raw = false) {
     if (response.status === 413) throw new Error('Архив больше 2 МиБ. Используйте команду inbox в терминале.');
     if (response.status === 409) throw new Error('Запись уже существует с другим содержимым или отсутствует её чат.');
     if (response.status === 503) throw new Error('База занята. Повторите через несколько секунд.');
+    if (path === '/api/telegram' && response.status === 400) {
+      if (detail.includes('account ID')) throw new Error('Проверьте ID. Он должен совпадать с данными аккаунта в архиве.');
+      const pos = /^JSON byte (\d+)/.exec(detail);
+      throw new Error('Проверьте экспорт Telegram в формате JSON' + (pos ? ' около байта ' + pos[1] : '') + '. Изменения отменены.');
+    }
     const match = /^line (\d+)/.exec(detail);
     if (match) throw new Error('Проверьте строку ' + match[1] + ' в архиве. Изменения отменены.');
     throw new Error('Ошибка запроса (' + response.status + '). Обновите страницу.');
@@ -89,7 +96,7 @@ function findChat() {
     list.append(button);
   }
   if (!list.childElementCount) {
-    list.append(make('p','blank',!chats.length ? 'Создайте первый чат или импортируйте архив JSONL.' : needle ? 'Чат не найден' : 'Всё прочитано'));
+    list.append(make('p','blank',!chats.length ? 'Создайте чат или откройте экспорт Telegram в JSON либо архив JSONL.' : needle ? 'Чат не найден' : 'Всё прочитано'));
     if (!chats.length && mobile.matches) {
       const example = make('button','empty','Открыть пример');
       example.onclick = () => $('example').click();
@@ -332,9 +339,40 @@ $('file').onchange = async () => {
   if (!file) return;
   try {
     if (file.size > 2097152) throw new Error('Для файлов больше 2 МиБ используйте inbox в терминале.');
+    if (/\.json$/i.test(file.name)) {
+      telegramFile = file;
+      $('tg-form').reset();
+      $('tg-issue').hidden = true;
+      $('tg-file').textContent = file.name;
+      $('telegram').showModal();
+      return;
+    }
     const data = new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
     await importText(data, view);
   } catch (error) { failed(error); }
+};
+$('tg-close').onclick = () => $('telegram').close();
+$('telegram').oncancel = e => { if ($('tg-confirm').disabled) e.preventDefault(); };
+$('telegram').onclose = () => { telegramFile = null; $('tg-file').textContent = ''; $('tg-form').reset(); };
+$('tg-form').onsubmit = async e => {
+  e.preventDefault();
+  if (!telegramFile || $('tg-confirm').disabled) return;
+  const view = navigation;
+  const owner = $('tg-id').value.trim();
+  $('tg-confirm').disabled = $('tg-close').disabled = true;
+  $('tg-issue').hidden = true;
+  try {
+    if (owner && !/^[1-9][0-9]{0,18}$/.test(owner)) throw new Error('Введите положительный числовой ID без пробелов и ведущих нулей.');
+    const info = await request('/api/telegram', telegramFile, false, owner);
+    $('telegram').close();
+    onlyChats = false;
+    $('filter').value = '';
+    await refresh(info.first, true, view);
+    toast('Чатов — ' + info.chats + '. Сообщений — ' + info.messages + '. Пропущено — ' + info.skipped + '.');
+  } catch (error) {
+    if ($('telegram').open) { $('tg-issue').textContent = error.message; $('tg-issue').hidden = false; }
+    else failed(error);
+  } finally { $('tg-confirm').disabled = $('tg-close').disabled = false; }
 };
 $('example').onclick = async () => {
   const view = navigation;
@@ -398,7 +436,7 @@ document.addEventListener('keydown', e => {
 mobile.addEventListener('change', () => { findChat(); sizeDraft(); });
 refresh().catch(failed);
 setInterval(async () => {
-  if (document.hidden || refreshing || loading || $('modal').open || pending.size || paging) return;
+  if (document.hidden || refreshing || loading || $('modal').open || $('telegram').open || pending.size || paging) return;
   refreshing = true;
   try { await refresh(); } catch (error) { if (connected) failed(error); }
   finally { refreshing = false; }

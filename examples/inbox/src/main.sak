@@ -6,6 +6,7 @@ import inbox.page;
 import inbox.sample;
 import inbox.store;
 import inbox.style;
+import inbox.telegram;
 import std.result;
 import std.server;
 import std.sqlite;
@@ -13,7 +14,37 @@ import std.utf8;
 
 func usage() -> Int {
     eprint("usage: inbox DATABASE [PORT [CONNECTIONS]] | inbox DATABASE import|export ARCHIVE.jsonl");
+    eprint("       inbox DATABASE import-telegram result.json [USER_ID]");
     return 2;
+}
+
+func telegram(path: String, source: String) -> Int {
+    if !std.utf8.ends_with(source, ".json") || path == source {
+        return usage();
+    }
+    var owner = "";
+    if arg_count() == 4 {
+        owner = inbox.telegram.account(arg_at(3));
+        if owner == "" {
+            return usage();
+        }
+    }
+    let opened = std.sqlite.open_timeout(path, 3000);
+    if !opened.ok {
+        eprint(opened.error);
+        return 1;
+    }
+    defer std.sqlite.close(opened.value);
+    match inbox.telegram.restore(opened.value, source, owner) {
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+        Ok(report) {
+            print(f"{report.chats} chats, {report.messages} messages, {report.skipped} skipped");
+            return 0;
+        }
+    }
 }
 
 func archive(db: std.sqlite.Database, action: String, path: String) -> std.result.Result<Int, String> {
@@ -121,7 +152,7 @@ func open_archive(path: String, action: String) -> std.sqlite.OpenResult {
 }
 
 func main() -> Int {
-    if arg_count() < 1 || arg_count() > 3 {
+    if arg_count() < 1 || arg_count() > 4 {
         return usage();
     }
     let path = arg_at(0);
@@ -132,6 +163,12 @@ func main() -> Int {
     var limit = 0;
     if arg_count() > 1 {
         let action = arg_at(1);
+        if action == "import-telegram" && arg_count() >= 3 {
+            return telegram(path, arg_at(2));
+        }
+        if arg_count() > 3 {
+            return usage();
+        }
         if action == "import" || action == "export" {
             if arg_count() != 3 {
                 return usage();

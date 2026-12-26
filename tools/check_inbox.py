@@ -178,6 +178,45 @@ def exercise(browser, exe, root, shots):
         expect(get('article .body').first).to_have_text(literal)
         expect(get('#older')).to_be_hidden()
         page.goto('about:blank')
+    with serve(exe, root / 'telegram.db') as url:
+        page.goto(url, wait_until='networkidle')
+        sample = ROOT / 'examples/inbox/telegram-example.json'
+        get('#file').set_input_files(sample)
+        expect(get('#tg-file')).to_have_text(sample.name)
+        get('#tg-close').click()
+        expect(get('#telegram')).to_be_hidden()
+        expect(get('#welcome')).to_be_visible()
+        for attempt in range(2):
+            get('#file').set_input_files(sample)
+            expect(get('#telegram')).to_be_visible()
+            expect(get('#tg-id')).to_have_value('')
+            if not attempt:
+                get('#tg-id').fill('0042')
+                get('#tg-confirm').click()
+                expect(get('#tg-issue')).to_be_visible()
+                expect(get('.room')).to_have_count(0)
+            get('#tg-id').fill('42')
+            with page.expect_response('**/api/telegram') as event:
+                get('#tg-confirm').click()
+            assert event.value.status == 200
+            expect(get('#telegram')).to_be_hidden()
+            expect(get('#title')).to_have_text('Поездка в Выборг')
+            expect(get('article')).to_have_count(3)
+            expect(get('.mine .body')).to_have_text('Да, билеты у меня. 🚆')
+            expect(get('#summary')).to_have_text('Все сообщения прочитаны')
+            expect(get('#notice')).to_have_text('Чатов — 1. Сообщений — 3. Пропущено — 1.')
+            fit(page)
+        get('#search').click()
+        get('#query').fill('у касс')
+        expect(get('article mark')).to_have_text('у касс')
+        expect(get('.body')).to_have_text('Встречаемся у касс в 8:30?')
+        get('#cancel').click()
+        result = download(page)
+        assert [json.loads(v)['mine'] for v in result.splitlines()[1:]] == [False, True, False]
+        page.goto('about:blank')
+        archive = root / 'telegram.jsonl'
+        subprocess.run([exe, root / 'telegram.db', 'export', archive], check=True, timeout=15)
+        assert archive.read_bytes() == result
     with serve(exe, root / 'phone.db') as url:
         page.set_viewport_size({'width': 390, 'height': 832})
         page.goto(url, wait_until='networkidle')
@@ -205,6 +244,15 @@ def exercise(browser, exe, root, shots):
         expect(get('#draft')).to_have_value('Первая строка\n')
         get('#send').click()
         expect(get('article')).to_have_count(2)
+        fit(page)
+        get('#back').click()
+        get('#file').set_input_files(sample)
+        expect(get('#telegram')).to_be_visible()
+        assert get('#telegram').evaluate('(el) => el.clientWidth >= el.scrollWidth')
+        get('#tg-confirm').click()
+        expect(get('#title')).to_have_text('Поездка в Выборг')
+        expect(get('article')).to_have_count(3)
+        expect(get('article.mine')).to_have_count(0)
         fit(page)
         page.close()
     assert not issues, issues

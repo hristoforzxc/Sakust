@@ -1,0 +1,488 @@
+// Import Telegram Desktop JSON without opening media paths or fetching URLs.
+// Messages may precede their chat metadata or the export's account ID. Keep
+// pending rows in SQLite until the document and all its identifiers are known.
+import inbox.store;
+import std.fs;
+import std.json;
+import std.json_field;
+import std.json_stream;
+import std.result;
+import std.sqlite;
+
+struct Input {
+    db: std.sqlite.Database;
+    messages: std.sqlite.Statement;
+    reader: std.json_stream.Reader;
+}
+
+pub struct Report {
+    chats: Int;
+    messages: Int;
+    skipped: Int;
+    owner: String;
+    first: String;
+}
+
+pub func account(value: String) -> String {
+    let id = try_parse_int(value);
+    if !id.ok || id.value < 1 || str(id.value) != value {
+        return "";
+    }
+    return f"user{id.value}";
+}
+
+func number(v: std.json.Value, name: String) -> std.result.Result<Int, String> {
+    let kind = std.json.kind(v);
+    let raw = std.json.text(v);
+    let parsed = try_parse_int(raw);
+    if (kind != "number" && kind != "string") || !parsed.ok || raw != str(parsed.value) {
+        return ::Err("invalid integer in " + name);
+    }
+    return ::Ok(parsed.value);
+}
+
+func label(v: std.json.Value, name: String) -> std.result.Result<String, String> {
+    let kind = std.json.kind(v);
+    if kind == "null" || kind == "invalid" {
+        return ::Ok("");
+    }
+    if kind != "string" || len(std.json.text(v)) > 180 {
+        return ::Err("invalid or oversized " + name);
+    }
+    return ::Ok(std.json.text(v));
+}
+
+func body(v: std.json.Value) -> std.result.Result<String, String> {
+    var field = std.json.get(v, "text");
+    if !field.ok {
+        field = std.json.get(v, "text_entities");
+        if !field.ok && std.json.get(v, "rich_message").ok {
+            return ::Ok("");
+        }
+    }
+    let kind = std.json.kind(field.value);
+    if kind == "string" {
+        return ::Ok(std.json.text(field.value));
+    }
+    if kind != "array" {
+        return ::Err("expected text or an array of text fragments");
+    }
+    var parts: Array<String> = [];
+    for part in std.json.elements(field.value) {
+        if std.json.kind(part) == "string" {
+            push(parts, std.json.text(part));
+        } else {
+            push(parts, std.json_field.string(part, "text")?);
+        }
+    }
+    return ::Ok(join(parts, ""));
+}
+
+func queue(input: Input, slot: Int, value: std.json.Value) -> std.result.Result<Bool, String> {
+    let kind = std.json_field.string(value, "type")?;
+    if kind == "service" || kind == "unsupported" {
+        return ::Ok(false);
+    }
+    if kind != "message" {
+        return ::Err("unexpected message type");
+    }
+    let text = body(value)?;
+    if trim(text) == "" {
+        return ::Ok(false);
+    }
+    if len(text) > 8192 {
+        return ::Err("message exceeds 8192 bytes");
+    }
+    let id = number(std.json_field.value(value, "id")?, "id")?;
+    let seconds = number(std.json_field.value(value, "date_unixtime")?, "date_unixtime")?;
+    if id == 0 || seconds < 0 || seconds > 253402300799 {
+        return ::Err("invalid message id or date_unixtime");
+    }
+    let sender = label(std.json.get(value, "from_id").value, "from_id")?;
+    var who = label(std.json.get(value, "from").value, "from")?;
+    if trim(who) == "" {
+        who = label(std.json.get(value, "author").value, "author")?;
+    }
+    if trim(who) == "" {
+        who = sender;
+    }
+    if trim(who) == "" {
+        who = "Неизвестный отправитель";
+    }
+    let written = std.sqlite.execute(input.messages, [std.sqlite.integer(slot), std.sqlite.integer(id),
+            std.sqlite.text(sender), std.sqlite.text(who), std.sqlite.text(text), std.sqlite.integer(seconds * 1000)]);
+    if !written.ok {
+        return ::Err(written.error);
+    }
+    return ::Ok(true);
+}
+
+func messages(input: Input, previous: Report) -> std.result.Result<Report, String> {
+    var report = previous;
+    while true {
+        let item = std.json_stream.read(input.reader)?;
+        match item.part {
+            EndArray {
+                return ::Ok(report);
+            }
+            Value(v) {
+                match queue(input, report.chats + 1, v) {
+                    Err(reason) {
+                        return ::Err(f"JSON byte {item.offset}: {reason}");
+                    }
+                    Ok(kept) {
+                        if kept {
+                            report.messages = report.messages + 1;
+                        } else {
+                            report.skipped = report.skipped + 1;
+                        }
+                    }
+                }
+            }
+            Done {
+                break;
+            }
+            StartObject {
+                break;
+            }
+            StartArray {
+                break;
+            }
+            EndObject {
+                break;
+            }
+        }
+    }
+    return ::Err("expected messages array");
+}
+
+func list(input: Input, previous: Report) -> std.result.Result<Report, String> {
+    var report = previous;
+    while true {
+        let item = std.json_stream.next(input.reader)?;
+        match item.part {
+            EndArray {
+                return ::Ok(report);
+            }
+            StartObject {
+                report = dialog(input, report, false)?;
+            }
+            Value(v) {
+                break;
+            }
+            Done {
+                break;
+            }
+            StartArray {
+                break;
+            }
+            EndObject {
+                break;
+            }
+        }
+    }
+    return ::Err("expected a chat object in list");
+}
+
+func section(input: Input, previous: Report, personal: Bool) -> std.result.Result<Report, String> {
+    var report = previous;
+    var found = false;
+    while true {
+        let item = std.json_stream.next(input.reader)?;
+        let account = personal && item.key == "user_id";
+        let dialogs = !personal && item.key == "list";
+        match item.part {
+            EndObject {
+                if !found {
+                    break;
+                }
+                return ::Ok(report);
+            }
+            Value(v) {
+                if dialogs {
+                    break;
+                }
+                if account {
+                    let id = number(v, "personal_information.user_id")?;
+                    if id <= 0 || report.owner != "" && report.owner != f"user{id}" {
+                        return ::Err("account ID does not match personal_information.user_id");
+                    }
+                    report.owner = f"user{id}";
+                    found = true;
+                }
+            }
+            StartArray {
+                if account {
+                    break;
+                }
+                if dialogs {
+                    report = list(input, report)?;
+                    found = true;
+                } else {
+                    let ok = std.json_stream.skip_rest(input.reader)?;
+                }
+            }
+            StartObject {
+                if account || dialogs {
+                    break;
+                }
+                let ok = std.json_stream.skip_rest(input.reader)?;
+            }
+            EndArray {
+                break;
+            }
+            Done {
+                break;
+            }
+        }
+    }
+    if personal {
+        return ::Err("expected personal_information.user_id");
+    }
+    return ::Err("expected a list of chats");
+}
+
+func address(kind: String, id: Int) -> std.result.Result<String, String> {
+    if id == 0 {
+        return ::Err("invalid or missing chat id");
+    }
+    // Peer numbers from different Telegram namespaces can overlap. Opening
+    // a private channel to the public should not change its identity.
+    if kind == "private_channel" || kind == "public_channel" || kind == "private_supergroup" ||
+        kind == "public_supergroup" {
+        return ::Ok(f"tg_channel_{id}");
+    }
+    if kind == "private_group" {
+        return ::Ok(f"tg_chat_{id}");
+    }
+    if kind == "personal_chat" || kind == "bot_chat" || kind == "saved_messages" ||
+        kind == "replies" || kind == "verification_codes" {
+        return ::Ok(f"tg_user_{id}");
+    }
+    return ::Err("invalid or missing chat type");
+}
+
+func title(name: String, kind: String, id: Int) -> String {
+    if trim(name) != "" {
+        return name;
+    }
+    if kind == "saved_messages" {
+        return "Избранное";
+    }
+    if kind == "replies" {
+        return "Ответы";
+    }
+    if kind == "verification_codes" {
+        return "Коды подтверждения";
+    }
+    return f"Telegram {id}";
+}
+
+// The root is either one dialog or an envelope containing chats.list,
+// left_chats.list and optional account information. Field order is arbitrary.
+func dialog(input: Input, previous: Report, root: Bool) -> std.result.Result<Report, String> {
+    var report = previous;
+    var id = 0;
+    var kind = "";
+    var name = "";
+    var history = false;
+    var envelope = false;
+    while true {
+        let item = std.json_stream.next(input.reader)?;
+        let key = item.key;
+        let group = root && (key == "chats" || key == "left_chats" || key == "personal_information");
+        let property = key == "name" || key == "type" || key == "id";
+        match item.part {
+            EndObject {
+                break;
+            }
+            Value(v) {
+                if group || key == "messages" {
+                    return ::Err("wrong Telegram section type");
+                }
+                if key == "id" {
+                    id = number(v, "chat id")?;
+                }
+                if key == "type" {
+                    kind = label(v, "chat type")?;
+                }
+                if key == "name" {
+                    name = label(v, "chat title")?;
+                }
+            }
+            StartObject {
+                if property || key == "messages" {
+                    return ::Err("invalid chat field");
+                }
+                if group {
+                    if history {
+                        return ::Err("mixed single and full export");
+                    }
+                    envelope = true;
+                    report = section(input, report, key == "personal_information")?;
+                } else {
+                    let ok = std.json_stream.skip_rest(input.reader)?;
+                }
+            }
+            StartArray {
+                if property || group {
+                    return ::Err("invalid chat field");
+                }
+                if key == "messages" {
+                    if envelope {
+                        return ::Err("mixed single and full export");
+                    }
+                    report = messages(input, report)?;
+                    history = true;
+                } else {
+                    let ok = std.json_stream.skip_rest(input.reader)?;
+                }
+            }
+            EndArray {
+                return ::Err("unexpected end of array");
+            }
+            Done {
+                return ::Err("unexpected end of export");
+            }
+        }
+    }
+    if envelope {
+        if report.chats == 0 {
+            return ::Err("no chats in Telegram export");
+        }
+        return ::Ok(report);
+    }
+    if !history {
+        return ::Err("missing messages array");
+    }
+    let key = address(kind, id)?;
+    if kind == "saved_messages" {
+        if id < 1 || report.owner != "" && report.owner != f"user{id}" {
+            return ::Err("account ID does not match saved_messages");
+        }
+        report.owner = f"user{id}";
+    }
+    if report.chats == 0 {
+        report.first = key;
+    }
+    report.chats = report.chats + 1;
+    let stored = std.sqlite.exec(input.db, "INSERT INTO tg_chats VALUES (?,?,?)", [std.sqlite.integer(report.chats),
+            std.sqlite.text(key), std.sqlite.text(title(name, kind, id))]);
+    if !stored.ok {
+        return ::Err(stored.error);
+    }
+    return ::Ok(report);
+}
+
+func document(input: Input, owner: String) -> std.result.Result<Report, String> {
+    let start = std.json_stream.next(input.reader)?;
+    match start.part {
+        StartObject {
+            let empty = Report { chats: 0, messages: 0, skipped: 0, owner: owner, first: "" };
+            let report = dialog(input, empty, true)?;
+            // This read checks the tail, even after the very last valid message.
+            let eof = std.json_stream.next(input.reader)?;
+            return ::Ok(report);
+        }
+        StartArray {
+            return ::Err("expected a Telegram export object");
+        }
+        EndArray {
+            return ::Err("unexpected end of array");
+        }
+        EndObject {
+            return ::Err("unexpected end of object");
+        }
+        Value(v) {
+            return ::Err("expected a Telegram export object");
+        }
+        Done {
+            return ::Err("empty Telegram export");
+        }
+    }
+}
+
+func merge(db: std.sqlite.Database, owner: String) -> std.result.Result<Bool, String> {
+    let chats = std.sqlite.exec(db, """
+        INSERT INTO chats(key,title)
+        SELECT t.key,t.title FROM tg_chats t
+        WHERE NOT EXISTS (SELECT 1 FROM chats c WHERE c.key=t.key AND c.title=t.title)
+        ORDER BY t.slot
+    """, []);
+    if chats.code == 19 {
+        return ::Err("conflicting Telegram record");
+    }
+    if !chats.ok {
+        return ::Err(chats.error);
+    }
+    // Replay identical records without overwriting local read state. A key
+    // with different content still reaches the UNIQUE constraint.
+    let written = std.sqlite.exec(db, """
+        WITH incoming AS (
+            SELECT t.rowid AS seq,c.key||'_'||t.msg AS key,c.key AS chat,t.who,t.body,t.stamp,
+                   CASE WHEN ?1<>'' AND t.sender=?1 THEN 1 ELSE 0 END AS mine
+            FROM tg_messages t JOIN tg_chats c ON c.slot=t.slot
+        )
+        INSERT INTO messages(key,chat,who,body,stamp,mine,unread)
+        SELECT a.key,a.chat,a.who,a.body,a.stamp,a.mine,0 FROM incoming a
+        WHERE NOT EXISTS (
+            SELECT 1 FROM messages m WHERE m.key=a.key AND m.chat=a.chat AND m.who=a.who
+            AND m.body=a.body AND m.stamp=a.stamp AND m.mine=a.mine
+        ) ORDER BY a.seq
+    """, [std.sqlite.text(owner)]);
+    if written.code == 19 {
+        return ::Err("conflicting Telegram record");
+    }
+    if !written.ok {
+        return ::Err(written.error);
+    }
+    return ::Ok(true);
+}
+
+pub func restore(db: std.sqlite.Database, path: String, owner: String) -> std.result.Result<Report, String> {
+    let file = std.fs.open(path);
+    if !file.ok {
+        return ::Err(file.error);
+    }
+    defer std.fs.close(file.value);
+    let begin = std.sqlite.begin(db);
+    if !begin.ok {
+        return ::Err(begin.error);
+    }
+    defer inbox.store.rollback(db);
+    let invalid = inbox.store.schema(db, true);
+    if invalid != "" {
+        return ::Err(invalid);
+    }
+    let report = load(db, std.json_stream.from_file(file.value, 1048576), owner)?;
+    let committed = std.sqlite.commit(db);
+    if !committed.ok {
+        return ::Err(committed.error);
+    }
+    return ::Ok(report);
+}
+
+// The caller owns the transaction, including rollback on any late error.
+pub func load(db: std.sqlite.Database, reader: std.json_stream.Reader, owner: String) -> std.result.Result<Report, String> {
+    if !std.sqlite.in_transaction(db) {
+        return ::Err("missing transaction");
+    }
+    for sql in [
+        "CREATE TEMP TABLE tg_chats(slot INTEGER PRIMARY KEY,key TEXT UNIQUE,title TEXT)",
+        "CREATE TEMP TABLE tg_messages(slot INTEGER,msg INTEGER,sender TEXT,who TEXT,body TEXT,stamp INTEGER)"
+    ] {
+        let step = std.sqlite.exec(db, sql, []);
+        if !step.ok {
+            return ::Err(step.error);
+        }
+    }
+    let insert = std.sqlite.prepare_exec(db, "INSERT INTO tg_messages VALUES (?,?,?,?,?,?)");
+    if !insert.ok {
+        return ::Err(insert.error);
+    }
+    defer std.sqlite.finalize(insert.value);
+    let input = Input { db: db, messages: insert.value, reader: reader };
+    let report = document(input, owner)?;
+    let merged = merge(db, report.owner)?;
+    return ::Ok(report);
+}

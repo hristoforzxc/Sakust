@@ -1,5 +1,7 @@
 import inbox.store;
+import inbox.telegram;
 import std.json;
+import std.json_stream;
 import std.result;
 import std.search;
 import std.server;
@@ -207,6 +209,36 @@ func apply(db: std.sqlite.Database, body: String, path: String) -> std.server.Re
     }
 }
 
+func upload(db: std.sqlite.Database, r: std.server.Request, path: String) -> std.server.Reply {
+    if path == "/api/telegram" {
+        var owner = "";
+        if has(r.headers, "x-inbox-owner") {
+            owner = inbox.telegram.account(r.headers["x-inbox-owner"]);
+            if owner == "" {
+                return problem(400, "invalid account ID");
+            }
+        }
+        match inbox.telegram.load(db, std.json_stream.from_bytes(r.body, 1048576), owner) {
+            Err(reason) {
+                if reason == "conflicting Telegram record" {
+                    return problem(409, reason);
+                }
+                return problem(400, reason);
+            }
+            Ok(report) {
+                return std.server.reply_json(200, join(["{\"chats\":", str(report.chats), ",\"messages\":",
+                            str(report.messages), ",\"skipped\":", str(report.skipped), ",\"first\":", std.json.quote(report.first),
+                            "}"], ""));
+            }
+        }
+    }
+    let body = try_decode_utf8(r.body);
+    if !body.ok {
+        return problem(400, "expected UTF-8");
+    }
+    return apply(db, body.value, path);
+}
+
 func transaction(db: std.sqlite.Database, r: std.server.Request, path: String, write: Bool) -> std.server.Reply {
     var sql = "BEGIN DEFERRED";
     if write {
@@ -223,11 +255,7 @@ func transaction(db: std.sqlite.Database, r: std.server.Request, path: String, w
     if !write {
         return read_page(db, r, path);
     }
-    let body = try_decode_utf8(r.body);
-    if !body.ok {
-        return problem(400, "expected UTF-8");
-    }
-    let reply = apply(db, body.value, path);
+    let reply = upload(db, r, path);
     if reply.status != 200 {
         return reply;
     }
@@ -241,14 +269,14 @@ func transaction(db: std.sqlite.Database, r: std.server.Request, path: String, w
 pub func handle(r: std.server.Request, path: String, database: String) -> std.server.Reply {
     let write = r.method == "POST";
     if write {
-        if path != "/api/records" && path != "/api/read" {
+        if path != "/api/records" && path != "/api/read" && path != "/api/telegram" {
             return problem(404, "unknown route");
         }
         let media = trim(split(get_or(r.headers, "content-type", ""), ";")[0]);
         if get_or(r.headers, "x-inbox", "") != "1" {
             return problem(403, "expected X-Inbox header");
         }
-        if media != "application/json" && media != "application/x-ndjson" {
+        if media != "application/json" && (media != "application/x-ndjson" || path == "/api/telegram") {
             return problem(415, "expected JSON or NDJSON");
         }
     } else if !(r.method == "GET" || r.method == "HEAD") ||
