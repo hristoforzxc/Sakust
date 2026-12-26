@@ -33,7 +33,9 @@ RELEASE_C = 'ce3993572f77187bd917bc609909750dac78b96739e406c36a87d096fd5cc202'
 RATTLE = '3237c1496bb7566637d2bacf51c67d8c984d4e56'
 RATTLE_SHA = 'f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0'
 MANDATORY = ('Sakust', 'Rust release', 'Rust checked', 'Rust memchr', 'C++17')
-OPTIONAL = ('Sakust 0.3.0', 'Sakust compat', 'Rattle', 'Python')
+STATIC = ('Sakust musl', 'Rust musl', 'Rust memchr musl', 'C++17 static')
+RUST_MUSL = 'x86_64-unknown-linux-musl'
+OPTIONAL = ('Sakust 0.3.0', 'Sakust compat', 'Rattle', 'Python', *STATIC)
 SCENARIOS = ('short', 'international', 'long', 'absent')
 
 
@@ -126,6 +128,14 @@ def compiler(cpp=False):
 
 def flags(name, system):
     windows = system == 'win32'
+    if name == 'Sakust musl':
+        return ['-target', 'x86_64-linux-musl', '-static', '-std=c11', '-O2', '-lm']
+    if name == 'Rust musl':
+        return [*flags('Rust release', system), '--target', RUST_MUSL]
+    if name == 'Rust memchr musl':
+        return [*flags('Rust memchr', system), '--target', RUST_MUSL]
+    if name == 'C++17 static':
+        return [*flags('C++17', system), '-static']
     if name.startswith('Sakust'):
         return (['/std:c11', '/W4', '/MT', '/O2', '/GL', '/utf-8', 'bcrypt.lib'] if windows
                 else ['-std=c11', '-O2', '-lm'])
@@ -195,6 +205,30 @@ def compile_all(args, folder):
                    cwd=folder, env=env, check=True, timeout=180)
     commands['C++17'] = [cpp]
     builds['C++17'] = dict(version=cpp_version)
+    if args.static:
+        zig = os.environ.get('SAKUST_ZIG', 'zig')
+        version_zig = subprocess.check_output([zig, 'version'], text=True).strip()
+        native = folder / 'sakust-musl'
+        subprocess.run([sys.executable, '-B', '-m', 'sakust', 'build', SAK, '--target', 'linux-x64', '-o', native],
+                       cwd=ROOT, timeout=300, check=True)
+        commands['Sakust musl'] = [native]
+        builds['Sakust musl'] = dict(version='Zig ' + version_zig,
+                                     emitted_c_sha256=builds['Sakust']['emitted_c_sha256'])
+        std = folder / 'rust-musl'
+        subprocess.run([rustc, *flags('Rust musl', sys.platform), RUST, '-o', std], cwd=folder,
+                       check=True, timeout=180)
+        commands['Rust musl'] = [std]
+        builds['Rust musl'] = dict(version=version)
+        subprocess.run([cargo, 'build', *flags('Rust memchr musl', sys.platform), '--manifest-path',
+                        HISTORY / 'Cargo.toml', '--target-dir', target], cwd=folder,
+                       env=dict(os.environ, RUSTC=str(rustc)), check=True, timeout=300)
+        commands['Rust memchr musl'] = [target / RUST_MUSL / 'release/history-memchr']
+        builds['Rust memchr musl'] = dict(builds['Rust memchr'])
+        static_cpp = folder / 'cpp-static'
+        subprocess.run([cxx, *flags('C++17 static', sys.platform), HISTORY / 'scan.cpp', '-o', static_cpp],
+                       cwd=folder, env=env, check=True, timeout=180)
+        commands['C++17 static'] = [static_cpp]
+        builds['C++17 static'] = dict(version=cpp_version)
     if args.python:
         commands['Python'] = [Path(sys.executable), *flags('Python', sys.platform), HISTORY / 'scan.py']
         builds['Python'] = dict(version=platform.python_version(), executable_kind='interpreter')
@@ -215,6 +249,11 @@ def compile_all(args, folder):
         builds['Rattle'] = dict(version=RATTLE, compiler_sha256=RATTLE_SHA, mode='Rust dialect, unproved')
     for name, cmd in commands.items():
         exe = cmd[0]
+        if name in STATIC or name == 'Rattle':
+            elf = subprocess.check_output(['readelf', '-l', '-d', exe], env=dict(os.environ, LC_ALL='C'))
+            if b'INTERP' in elf or b'NEEDED' in elf:
+                raise ValueError(f'{name} unexpectedly requires a dynamic loader or library')
+            builds[name]['linkage'] = 'static'
         builds[name].update(flags=flags(name, sys.platform), executable_bytes=exe.stat().st_size,
                             executable_sha256=digest(exe))
     return commands, builds
@@ -242,6 +281,8 @@ def verify(report, folder):
     names = list(report['builds'])
     require(set(MANDATORY) <= set(names) <= set(MANDATORY + OPTIONAL), 'implementations')
     require(('Sakust compat' in names) == ('Sakust 0.3.0' in names), 'paired baselines')
+    if set(STATIC) & set(names):
+        require(set(STATIC) <= set(names) and system == 'linux', 'static comparison set')
     require(report['runs'] == report['cycles'] * 2 * len(names), 'cycles')
     require(report['order'] == schedule(names, report['runs']), 'order')
     require(report['warmups'] == schedule(names, 2), 'warmups')
@@ -250,15 +291,17 @@ def verify(report, folder):
         require(positive(build['executable_bytes']) and re.fullmatch('[0-9a-f]{64}', build['executable_sha256']),
                 (lang, 'executable metadata'))
         require(build['version'] and build['flags'] == flags(lang, system), (lang, 'build options'))
+        if lang in STATIC or lang == 'Rattle':
+            require(build['linkage'] == 'static', (lang, 'linkage'))
         if lang.startswith('Sakust'):
             expected = RELEASE_C if lang == 'Sakust 0.3.0' else emitted(
-                ROOT, folder / 'check.c', SAK if lang == 'Sakust' else COMPAT)
+                ROOT, folder / 'check.c', COMPAT if lang == 'Sakust compat' else SAK)
             require(build['emitted_c_sha256'] == expected, (lang, 'compiler output'))
         if lang == 'Rattle':
             require(system == 'linux' and build['version'] == RATTLE and build['compiler_sha256'] == RATTLE_SHA
                     and build['mode'] == 'Rust dialect, unproved',
                     'Rattle build')
-        if lang == 'Rust memchr':
+        if lang.startswith('Rust memchr'):
             require((build['memchr'], build['lto'], build['codegen_units']) == ('2.8.4', 'fat', 1), 'memchr options')
         if lang.startswith('Rust'):
             require(build['version'] == report['builds']['Rust release']['version'], 'mixed Rust versions')
@@ -290,10 +333,13 @@ def main():
     ap.add_argument('--rows', type=int, default=400_000)
     ap.add_argument('--cycles', type=int, default=3)
     ap.add_argument('--baseline', type=Path, help='checkout of Sakust v0.3.0')
+    ap.add_argument('--static', action='store_true', help='also build static programs for x86-64 Linux')
     ap.add_argument('--python', action='store_true', help='include CPython and interpreter startup')
     ap.add_argument('--rattle', type=Path, help='path to the pinned Rattle compiler for x86-64 Linux')
     ap.add_argument('--rattle-sources', type=Path, help='matching checkout of anthropics/rattle')
     args = ap.parse_args()
+    if args.static and (sys.platform != 'linux' or platform.machine() != 'x86_64'):
+        ap.error('--static requires x86-64 Linux')
     if bool(args.rattle) != bool(args.rattle_sources):
         ap.error('pass --rattle and --rattle-sources together')
     with TemporaryDirectory(prefix='history-') as td:

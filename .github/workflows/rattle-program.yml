@@ -35,6 +35,14 @@ jobs:
           ref: 3a9f3bc16882b144e557731f3fc7c7ca5d2343b4
           path: baseline
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Install the static targets
+        run: |
+          python3 -m pip install ziglang==0.14.1
+          python3 -c "import pathlib, ziglang; print('SAKUST_ZIG=' + str(pathlib.Path(ziglang.__file__).parent / 'zig'))" >> "$GITHUB_ENV"
+          rustup target add x86_64-unknown-linux-musl
       - name: Compile and measure all implementations on the same machine
         run: |
           set -eo pipefail
@@ -44,11 +52,15 @@ jobs:
             bash benchmarks/rattle/get.sh
             python3 -B -u benchmarks/history_scan.py --baseline baseline \
               --rattle rattle-bin --rattle-sources upstream \
-              --rows 250000 --cycles 1 --output history-linux.json
+              --static --rows 300000 --cycles 1 --output history-linux.json
             python3 -B benchmarks/history_scan.py --verify history-linux.json
           ) 2>&1 | tee "$RUNNER_TEMP/compare.log"
       - name: Report times and memory
         run: python3 benchmarks/rattle/report.py history-linux.json
+      - name: Publish measurements in the public checks
+        run: python3 benchmarks/rattle/report.py history-linux.json 0
+      - name: Publish remaining samples from larger comparisons
+        run: python3 benchmarks/rattle/report.py history-linux.json 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: history-linux
