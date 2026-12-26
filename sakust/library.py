@@ -27,14 +27,16 @@ class Export:
     result: str
     fallible: bool
 
-    def prototype(self, prefix: str) -> str:
+    def prototype(self, prefix: str, *, capture_error: bool = False) -> str:
         args = []
         for i, t in enumerate(self.signature.parameters):
             if t in VIEWS:
                 args.extend([f'const {VIEWS[t]} *arg{i}', f'size_t len{i}'])
             else:
                 args.append(f'{SCALARS[t]} arg{i}')
-        if self.result != 'Unit':
+        if capture_error:
+            args.append('void *output')
+        elif self.result != 'Unit':
             args.append(f'{SCALARS.get(self.result, "sakust_buffer")} *result')
         return f'int32_t {prefix}_{self.name}({", ".join(args) or "void"})'
 
@@ -203,7 +205,8 @@ class Library:
 
 def build_library(source: Path, exports: tuple[str, ...], output: Path | None = None, *,
                   name: str | None = None, link_c: tuple[Path, ...] = (),
-                  emit_c: bool = False, python: bool = False, rust: bool = False) -> tuple[Path, ...]:
+                  emit_c: bool = False, python: bool = False, rust: bool = False, java: bool = False,
+                  java_package: str | None = None) -> tuple[Path, ...]:
     app = compile_source_file(source, library=True)
     default = app.project.root.name if app.project else source.stem
     abi = Library.select(app, name or default, exports)
@@ -213,8 +216,10 @@ def build_library(source: Path, exports: tuple[str, ...], output: Path | None = 
     output = output or parent / 'build' / (stem + suffix)
     if output.suffix != suffix:
         raise NativeCompilerError(f'expected a {suffix} output for this library build')
-    if emit_c and (link_c or python or rust):
-        raise NativeCompilerError('--emit-c only writes C and a header; omit --link-c, --python and --rust')
+    if java_package is not None and not java:
+        raise NativeCompilerError('--java-package requires --java')
+    if emit_c and (link_c or python or rust or java):
+        raise NativeCompilerError('--emit-c only writes C and a header; omit --link-c, --python, --rust and --java')
     outputs = [output, output.with_suffix('.h')]
     if os.name == 'nt' and not emit_c:
         outputs.append(output.with_suffix('.lib'))
@@ -229,6 +234,11 @@ def build_library(source: Path, exports: tuple[str, ...], output: Path | None = 
         outputs.append(output.with_name(module + '.py'))
     if rust:
         outputs.append(output.with_name(module + '.rs'))
+    extra_c = ''
+    if java:
+        from .java import java_bindings
+        filename, java_source, extra_c = java_bindings(abi, 'sakust.bindings' if java_package is None else java_package)
+        outputs.append(output.with_name(filename))
     for path in outputs:
         app.output_path(path)
         if path.is_symlink() or (path.exists() and not path.is_file()):
@@ -244,8 +254,10 @@ def build_library(source: Path, exports: tuple[str, ...], output: Path | None = 
         stage = Path(tmp)
         binary = stage / output.name
         unit = binary if emit_c else stage / 'sakust_module.c'
-        unit.write_text(CEmitter(app.checked).emit(library=abi), 'ascii', newline='\n')
+        unit.write_text(CEmitter(app.checked).emit(library=abi) + extra_c, 'ascii', newline='\n')
         binary.with_suffix('.h').write_text(abi.header(), 'ascii', newline='\n')
+        if java:
+            (stage / filename).write_text(java_source, 'utf-8', newline='\n')
         if not emit_c:
             app.link(unit, binary, 'native', link_c, shared=True)
         if python or rust:

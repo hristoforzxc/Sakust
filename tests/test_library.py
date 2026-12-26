@@ -1,7 +1,8 @@
-"""Exercise an exported library in independent C, C++, Rust and Python hosts."""
+"""Exercise an exported library in independent C, C++, Rust, Java and Python hosts."""
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -64,7 +65,7 @@ class LibraryTests(unittest.TestCase):
         cls.src.write_text(SOURCE, 'utf-8')
         cls.binary = cls.folder / (('' if os.name == 'nt' else 'lib') + 'messages' + SUFFIX)
         args = [a for name in PUBLIC for a in ['--export', name]]
-        subprocess.run([sys.executable, '-B', '-m', 'sakust', 'lib', cls.src, *args, '--python', '--rust',
+        subprocess.run([sys.executable, '-B', '-m', 'sakust', 'lib', cls.src, *args, '--python', '--rust', '--java',
                         '-o', cls.binary], cwd=ROOT, check=True, timeout=120)
         cls.env = (dict(_compiler_environment()) if os.name == 'nt' else dict(os.environ))
         cls.env.update(PYTHONUTF8='1', LD_LIBRARY_PATH=str(cls.folder), DYLD_LIBRARY_PATH=str(cls.folder))
@@ -200,6 +201,31 @@ fn main() {
         subprocess.run([shutil.which('rustc'), '--edition=2021', 'client.rs', '-L', 'native=.', '-l',
                         'dylib=messages', '-o', 'client.exe'], cwd=self.folder, env=self.env, check=True, timeout=120)
         self.host(self.folder / 'client.exe')
+
+    @unittest.skipUnless(shutil.which('java') and shutil.which('javac'), 'requires 64-bit JDK 22+')
+    def test_java_ffm_typed_calls_virtual_threads_and_close(self):
+        version = subprocess.check_output(['javac', '-version'], stderr=subprocess.STDOUT, text=True)
+        major = re.search(r'javac (\d+)', version)
+        if not major or int(major[1]) < 22:
+            self.skipTest('requires JDK 22+')
+        self.host(shutil.which('javac'), '--release', '22', '-encoding', 'UTF-8', '-d', '.',
+                  'SakustMessages.java', ROOT / 'tests/java/Host.java')
+        self.host(shutil.which('java'), '--enable-native-access=ALL-UNNAMED', '-cp', '.', 'Host', self.binary)
+
+    def test_java_package_and_name_diagnostics_do_not_change_host_files(self):
+        path = self.folder / 'single.sak'
+        path.write_text('pub func show() {} pub func close() {} pub func class() {}', 'utf-8')
+        for kw, reason in [({'java_package': 'demo'}, '--java'), ({'java': True, 'emit_c': True}, '--emit-c'),
+                           *[({'java': True, 'java_package': x}, 'package')
+                             for x in ['java.system', 'my..demo', 'demo.42', 'bad.package', 'x/y', '']]]:
+            with self.subTest(kw=kw), self.assertRaisesRegex(NativeCompilerError, reason):
+                build_library(path, ('show',), **kw)
+        for name in ('close', 'class'):
+            with self.assertRaisesRegex(NativeCompilerError, 'reserved Java binding'):
+                build_library(path, (name,), java=True)
+        results = build_library(path, ('show',), name='my_tools', java=True, java_package='test.demo')
+        self.assertEqual(results[-1].name, 'SakustMyTools.java')
+        self.assertIn('package test.demo;', results[-1].read_text('utf-8'))
 
     def test_package_and_bounded_transcript(self):
         path = self.folder / (('' if os.name == 'nt' else 'lib') + 'chat_search' + SUFFIX)

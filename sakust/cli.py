@@ -87,6 +87,8 @@ def _parser() -> argparse.ArgumentParser:
                      help='compile a trusted C adapter (repeatable)')
     lib.add_argument('--python', action='store_true', help='also write a Python ctypes module')
     lib.add_argument('--rust', action='store_true', help='also write a Rust module with typed wrappers')
+    lib.add_argument('--java', action='store_true', help='also write typed Java FFM bindings (64-bit JDK 22+)')
+    lib.add_argument('--java-package', metavar='PACKAGE', help='package for --java (default: sakust.bindings)')
 
     emit = commands.add_parser("emit-c", help="write a self-contained C11 translation unit")
     emit.add_argument("-o", "--output", type=Path, help="C file (default: stdout)")
@@ -177,7 +179,8 @@ def main(arguments: list[str] | None = None) -> int:
             from .library import build_library
             paths = build_library(options.source, tuple(options.export), options.output, name=options.name,
                                   link_c=tuple(options.link_c), emit_c=options.emit_c,
-                                  python=options.python, rust=options.rust)
+                                  python=options.python, rust=options.rust, java=options.java,
+                                  java_package=options.java_package)
             for path in paths:
                 print(f'built {path}')
             return 0

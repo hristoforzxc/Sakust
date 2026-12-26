@@ -4,11 +4,11 @@
 
 **[Открыть учебный сайт](https://hristoforzxc.github.io/Sakust/)** · [Скачать Sakust](https://github.com/hristoforzxc/Sakust/releases) · [Первая программа в редакторе](https://hristoforzxc.github.io/Sakust/play.html#sample-01-start-1.sak) · [Курс в GitHub](course/README.md) · [VS Code](course/27-editor.md) · [Справочник](docs/reference.ru.md) · [Сравнение с 50 языками](docs/comparison.ru.md) · [Измерения](benchmarks/README.md)
 
-Sakust is a statically typed language for CLI tools and local services. Its Python
+Sakust is a statically typed language for native libraries, CLI tools and local services. Its Python
 compiler checks `.sak` source, specializes generic functions and types, and
 emits a C11 translation unit with the Sakust runtime included. Native programs run
 without Python. The standard library includes CSV, JSON, binary readers,
-Unicode scalars, calendar conversions, URL components, sorting and queues, written in Sakust. Native
+Unicode scalars, calendar conversions, URL components, sorting and queues. The library combines Sakust modules with C11 runtime routines for operations such as scanning UTF-8 and reading binary fields. Native
 programs can store data with [SQLite](course/21-sqlite.md), make bounded
 [HTTP and HTTPS requests](course/22-http.md), process independent records
 on [multiple CPU cores](course/23-parallel.md) and handle [concurrent HTTP requests](course/28-concurrent-server.md).
@@ -51,8 +51,8 @@ Output: `tea: 2`, then `coffee: 1`. A map iterates in first insertion order.
 
 The following examples use changes after [v0.3.0](https://github.com/hristoforzxc/Sakust/releases/tag/v0.3.0). Run them from a checkout of `main` with Python 3.11+ and a native C11 toolchain.
 
-* Launch [Беседы](examples/inbox/README.md), a local message archive with a web UI, search, SQLite storage and transactional JSON Lines import. Run `python -m sakust run examples/inbox -- local.sqlite` and open the printed loopback URL.
-* Move a search operation into a [native library](examples/chat_search/README.md). Run `python -m sakust lib examples/chat_search --export first --export recent --python --rust` to generate a C header, a shared library and bindings for Python and Rust.
+* Launch [Беседы](examples/inbox/README.md), a local message archive with a web UI, search, SQLite storage and transactional imports from [Telegram Desktop JSON](examples/inbox/telegram-example.json) or JSON Lines. Run `python -m sakust run examples/inbox -- local.sqlite` and open the printed loopback URL.
+* Move a search operation into a [native library](examples/chat_search/README.md). Run `python -m sakust lib examples/chat_search --export first --export recent --python --rust --java` to generate a C/C++ header, a shared library and bindings for Python, Rust and Java (64-bit JDK 22+).
 * Read [binary delivery events](examples/chat_events.sak) with `for event in std.binary.records(data, 16)`. The loop checks the frame size and reads unaligned fields without allocating a list of records.
 * Scan a TSV history with [bounded reads](examples/history_scan.sak) and compare it against Rust, C++ and Rattle using [the same input and output checks](benchmarks/history_scan.py).
 
