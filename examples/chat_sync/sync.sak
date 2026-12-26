@@ -1,0 +1,63 @@
+// Reconcile a block of little-endian delivery records in one host call.
+// The host owns the previous snapshot and commits the new bytes only on Ok.
+import std.binary;
+import std.result;
+
+pub func apply_batch(snapshot: Bytes, events: Bytes, chats: U16, contiguous: Bool) -> std.result.Result<Bytes, String> {
+    let size = to_int(chats);
+    if size < 1 || size > 32768 {
+        return ::Err("expected 1..32768 chats");
+    }
+    if len(snapshot) != size * 8 {
+        return ::Err("snapshot size does not match chat count");
+    }
+    if len(events) % 16 != 0 {
+        return ::Err("incomplete event");
+    }
+    for i, row in std.binary.records(snapshot, 8) {
+        if std.binary.u32le(row, 4) > std.binary.u32le(row, 0) {
+            return ::Err(f"invalid unread count in chat {i}");
+        }
+    }
+    if len(events) == 0 {
+        return ::Ok(snapshot);
+    }
+    var state = byte_array(snapshot);
+    for i, event in std.binary.records(events, 16) {
+        let chat = std.binary.u32le(event, 0);
+        let seq = std.binary.u32le(event, 4);
+        let kind = std.binary.u32le(event, 8);
+        let bytes = std.binary.u32le(event, 12);
+        if chat >= size || seq == 0 || kind > 2 || bytes > 16777216 || (kind == 2 && bytes != 0) {
+            return ::Err(f"invalid event {i + 1}");
+        }
+        let p = 8 * chat;
+        let last = std.binary.get_u32le(state, p);
+        if seq <= last {
+            continue;
+        }
+        if contiguous && seq != last + 1 {
+            return ::Err(f"gap in chat {chat} at event {i + 1}, expected {last + 1}");
+        }
+        std.binary.put_u32le(state, p, seq);
+        if kind == 0 {
+            // unread <= last < seq, so this increment fits even at UINT32_MAX.
+            std.binary.put_u32le(state, p + 4, std.binary.get_u32le(state, p + 4) + 1);
+        } else if kind == 2 {
+            std.binary.put_u32le(state, p + 4, 0);
+        }
+    }
+    return ::Ok(bytes_from(state));
+}
+
+pub func unread(snapshot: Bytes, chat: U16) -> std.result.Result<U32, String> {
+    let p = to_int(chat) * 8;
+    if len(snapshot) % 8 != 0 || len(snapshot) > 262144 || p + 8 > len(snapshot) {
+        return ::Err("invalid snapshot or chat");
+    }
+    let count = std.binary.u32le(snapshot, p + 4);
+    if count > std.binary.u32le(snapshot, p) {
+        return ::Err(f"invalid unread count in chat {chat}");
+    }
+    return ::Ok(to_u32(count));
+}

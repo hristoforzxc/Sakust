@@ -9,7 +9,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+
+if __package__:
+    from .check_sync_install import check_sync
+else:
+    from check_sync_install import check_sync
 
 
 def require(ok, message):
@@ -136,6 +142,9 @@ def smoke(root, version, native):
             require(run('run', 'storage.sak').splitlines() == [b'-2147516544', b'65534', b'255/0/255', b'false'],
                     'portable compiler changed fixed-width integers or byte snapshots')
             print('PASS fixed-width arithmetic, map keys and byte snapshots from the portable CLI')
+            # The portable compiler runs with no Python on PATH. The verifier
+            # supplies the interpreter only for the separate host application.
+            check_sync(run, cwd, sys.executable, env)
             argument = 'чай "лето" 🍵\\'
             output = (json.dumps(argument, ensure_ascii=False) + '\n').encode()
             require(run('run', name, '--', argument) == output, 'run changed the program output')

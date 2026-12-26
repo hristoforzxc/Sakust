@@ -13,6 +13,7 @@ from urllib.parse import quote
 import venv
 from zipfile import ZipFile
 
+from check_sync_install import check_sync
 from course_api import serve
 from local_server import overlap, running
 
@@ -61,6 +62,7 @@ def check(wheel: Path, *, with_js=False) -> None:
                 raise ValueError(('installed WebAssembly search', result.stdout, result.stderr))
             print('PASS JS/TypeScript bindings, WebAssembly and Node search from the installed wheel')
 
+        check_sync(run, cwd, python, env, with_js=with_js)
         for name in ('series', 'metrics'):
             shutil.copytree(ROOT / 'examples' / name, cwd / name, ignore=shutil.ignore_patterns('build'))
             output = run('test', name)
