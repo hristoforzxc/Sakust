@@ -5,6 +5,7 @@
 # None on Linux means libc alone, also available on our static musl targets.
 NATIVE_MODULES = {
     ('std', 'binary'): (None, None),
+    ('std', 'bits'): (None, None),
     ('std', 'dir'): (None, None),
     ('std', 'env'): (None, None),
     ('std', 'fs'): ('bcrypt', None),
@@ -20,7 +21,7 @@ NATIVE_MODULES = {
 }
 
 # These use only memory owned by the guest, including in the browser.
-PORTABLE_MODULES = frozenset({('std', 'binary'), ('std', 'json'), ('std', 'scan'), ('std', 'search')})
+PORTABLE_MODULES = frozenset({('std', 'binary'), ('std', 'bits'), ('std', 'json'), ('std', 'scan'), ('std', 'search')})
 WASI_MODULES = PORTABLE_MODULES | frozenset({
     ('std', 'dir'), ('std', 'env'), ('std', 'fs'), ('std', 'csv_stream'), ('std', 'time'),
 })

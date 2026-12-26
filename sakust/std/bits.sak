@@ -1,0 +1,33 @@
+// Operate on the 64-bit representation of an Int.
+pub extern func and(a: Int, b: Int) -> Int;
+
+pub extern func or(a: Int, b: Int) -> Int;
+
+pub extern func xor(a: Int, b: Int) -> Int;
+
+pub extern func not(value: Int) -> Int;
+
+// Counts must be in 0..63. shr fills with zeros and sar copies the sign bit.
+pub extern func shl(value: Int, n: Int) -> Int;
+
+pub extern func shr(value: Int, n: Int) -> Int;
+
+pub extern func sar(value: Int, n: Int) -> Int;
+
+pub extern func rotl(value: Int, n: Int) -> Int;
+
+pub extern func rotr(value: Int, n: Int) -> Int;
+
+// Both zero counts return 64 for a zero input.
+pub extern func popcount(value: Int) -> Int;
+
+pub extern func leading_zeros(value: Int) -> Int;
+
+pub extern func trailing_zeros(value: Int) -> Int;
+
+// Two unsigned 32-bit fields in a single Int. Reject out-of-range inputs.
+pub extern func pack32(high: Int, low: Int) -> Int;
+
+pub extern func high32(value: Int) -> Int;
+
+pub extern func low32(value: Int) -> Int;

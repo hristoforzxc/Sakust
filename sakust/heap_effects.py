@@ -12,8 +12,12 @@ ALLOCATING_BUILTINS = frozenset({
 })
 
 
-# These primitives only examine existing buffers and return scalar fields.
+# These primitives only examine scalar fields or existing buffers.
 READ_ONLY_NATIVE = frozenset({
+    *((('std', 'bits'), name) for name in (
+        'and', 'or', 'xor', 'not', 'shl', 'shr', 'sar', 'rotl', 'rotr', 'popcount',
+        'leading_zeros', 'trailing_zeros', 'pack32', 'high32', 'low32',
+    )),
     (('std', 'binary'), 'u16le'), (('std', 'binary'), 'u16be'),
     (('std', 'binary'), 'u32le'), (('std', 'binary'), 'u32be'),
     (('std', 'search'), 'byte'), (('std', 'search'), 'find_bytes'),

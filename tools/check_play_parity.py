@@ -58,6 +58,8 @@ def cases():
     yield 'empty', '', 'source'
     yield 'assert', ('import std.utf8; func main(){let s="Я🧪";'
                      'assert(std.utf8.count(s)==2,"длина");print(f"{s}");}'), 'c'
+    yield 'bits', ('import std.bits; func main() { let x = std.bits.pack32(4294967295, 5); '
+                   'print(std.bits.shr(x, 32)); print(std.bits.popcount(x)); }'), 'c'
     yield '64 KiB', BOUNDARY, 'c'
 
 
