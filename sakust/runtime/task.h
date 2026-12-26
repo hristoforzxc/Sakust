@@ -36,19 +36,14 @@ static void sk_task_trace_inputs(const void *unused) {
         if (job->id && job->trace_input) job->trace_input(job->input);
     }
 }
-#ifdef SK_TASK_FS
-#define SK_TASK_PARENT (&sk_fs_roots)
-#else
-#define SK_TASK_PARENT NULL
-#endif
-static const sk_root sk_task_roots = {SK_TASK_PARENT, NULL, sk_task_trace_inputs};
+static const sk_root sk_task_roots = {SK_WORKER_ROOTS, NULL, sk_task_trace_inputs};
 
 static SK_THREAD_ENTRY sk_task_main(void *arg) {
     sk_job *job = arg;
     sk_in_worker = true;
     sk_current_task = job;
-    job->apply(SK_TASK_PARENT, job->input, job->output);
-#ifdef SK_TASK_FS
+    job->apply(SK_WORKER_ROOTS, job->input, job->output);
+#ifdef SK_WORKER_FS
     sk_fs_shutdown();
 #endif
     const sk_root result = {NULL, job->output, job->trace_output};

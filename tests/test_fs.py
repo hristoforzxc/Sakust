@@ -327,8 +327,8 @@ os.execv(sys.argv[1], sys.argv[1:])'''
         for code, reason in [
             ('func main(){std.fs.commit(std.fs.open("f").value);}', 'type mismatch'),
             ('func main(){std.fs.line(std.fs.stage("f").value, 8);}', 'type mismatch'),
-            ('func job(x: Int) -> Bool { return std.fs.open("x").ok; }'
-             'func main(){parallel_map([1], 1, job);}', 'parallel_map'),
+            ('func job(x: Int) -> std.fs.Reader { return std.fs.open("x").value; }'
+             'func main(){parallel_map([1], 1, job);}', 'cannot return std.fs.Reader'),
             ('struct Box { file: std.fs.Reader; } func job(x: Box) -> Int {return 1;}'
              'func main(){parallel_map([Box {file: std.fs.open("x").value}], 1, job);}', 'cannot share'),
             ('func job(w: std.fs.Writer) -> Int {return 1;}'

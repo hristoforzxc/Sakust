@@ -28,15 +28,31 @@ static void sk_run_range(sk_range *range) {
     sk_heap empty = {NULL, NULL, 0, SK_GC_MIN_BYTES};
     sk_gc = empty;
     sk_in_worker = true;
-    const sk_root results = {NULL, range, sk_trace_range};
+#ifdef SK_WORKER_FS
+    // The caller also executes a range, including every range on WASI. Keep
+    // its open readers and staged writes in the frozen caller heap only.
+    sk_fs_entry *saved_files = sk_fs_all;
+    int64_t saved_serial = sk_fs_serial;
+    sk_fs_all = NULL;
+    sk_fs_serial = 0;
+#endif
+    const sk_root results = {SK_WORKER_ROOTS, range, sk_trace_range};
     const sk_array *in = range->input;
     sk_array *out = range->output;
     for (; range->next < range->stop; ++range->next) {
         size_t i = range->next;
         range->apply(&results, in->data + i * in->element_size, out->data + i * out->element_size);
+#ifdef SK_WORKER_FS
+        // No handle can escape the callback, including via a nested result.
+        sk_fs_shutdown();
+#endif
     }
     if (sk_gc.objects) sk_collect_heap(&results);
     range->retained = sk_gc;
+#ifdef SK_WORKER_FS
+    sk_fs_all = saved_files;
+    sk_fs_serial = saved_serial;
+#endif
     sk_gc = saved;
     sk_in_worker = false;
 }

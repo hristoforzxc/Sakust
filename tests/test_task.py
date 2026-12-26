@@ -185,8 +185,8 @@ class TaskTests(unittest.TestCase):
              'func f(s:String)->R{return ::Empty;}', 'task_start("x",f)', 'cannot return std.fs.Reader'),
             ('import std.fs; func f(s:String)->Bool{return std.fs.stage(s).ok;}',
              'task_start("x",f)', 'cannot call extern .*std.fs.stage'),
-            ('import std.fs; func f(s:String)->Bool{return std.fs.open(s).ok;}'
-             'func batch(){task_start("x",f);}', 'parallel_map(["x"],1,f)', 'parallel_map.*std.fs.open'),
+            ('import std.fs; func f(s:String)->Bool{return std.fs.stage(s).ok;}',
+             'parallel_map(["x"],1,f)', 'parallel_map.*std.fs.stage'),
             ('func f(s:String)->Bool{return std.task.cancelled();}',
              'parallel_map(["x"],1,f)', 'parallel_map.*cancelled'),
             ('func f(t:Task<Int>)->Bool{return true;} func go(t:Task<Int>){parallel_map([t],1,f);}',

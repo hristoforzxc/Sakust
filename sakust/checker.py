@@ -1078,6 +1078,7 @@ class TypeChecker:
         result = self._resolve_worker(call, [items], [element])
         if result == 'Unit':
             self._fail(reference.span, 'parallel_map worker cannot return Unit')
+        self._check_transfer(call.name, reference, result, returning=True)
         call.inferred_type = f'Array<{result}>'
         return call.inferred_type
 
@@ -1105,7 +1106,7 @@ class TypeChecker:
         return call.inferred_type
 
     def _check_transfer(self, operation: str, value: ast.Expr, element: str, *, returning=False) -> None:
-        # A task may transfer ownership of collections on return. A handle is
+        # Workers may transfer ownership of collections on return. A handle is
         # valid only in the originating thread, even in a nested collection.
         pending = [element]
         seen = set()
@@ -1234,11 +1235,10 @@ class TypeChecker:
                 module, name = key
                 function = self.signatures[key].declaration
                 local_db = operation == 'parallel_serve' and module == ('std', 'sqlite')
-                if operation == 'task_start':
-                    if key == (('std', 'task'), 'cancelled'):
-                        continue
-                    if module == ('std', 'fs') and name in ('open', 'read', 'line', 'close'):
-                        continue
+                if operation == 'task_start' and key == (('std', 'task'), 'cancelled'):
+                    continue
+                if module == ('std', 'fs') and name in ('open', 'read', 'line', 'close'):
+                    continue
                 if function.body is None and module not in WORKER_MODULES and not local_db:
                     callee = '.'.join((*module, name))
                     self._fail(span, f"{operation} worker cannot call extern '{callee}'", source)

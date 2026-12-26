@@ -1,3 +1,10 @@
+// Workers with file support trace the unread windows of their own readers.
+#ifdef SK_WORKER_FS
+#define SK_WORKER_ROOTS (&sk_fs_roots)
+#else
+#define SK_WORKER_ROOTS NULL
+#endif
+
 // Native workers need enough stack for nested parsers even on musl. Use the
 // CRT thread entry point on Windows so thread-local C state is released.
 enum { SK_WORKERS = 64, SK_WORKER_STACK = 4 * 1024 * 1024 };

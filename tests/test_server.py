@@ -253,6 +253,35 @@ class ServerTests(unittest.TestCase):
         with running(exe) as url:
             self.assertEqual(exchange(url)[:2], (200, b'fallback'))
 
+    def test_parallel_handlers_own_their_read_windows_and_can_reply_with_a_view(self):
+        path = self.root / 'file.txt'
+        path.write_bytes('first\nпоследняя строка\nend'.encode())
+        exe = self.build('''
+            import std.fs;
+            import std.server;
+            func handle(r: Request, path: String) -> Reply {
+                let opened = std.fs.open(path);
+                assert(opened.ok, opened.error);
+                assert(std.fs.line(opened.value, 64).value == "first", "head");
+                for i in 0..4 { assert(len(str(i)) == 1, "gc"); }
+                return std.server.reply_text(200, std.fs.line(opened.value, 64).value);
+            }
+            func main() {
+                let own = std.fs.open(arg_at(0)).value;
+                assert(std.fs.line(own, 64).value == "first", "caller");
+                let s = std.server.listen(0);
+                print("http://127.0.0.1:" + str(s.port));
+                flush_stdout();
+                let result = parallel_serve(s, 4, 1024, 5000, 24, arg_at(0), handle);
+                assert(result.ok && result.replied == 24, result.error);
+                assert(std.fs.line(own, 64).value == "последняя строка", "caller cursor");
+                assert(std.fs.close(own).ok && std.server.close(s).ok, "close");
+            }
+        ''')
+        with running(exe, path) as url, ThreadPoolExecutor(max_workers=6) as pool:
+            for response in pool.map(exchange, [url] * 24):
+                self.assertEqual(response[:2], (200, 'последняя строка'.encode()))
+
     def test_handlers_release_unclosed_transactions_without_closing_the_callers_database(self):
         exe = self.build('''
             import std.server;
@@ -341,6 +370,10 @@ class ServerTests(unittest.TestCase):
              'func id(i: Int) -> Int {return i;}', 'f', 'nested'),
             ('struct Box<T>{v:T;} func f(r: Request, b: Box<Array<Int>>) -> Reply {return std.server.reply_text(200, "");}',
              'Box<Array<Int>> {v:[1]}, f', 'cannot share Array'),
+            ('import std.fs; func f(r: Request, file: std.fs.Reader) -> Reply {return std.server.reply_text(200, "");}',
+             'std.fs.open("path").value, f', 'cannot share std.fs.Reader'),
+            ('import std.fs; func f(r: Request) -> Reply {std.fs.stage("x"); return std.server.reply_text(200, "");}',
+             'f', 'cannot call extern .*std.fs.stage'),
             ('import std.sqlite; func f(r: Request, db: std.sqlite.Database) -> Reply {return std.server.reply_text(200, "");}',
              'std.sqlite.open(":memory:").value, f', 'cannot share std.sqlite.Database'),
             ('import std.sqlite; func f(r: Request, stmt: std.sqlite.Statement) -> Reply {return std.server.reply_text(200, "");}',

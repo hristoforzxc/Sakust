@@ -92,6 +92,54 @@ class ParallelTests(unittest.TestCase):
         ''', stress=True)
         self.assertEqual(self.output(exe), ('чай:чай\n' + '  чай  -5\n' * 49).encode())
 
+    def test_private_readers_survive_collection_and_keep_the_callers_pending_writes(self):
+        (self.root / 'input').write_bytes('skip\r\nчай\n42\n'.encode())
+        source = '''
+            import std.fs;
+            func one(path: String) -> String {
+                let opened = std.fs.open(path);
+                assert(opened.ok, opened.error);
+                assert(std.fs.line(opened.value, 16).value == "skip", "head");
+                for i in 0..3 { assert(len(copy_text(str(i))) == 1, "gc"); }
+                let keep = std.fs.line(opened.value, 20).value;
+                assert(decode_utf8(std.fs.read(opened.value, 2).value) == "42", "tail");
+                // No explicit close. A worker must release the file after each item.
+                return keep;
+            }
+            func main() {
+                let file = std.fs.open(arg_at(0)).value;
+                let writer = std.fs.stage(arg_at(1)).value;
+                assert(std.fs.line(file, 16).value == "skip", "caller head");
+                var paths: Array<String> = [];
+                for i in 0..50 { push(paths, copy_text(arg_at(0))); }
+                for n in [1, 5] {
+                    let values = parallel_map(paths, n, one);
+                    for item in values { assert(item == "чай", "worker slice"); }
+                }
+                assert(std.fs.text(writer, std.fs.line(file, 20).value).ok, "writer");
+                assert(std.fs.close(file).ok && std.fs.commit(writer).ok, "commit");
+                print("done");
+            }
+        '''
+        exe = self.build(source, stress=True, fail_second_launch=True)
+        self.assertEqual(self.output(exe, 'input', 'native'), b'done\n')
+        self.assertEqual((self.root / 'native').read_bytes(), 'чай'.encode())
+        if ZIG and shutil.which('node'):
+            module = build_executable(self.compile(source), self.root / 'map.wasm', 'wasm32-wasi')
+            self.assertEqual(self.output('node', '--no-warnings', ROOT / 'tests/wasi.cjs', module,
+                                         '/data/input', '/data/wasi'), b'done\n')
+            self.assertEqual((self.root / 'wasi').read_bytes(), 'чай'.encode())
+
+    def test_no_file_handle_can_cross_the_parallel_map_boundary(self):
+        for source, error in [
+            ('func one(p:String)->std.fs.OpenResult{return std.fs.open(p);}', 'cannot return std.fs.Reader'),
+            ('func one(p:String)->Array<std.fs.Reader>{return [std.fs.open(p).value];}',
+             'cannot return std.fs.Reader'),
+            ('func one(p:String)->Bool{return std.fs.stage(p).ok;}', 'cannot call extern .*std.fs.stage'),
+        ]:
+            with self.subTest(source=source), self.assertRaisesRegex(CompileError, error):
+                self.compile('import std.fs; ' + source + ' func main(){parallel_map(["input"],1,one);}')
+
     def test_generic_workers_in_imported_modules_and_specialized_callers(self):
         (self.root / 'ops.sak').write_text('''
             pub func twice<T: Number>(x: T) -> T { return x + x; }

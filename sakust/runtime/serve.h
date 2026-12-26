@@ -73,8 +73,11 @@ static void sk_serve_one(sk_serve_slot *slot, sk_socket client) {
         return;
     }
     request.sk_f_ok = true;
-    const sk_root root = {NULL, &request, sk_server_Request_trace};
+    const sk_root root = {SK_WORKER_ROOTS, &request, sk_server_Request_trace};
     sk_server_Reply reply = pool->handle(&root, request, pool->context);
+#ifdef SK_WORKER_FS
+    sk_fs_shutdown();
+#endif
 #ifdef SK_SERVE_SQLITE
     // Roll back forgotten transactions before waiting on a slow reader.
     sk_sqlite_shutdown();

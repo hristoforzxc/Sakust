@@ -383,14 +383,14 @@ class CEmitter:
         self.lines.append(f'typedef {self._c_type("FloatResult")} sk_float_result;')
         self.lines.append((RUNTIME / "parse.h").read_text(encoding="ascii"))
         if self.checked.threaded:
+            if ('std', 'fs') in self.sources:
+                self.lines.append('#define SK_WORKER_FS 1')
             self.lines.append((RUNTIME / 'threads.h').read_text(encoding='ascii'))
-        if self.transforms:
-            self.lines.append((RUNTIME / 'parallel.h').read_text(encoding='ascii'))
         for path in NATIVE_MODULES:
             if path in self.sources:
-                if path == ('std', 'task') and ('std', 'fs') in self.sources:
-                    self.lines.append('#define SK_TASK_FS 1')
                 self._emit_native_module(path)
+        if self.transforms:
+            self.lines.append((RUNTIME / 'parallel.h').read_text(encoding='ascii'))
         if self.handlers:
             if ('std', 'sqlite') in self.sources:
                 self.lines.append('#define SK_SERVE_SQLITE 1')
