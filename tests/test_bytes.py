@@ -54,6 +54,17 @@ class BytesTests(unittest.TestCase):
             else:
                 self.assertEqual(run.stderr, b'')
 
+    def test_bulk_reads_with_a_preincluded_runtime_header(self):
+        # A C host or heap meter may already have selected strict ISO C. In
+        # that case size hints are optional, but the stream must still work.
+        program = self.program('func main() { write_stdout_bytes(read_stdin_bytes()); }')
+        c = self.root / 'embedded.c'
+        c.write_text('#include <stdint.h>\n#include <stdlib.h>\n' + program.emit_c(), encoding='ascii')
+        compile_c_file(c, self.exe)
+        data = bytes(range(256)) * 33
+        run = subprocess.run([self.exe], input=data, capture_output=True, timeout=15)
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, data, b''))
+
     def test_bulk_reads_fit_the_file_and_do_not_double_to_check_eof(self):
         program = self.program('''
             func main() {

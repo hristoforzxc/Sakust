@@ -51,9 +51,9 @@ class CEmitter:
     def _feature_macros(self) -> list[str]:
         # -include puts the FFI header ahead of generated.c. glibc selects
         # clock_gettime and fdopen declarations at the first system include.
-        # Bulk reads also use fstat and ftello for optional size hints. If
-        # another header already included stdio, keep its feature selection.
-        return ['#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE) && !defined(EOF)',
+        # Even stdlib.h or stdint.h can lock in glibc's feature set. A late
+        # definition would enable POSIX file hints without declaring ftello.
+        return ['#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE) && !defined(EOF) && !defined(__GLIBC__)',
                 '#define _POSIX_C_SOURCE 200809L', '#endif']
 
     def ffi_header(self) -> str:
