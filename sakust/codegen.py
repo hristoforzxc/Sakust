@@ -21,6 +21,7 @@ class CEmitter:
         self.checked = checked
         self.sources = {m.module_path: m.source for m in checked.program.modules}
         self.tasks = ('std', 'task') in self.sources
+        self.stdin_window = False
         self.lines: list[str] = []
         self.indent = 0
         self.temporary_count = 0
@@ -50,7 +51,7 @@ class CEmitter:
     def _feature_macros(self) -> list[str]:
         # -include puts the FFI header ahead of generated.c. glibc selects
         # clock_gettime and fdopen declarations at the first system include.
-        if any(('std', name) in self.sources for name in ('server', 'dir', 'fs', 'time')):
+        if self.stdin_window or any(('std', name) in self.sources for name in ('server', 'dir', 'fs', 'time')):
             return ['#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)', '#define _POSIX_C_SOURCE 200809L', '#endif']
         return []
 
@@ -80,6 +81,11 @@ class CEmitter:
         self.needs_interpolation = False
         self.large_literals: dict[bytes, str] = {}
         server = ('std', 'server') in self.sources
+        self.stdin_window = library is None and not self.ffi_header() and any(
+            isinstance(node, ast.CallExpr) and not node.module_path and
+            node.name in ('try_read_line', 'try_read_line_limit')
+            for sig in self.checked.signatures.values() for node in ast.walk(sig.declaration.body)
+        )
         self.lines = [
             *self._feature_macros(),
             "#define _CRT_SECURE_NO_WARNINGS",
@@ -385,6 +391,10 @@ class CEmitter:
         self.lines.extend(self._struct_tracers())
         self.lines.append(f'typedef {self._c_type("LineResult")} sk_line_result;')
         self.lines.append((RUNTIME / "lines.h").read_text(encoding="ascii"))
+        if self.stdin_window:
+            self.lines.append('#define SK_STDIN_WINDOW 1')
+        if self.stdin_window or ('std', 'fs') in self.sources:
+            self.lines.append((RUNTIME / "window.h").read_text(encoding="ascii"))
         self.lines.append(f'typedef {self._c_type("IoResult")} sk_io_result_t;')
         self.lines.append(f'typedef {self._c_type("BytesResult")} sk_bytes_result;')
         self.lines.append((RUNTIME / "io.h").read_text(encoding="ascii"))
@@ -497,6 +507,9 @@ class CEmitter:
                 "    }",
             ]
         )
+        if self.stdin_window:
+            self.lines.append('    const sk_root sk_input_roots = {' + self._program_roots() +
+                              ', &sk_stdin_stream.window, sk_trace_string};')
         if tests:
             # Run one test per process; the harness's selector isn't a program argument.
             self.lines.extend([
@@ -544,11 +557,14 @@ class CEmitter:
                     self.lines.append(f'enum {{ {alias}_{variant.name} = {tag} }};')
         self.lines.append((RUNTIME / (path[-1] + '.h')).read_text(encoding='ascii'))
 
+    def _program_roots(self) -> str:
+        if self.tasks:
+            return '&sk_task_roots'
+        return '&sk_fs_roots' if ('std', 'fs') in self.sources else 'NULL'
+
     def _entry_call(self, function: ast.FunctionDecl) -> str:
         key = function.module_path, function.name
-        roots = '&sk_fs_roots' if ('std', 'fs') in self.sources else 'NULL'
-        if self.tasks:
-            roots = '&sk_task_roots'
+        roots = '&sk_input_roots' if self.stdin_window else self._program_roots()
         return f"{self._function_symbol(*key)}({roots if key in self.collectors else ''})"
 
     def _prototype(self, function: ast.FunctionDecl) -> str:

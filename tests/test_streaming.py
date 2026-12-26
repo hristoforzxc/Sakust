@@ -75,3 +75,114 @@ class StreamingTests(unittest.TestCase):
             finally:
                 if proc.poll() is None:
                     proc.kill()
+
+    def redirected(self, source, data, *, test=False, block=32768, meter=False):
+        from sakust.codegen import CEmitter
+
+        path = self.root / 'redirected.sak'
+        path.write_text(source, encoding='utf-8')
+        try:
+            program = compile_source_file(path, testing=test)
+        except CompileError as error:
+            self.fail(error.format())
+        if test:
+            function = program.checked.signatures[((), 'test_stream')].declaration
+            code = CEmitter(program.checked).emit(tests=(function,))
+        else:
+            code = program.emit_c()
+        self.assertIn('#define SK_STDIN_WINDOW 1', code)
+        flags = f'#define SK_GC_STRESS 1\n#define SK_FS_BLOCK {block}\n'
+        if meter:
+            flags += '#define _POSIX_C_SOURCE 200809L\n' + (ROOT / 'tests/heap_meter.h').read_text('ascii') + '\n'
+        c, exe = self.root / 'app.c', self.root / 'app.exe'
+        c.write_text(flags + code, encoding='ascii')
+        program.link(c, exe, 'native', ())
+        path = self.root / 'stdin.bin'
+        path.write_bytes(data)
+        with path.open('rb') as f:
+            run = subprocess.run([exe, '0'] if test else [exe], stdin=f, capture_output=True, timeout=25)
+        self.assertEqual(run.returncode, 0, run.stderr[:300])
+        if meter:
+            self.assertRegex(run.stderr, rb'^heap peak=\d+ live=0\n$')
+        else:
+            self.assertEqual(run.stderr, b'')
+        return run.stdout
+
+    def test_redirected_file_mixes_lines_csv_and_raw_bytes_across_crlf(self):
+        text = '''
+            import std.csv_stream;
+            func main() {
+                let csv = std.csv_stream.stdin();
+                var fields: Array<String> = [];
+                assert(std.csv_stream.next(csv, fields, 100).ok, "csv header");
+                print(join(fields, "|"));
+                let line = try_read_line();
+                assert(line.ok && !line.done, "first");
+                print(len(line.value));
+                assert(!try_read_line_limit(-1).ok, "limit");
+                assert(std.csv_stream.next(csv, fields, 100).ok, "csv body");
+                print(join(fields, "|"));
+                print(try_read_line_limit(32).value);
+                write_stdout_bytes(read_stdin_bytes());
+                assert(try_read_line().done && len(read_stdin()) == 0, "EOF");
+            }
+        '''
+        tail = bytes(range(256)) * 33
+        for n in (5, 30, 31, 32):
+            with self.subTest(n=n):
+                data = b'a,b\r\n' + b'x' * n + '\r\n"кофе\r\nчай",2\rnext\r\n'.encode() + tail
+                self.assertEqual(self.redirected(text, data, block=32, meter=True),
+                                 f'a|b\n{n}\nкофе\r\nчай|2\nnext\n'.encode() + tail)
+
+    def test_redirected_file_checks_only_the_current_record_and_recovers(self):
+        text = '''
+            func test_stream() {
+                let keep = try_read_line();
+                print(keep.value);
+                print(try_read_line_limit(0).value);
+                print(try_read_line_limit(2).error);
+                print(try_read_line().error);
+                print(try_read_line().error);
+                let wide = try_read_line_limit(9223372036854775807);
+                assert(wide.ok, wide.error);
+                print(len(wide.value));
+                print(try_read_line().value);
+                assert(try_read_line().done, "EOF");
+                print(keep.value);
+            }
+        '''
+        data = ('чай\r\n\n'.encode() + b'x' * 1000000 + b'\r\nb\xffd\no\x00k\r' +
+                '🎵'.encode() * 32000 + b'\r\nend')
+        self.assertEqual(self.redirected(text, data, test=True, block=257, meter=True),
+                         ('чай\n\nline exceeds byte limit\ninput line is not valid UTF-8\n'
+                          'input line contains a NUL byte\n128000\nend\nчай\n').encode())
+
+    def test_stdin_views_across_worker_heaps_and_main_collections(self):
+        text = '''
+            import std.task;
+            import std.result;
+            func trim_first(line: String) -> String { return slice(line, 1, len(line)); }
+            func run() -> Result<String, String> {
+                let job = task_start(try_read_line().value, trim_first)?;
+                var rows: Array<String> = [];
+                for n in 0..32 { push(rows, try_read_line().value); }
+                let result = parallel_map(rows, 3, trim_first);
+                for i in 0..2000 {
+                    let line = try_read_line();
+                    assert(line.ok && !line.done && line.value == str(i), "lost record");
+                }
+                print(try_read_line().value);
+                print(join(result, "|"));
+                return std.task.join(job);
+            }
+            func main() {
+                match run() {
+                    Ok(s) { print(s); }
+                    Err(e) { assert(false, e); }
+                }
+            }
+        '''
+        rows = [f'строка {i}' for i in range(32)]
+        data = ['#первая'] + ['#' + x for x in rows] + list(map(str, range(2000))) + ['последняя']
+        self.assertEqual(self.redirected(text, '\r\n'.join(data).encode(), block=127),
+                         ('последняя\n' + '|'.join(rows) + '\nпервая\n').encode())

@@ -7,17 +7,21 @@ static sk_line_result sk_csv_stream_raw(sk_csv_stream_Source source, bool first,
         return result;
     }
     FILE *file = stdin;
-    sk_fs_entry *e = NULL;
+    sk_stream *e = NULL;
     bool *after_cr = &sk_stdin_after_cr;
     if (source.sk_tag == sk_csv_stream_Source_File) {
-        e = *sk_fs_find(source.sk_data.sk_f_File.sk_f_token.sk_f_id, false);
-        if (!e) {
+        sk_fs_entry *entry = *sk_fs_find(source.sk_data.sk_f_File.sk_f_token.sk_f_id, false);
+        if (!entry) {
             result.sk_f_error = SK_LITERAL("closed file handle");
             return result;
         }
+        e = &entry->stream;
         file = e->file;
         after_cr = &e->after_cr;
     }
+#ifdef SK_STDIN_WINDOW
+    else if (sk_stdin_stream.file) e = &sk_stdin_stream;
+#endif
     if (e) {
         sk_fs_finish_cr(e);
         // On an error CSV can stop before a record or scalar boundary.
