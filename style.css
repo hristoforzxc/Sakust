@@ -272,6 +272,26 @@ mark { background: var(--accent); color: var(--bg); border-radius: .15rem }
     .toc { display: none }
     .mini-toc { display: block }
 }
+.reader #measure { padding: clamp(.9rem, 2vw, 1.5rem); background: var(--panel); border: 1px solid var(--line); border-radius: .9rem; line-height: 1.45; margin-bottom: 1.65rem; font-size: .92rem; container-type: inline-size }
+#measure header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; margin-bottom: 1.2rem }
+#measure h2 { margin: 0; font-size: 1.4rem }
+#measure p { color: var(--muted); font-size: .875rem }
+.measure-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem 1rem }
+.measure-options label { display: grid; min-width: 0; gap: .3rem; color: var(--body); font-weight: 600 }
+.measure-links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .65rem }
+.measure-options select { width: 100%; min-width: 0; border-radius: .45rem; border: 1px solid var(--strong); padding: .55rem .6rem; color: var(--ink); background: var(--bg); font: 400 1rem/1.3 var(--head) }
+#measure-rows { padding: 0; list-style: none; margin: 1.1rem 0; color: var(--ink); font-size: .92rem; font-variant-numeric: tabular-nums }
+#measure-rows li { display: grid; grid-template-columns: 10rem minmax(2rem, 1fr) 8.5rem; align-items: center; gap: .8rem; margin-block: .65rem }
+#measure-rows li > :last-child { text-align: right }
+.measure-track { height: .55rem; border-radius: 2px; background: var(--lift) }
+.measure-track span { display: block; background: var(--muted); height: 100%; border-radius: inherit }
+#measure-rows li.minimum { font-weight: 650; color: var(--mint) }
+#measure-rows li.minimum .measure-track span { background: currentColor }
+@container (max-width: 34rem) {
+    #measure-rows li { grid-template-columns: 1fr auto; gap: .3rem .5rem; margin-block: .9rem }
+    .measure-track { order: 3; grid-column: 1/-1 }
+    .measure-options { grid-template-columns: minmax(0, 1fr) }
+}
 @media (max-width: 65rem) {
     .bar { gap: 3.4vw }
     .search-button { margin-right: 0; width: 2.55rem; height: 2.55rem; border: 0; padding: 0; justify-content: center; color: inherit; background: none }

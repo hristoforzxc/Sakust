@@ -94,11 +94,11 @@
 <td>Собирает программу. По умолчанию рядом с исходником или в <code>build/</code> проекта.</td>
 </tr>
 <tr>
-<td><code>sakust lib SOURCE --export NAME [--python] [--rust] [--java] [-o FILE]</code></td>
+<td><code>sakust lib SOURCE --export NAME [--handle TYPE] [--python] [--rust] [--java] [-o FILE]</code></td>
 <td><a href="#нативные-библиотеки">Собирает библиотеку</a> и заголовок C. Передай <code>--export</code> для каждой открытой функции. Доступно в исходниках после 0.3.0.</td>
 </tr>
 <tr>
-<td><code>sakust lib SOURCE --js --export NAME [-o FILE.wasm]</code></td>
+<td><code>sakust lib SOURCE --js --export NAME [--handle TYPE] [-o FILE.wasm]</code></td>
 <td>Создаёт <a href="#javascript-и-typescript">библиотеку для JavaScript и TypeScript</a> с теми же правилами выбора функций. Для сборки нужен Zig.</td>
 </tr>
 <tr>
@@ -1628,7 +1628,46 @@ python tests/wasi_host.py build/merge.wasm /data/examples/metrics /data/build/va
 <p>Длины измеряются в <strong>байтах</strong>. Входная память доступна для чтения до возврата. Передай <code>NULL</code> только с нулевой длиной. В <code>String</code> допустим корректный UTF-8 без нулевых байтов. Для произвольных данных выбери <code>Bytes</code>. Передай отдельную область для выходного значения. Результат <code>sakust_buffer</code> содержит <code>data</code> и <code>length</code>. Успешный результат живёт независимо от входа, до вызова <code>sakust_ИМЯ_buffer_free(&amp;buffer)</code>. Освободи его перед повторным использованием или выгрузкой библиотеки. Не вызывай <code>free</code> в своём приложении.</p>
 <p><code>--python</code> создаёт модуль <code>ctypes</code>, который загружает библиотеку по соседству. Ошибки библиотеки представлены <code>SakustError</code> с полем <code>status</code>. <code>--rust</code> создаёт модуль с функциями, возвращающими <code>Result&lt;T, String&gt;</code>. Обе обёртки копируют результат в память вызывающего приложения и освобождают исходный буфер. Для обычного имени <code>libchat.so</code> Python-модуль называется <code>chat.py</code>, для заданного вручную <code>chat.so</code> — <code>chat_bindings.py</code>.</p>
 <p>Ключ <code>--java</code> создаёт класс с интерфейсом <code>AutoCloseable</code> для 64-разрядного JDK 22 и новее. Для <code>chat_search</code> получишь <code>sakust.bindings.SakustChatSearch</code>. Пакет можно задать через <code>--java-package org.example.search</code>. Передай конструктору путь к собранной библиотеке и используй <code>try</code> с автоматическим закрытием. В Java для <code>U32</code> и <code>Int</code> используется <code>long</code>, для остальных целых чисел — <code>int</code>. Максимум <code>U32</code> запиши как <code>4294967295L</code>. При выходе за диапазон метод выбрасывает <code>IllegalArgumentException</code> до вызова библиотеки. Остальным типам соответствуют <code>double</code>, <code>boolean</code>, <code>String</code>, <code>byte[]</code> и <code>void</code>. Непарный суррогат во входной строке вызывает <code>IllegalArgumentException</code>. При ошибке Sakust выбрасывается <code>CallException</code> с полем <code>status</code> и сообщением, сохранённым до возврата управления JVM. Результаты из библиотеки копируются в память Java. Вызов <code>close()</code> ждёт завершения начатых операций. <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_search/README.md#вызови-функцию-из-java" target="_blank" rel="noopener noreferrer">Запуск из Java<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
-<p>Потоки приложения могут обращаться к библиотеке одновременно. У каждого потока своя куча и диагностика. После возврата или перехваченной ошибки среда исполнения закрывает оставшиеся дескрипторы файлов и SQLite и очищает кучу. При аварийном выходе через <code>assert</code> пользовательские <code>defer</code> могут не выполниться. Для ожидаемых ошибок возвращай <code>Err</code>. Учитывай общий доступ к файлам, окружению процесса и стандартным потокам ввода и вывода. В этой версии в библиотеке недоступны <code>std.server</code>, <code>std.http</code>, <code>std.task</code> и рабочие потоки Sakust. Доверяй только проверенным C-адаптерам. Ответственность за действительность указателей и длину доступной области памяти несёт вызывающий код.</p>
+<p>Потоки приложения могут обращаться к библиотеке одновременно. Диагностика привязана к потоку. Каждый вызов без состояния получает временную кучу. После возврата или перехваченной ошибки среда исполнения закрывает оставшиеся дескрипторы файлов и SQLite. Она очищает временную кучу при выходе, а состояние между вызовами хранит отдельно. При аварийном выходе через <code>assert</code> пользовательские <code>defer</code> могут не выполниться. Для ожидаемых ошибок возвращай <code>Err</code>. Учитывай общий доступ к файлам, окружению процесса и стандартным потокам ввода и вывода. В этой версии в библиотеке недоступны <code>std.server</code>, <code>std.http</code>, <code>std.task</code> и рабочие потоки Sakust. Доверяй только проверенным C-адаптерам. Ответственность за действительность указателей и длину доступной области памяти несёт вызывающий код.</p>
+<h3 id="состояние-между-вызовами" tabindex="-1">Состояние между вызовами</h3>
+<p>Используй <code>--handle TYPE</code>, если приложению нужны многократные обновления общего индекса, таблицы или буфера. <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_sync/README.md#сессия-внутри-приложения" target="_blank" rel="noopener noreferrer">Два готовых клиента<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> ведут счётчики чатов и проверяют восстановление после ошибки.</p>
+<figure  class="block"><figcaption><span>Shell</span>
+            <button type="button" data-copy title="Копировать код" aria-label="Копировать Shell"><svg aria-hidden="true" class="icon i-copy" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button></figcaption>
+            <pre tabindex="0"><code>python -m sakust lib examples/chat_sync/sync.sak --handle Session --export start --export restore --export apply --export pending --export load --export snapshot --python
+python examples/chat_sync/direct.py
+</code></pre></figure>
+<p>Выбери одну публичную структуру без параметров типа из корневого модуля. Экспортируй хотя бы один конструктор с результатом <code>TYPE</code> или <code>std.result.Result&lt;TYPE, String&gt;</code> и хотя бы одну функцию с первым параметром типа <code>TYPE</code>. Такой параметр может быть только один. Конструктор создаёт независимое состояние и не принимает другой дескриптор. Рядом могут быть обычные функции без состояния.</p>
+<p>Дескриптор сохраняет структуру и достижимые из неё данные в собственной куче. Параметр функции передаётся по обычным правилам языка. Изменения общих массивов и словарей сохраняются. Присваивание нового значения локальной переменной не заменяет исходную структуру. Строки и байты на входе копируются, если тип состояния может сохранить ссылку на них, в том числе через срез или вложенную коллекцию. Файловые дескрипторы и объекты SQLite живут только один вызов. Компилятор запретит хранить их внутри такого состояния.</p>
+<div tabindex="0" class="table" role="region" aria-label="Таблица"><table>
+<thead>
+<tr>
+<th>Интерфейс</th>
+<th>Как освободить состояние</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>C и C++</td>
+<td>Конструктор пишет <code>uint64_t</code> по выходному указателю. Передай значение в <code>sakust_ИМЯ_handle_free(id)</code> один раз до выгрузки библиотеки. Освободи выходные буферы отдельно через <code>buffer_free</code>.</td>
+</tr>
+<tr>
+<td>Python</td>
+<td><code>with sync.start(2) as live:</code> или <code>live.close()</code>. Поле <code>live.closed</code> показывает, закрыта ли сессия.</td>
+</tr>
+<tr>
+<td>Rust</td>
+<td>Передавай <code>&amp;mut SakustHandle</code>. При выходе из области видимости срабатывает <code>Drop</code>.</td>
+</tr>
+<tr>
+<td>Java</td>
+<td>Используй <code>Handle</code> в блоке <code>try</code> с автоматическим закрытием. Вызов <code>close()</code> у самой библиотеки освобождает оставшиеся состояния.</td>
+</tr>
+<tr>
+<td>JavaScript и TypeScript</td>
+<td>Вызови <code>live.close()</code> внутри <code>finally</code>. Для проверки доступно <code>live.closed</code>.</td>
+</tr>
+</tbody></table>
+</div><p>Используй дескриптор только с тем экземпляром библиотеки, который его создал. В C идентификаторы разных библиотек могут совпадать. Внутри загруженной библиотеки номера повторно не выдаются. Параллельные нативные вызовы с разными состояниями разрешены. При одновременном использовании одного идентификатора второй вызов или попытка освобождения возвращает <code>SAKUST_BUSY</code>. Дождись завершения первого вызова. Для уже закрытого идентификатора C вернёт <code>SAKUST_BAD_ARGUMENT</code>.</p>
+<p>При обычном <code>Err</code> сессия остаётся доступной со всеми изменениями, которые успела выполнить функция. В примере чатов сама <code>apply</code> восстанавливает прежние данные перед возвратом ошибки. Авария нативного исполнения внутри операции закрывает её состояние. При аварийном прерывании WebAssembly закрываются все состояния этого экземпляра. Для восстановления храни снимок в приложении. Дескриптор непригоден для записи на диск или передачи в другой процесс.</p>
 <h2 id="javascript-и-typescript" tabindex="-1">JavaScript и TypeScript</h2>
 <p>В ветке разработки после 0.3.0 можно использовать одну функцию Sakust в браузере и Node.js. Для сборки нужен Zig 0.14.1 на <code>PATH</code> или в <code>SAKUST_ZIG</code>. Из корня исходников выполни</p>
 <figure  class="block"><figcaption><span>Shell</span>
@@ -1686,7 +1725,7 @@ console.log(count, hits); // 2 [[3, 'горячий чай']]
 <td><code>Ok</code> возвращает значение <code>T</code>. <code>Err</code> вызывает <code>SakustError</code> со статусом 3 и текстом ошибки.</td>
 </tr>
 </tbody></table>
-</div><p>Импортируй <code>SakustError</code> из того же файла <code>.mjs</code>. Поле <code>status</code> равно 1 при ошибке кодирования строки, 2 при сбое исполнения и 3 при возврате <code>Err</code>. За неверное число аргументов или их тип отвечает <code>TypeError</code>. При аварийном прерывании WebAssembly следующий вызов создаст чистый экземпляр. Данные из результата копируются до освобождения временной памяти.</p>
+</div><p>Импортируй <code>SakustError</code> из того же файла <code>.mjs</code>. Поле <code>status</code> равно 1 при ошибке кодирования строки, 2 при сбое исполнения, 3 при возврате <code>Err</code> и 4 при повторном входе в занятую библиотеку с состоянием. Для закрытого дескриптора код равен 1. За неверное число аргументов или их тип отвечает <code>TypeError</code>. При аварийном прерывании WebAssembly следующий вызов создаст чистый экземпляр. Данные из результата копируются до освобождения временной памяти.</p>
 <p>Повтори <code>--export</code> для каждой нужной функции. Экспорт <code>then</code> зарезервирован, иначе загрузчик принял бы библиотеку за обещание. Компилятор проверяет типы всего исходника, но включает в модуль только функции, достижимые от выбранных точек входа, в том числе обработчики массивов. Так, из <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/chat_search/README.md" target="_blank" rel="noopener noreferrer">нативной библиотеки поиска<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> можно экспортировать <code>first</code>, даже если рядом есть функция <code>recent</code>, которая читает файл.</p>
 <p>Библиотеке доступны вычисления в памяти, включая <code>std.binary</code>, <code>std.bits</code>, <code>std.json</code>, <code>std.scan</code> и <code>std.search</code>. Ввод и вывод, доступ к ОС, сетевые запросы и запуск потоков выполняй в JavaScript. Вызовы <code>extern</code> недоступны. Используй <code>--js</code> отдельно от <code>--link-c</code>, <code>--emit-c</code> и флагов нативных обёрток. Для долгих вычислений загружай модуль в Worker. В сборке <code>--js</code> под стек C отведён 1 МиБ, куча расширяется отдельно. Глубину рекурсии также ограничивает движок WebAssembly. Для больших файлов передавай байты частями. <a href="https://github.com/hristoforzxc/Sakust/blob/main/examples/web_search/README.md" target="_blank" rel="noopener noreferrer">Пример поиска с фоновым потоком и автономной HTML-страницей<svg aria-hidden="true" class="icon i-external" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>.</p>
 <h2 id="комплект-исходников-sakpkg" tabindex="-1">Комплект исходников <code>.sakpkg</code></h2>

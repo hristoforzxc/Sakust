@@ -111,6 +111,15 @@ class SakustError extends Error {
   }
 }
 
+// Read the intrinsic view bounds exactly once. A subclass can override
+// byteLength and resize a backing buffer while other arguments are checked.
+const typed = Object.getPrototypeOf(Uint8Array.prototype);
+const viewGetter = name => Object.getOwnPropertyDescriptor(typed, name).get;
+const tag = viewGetter(Symbol.toStringTag);
+const bufferOf = viewGetter('buffer');
+const offsetOf = viewGetter('byteOffset');
+const lengthOf = viewGetter('byteLength');
+
 function argument(type, value, index) {
   switch (type) {
     case 'Int':
@@ -130,7 +139,10 @@ function argument(type, value, index) {
       if (value.includes('\0') || /[\ud800-\udfff]/u.test(value))
         throw new SakustError(1, 'Expected Unicode without NUL at argument ' + index);
       return encoder.encode(value);
-    case 'Bytes': if (value instanceof Uint8Array) return value; break;
+    case 'Bytes':
+      if (tag.call(value) === 'Uint8Array')
+        return new Uint8Array(bufferOf.call(value), offsetOf.call(value), lengthOf.call(value));
+      break;
   }
   throw new TypeError('Expected ' + type + ' at argument ' + index);
 }
@@ -165,7 +177,7 @@ function createSakust(source) {
   let current = instantiate();
   const api = Object.create(null);
   for (const [name, types, output] of signatures) {
-    api[name] = (...args) => {
+    const invoke = (...args) => {
       if (args.length !== types.length) throw new TypeError(name + ' expects ' + types.length + ' arguments');
       let size = 8;
       for (let i = 0; i < types.length; i++) {
@@ -175,6 +187,7 @@ function createSakust(source) {
       if (size > 0xffffffff) throw new RangeError('Arguments exceed WebAssembly memory');
       const wasm = current ??= instantiate();
       let frame = 0;
+      let value;
       let running = true;
       try {
         frame = wasm.begin_v1_ddc624e9fa7fefb4ca623eb4(size) >>> 0;
@@ -195,7 +208,7 @@ function createSakust(source) {
         const status = wasm['fn_' + name](...raw);
         running = false;
         if (status) throw new SakustError(status, detail(wasm));
-        return result(wasm, frame, output);
+        value = result(wasm, frame, output);
       } catch (error) {
         // Stack exhaustion can be a JS RangeError or InternalError, even
         // though it interrupted a Wasm call. Retire every interrupted instance.
@@ -207,7 +220,11 @@ function createSakust(source) {
       } finally {
         if (frame && current === wasm) wasm.end(frame);
       }
+      // Finish the borrow before wrapping an id. A host allocation failure
+      // must be able to release the just-created state synchronously.
+      return value;
     };
+    api[name] = invoke;
   }
   return Object.freeze(api);
 }
