@@ -1,5 +1,5 @@
-// Pull one value at a time from a borrowed file. A reader owns the bytes it
-// read ahead. All copies share its position, stack and first error.
+// Pull one value at a time from a borrowed file or immutable bytes.
+// All copies share the cursor, buffered data, stack and first error.
 import std.binary;
 import std.fs;
 import std.json;
@@ -34,8 +34,13 @@ struct Frame {
     key_bytes: Int;
 }
 
+enum Source {
+    File(std.fs.Reader);
+    Memory;
+}
+
 struct State {
-    file: std.fs.Reader;
+    source: Source;
     limit: Int;
     pos: Array<Position>;
     frames: Array<Frame>;
@@ -53,22 +58,40 @@ func frame(close: Int) -> Frame {
 // limit bounds one materialized value and, separately, the raw key bytes
 // in each open object. An array can contain any number of values.
 pub func from_file(file: std.fs.Reader, limit: Int) -> Reader {
-    let start = Position { data: encode_utf8(""), base: 0, index: 0, eof: false };
-    let state = State { file: file, limit: limit, pos: [start], frames: [frame(-1)], errors: [] };
+    return reader(::File(file), encode_utf8(""), limit);
+}
+
+pub func from_bytes(data: Bytes, limit: Int) -> Reader {
+    return reader(::Memory, data, limit);
+}
+
+func reader(source: Source, data: Bytes, limit: Int) -> Reader {
+    let start = position(data, 0, false);
+    let state = State { source: source, limit: limit, pos: [start], frames: [frame(-1)], errors: [] };
     return Reader { state: state };
 }
 
-func refill(state: State, base: Int) -> std.result.Result<Position, String> {
-    let block = std.fs.read(state.file, 65536);
-    if !block.ok {
-        return ::Err(f"JSON byte {base}: {block.error}");
-    }
+func position(data: Bytes, base: Int, eof: Bool) -> Position {
     var start = 0;
-    if base == 0 && len(block.value) >= 3 && byte_at(block.value, 0) == 239 &&
-        byte_at(block.value, 1) == 187 && byte_at(block.value, 2) == 191 {
+    if base == 0 && len(data) >= 3 && byte_at(data, 0) == 239 && byte_at(data, 1) == 187 && byte_at(data, 2) == 191 {
         start = 3;
     }
-    return ::Ok(Position { data: block.value, base: base, index: start, eof: block.done });
+    return Position { data: data, base: base, index: start, eof: eof };
+}
+
+func refill(state: State, base: Int) -> std.result.Result<Position, String> {
+    match state.source {
+        Memory {
+            return ::Ok(position(encode_utf8(""), base, true));
+        }
+        File(file) {
+            let block = std.fs.read(file, 65536);
+            if !block.ok {
+                return ::Err(f"JSON byte {base}: {block.error}");
+            }
+            return ::Ok(position(block.value, base, block.done));
+        }
+    }
 }
 
 func space(c: Int) -> Bool {

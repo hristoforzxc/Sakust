@@ -19,8 +19,7 @@ import std.json;
 import std.json_stream;
 import std.result;
 
-func parse(file: std.fs.Reader, mode: String, limit: Int) -> std.result.Result<Int, String> {
-    let input = std.json_stream.from_file(file, limit);
+func parse(input: std.json_stream.Reader, mode: String) -> std.result.Result<Int, String> {
     let alias = input;
     var depth = 0;
     var count = 0;
@@ -82,7 +81,14 @@ func main() -> Int {
     let mode = arg_at(0);
     if mode == "closed" { std.fs.close(f.value); }
     defer std.fs.close(f.value);
-    match parse(f.value, mode, parse_int(arg_at(1))) {
+    let limit = parse_int(arg_at(1));
+    var input = std.json_stream.from_file(f.value, limit);
+    if arg_count() > 3 {
+        let bytes = try_read_bytes(arg_at(2));
+        if !bytes.ok { eprint(bytes.error); return 1; }
+        input = std.json_stream.from_bytes(bytes.value, limit);
+    }
+    match parse(input, mode) {
         Ok(n) { return 0; }
         Err(reason) { eprint(reason); return 1; }
     }
@@ -101,12 +107,12 @@ class JsonStreamTests(unittest.TestCase):
         cls.app = compile_source_file(cls.source)
         cls.exe = build_executable(cls.app, cls.root / 'pull.exe')
 
-    def run_data(self, data, mode='events', limit=1048576, *, bad=False, cmd=None, meter=False):
+    def run_data(self, data, mode='events', limit=1048576, *, bad=False, cmd=None, meter=False, memory=False):
         if isinstance(data, str):
             data = data.encode()
         (self.root / 'in.json').write_bytes(data)
         path = '/data/in.json' if cmd and cmd[0] == 'node' else 'in.json'
-        r = subprocess.run([*(cmd or [self.exe]), mode, str(limit), path], cwd=self.root,
+        r = subprocess.run([*(cmd or [self.exe]), mode, str(limit), path, *(['memory'] if memory else [])], cwd=self.root,
                            capture_output=True, timeout=45)
         self.assertEqual(r.returncode, int(bad), (mode, data[:100], r.stdout[:160], r.stderr[:180]))
         if meter:
@@ -123,6 +129,16 @@ class JsonStreamTests(unittest.TestCase):
         self.assertEqual(self.run_data(' -0.4e+3', 'whole'), '1 "" -0.4e+3\n')
         self.assertEqual(self.run_data(' {"ignore":{"a":[1,{"b":2}]}, "c":4}', 'skip'),
                          '1 "" {\n11 "ignore" skipped\n34 "c" 4\n35 "" }\n')
+
+    def test_memory_cursor_matches_files_including_bom_errors_and_limits(self):
+        for raw, bad in [(b'', True), (b'\xef\xbb\xbf', True), (b'\xef\xbb\xbf["abc", 3]', False),
+                         ('1', False), ('{"ignore":[1,2],"text":"📦"}', False), ('{"x":2,"x":0}', True),
+                         ('[{"a":false}]' + ' ' * 65536, False), ('[0,2]0', True), (b'["\xff"]', True),
+                         ('"' + 'x' * 64 + '"', True), ('[0,2', True)]:
+            for mode in ('events', 'rows', 'whole', 'skip'):
+                with self.subTest(data=raw[:20], mode=mode):
+                    self.assertEqual(self.run_data(raw, mode, 64, bad=bad, memory=True),
+                                     self.run_data(raw, mode, 64, bad=bad))
 
     def test_each_row_is_a_checked_subtree_crossing_arbitrary_block_boundaries(self):
         row = {'a': ['🍵', '\\', '\n', 5, False, {}, None], 'k': 'a"],{'}
