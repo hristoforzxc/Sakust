@@ -243,25 +243,25 @@ class CEmitter:
             "    return (int64_t)array->length;",
             "}",
             "",
-            "static size_t sk_array_index(const sk_array *array, int64_t index) {",
+            "SK_INLINE size_t sk_array_index(const sk_array *array, int64_t index) {",
             "    if (index < 0 || (uint64_t)index >= array->length) {",
             '        sk_runtime_error("Array index out of bounds");',
             "    }",
             "    return (size_t)index;",
             "}",
             "",
-            "static void sk_array_check_element_size(const sk_array *array, size_t element_size) {",
+            "SK_INLINE void sk_array_check_element_size(const sk_array *array, size_t element_size) {",
             "    if (array->element_size != element_size) {",
             '        sk_runtime_error("Array element type mismatch");',
             "    }",
             "}",
             "",
-            "static void sk_array_get(const sk_array *array, int64_t index, void *result, size_t element_size) {",
+            "SK_INLINE void sk_array_get(const sk_array *array, int64_t index, void *result, size_t element_size) {",
             "    sk_array_check_element_size(array, element_size);",
             "    memcpy(result, array->data + sk_array_index(array, index) * element_size, element_size);",
             "}",
             "",
-            "static void sk_array_set(sk_array *array, int64_t index, const void *value, size_t element_size) {",
+            "SK_INLINE void sk_array_set(sk_array *array, int64_t index, const void *value, size_t element_size) {",
             "    sk_array_check_element_size(array, element_size);",
             "    memcpy(array->data + sk_array_index(array, index) * element_size, value, element_size);",
             "}",
@@ -1511,12 +1511,16 @@ class CEmitter:
             value_type = expression.inferred_type
             if value_type is None:
                 raise AssertionError("unresolved Array index reached C generation")
-            value = self._temporary(value_type, "{0}")
+            # A successful indexed load writes the whole element. Neither
+            # helper polls the collector or returns on a missing element.
+            value = self._new_temp_name()
             c_type = self._c_type(value_type)
+            self._line(f"{c_type} {value};")
             if map_types(expression.target.inferred_type):
                 self._line(f"sk_map_get({target}, &{index}, &{value}, sizeof({c_type}));")
             else:
                 self._line(f"sk_array_get({target}, {index}, &{value}, sizeof({c_type}));")
+            self._root_slot(value_type, value)
             return value
         if isinstance(expression, ast.FieldExpr):
             target = self._emit_expression(expression.target)
