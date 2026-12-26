@@ -35,13 +35,14 @@ SYNC = ROOT / 'examples/chat_sync/sync.sak'
 TYPES = ('Int', 'U32', 'U16', 'U8')
 MODES = ('copy', 'take')
 SESSION = ('snapshots', 'session')
-PROGRAMS = {'storage': TYPES, 'sync': MODES, 'session': SESSION}
+PROGRAMS = {'storage': TYPES, 'sync': MODES, 'session': SESSION, 'host': ('take', 'handle')}
 CASES = {
     'storage': {'1M': (1000000,), '4M': (4000000,)},
     'sync': {'one': (65536, 64, 1), 'large': (1024, 32768, 1),
              'burst': (65536, 32768, 64), 'bulk': (1048576, 32768, 65536)},
 }
 CASES['session'] = CASES['sync'].copy()
+CASES['host'] = CASES['sync'].copy()
 
 
 def sources():
@@ -132,8 +133,12 @@ def program(folder, name):
             body = body.replace('take_bytes(state)', 'bytes_from(state)')
         path.write_text(body, 'utf-8', newline='\n')
         out = folder / (name + '.c')
-        build_library(path, ('apply_batch', 'unread'), out, emit_c=True, name='sync')
-        unit = out.read_text('ascii') + '\n' + HOST.read_text('ascii')
+        if name == 'handle':
+            build_library(path, ('start', 'apply', 'snapshot'), out, emit_c=True, name='sync', handle='Session')
+        else:
+            build_library(path, ('apply_batch', 'unread'), out, emit_c=True, name='sync')
+        define = '#define BENCH_HANDLE 1\n' if name == 'handle' else ''
+        unit = out.read_text('ascii') + '\n' + define + HOST.read_text('ascii')
     return body, unit
 
 
@@ -184,7 +189,7 @@ def build(folder, name, version):
         file = exe.with_suffix('.c')
         file.write_text(src, 'ascii', newline='\n')
         compile_c_file(file, exe)
-    if name in MODES + SESSION:
+    if name in MODES + SESSION + ('handle',):
         for number, message in [(3, b'gap'), (0, b'invalid event')]:
             data = struct.pack('<IIIIIIII', 0, 1, 0, 12, 0, number, 1, 0)
             for batch in ('1', '2'):
@@ -280,6 +285,16 @@ def verify(report, folder):
             if suite == 'storage':
                 width = {'Int': 8, 'U32': 4, 'U16': 2, 'U8': 1}[name]
                 require(0 < heap['peak_bytes'] - width * info['rows'] < 4096, (key, name, 'storage'))
+            elif name == 'handle':
+                # The C input window is static and shared by both drivers. Only
+                # the private state, rollback storage and final result are owned.
+                size = info['chats'] * 8
+                require(2 * size < heap['peak_bytes'] < 10 * size + 65536, (key, name, 'bounded heap'))
+                if info['batch'] > 1 and info['batch'] * 16 >= size:
+                    require(heap['peak_bytes'] < 2 * size + 2048, (key, name, 'retained dense backup'))
+                if info['batch'] == 1:
+                    require(heap['calls'] <= 12 and heap['requested_bytes'] < 2 * size + 2048,
+                            (key, name, 'per-event heap traffic'))
             elif suite == 'session':
                 size = info['chats'] * 8
                 window = max(1, 4096 // info['batch']) * info['batch'] * 16
@@ -290,9 +305,10 @@ def verify(report, folder):
                     require(heap['requested_bytes'] > size * (calls + 1), (key, name, 'snapshot traffic'))
             else:
                 calls = (info['rows'] + info['batch'] - 1) // info['batch']
-                # One current and one previous buffer, plus two copies in the copy variant.
+                # One current and one previous buffer. The copy variant also keeps
+                # the original array until its independent export is ready.
                 size = info['chats'] * 8
-                copies = 3 if name == 'copy' else 1
+                copies = 2 if name == 'copy' else 1
                 extra, rest = divmod(heap['requested_bytes'], calls)
                 require(not rest and heap['calls'] == calls * (4 if name == 'copy' else 3)
                         and 0 < extra - copies * size < 512

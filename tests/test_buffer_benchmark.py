@@ -22,6 +22,7 @@ class BufferBenchmarkTests(unittest.TestCase):
     def test_validated_programs_and_observations(self):
         cases = {'sync': {'small': (103, 16, 4), 'single': (1, 1, 1)}, 'storage': {'small': (1001,)}}
         cases['session'] = dict(cases['sync'], bulk=(8193, 1024, 4096))
+        cases['host'] = dict(cases['session'], large=(77, 32768, 1))
         with TemporaryDirectory() as tmp, patch.object(buffers, 'CASES', cases), redirect_stdout(io.StringIO()):
             folder = Path(tmp).resolve()
             for suite in cases:

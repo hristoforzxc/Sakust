@@ -80,6 +80,7 @@ def _parser() -> argparse.ArgumentParser:
     lib.add_argument('source', type=Path, help='a .sak file, library package or sakust.toml')
     lib.add_argument('--export', action='append', required=True, metavar='NAME',
                      help='export a public function from the library root (repeatable)')
+    lib.add_argument('--handle', metavar='TYPE', help='keep an opaque public struct alive across library calls')
     lib.add_argument('--name', help='library identifier for exported symbols (default: source or package name)')
     lib.add_argument('-o', '--output', type=Path, help='library file, .wasm with --js or .c with --emit-c')
     lib.add_argument('--emit-c', action='store_true', help='write standalone C11 and a header without linking')
@@ -181,7 +182,7 @@ def main(arguments: list[str] | None = None) -> int:
             paths = build_library(options.source, tuple(options.export), options.output, name=options.name,
                                   link_c=tuple(options.link_c), emit_c=options.emit_c,
                                   python=options.python, rust=options.rust, java=options.java,
-                                  java_package=options.java_package, js=options.js)
+                                  java_package=options.java_package, js=options.js, handle=options.handle)
             for path in paths:
                 print(f'built {path}')
             return 0

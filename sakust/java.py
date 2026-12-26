@@ -56,6 +56,12 @@ def method(exp: Export, index: int) -> tuple[str, str]:
     args, prepare, layouts, values = [], [], [], []
     for i, t in enumerate(exp.signature.parameters):
         name = f'arg{i}'
+        if t == exp.handle:
+            args.append(f'Handle {name}')
+            layouts.append('JAVA_LONG')
+            prepare.append(f'            long token = {name}.sk$id(this);')
+            values.append('token')
+            continue
         args.append(f'{TYPES[t]} {name}')
         if t in VIEWS:
             layouts.extend(['ADDRESS', 'JAVA_LONG'])
@@ -92,17 +98,22 @@ def method(exp: Export, index: int) -> tuple[str, str]:
     layouts.append('ADDRESS')
     values.append('result')
     # U32 uses two slots in the public method and only one for the downcall.
-    slots = sum(2 if TYPES[t] in ('long', 'double') else 1 for t in exp.signature.parameters)
+    slots = sum(2 if TYPES.get(t) in ('long', 'double') else 1 for t in exp.signature.parameters)
     if slots > 254 or sum(2 if x in ('JAVA_LONG', 'JAVA_DOUBLE') else 1 for x in layouts) > 253:
         raise NativeCompilerError(f'{exp.name}: too many Java method handle arguments')
-    code = [f'    public {TYPES[r]} {exp.name}({", ".join(args)}) {{',
+    return_type = 'Handle' if exp.constructor else TYPES[r]
+    code = [f'    public {return_type} {exp.name}({", ".join(args)}) {{',
             '        lock.readLock().lock();',
             '        try (Arena arena = Arena.ofConfined()) {',
             '            if (!library.scope().isAlive()) throw new IllegalStateException("library closed");',
             *prepare,
             f'            int status = (int) fn{index}.invokeExact({", ".join(values)});',
+            *(['            if (status == 2) arg0.sk$discard();',
+               '            if (status == 4) throw new CallException(4, "Sakust handle is busy");'] if exp.receiver else []),
             '            if (status != 0) throw sk$failure(status, result);']
-    if r in VIEWS:
+    if exp.constructor:
+        code.append('            return sk$own(result.get(JAVA_LONG, 0));')
+    elif r in VIEWS:
         code.extend(['            byte[] data = sk$take(result);',
                      '            return ' + ('new String(data, UTF_8);' if r == 'String' else 'data;')])
     elif r != 'Unit':
@@ -118,6 +129,70 @@ def method(exp: Export, index: int) -> tuple[str, str]:
     return ', '.join(layouts), '\n'.join(code)
 
 
+# The owner holds all live handles so it can release them before unloading
+# the library. All native operations (including release) hold the read lock.
+# The native table arbitrates overlapping calls on the same handle.
+HANDLE = '''
+    private final MethodHandle release;
+    private final java.util.Set<Handle> handles = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public final class Handle implements AutoCloseable {
+        private volatile long id;
+
+        private Handle(long token) { id = token; }
+
+        private long sk$id(@CLASS@ owner) {
+            if (owner != @CLASS@.this) throw new IllegalArgumentException("handle belongs to another library");
+            long token = id;
+            if (token == 0) throw new IllegalStateException("closed Sakust handle");
+            return token;
+        }
+
+        private void sk$discard() {
+            id = 0;
+            handles.remove(this);
+        }
+
+        public boolean isClosed() { return id == 0; }
+
+        @Override public void close() {
+            lock.readLock().lock();
+            try {
+                long token = id;
+                if (token != 0) {
+                    sk$release(token);
+                    sk$discard();
+                }
+            } finally {
+                lock.readLock().unlock();
+            }
+        }
+    }
+
+    private void sk$release(long token) {
+        try {
+            int status = (int) release.invokeExact(token);
+            if (status == 4) throw new CallException(status, "Sakust handle is busy");
+            if (status != 0 && status != 1) throw new CallException(status, "handle release failed");
+        } catch (RuntimeException | Error e) {
+            throw e;
+        } catch (Throwable e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private Handle sk$own(long token) {
+        try {
+            Handle handle = new Handle(token);
+            handles.add(handle);
+            return handle;
+        } catch (RuntimeException | Error e) {
+            sk$release(token);
+            throw e;
+        }
+    }'''
+
+
 def java_bindings(abi: Library, package: str) -> tuple[str, str, str]:
     parts = package.split('.')
     if (parts[0] == 'java' or any(name in KEYWORDS or not re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*', name)
@@ -125,6 +200,10 @@ def java_bindings(abi: Library, package: str) -> tuple[str, str, str]:
         raise NativeCompilerError('expected a valid Java package outside java.*')
     name = 'Sakust' + ''.join(part[:1].upper() + part[1:] for part in abi.prefix[7:].split('_'))
     fields, links, bodies, native = [], [], [], []
+    if abi.handle:
+        fields.append(HANDLE.replace('@CLASS@', name))
+        links.append(f'            release = sk$bind(symbols, "{abi.prefix}_handle_free", '
+                     'FunctionDescriptor.of(JAVA_INT, JAVA_LONG));')
     for k, exp in enumerate(abi.exports):
         layouts, body = method(exp, k)
         fields.append(f'    private final MethodHandle fn{k};')
@@ -202,7 +281,10 @@ public final class {name} implements AutoCloseable {{
     @Override public void close() {
         lock.writeLock().lock();
         try {
-            if (library.scope().isAlive()) library.close();
+            if (library.scope().isAlive()) {''',
+             *(['                for (Handle handle : handles) handle.close();'] if abi.handle else []),
+             '''                library.close();
+            }
         } finally {
             lock.writeLock().unlock();
         }

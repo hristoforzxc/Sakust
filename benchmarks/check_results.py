@@ -16,7 +16,7 @@ from history_scan import schedule, summary
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / 'benchmarks/results'
 DRIVERS = {'history': 'history_scan.py', 'events': 'chat_events.py', 'jsonl': 'jsonl_measure.py'}
-EXTRA = {'sync': 'buffers.py', 'storage': 'buffers.py', 'session': 'buffers.py'}
+EXTRA = dict.fromkeys(('sync', 'storage', 'session', 'host'), 'buffers.py')
 SYSTEMS = {'linux': 'linux', 'windows': 'win32'}
 
 
@@ -75,9 +75,10 @@ def main():
         if not re.fullmatch('[0-9a-f]{40}', commit) or folder != commit[:7] or set(run['jobs']) != set(SYSTEMS):
             raise ValueError(f'invalid run metadata for {folder}')
         suites = run.get('suites', list(DRIVERS))
-        # Older measurements predate the memory and session benchmarks.
+        # The initial three workloads were extended first by sync and storage,
+        # then by the standalone session and the native library host suites.
         expected = {**DRIVERS, **EXTRA}
-        if suites not in (list(DRIVERS), list(expected)[:-1], list(expected)):
+        if len(suites) not in (3, 5, 6, 7) or suites != list(expected)[:len(suites)]:
             raise ValueError(f'incomplete suites for {folder}')
         drivers = {name: expected[name] for name in suites}
         reports = {RESULTS / folder / f'{case}-{system}.json': driver

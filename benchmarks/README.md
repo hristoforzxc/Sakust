@@ -4,7 +4,7 @@
 
 ## Storage, native buffer transfers and incremental updates
 
-[Compare array widths and chat snapshot handoffs](buffers/README.md) with the same inputs, alternating order, separate allocation counters and full output checks. Run `python benchmarks/buffers.py --suite sync --output sync.json` for the native component and `python benchmarks/buffers.py --suite storage --output storage.json` for compact arrays. Run `python benchmarks/buffers.py --suite session --output session.json` to compare reconstructing chat state on each batch with keeping a live session. The [protocol client](../examples/chat_sync/live.py) can exercise the separate worker process. The session benchmark calls both APIs directly from Sakust.
+[Compare array widths and chat snapshot handoffs](buffers/README.md) with the same inputs, alternating order, separate allocation counters and full output checks. Run `python benchmarks/buffers.py --suite sync --output sync.json` for the native component and `python benchmarks/buffers.py --suite storage --output storage.json` for compact arrays. Run `python benchmarks/buffers.py --suite session --output session.json` to compare reconstructing chat state on each batch with keeping a live session. The [protocol client](../examples/chat_sync/live.py) can exercise the separate worker process. The session benchmark calls both APIs directly from Sakust. Run `python benchmarks/buffers.py --suite host --output host.json` to compare snapshots with a persistent Sakust handle in the same C host. Verify all output bytes, samples and allocation counters with `python benchmarks/buffers.py --verify host.json`.
 
 ## Message workloads after 0.3.0
 

@@ -82,6 +82,22 @@ class CEmitter:
         self.unused_roots.clear()
         self.temporary_count = 0
         self.needs_interpolation = False
+        # A native host needs an independent, terminated byte store. Build it
+        # once at a direct return site. Other uses keep the usual inline text
+        # allocation. The owner remains traceable through defers and calls
+        # made to the same function from Sakust.
+        self.exported_snapshots: set[int] = set()
+        if library and not library.wasm:
+            for exp in library.exports:
+                if exp.result != 'Bytes' or (exp.receiver and library.retains_views):
+                    continue
+                for node in ast.walk(exp.signature.declaration.body, skip_returns=True):
+                    if isinstance(node, ast.ReturnStmt):
+                        value = node.value
+                        if exp.fallible and isinstance(value, ast.VariantExpr) and value.name == 'Ok':
+                            value = value.payload
+                        if isinstance(value, ast.CallExpr) and value.name == 'bytes_from':
+                            self.exported_snapshots.add(id(value))
         self.integer_helpers: set[str] = set()
         self.large_literals: dict[bytes, str] = {}
         server = ('std', 'server') in self.sources
@@ -1782,7 +1798,8 @@ class CEmitter:
         if name == 'copy_into' and call.arguments[2].inferred_type == 'Bytes':
             return f"sk_copy_bytes_into({', '.join(values)})"
         if name == 'bytes_from' and call.arguments[0].inferred_type == 'Array<U8>':
-            return f'sk_bytes_from_u8({values[0]})'
+            helper = 'sk_lib_snapshot' if id(call) in self.exported_snapshots else 'sk_bytes_from_u8'
+            return f'{helper}({values[0]})'
         if name in ('print', 'str'):
             return f'sk_{name}_{self._format_kind(call.arguments[0].inferred_type)}({values[0]})'
         if name == 'len':

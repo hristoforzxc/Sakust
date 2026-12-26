@@ -103,6 +103,17 @@ static sk_string sk_array_take_bytes(sk_array *values) {
 }
 
 #if defined(SK_LIBRARY) && !defined(__wasm__)
+// bytes_from(Array<U8>) keeps the original mutable array intact. When the
+// result goes straight to a native host, copy once into an independently
+// releasable backing store, even if the function has deferred work to do.
+static sk_string sk_lib_snapshot(const sk_array *values) {
+    sk_array_check_element_size(values, sizeof(uint8_t));
+    if (!values->length) return SK_LITERAL("");
+    sk_array *owner = sk_byte_array(sk_view((const char *)values->data, values->length));
+    sk_string result = {(const char *)owner->data, owner->length, &owner->header};
+    return result;
+}
+
 // Called once after the exported function and all deferred actions return.
 // Export only a complete detached byte store. Literals, borrowed buffers,
 // ordinary strings and interior views still need their own terminated copy.
@@ -116,7 +127,21 @@ static sakust_buffer sk_lib_buffer(sk_string value) {
             // On a failed resize the collector still owns the original block.
             data = a->capacity > n ? a->data : realloc(a->data, n + 1);
             if (!data) sk_runtime_error("out of memory");
-            a->data = NULL; // collection still accounts for the original allocation
+            a->data = NULL;
+#if defined(SK_FS_WINDOWS) || defined(SK_STDIN_REUSE)
+            // The store may have been counted at the last collection.
+            sk_gc.untraced -= a->capacity < sk_gc.untraced ? a->capacity : sk_gc.untraced;
+#endif
+            // The host now owns the payload. Drop the small wrapper too if it
+            // is at the head, so repeated snapshots of live state cost no GC.
+            if (sk_gc.objects == &a->header) {
+                sk_gc.objects = a->header.next;
+                sk_gc.live -= a->header.bytes;
+                free(a);
+            } else {
+                sk_backing(&a->header, a->capacity, 0);
+                a->capacity = a->length = 0;
+            }
         }
     }
     if (!data) {

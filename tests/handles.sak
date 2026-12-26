@@ -1,0 +1,80 @@
+import std.result;
+
+enum Payload<T> {
+    Empty;
+    Data(T);
+}
+
+struct Node {
+    payload: Payload<Bytes>;
+    next: Array<Node>;
+}
+
+pub struct Cache {
+    key: String;
+    entries: Map<String, Array<Node>>;
+}
+
+func node(data: Bytes) -> Node {
+    var children: Array<Node> = [];
+    let record = Node { payload: Payload<Bytes>::Data(data), next: children };
+    push(children, record);
+    return record;
+}
+
+pub func create(key: String, data: Bytes) -> Cache {
+    let k = slice(key, 1, len(key));
+    return Cache { key: k, entries: { k: [node(slice(data, 1, len(data)))] } };
+}
+
+pub func try_create(key: String, data: Bytes) -> std.result.Result<Cache, String> {
+    if len(data) == 0 {
+        return ::Err(key);
+    }
+    return ::Ok(create(key, data));
+}
+
+pub func label(cache: Cache) -> String {
+    return cache.key;
+}
+
+pub func fetch(cache: Cache) -> Bytes {
+    let value = cache.entries[cache.key][0].next[0].payload;
+    match value {
+        Data(bytes) {
+            return bytes;
+        }
+        Empty {
+            return bytes_from([]);
+        }
+    }
+}
+
+pub func replace_data(cache: Cache, data: Bytes, move: Bool) -> Bytes {
+    var entries = cache.entries;
+    if move {
+        var array = byte_array(data);
+        let owned = take_bytes(array);
+        entries[cache.key] = [node(owned)];
+        return owned;
+    }
+    entries[cache.key] = [node(slice(data, 1, len(data)))];
+    return fetch(cache);
+}
+
+pub func change(cache: Cache, value: Bytes) {
+    let saved = replace_data(cache, value, true);
+}
+
+pub func fail(cache: Cache, message: String) -> std.result.Result<Int, String> {
+    return ::Err(message);
+}
+
+pub func crash(cache: Cache) {
+    change(cache, bytes_from([0]));
+    assert(false, "cache trap");
+}
+
+pub func ping(number: Int) -> Int {
+    return number + 1;
+}

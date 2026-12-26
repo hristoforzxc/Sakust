@@ -74,7 +74,7 @@ def portable_application(app: Compilation, abi: Library) -> Compilation:
 BRIDGE = '''
 _Static_assert(sizeof(sakust_buffer) == 8, "expected wasm32 buffer layout");
 static union {
-    int64_t integer; double real; uint8_t flag; sakust_buffer view;
+    int64_t integer; uint64_t handle; double real; uint8_t flag; sakust_buffer view;
     int8_t i8; uint16_t u16; int16_t i16; uint32_t u32; int32_t i32;
 } sk_js_scalar;
 
@@ -85,7 +85,7 @@ __attribute__((export_name("@BEGIN@"))) void *sk_js_begin(size_t size) {
     return size == 8 ? (void *)&sk_js_scalar : malloc(size);
 }
 __attribute__((export_name("end"))) void sk_js_end(void *frame) {
-    if (sk_gc.objects) sk_collect_heap(NULL);
+    @CLEANUP@
     if (frame != (void *)&sk_js_scalar) free(frame);
 }
 __attribute__((export_name("error_data"))) const char *sk_js_error_data(void) {
@@ -94,6 +94,57 @@ __attribute__((export_name("error_data"))) const char *sk_js_error_data(void) {
 __attribute__((export_name("error_length"))) size_t sk_js_error_length(void) {
     return sk_js_detail ? sk_js_detail_length : strlen(sk_lib_error);
 }
+'''
+
+
+# Each reactor has a separate identity. A trap retires the instance, so an
+# old JS object must never regain access when the next reactor reuses id 1.
+HANDLES = r'''  let epoch = {};
+  let active = false;
+  const tokens = new WeakMap();
+  const cleanup = typeof FinalizationRegistry === 'function'
+    ? new FinalizationRegistry(record => {
+        if (record.epoch === epoch && current && !active) current.handle_free(record.id);
+      }) : null;
+
+  function handleId(handle) {
+    const record = tokens.get(handle);
+    if (!record) throw new TypeError('Expected a SakustHandle from this library');
+    if (!record.id || record.epoch !== epoch) throw new SakustError(1, 'closed Sakust handle');
+    return record.id;
+  }
+
+  function own(id) {
+    try {
+      const record = { id, epoch };
+      const handle = Object.freeze({
+        get closed() { return !record.id || record.epoch !== epoch; },
+        close() {
+          if (!record.id || record.epoch !== epoch) return;
+          if (active) throw new SakustError(4, 'Sakust library is busy');
+          const status = current.handle_free(record.id);
+          if (status) throw new SakustError(status, detail(current));
+          record.id = 0n;
+          cleanup?.unregister(handle);
+        }
+      });
+      tokens.set(handle, record);
+      cleanup?.register(handle, record, handle);
+      return handle;
+    } catch (error) {
+      current.handle_free(id);
+      throw error;
+    }
+  }
+
+  function exclusive(fn) {
+    return (...args) => {
+      if (active) throw new SakustError(4, 'Sakust library is busy');
+      active = true;
+      try { return fn(...args); }
+      finally { active = false; }
+    };
+  }
 '''
 
 
@@ -110,6 +161,15 @@ class SakustError extends Error {
   }
 }
 
+// Read the intrinsic view bounds exactly once. A subclass can override
+// byteLength and resize a backing buffer while other arguments are checked.
+const typed = Object.getPrototypeOf(Uint8Array.prototype);
+const viewGetter = name => Object.getOwnPropertyDescriptor(typed, name).get;
+const tag = viewGetter(Symbol.toStringTag);
+const bufferOf = viewGetter('buffer');
+const offsetOf = viewGetter('byteOffset');
+const lengthOf = viewGetter('byteLength');
+
 function argument(type, value, index) {
   switch (type) {
     case 'Int':
@@ -124,7 +184,10 @@ function argument(type, value, index) {
       if (value.includes('\0') || /[\ud800-\udfff]/u.test(value))
         throw new SakustError(1, 'Expected Unicode without NUL at argument ' + index);
       return encoder.encode(value);
-    case 'Bytes': if (value instanceof Uint8Array) return value; break;
+    case 'Bytes':
+      if (tag.call(value) === 'Uint8Array')
+        return new Uint8Array(bufferOf.call(value), offsetOf.call(value), lengthOf.call(value));
+      break;
   }
   throw new TypeError('Expected ' + type + ' at argument ' + index);
 }
@@ -156,18 +219,19 @@ function createSakust(source) {
     return wasm;
   }
   let current = instantiate();
-  const api = Object.create(null);
+@HANDLES@  const api = Object.create(null);
   for (const [name, types, output] of signatures) {
-    api[name] = (...args) => {
+    const invoke = (...args) => {
       if (args.length !== types.length) throw new TypeError(name + ' expects ' + types.length + ' arguments');
       let size = 8;
       for (let i = 0; i < types.length; i++) {
-        args[i] = argument(types[i], args[i], i + 1);
+        args[i] = @HANDLE_ARG@argument(types[i], args[i], i + 1);
         if (types[i] === 'String' || types[i] === 'Bytes') size += args[i].byteLength;
       }
       if (size > 0xffffffff) throw new RangeError('Arguments exceed WebAssembly memory');
       const wasm = current ??= instantiate();
       let frame = 0;
+      let value;
       let running = true;
       try {
         frame = wasm.@BEGIN@(size) >>> 0;
@@ -188,19 +252,23 @@ function createSakust(source) {
         const status = wasm['fn_' + name](...raw);
         running = false;
         if (status) throw new SakustError(status, detail(wasm));
-        return result(wasm, frame, output);
+        value = result(wasm, frame, @OUTPUT_TYPE@);
       } catch (error) {
         // Stack exhaustion can be a JS RangeError or InternalError, even
         // though it interrupted a Wasm call. Retire every interrupted instance.
         if (!running && !(error instanceof WebAssembly.RuntimeError)) throw error;
-        current = null;
+        current = null;@INVALIDATE@
         let message = error.message;
         try { message = detail(wasm) || message; } catch { /* The trapped instance may be unreadable. */ }
         throw new SakustError(2, message);
       } finally {
         if (frame && current === wasm) wasm.end(frame);
       }
+      // Finish the borrow before wrapping an id. A host allocation failure
+      // must be able to release the just-created state synchronously.
+      return @HANDLE_RESULT@value;
     };
+    api[name] = @INVOKE@;
   }
   return Object.freeze(api);
 }
@@ -240,25 +308,43 @@ def integer_bindings(abi: Library) -> tuple[str, str]:
 
 
 def write_bindings(app: Compilation, abi: Library, unit: Path, binary: Path) -> None:
-    signatures = [[e.name, e.signature.parameters, e.result] for e in abi.exports]
+    def external(t: str) -> str:
+        return 'SakustHandle' if t == abi.handle else t
+
+    signatures = [[e.name, tuple(map(external, e.signature.parameters)), external(e.result)] for e in abi.exports]
     spec = json.dumps(signatures, separators=(',', ':'))
     identity = json.dumps([abi.prefix, signatures, [e.fallible for e in abi.exports]])
+    if abi.handle:
+        identity += ':handle:' + abi.handle
     begin = 'begin_v1_' + sha256(identity.encode()).hexdigest()[:24]
-    unit.write_text(CEmitter(app.checked).emit(library=abi) + BRIDGE.replace('@BEGIN@', begin),
+    cleanup = 'sk_handle_leave(false);' if abi.handle else 'if (sk_gc.objects) sk_collect_heap(NULL);'
+    bridge = BRIDGE.replace('@BEGIN@', begin).replace('@CLEANUP@', cleanup)
+    unit.write_text(CEmitter(app.checked).emit(library=abi) + bridge,
                     'ascii', newline='\n')
     app.link(unit, binary, 'wasm32-wasi', (), shared=True)
     arguments, results = integer_bindings(abi)
     js = MODULE.replace('@SIGNATURES@', spec).replace('@BEGIN@', begin)
     js = js.replace('@INTEGER_ARGUMENTS@', arguments).replace('@INTEGER_RESULTS@', results)
+    js = js.replace('@HANDLES@', HANDLES if abi.handle else '')
+    js = js.replace('@HANDLE_ARG@', "types[i] === 'SakustHandle' ? handleId(args[i]) : " if abi.handle else '')
+    js = js.replace('@OUTPUT_TYPE@', "output === 'SakustHandle' ? 'Int' : output" if abi.handle else 'output')
+    js = js.replace('@HANDLE_RESULT@', "output === 'SakustHandle' ? own(value) : " if abi.handle else '')
+    js = js.replace('@INVOKE@', 'exclusive(invoke)' if abi.handle else 'invoke')
+    js = js.replace('@INVALIDATE@', '\n        epoch = {};' if abi.handle else '')
     binary.with_suffix('.mjs').write_text(js.replace('@FILENAME@', json.dumps('./' + quote(binary.name))),
                                           'utf-8', newline='\n')
     lines = [
         'export declare class SakustError extends Error {', '  readonly status: number;',
-        '  constructor(status: number, message: string);', '}', 'export interface SakustLibrary {',
+        '  constructor(status: number, message: string);', '}',
     ]
+    if abi.handle:
+        lines.extend(['declare const owner: unique symbol;', 'export interface SakustHandle {',
+                      '  readonly [owner]: never;', '  readonly closed: boolean;', '  close(): void;', '}'])
+    lines.append('export interface SakustLibrary {')
+    types = {**TYPES, 'SakustHandle': 'SakustHandle'}
     for name, parameters, result in signatures:
-        args = ', '.join(f'arg{i}: {TYPES[t]}' for i, t in enumerate(parameters))
-        lines.append(f'  readonly {name}: ({args}) => {TYPES[result]};')
+        args = ', '.join(f'arg{i}: {types[t]}' for i, t in enumerate(parameters))
+        lines.append(f'  readonly {name}: ({args}) => {types[result]};')
     lines.extend(['}', 'export declare function createSakust(source: WebAssembly.Module | ArrayBuffer | Uint8Array): SakustLibrary;',
                   'export declare function loadSakust(url?: string | URL): Promise<SakustLibrary>;', ''])
     binary.with_suffix('.d.mts').write_text('\n'.join(lines), 'utf-8', newline='\n')

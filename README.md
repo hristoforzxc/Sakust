@@ -55,6 +55,7 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 * Move a search operation into a [native library](examples/chat_search/README.md). Run `python -m sakust lib examples/chat_search --export first --export recent --python --rust --java` to generate a C/C++ header, a shared library and bindings for Python, Rust and Java (64-bit JDK 22+).
 * [Search messages in your browser](https://hristoforzxc.github.io/Sakust/demos/search.html) or [use the same code in Node.js](examples/web_search/README.md). With Zig 0.14.1, run `python -m sakust lib examples/web_search/search.sak --js --export search --export search_block` and then `node examples/web_search/demo.mjs`. The compiler generates a WebAssembly module, a JavaScript loader and TypeScript declarations. Run `python examples/web_search/standalone.py` to build one HTML file that works offline.
 * [Synchronize chat counters](examples/chat_sync/README.md) in a native SQLite host or in [your browser](https://hristoforzxc.github.io/Sakust/demos/sync.html). The same Sakust library handles retries, detects missing events and returns a new snapshot only on success. For repeated updates, start a [local worker](examples/chat_sync/worker.sak) and drive it with the [Python client](examples/chat_sync/live.py). It keeps the state between requests and rolls back a rejected batch.
+* Keep a [chat session in the application process](examples/chat_sync/README.md#сессия-внутри-приложения). Use `lib --handle Session` to update a live index with new events, read one counter and checkpoint only when needed. Run the same library from [Python](examples/chat_sync/direct.py) and [JavaScript](examples/chat_sync/direct.mjs).
 * Read [binary delivery events](examples/chat_events.sak) with `for event in std.binary.records(data, 16)`. The loop checks the frame size and reads unaligned fields without allocating a list of records. Two `U32` fields store the sequence and unread count in eight bytes per chat. The example widens the count before processing retries, then checks the selected value before storing it.
 * Use [fixed-width integers](course/52-storage.md) in structs, arrays and map keys. Initialize an entire buffer with `var pixels: Array<U8> = array_filled(4096, 0);`. Use `try_to_u8(n)` for untrusted numbers, `byte_array(data)` for a mutable copy and `bytes_from(pixels)` for an immutable snapshot.
 * Extract one field from each JSON line with [jsonl_select](examples/jsonl_select.sak). Both `std.json.extract` and `extract_compact` validate the entire document, including skipped fields. Use [std.json_stream](docs/reference.ru.md#stdjson_stream) to read a large file one object at a time.
@@ -1369,6 +1370,41 @@ call. JavaScript accepts integer `number` values through `4294967295` for
 narrowing them. The callee receives only the converted bits. See the
 [library contract](docs/reference.ru.md#нативные-библиотеки) for error codes
 and buffer ownership.
+
+## Keep application state between library calls
+
+Build from the development branch. The first command generates a native library,
+its C and C++ header and Python, Rust and Java bindings. The second builds the
+same exports for JavaScript and TypeScript using Zig 0.14.1.
+
+```sh
+python -m sakust lib examples/chat_sync/sync.sak --handle Session --export start --export restore --export apply --export pending --export load --export snapshot --python --rust --java
+python -m sakust lib examples/chat_sync/sync.sak --handle Session --export start --export restore --export apply --export pending --export load --export snapshot --js
+python examples/chat_sync/direct.py
+node examples/chat_sync/direct.mjs
+```
+
+Choose one public, concrete root struct with `--handle TYPE`. Export a constructor
+returning `TYPE` or `std.result.Result<TYPE, String>`. Pass the state as the first
+argument to each operation. Arrays and maps in the state retain their contents
+across calls. Struct parameters keep normal Sakust value semantics. File and
+SQLite handles expire on return, so the compiler rejects them inside the state.
+
+| Host | Ownership |
+|---|---|
+| C or C++ | Keep the opaque `uint64_t` in the same loaded library. Call `sakust_sync_handle_free(id)` once. Release output buffers separately. |
+| Python | Use `with sync.start(2) as live:` or close the handle explicitly. |
+| Rust | Pass `&mut SakustHandle`. Dropping it releases the state. |
+| Java | Use a nested try-with-resources block for `Handle`. Closing the owning library also closes its handles. |
+| JavaScript or TypeScript | Use `try` and `finally` with `live.close()`. Each instance owns its handles. |
+
+Separate states can run on different native threads. Concurrent access to a busy
+id returns `SAKUST_BUSY`. Ordinary `Err` preserves the state, including any writes
+made by the function. The chat example implements its own rollback. A trapped
+native call retires the affected state. A WebAssembly trap invalidates every
+handle in that instance. Save a checkpoint for recovery. [Measure the cost of
+state transfers](benchmarks/buffers/README.md#persistent-state-in-a-native-library)
+using one C host and identical event streams.
 
 ## Compiler layout
 

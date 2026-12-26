@@ -64,13 +64,89 @@ def _integer(n, lo, hi, message):
         raise _b.OverflowError(message)
     return n
 ''']
+    types_py = dict(PYTHON)
+    types_c = dict(CTYPES)
+    if abi.handle:
+        types_py[abi.handle] = 'SakustHandle'
+        types_c[abi.handle] = '_ct.c_uint64'
+        lines.append(f'''
+import weakref as _weakref
+
+_release = _lib.{abi.prefix}_handle_free
+_release.argtypes = [_ct.c_uint64]
+_release.restype = _ct.c_int32
+
+
+class SakustHandle:
+    """Opaque state. Use it as a context manager or call close()."""
+    __slots__ = ('_id', '_cleanup', '__weakref__')
+
+    def __new__(cls):
+        raise _b.TypeError('use a Sakust constructor')
+
+    def __reduce__(self):
+        raise _b.TypeError('Sakust handles cannot be copied or serialized')
+
+    def __enter__(self):
+        _handle_id(self)
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        if self._id:
+            status = _release(self._id)
+            if status == 4:
+                raise SakustError(4, 'Sakust handle is busy')
+            self._closed()
+            if status != 1:
+                _check(status)
+
+    @property
+    def closed(self):
+        return not self._id
+
+    def _closed(self):
+        self._id = 0
+        self._cleanup.detach()
+
+
+def _wrap_handle(token):
+    try:
+        obj = _b.object.__new__(SakustHandle)
+        obj._id = token
+        obj._cleanup = _weakref.finalize(obj, _release, token)
+        return obj
+    except _b.BaseException:
+        _release(token)
+        raise
+
+
+def _handle_id(obj):
+    if _b.type(obj) is not SakustHandle:
+        raise _b.TypeError('expected a SakustHandle from this library')
+    if not obj._id:
+        raise SakustError(1, 'closed Sakust handle')
+    return obj._id
+
+
+def _checked_call(obj, status):
+    if status == 4:
+        raise SakustError(4, 'Sakust handle is busy')
+    if status == 2:
+        obj._closed()
+    _check(status)
+''')
     for k, exp in enumerate(abi.exports):
+        if abi.handle and exp.name == 'SakustHandle':
+            raise NativeCompilerError('SakustHandle: reserved Python handle type')
         if iskeyword(exp.name) or exp.name == 'SakustError' or exp.name.startswith('_'):
             raise NativeCompilerError(f'{exp.name}: not a public Python binding name')
         args, types, converted, prepare = [], [], [], []
         for i, t in enumerate(exp.signature.parameters):
             x = f'arg{i}'
-            args.append(f'{x}: {PYTHON[t]}')
+            args.append(f'{x}: {types_py[t]}')
             if t in VIEWS:
                 types.extend(['_ct.c_char_p', '_ct.c_size_t'])
                 prepare.extend([f'    if _b.type({x}) is not _b.{PYTHON[t]}:',
@@ -79,7 +155,9 @@ def _integer(n, lo, hi, message):
                     prepare.append(f'    {x} = {x}.encode("utf-8")')
                 converted.extend([x, f'_b.len({x})'])
             else:
-                types.append(CTYPES[t])
+                types.append(types_c[t])
+                if t == abi.handle:
+                    x = f'_handle_id({x})'
                 if t == 'Bool':
                     prepare.extend([f'    if _b.type({x}) is not _b.bool:', '        raise _b.TypeError("expected bool")'])
                 if t in NARROW:
@@ -90,17 +168,18 @@ def _integer(n, lo, hi, message):
                 converted.append(x)
         r = exp.result
         if r != 'Unit':
-            types.append(f'_ct.POINTER({CTYPES[r]})')
-            prepare.append(f'    result = {CTYPES[r]}()')
+            types.append(f'_ct.POINTER({types_c[r]})')
+            prepare.append(f'    result = {types_c[r]}()')
             converted.append('_ct.byref(result)')
+        check = '_checked_call(arg0, ' if exp.receiver else '_check('
         lines.extend(['', f'_f{k} = _lib.{abi.prefix}_{exp.name}', f'_f{k}.argtypes = [{", ".join(types)}]',
                       f'_f{k}.restype = _ct.c_int32', '', '',
-                      f'def {exp.name}({", ".join(args)}) -> {PYTHON[r]}:', *prepare,
-                      f'    _check(_f{k}({", ".join(converted)}))'])
+                      f'def {exp.name}({", ".join(args)}) -> {types_py[r]}:', *prepare,
+                      f'    {check}_f{k}({", ".join(converted)}))'])
         if r != 'Unit':
             result = {'String': '_take(result).decode("utf-8")', 'Bytes': '_take(result)',
                       'Bool': '_b.bool(result.value)'}.get(r, 'result.value')
-            lines.append('    return ' + result)
+            lines.append('    return ' + ('_wrap_handle(result.value)' if exp.constructor else result))
         lines.append('')
     return '\n'.join(lines)
 
@@ -116,11 +195,30 @@ RUST_RESERVED = frozenset('''as break const continue crate else enum extern fals
 def rust_module(abi: Library) -> str:
     declarations = []
     bodies = []
+    types_rs = dict(RUST)
+    types_c = dict(RUST_ABI)
+    if abi.handle:
+        types_rs[abi.handle] = 'SakustHandle'
+        types_c[abi.handle] = 'u64'
+        declarations.extend([f'    #[link_name = "{abi.prefix}_handle_free"]', '    fn sk_release(id: u64) -> i32;'])
+        bodies.append('''/// Unique state owned by this module. Drop it to release its native heap.
+#[derive(Debug)]
+pub struct SakustHandle {
+    id: u64,
+}
+
+impl Drop for SakustHandle {
+    fn drop(&mut self) {
+        if self.id != 0 { unsafe { sk_release(self.id); } }
+    }
+}
+''')
     buffers = any(exp.result in VIEWS for exp in abi.exports)
     if buffers:
         declarations.extend([f'    #[link_name = "{abi.prefix}_buffer_free"]', '    fn sk_free(buffer: *mut SkBuffer);'])
     for k, exp in enumerate(abi.exports):
-        if exp.name in RUST_RESERVED or exp.name.startswith('sk_fn_'):
+        if (exp.name in RUST_RESERVED or exp.name.startswith('sk_fn_') or
+                (abi.handle and exp.name in ('sk_release', 'SakustHandle'))):
             raise NativeCompilerError(f'{exp.name}: reserved Rust binding name')
         types, args, values = [], [], []
         for i, t in enumerate(exp.signature.parameters):
@@ -129,22 +227,34 @@ def rust_module(abi: Library) -> str:
                 types.extend([f'{x}: *const u8', f'len{i}: usize'])
                 ty = '&str' if t == 'String' else '&[u8]'
                 values.extend([f'{x}.as_ptr()', f'{x}.len()'])
+            elif t == abi.handle:
+                types.append(f'{x}: u64')
+                ty = '&mut SakustHandle'
+                values.append(f'{x}.id')
             else:
-                types.append(f'{x}: {RUST_ABI[t]}')
-                ty = RUST[t]
+                types.append(f'{x}: {types_c[t]}')
+                ty = types_rs[t]
                 values.append(f'u8::from({x})' if t == 'Bool' else x)
             args.append(f'{x}: {ty}')
         r = exp.result
         if r != 'Unit':
-            types.append(f'result: *mut {RUST_ABI[r]}')
+            types.append(f'result: *mut {types_c[r]}')
             values.append('&mut result')
         declarations.extend([f'    #[link_name = "{abi.prefix}_{exp.name}"]',
                              f'    fn sk_fn_{k}({", ".join(types)}) -> i32;'])
-        bodies.append(f'pub fn {exp.name}({", ".join(args)}) -> Result<{RUST[r]}, String> {{')
+        bodies.append(f'pub fn {exp.name}({", ".join(args)}) -> Result<{types_rs[r]}, String> {{')
         if r != 'Unit':
-            bodies.append(f'    let mut result: {RUST_ABI[r]} = Default::default();')
-        bodies.append(f'    sk_check(unsafe {{ sk_fn_{k}({", ".join(values)}) }})?;')
-        if r in VIEWS:
+            bodies.append(f'    let mut result: {types_c[r]} = Default::default();')
+        call = f'unsafe {{ sk_fn_{k}({", ".join(values)}) }}'
+        if exp.receiver:
+            bodies.extend([f'    let status = {call};', '    if status == 2 { arg0.id = 0; }',
+                           '    if status == 4 { return Err("Sakust handle is busy".to_owned()); }',
+                           '    sk_check(status)?;'])
+        else:
+            bodies.append(f'    sk_check({call})?;')
+        if exp.constructor:
+            bodies.append('    Ok(SakustHandle { id: result })')
+        elif r in VIEWS:
             bodies.append('    let bytes = unsafe { std::slice::from_raw_parts(result.data, result.length) }.to_vec();')
             bodies.append('    String::from_utf8(bytes).map_err(|e| e.to_string())' if r == 'String' else '    Ok(bytes)')
         else:

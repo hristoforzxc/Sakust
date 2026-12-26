@@ -212,5 +212,13 @@ pub func pending(live: Session, chat: U16) -> std.result.Result<U32, String> {
 }
 
 pub func snapshot(live: Session) -> Bytes {
+    // A completed dense update no longer needs its undo image. Hand that
+    // storage to the caller instead of keeping three full images live.
+    var backups = live.state.backups;
+    if len(backups) > 0 {
+        var saved = pop(backups);
+        copy_into(saved, 0, live.state.rows, 0, len(saved));
+        return take_bytes(saved);
+    }
     return bytes_from(live.state.rows);
 }
