@@ -1313,7 +1313,7 @@ class CEmitter:
 
     def _inline_condition(self, expression: ast.Expr) -> str | None:
         if isinstance(expression, ast.NameExpr):
-            return f"sk_v_{expression.name}"
+            return self.lambda_slots.get(expression.name, f"sk_v_{expression.name}")
         if isinstance(expression, ast.IntExpr):
             return self._emit_expression(expression)
         if isinstance(expression, ast.FloatExpr):
@@ -1421,7 +1421,35 @@ class CEmitter:
         self._line('}')
         return f'{value}.sk_data.sk_f_{expression.success_name}'
 
+    def _emit_if_expression(self, expression: ast.IfExpr) -> str:
+        # Evaluate the condition once. Only use a C conditional when neither
+        # arm requires statements or roots and promotions preserve its type.
+        condition = self._inline_condition(expression.condition) or self._emit_expression(expression.condition)
+        kind = expression.inferred_type
+        if kind in ('Int', 'Float', 'Bool'):
+            left = self._inline_condition(expression.then_value)
+            right = self._inline_condition(expression.else_value)
+            if left is not None and right is not None:
+                return f'({condition} ? {left} : {right})'
+        # The selected value must outlive branch-local temporaries, including
+        # across a GC safe point in the next argument of an enclosing call.
+        result = self._temporary(kind, '{0}')
+        outer = self.root
+        self._line(f'if ({condition}) {{')
+        for index, branch in enumerate((expression.then_value, expression.else_value)):
+            if index:
+                self._line('} else {')
+            self.indent += 1
+            value = self._emit_expression(branch)
+            self._line(f'{result} = {value};')
+            self.root = outer
+            self.indent -= 1
+        self._line('}')
+        return result
+
     def _emit_expression(self, expression: ast.Expr) -> str:
+        if isinstance(expression, ast.IfExpr):
+            return self._emit_if_expression(expression)
         if isinstance(expression, ast.PropagateExpr):
             return self._emit_propagation(expression)
         if isinstance(expression, ast.IntExpr):

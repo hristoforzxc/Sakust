@@ -289,7 +289,7 @@ class Parser:
         start = self.current + 1
         opening = ('LEFT_PAREN', 'LEFT_BRACKET', 'LEFT_BRACE')
         if self.tokens[start].kind not in opening:
-            return self.tokens[start].kind in ('IDENTIFIER', 'INTEGER', 'FLOAT', 'STRING', 'TRUE', 'FALSE')
+            return self.tokens[start].kind in ('IDENTIFIER', 'INTEGER', 'FLOAT', 'STRING', 'TRUE', 'FALSE', 'IF')
         depth = 0
         for i in range(start, len(self.tokens)):
             kind = self.tokens[i].kind
@@ -518,7 +518,24 @@ class Parser:
             return ast.UnaryExpr(Span(operator.span.start, operand.span.end), operator.text, operand)
         return self._primary_expression(allow_struct_literals)
 
+    def _if_expression(self, keyword: Token) -> ast.IfExpr:
+        condition = self._expression(allow_struct_literals=False)
+        self._consume('LEFT_BRACE', "expected '{' after if condition")
+        then_value = self._expression()
+        self._consume('RIGHT_BRACE', "expected '}' after if value")
+        self._consume('ELSE', "expected 'else' in if expression")
+        if self._match('IF'):
+            else_value = self._if_expression(self._previous())
+            end = else_value.span.end
+        else:
+            self._consume('LEFT_BRACE', "expected '{' after else")
+            else_value = self._expression()
+            end = self._consume('RIGHT_BRACE', "expected '}' after else value").span.end
+        return ast.IfExpr(Span(keyword.span.start, end), condition, then_value, else_value)
+
     def _primary_expression(self, allow_struct_literals: bool) -> ast.Expr:
+        if self._match('IF'):
+            return self._postfix_suffix(self._if_expression(self._previous()))
         if self._match("INTEGER"):
             token = self._previous()
             return self._postfix_suffix(ast.IntExpr(token.span, token.literal))

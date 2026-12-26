@@ -690,6 +690,16 @@ class TypeChecker:
     def _check_expression(self, expression: ast.Expr, expected: str | None = None) -> str:
         if isinstance(expression, ast.LambdaExpr):
             self._fail(expression.span, 'a lambda is only valid as the final callback of a sequential array operation')
+        if isinstance(expression, ast.IfExpr):
+            condition = self._check_expression(expression.condition)
+            self._require_same_type(expression.condition.span, 'Bool', condition)
+            left = self._check_expression(expression.then_value, expected)
+            if left == 'Unit':
+                self._fail(expression.then_value.span, 'an if expression must produce a value, found Unit')
+            right = self._check_expression(expression.else_value, expected or left)
+            self._require_same_type(expression.else_value.span, left, right)
+            expression.inferred_type = left
+            return left
         if isinstance(expression, ast.PropagateExpr):
             if self.lambda_scopes:
                 self._fail(expression.operator_span, "'?' cannot return from a lambda; use a named function or a loop")

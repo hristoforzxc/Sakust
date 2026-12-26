@@ -166,6 +166,13 @@ class UnaryExpr(Expr):
 
 
 @dataclass(slots=True)
+class IfExpr(Expr):
+    condition: Expr
+    then_value: Expr
+    else_value: Expr
+
+
+@dataclass(slots=True)
 class BinaryExpr(Expr):
     left: Expr
     operator: str
