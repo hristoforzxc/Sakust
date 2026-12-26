@@ -1,6 +1,10 @@
 // Insertion order lives in two dense arrays. Buckets hold one-based indices,
 // so rehashing does not change the sequence observed by a running loop.
-typedef enum { SK_KEY_INT, SK_KEY_BOOL, SK_KEY_STRING } sk_key_kind;
+// Integer tags are their storage widths in bytes. A table never mixes
+// signed and unsigned keys, so their bit patterns have the same hash path.
+typedef enum {
+    SK_KEY_8 = 1, SK_KEY_16 = 2, SK_KEY_32 = 4, SK_KEY_INT = 8, SK_KEY_BOOL, SK_KEY_STRING
+} sk_key_kind;
 typedef struct {
     sk_header header;
     sk_key_kind kind;
@@ -20,8 +24,12 @@ static inline uint64_t sk_hash_byte(uint64_t hash, char byte) {
 
 static uint64_t sk_key_hash(sk_key_kind kind, const void *key) {
     if (kind == SK_KEY_BOOL) return *(const bool *)key;
-    if (kind == SK_KEY_INT) {
-        uint64_t x = (uint64_t)*(const int64_t *)key;
+    if (kind != SK_KEY_STRING) {
+        uint64_t x;
+        if (kind == SK_KEY_INT) x = (uint64_t)*(const int64_t *)key;
+        else if (kind == SK_KEY_32) x = *(const uint32_t *)key;
+        else if (kind == SK_KEY_16) x = *(const uint16_t *)key;
+        else x = *(const uint8_t *)key;
         x = (x ^ (x >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
         x = (x ^ (x >> 27)) * UINT64_C(0x94d049bb133111eb);
         return x ^ (x >> 31);
@@ -78,7 +86,7 @@ static sk_map *sk_map_make(sk_key_kind kind, size_t value_size, sk_trace trace) 
     sk_track(&map->header, SK_MAP, sizeof(*map));
     map->kind = kind;
     size_t key_size = kind == SK_KEY_STRING ? sizeof(sk_string) :
-                      kind == SK_KEY_BOOL ? sizeof(bool) : sizeof(int64_t);
+                      kind == SK_KEY_BOOL ? sizeof(bool) : (size_t)kind;
     map->keys = sk_array_make(key_size, kind == SK_KEY_STRING ? sk_trace_string : NULL, 0);
     map->values = sk_array_make(value_size, trace, 0);
     if (kind == SK_KEY_STRING) map->hashes = sk_array_make(sizeof(uint64_t), NULL, 0);

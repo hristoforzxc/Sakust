@@ -339,6 +339,19 @@ def limits(page):
             print(std.binary.i64le(std.binary.try_unhex(text).value, 2));
         }""")
     expect_run(page, '12594\n13108\n234\n3\n4294967295\n2\n0201feffffffffffffff\n-2\n')
+    source(page, """func main() {
+        var data: Array<U8> = array_filled(65539, 255);
+        let frozen = bytes_from(data);
+        data[0] = 1;
+        print(byte_array(frozen)[0]); print(data[0]); print(data[65538]);
+        let table: Map<I16, U32> = {-32768: 4294967295};
+        let r = try_to_i8(128);
+        print(f"{table[-32768]} {r.ok}");
+    }""")
+    expect_run(page, '255\n1\n255\n4294967295 false\n')
+    source(page, 'func main() { let x: U8 = 255; print(x + 1); }')
+    _, out, err = command(page)
+    assert not out and 'U8 value outside 0..255' in err, (out, err)
     source(page, 'import std.fs; func main() {}')
     assert 'Ошибок нет' in command(page, 'check')[0]
     assert 'std.fs' in command(page)[0]

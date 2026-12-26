@@ -54,7 +54,8 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 * Launch [Беседы](examples/inbox/README.md), a local message archive with a web UI, search, SQLite storage and transactional imports from [Telegram Desktop JSON](examples/inbox/telegram-example.json) or JSON Lines. Run `python -m sakust run examples/inbox -- local.sqlite` and open the printed loopback URL.
 * Move a search operation into a [native library](examples/chat_search/README.md). Run `python -m sakust lib examples/chat_search --export first --export recent --python --rust --java` to generate a C/C++ header, a shared library and bindings for Python, Rust and Java (64-bit JDK 22+).
 * [Search messages in your browser](https://hristoforzxc.github.io/Sakust/demos/search.html) or [use the same code in Node.js](examples/web_search/README.md). With Zig 0.14.1, run `python -m sakust lib examples/web_search/search.sak --js --export search --export search_block` and then `node examples/web_search/demo.mjs`. The compiler generates a WebAssembly module, a JavaScript loader and TypeScript declarations. Run `python examples/web_search/standalone.py` to build one HTML file that works offline.
-* Read [binary delivery events](examples/chat_events.sak) with `for event in std.binary.records(data, 16)`. The loop checks the frame size and reads unaligned fields without allocating a list of records. [Bit operations](docs/reference.ru.md#stdbits) let the example fit a sequence number and unread count into eight bytes per chat.
+* Read [binary delivery events](examples/chat_events.sak) with `for event in std.binary.records(data, 16)`. The loop checks the frame size and reads unaligned fields without allocating a list of records. Two `U32` fields store the sequence and unread count in eight bytes per chat. The example widens the count before processing retries, then checks the selected value before storing it.
+* Use [fixed-width integers](course/52-storage.md) in structs, arrays and map keys. Initialize an entire buffer with `var pixels: Array<U8> = array_filled(4096, 0);`. Use `try_to_u8(n)` for untrusted numbers, `byte_array(data)` for a mutable copy and `bytes_from(pixels)` for an immutable snapshot.
 * Extract one field from each JSON line with [jsonl_select](examples/jsonl_select.sak). Both `std.json.extract` and `extract_compact` validate the entire document, including skipped fields. Use [std.json_stream](docs/reference.ru.md#stdjson_stream) to read a large file one object at a time.
 * Scan a TSV history with [bounded reads](examples/history_scan.sak) and compare it against Rust, C++ and Rattle using [the same input and output checks](benchmarks/history_scan.py).
 
@@ -62,10 +63,10 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 
 The [course](course/README.md) takes you from the first terminal command to a
 warehouse service, incident recovery and a verified release. The [interactive
-edition](https://hristoforzxc.github.io/Sakust/) includes 51 chapters, 131 downloadable examples,
-18 output questions and eight compiler diagnostics to repair. Open the
-[browser editor](https://hristoforzxc.github.io/Sakust/play.html) to run 87 examples in the
-development build (85 in the 0.3.0 download) or write your own program. It provides completions, signature help,
+edition](https://hristoforzxc.github.io/Sakust/) includes 52 chapters, 134 downloadable examples,
+19 output questions and nine compiler diagnostics to repair. Open the
+[browser editor](https://hristoforzxc.github.io/Sakust/play.html) to run 90 examples in the
+development build (the 0.3.0 download has 51 chapters, 131 sources and 85 runnable examples) or write your own program. It provides completions, signature help,
 typo fixes, formatting and five assignments with 50 tests. Download the source
 or the compiled WebAssembly module. Both compilation and execution work offline
 when you extract the full course. The remaining examples use native features or project files. The lightweight [lab](https://hristoforzxc.github.io/Sakust/lab.html)
@@ -506,7 +507,7 @@ fails at `"none"` because the first argument already fixed `T` to `Int`.
 
 The checker validates the body even if the function is never called. It allows
 indexing `Array<T>` and returning a `T`, but rejects `x + x` for an unconstrained
-`x: T`. Use `T: Number` for `Int` and `Float`, `T: Ordered` to also admit
+`x: T`. Use `T: Number` for all integers and `Float`, `T: Ordered` to also admit
 `String` for ordering, or `T: Equatable` for equality on those types, `Bool`
 and `Bytes`. Specify the full list for return-only parameters and to give
 empty collections a type: `std.queue.empty<String>()`, `first_or<Int>([], 0)`.
@@ -569,9 +570,12 @@ and functions in the program entry file cannot redeclare a built-in.
 - Parameters and locals share their function's outer scope. `{ ... }` creates a
   nested scope; nested scopes may shadow an outer name, but declaring the same
   name twice in one scope is an error.
-- There are **no implicit conversions** between `Int`, `Float`, `Bool`,
-  `String`, `Bytes` or `Unit`. Use `to_float(1)` or `to_int(1.5)` explicitly.
-  The latter truncates towards zero and checks the signed 64-bit range first.
+- Values of different numeric types require an **explicit conversion**. For
+  example, `to_int(1.5)` truncates towards zero and checks the signed 64-bit
+  range. Use `to_float(1)` for the reverse direction. A fixed-width integer
+  widens exactly with `to_int`. Use `to_u8(n)` to check an `Int` and store it
+  in one byte or `try_to_u8(n)` to handle an out-of-range value yourself.
+  Each of the six widths and signs below has the same pair of conversions.
 - Variables and parameters cannot have type `Unit`.
 
 `Array<T>` is a heap-backed, shared collection parameterized by its element
@@ -604,7 +608,13 @@ exit status `70` with a diagnostic when they are negative or outside the array.
 `push` and `pop` mutate the shared array; popping an empty array is also a
 runtime error.
 
-`Map<K,V>` takes `String`, `Int` or `Bool` keys. A literal such as `{"tea": 2}`
+`array_filled(n, value)` creates an array of length `n`. Both arguments run
+once, from left to right, even when `n` is zero. Each element gets a copy
+of the value. Nested arrays and maps still share their backing storage.
+For example, `var data: Array<U8> = array_filled(4096, 0);` gives you a
+mutable 4 KiB buffer. Use `bytes_from(data)` to take an immutable snapshot.
+
+`Map<K,V>` takes `String`, `Bool` or any integer type as its key. A literal such as `{"tea": 2}`
 infers both types. Supply a type for `{}`. `m[k]` fails on a missing key;
 `has(m,k)` tests for presence and `get_or(m,k,default)` evaluates the default
 even on a hit. Replacing an entry keeps its place. Collection bindings are
@@ -739,6 +749,8 @@ For a standalone binding, use `let x: Option<Int> = ::None;` after importing
 | Type | Meaning in Sakust |
 | --- | --- |
 | `Int` | Signed 64-bit integer. |
+| `U8`, `U16`, `U32` | Unsigned integers with 8, 16 or 32 bits, respectively. |
+| `I8`, `I16`, `I32` | Signed integers with 8, 16 or 32 bits, respectively. |
 | `Float` | 64-bit floating-point value, represented as C `double`. |
 | `Bool` | `true` or `false`. |
 | `String` | Immutable, validated UTF-8, without NUL. |
@@ -752,29 +764,35 @@ All binary operators associate from left to right. Precedence, highest to
 lowest, is postfix `[]`/`.`/`?`, unary `!`/`-`, `*`/`/`/`%`, `+`/`-`, `<`/`<=`/`>`/`>=`, `==`/`!=`,
 `&&`, `||`. Parentheses override precedence.
 
-- `Int` and `Float` support `+`, `-`, `*`, and `/` with two operands of the
-  same type. `%` accepts only two `Int` operands.
-- `Int` arithmetic is signed 64-bit. Addition, subtraction, multiplication,
-  negation, division overflow, and division by zero stop the program with a
-  message on standard error and process exit status `70`.
-  `Int % -1` with the minimum `Int` produces `0`.
+- Integers and `Float` support `+`, `-`, `*` and `/` with two operands of the
+  same type. `%` takes two integers of the same type.
+- Integer arithmetic checks each result against its type's range. Overflow,
+  division by zero and remainder by zero stop the program with a diagnostic
+  on standard error and exit status `70`. The minimum signed integer modulo
+  `-1` gives `0`. Widen before adding if the sum needs more bits.
 - `Float` operations never convert between numeric types: both operands must
   already be `Float`. A decimal point or exponent such as `2.0` or `2e3` makes
   a floating-point literal.
 - The driver checks a `main` result against the host C `int` range. Use small
   nonnegative exit codes for portable shell behavior.
-- `<`, `<=`, `>`, and `>=` compare `Int`, `Float` or `String` pairs.
-  `==` and `!=` compare two `Int`, `Float`, `Bool`, `Bytes` or `String` values of the
-  same type. Strings compare UTF-8 contents exactly; no Unicode normalization
-  is performed.
+- `<`, `<=`, `>` and `>=` compare two numbers or two strings of the same type.
+  `==` and `!=` also accept matching `Bool` and `Bytes` operands. Strings compare
+  UTF-8 contents exactly, without Unicode normalization.
 - `&&` and `||` require two `Bool` operands and use short-circuit evaluation.
   Function arguments and ordinary binary operands evaluate left to right.
-  Unary `!` requires `Bool`. Unary `-` requires `Int` or `Float`.
-- `print(value);` accepts one `Int`, `Float`, `Bool`, or `String`, and writes
+  Unary `!` requires `Bool`. Unary `-` requires a number.
+- `print(value);` accepts a number, `Bool` or `String` and writes
   its value followed by a newline to standard output. It returns `Unit`, so it
   is a statement rather than a value-producing expression.
 
-Integer literals must fit signed 64-bit `Int`. `Float` literals must be finite.
+An integer literal defaults to `Int`. When its context supplies a fixed-width
+integer type, the literal must fit that type. For example, `let x: I8 = -128;`
+is valid and `let y: U8 = 256;` fails at compile time. Array indices, lengths
+and range bounds use `Int`. See [chapter 52](course/52-storage.md) for the
+ranges and a chat example. Fixed-width integers, `byte_array` and `array_filled`
+are available on `main` after 0.3.0.
+
+`Float` literals must be finite.
 Supported string escapes are `\n`, `\r`, `\t`, `\\`, and `\"`. A `String`
 literal containing NUL is rejected. Construct binary data with `bytes_from([0, 255])`.
 `+` concatenates strings or byte sequences of the same type.
@@ -847,9 +865,13 @@ language wrapper:
 
 | Function | Type | Behavior |
 | --- | --- | --- |
-| `print(value)` | `Int`, `Float`, `Bool`, or `String` → `Unit` | Writes the value and a newline. |
+| `print(value)` | Number, `Bool` or `String` → `Unit` | Writes the value and a newline. |
+| `to_int(value)` | Fixed-width integer or `Float` → `Int` | Widens an integer or truncates a floating-point value towards zero. |
+| `to_u8(n)`, `to_i8(n)`, `to_u16(n)`, `to_i16(n)`, `to_u32(n)`, `to_i32(n)` | `Int` → corresponding integer | Checks the range. Prefix with `try_` for a result with `ok`, `value` and `error`. |
 | `flush_stdout()` | `() → Unit` | Flushes buffered output before waiting for a peer. A flush failure is a runtime error. |
 | `len(value)` | `String`, `Bytes`, `Array<T>` or `Map<K,V>` → `Int` | Bytes or element count. |
+| `bytes_from(xs)` | `Array<U8>` or `Array<Int>` → `Bytes` | Copies the bytes. Each `Int` must be in 0…255. |
+| `byte_array(data)` | `Bytes` → `Array<U8>` | Copies the bytes into a mutable array. |
 | `byte_at(value, index)` | `String` or `Bytes`, `Int` → `Int` | Unsigned byte at a checked zero-based index. |
 | `arg_count()` | `() → Int` | Returns the count of command-line arguments passed to the program. |
 | `arg_at(index)` | `Int → String` | Returns a zero-based command-line argument as UTF-8; an invalid index is a runtime error. |
@@ -861,6 +883,7 @@ language wrapper:
 | `min(left, right)` | `Int, Int` → `Int` | Returns the smaller integer. |
 | `max(left, right)` | `Int, Int` → `Int` | Returns the larger integer. |
 | `sqrt(value)` | `Float` → `Float` | Checked non-negative square root. |
+| `array_filled(n, value)` | `Int, T` → `Array<T>` | Makes `n` copies. The length must be nonnegative. |
 | `push(values, value)` | `Array<T>, T` → `Unit` | Appends a value of the array's element type. |
 | `pop(values)` | `Array<T>` → `T` | Removes and returns the last element. |
 | `reserve(values, capacity)` | `Array<T>, Int` → `Unit` | Reserves native capacity before repeated appends. |

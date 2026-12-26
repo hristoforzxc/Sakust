@@ -1,9 +1,13 @@
 // Fold a log of fixed-width delivery events into per-chat watermarks.
 // Each little-endian record is (chat, sequence, kind, payload_bytes).
 import std.binary;
-import std.bits;
 import std.fs;
 import std.result;
+
+struct Chat {
+    last: U32;
+    unread: U32;
+}
 
 func summarize(path: String, size: Int) -> Result<String, String> {
     let file = std.fs.open(path);
@@ -13,12 +17,7 @@ func summarize(path: String, size: Int) -> Result<String, String> {
     defer std.fs.close(file.value);
     // A fresh event has a strictly larger positive u32 sequence and can
     // add at most one unread message. Thus unread <= last <= 2^32 - 1.
-    // Pack only after selecting the state to keep, even for old receipts.
-    var chats: Array<Int> = [];
-    reserve(chats, size);
-    for i in 0..size {
-        push(chats, 0);
-    }
+    var chats = array_filled(size, Chat { last: 0, unread: 0 });
     var traffic = 0;
     var received = 0;
     var processed = 0;
@@ -46,8 +45,8 @@ func summarize(path: String, size: Int) -> Result<String, String> {
                 return ::Err(f"invalid event {processed + index + 1}");
             }
             let prev = chats[chat];
-            let last = std.bits.high32(prev);
-            let old_unread = std.bits.low32(prev);
+            let last = to_int(prev.last);
+            let old_unread = to_int(prev.unread);
             // A read receipt (2) resets unread, incoming (0) adds one.
             // With frequent retries, select the next state without a skip
             // branch for each sequence number. Validate stale records too.
@@ -58,12 +57,12 @@ func summarize(path: String, size: Int) -> Result<String, String> {
                 let unread = if fresh { pending } else { old_unread };
                 received = received + if fresh { 1 } else { 0 };
                 traffic = traffic + if fresh { bytes } else { 0 };
-                chats[chat] = std.bits.pack32(next, unread);
+                chats[chat] = Chat { last: to_u32(next), unread: to_u32(unread) };
             } else if seq > last {
                 received = received + 1;
                 let pending = if kind == 2 { 0 } else { old_unread } + if kind == 0 { 1 } else { 0 };
                 traffic = traffic + bytes;
-                chats[chat] = std.bits.pack32(seq, pending);
+                chats[chat] = Chat { last: to_u32(seq), unread: to_u32(pending) };
             }
         }
         let count = len(data) / 16;
@@ -76,11 +75,11 @@ func summarize(path: String, size: Int) -> Result<String, String> {
     var unread = 0;
     var watermark = 0;
     for i, row in chats {
-        if std.bits.high32(row) > 0 {
+        if to_int(row.last) > 0 {
             active = active + 1;
         }
-        unread = unread + std.bits.low32(row);
-        watermark = watermark + std.bits.high32(row) * (i + 1);
+        unread = unread + to_int(row.unread);
+        watermark = watermark + to_int(row.last) * (i + 1);
     }
     return ::Ok(f"{received}\t{skipped}\t{active}\t{unread}\t{traffic}\t{watermark}");
 }

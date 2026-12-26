@@ -27,6 +27,19 @@ static sk_line_result sk_try_read_line(void) { return sk_try_read_line_limit(INT
 static sk_string sk_encode_utf8(sk_string text) { return text; }
 static sk_string sk_copy_bytes(sk_string bytes) { return sk_copy_text(bytes); }
 
+// Mutable arrays and immutable byte strings must never share writable storage.
+static sk_array *sk_byte_array(sk_string bytes) {
+    sk_array *array = sk_array_allocate(sizeof(uint8_t), NULL, bytes.length);
+    if (bytes.length) memcpy(array->data, bytes.data, bytes.length);
+    return array;
+}
+
+static sk_string sk_bytes_from_u8(const sk_array *values) {
+    sk_array_check_element_size(values, sizeof(uint8_t));
+    if (!values->length) return SK_LITERAL("");
+    return sk_copy_bytes(sk_view((const char *)values->data, values->length));
+}
+
 static sk_string sk_bytes_from(const sk_array *values) {
     sk_array_check_element_size(values, sizeof(int64_t));
     sk_buffer *buffer = sk_text_buffer(values->length);

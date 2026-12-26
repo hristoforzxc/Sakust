@@ -9,11 +9,14 @@ if TYPE_CHECKING:
 from . import ast
 from .checker import ARRAY_BUILTIN_NAMES, MAP_BUILTIN_NAMES, CheckedProgram, map_types
 from .heap_effects import collecting_functions, effects
+from .integers import INTEGERS, NARROW
 from .stdlib import NATIVE_MODULES
 
 
 LOOP_UNROLL_FACTOR = 4
 RUNTIME = Path(__file__).with_name("runtime")
+NARROW_C_TYPES = {t: ('u' if t[0] == 'U' else '') + 'int' + t[1:] + '_t' for t in NARROW}
+SCALAR_TYPES = INTEGERS | {'Float', 'Bool'}
 
 
 class CEmitter:
@@ -80,6 +83,7 @@ class CEmitter:
         self.unused_roots.clear()
         self.temporary_count = 0
         self.needs_interpolation = False
+        self.integer_helpers: set[str] = set()
         self.large_literals: dict[bytes, str] = {}
         server = ('std', 'server') in self.sources
         self.stdin_window = library is None and not self.ffi_header() and any(
@@ -210,10 +214,11 @@ class CEmitter:
             "    size_t element_size;",
             "} sk_array;",
             "",
-            "static sk_array *sk_array_make(size_t element_size, sk_trace trace, size_t length, ...) {",
-            "    if (element_size == 0 || length > SIZE_MAX / element_size) {",
+            "static sk_array *sk_array_allocate(size_t element_size, sk_trace trace, uint64_t count) {",
+            "    if (!element_size || count > (SIZE_MAX - sizeof(sk_array)) / element_size) {",
             '        sk_runtime_error("Array is too large");',
             "    }",
+            "    size_t length = (size_t)count;",
             "    sk_array *array = (sk_array *)malloc(sizeof(*array));",
             "    if (array == NULL) {",
             '        sk_runtime_error("out of memory");',
@@ -228,6 +233,30 @@ class CEmitter:
             '        sk_runtime_error("out of memory");',
             "    }",
             "    sk_track(&array->header, SK_ARRAY, sizeof(*array) + length * element_size);",
+            "    return array;",
+            "}",
+            "",
+            "static sk_array *sk_array_filled(int64_t count, const void *value, size_t element_size, sk_trace trace) {",
+            '    if (count < 0) sk_runtime_error("Array length cannot be negative");',
+            "    sk_array *array = sk_array_allocate(element_size, trace, (uint64_t)count);",
+            "    size_t bytes = array->length * element_size;",
+            "    if (!bytes) return array;",
+            "    if (element_size == 1) {",
+            "        memset(array->data, *(const unsigned char *)value, bytes);",
+            "    } else {",
+            "        memcpy(array->data, value, element_size);",
+            "        // Double the initialized prefix, then copy only the remaining tail.",
+            "        for (size_t used = element_size; used < bytes;) {",
+            "            size_t block = used < bytes - used ? used : bytes - used;",
+            "            memcpy(array->data + used, array->data, block);",
+            "            used += block;",
+            "        }",
+            "    }",
+            "    return array;",
+            "}",
+            "",
+            "static sk_array *sk_array_make(size_t element_size, sk_trace trace, size_t length, ...) {",
+            "    sk_array *array = sk_array_allocate(element_size, trace, length);",
             "    va_list values;",
             "    va_start(values, length);",
             "    for (size_t index = 0; index < length; ++index) {",
@@ -272,7 +301,7 @@ class CEmitter:
             "    sk_array_check_element_size(array, element_size);",
             "    if (array->length == array->capacity) {",
             "        size_t capacity = array->capacity == 0 ? 1 : array->capacity * 2;",
-            "        if (capacity < array->capacity || capacity > SIZE_MAX / element_size) {",
+            "        if (capacity < array->capacity || capacity > (SIZE_MAX - sizeof(*array)) / element_size) {",
             '            sk_runtime_error("Array is too large");',
             "        }",
             "        unsigned char *data = (unsigned char *)realloc(array->data, capacity * element_size);",
@@ -288,7 +317,7 @@ class CEmitter:
             "}",
             "",
             "static void sk_array_reserve(sk_array *array, int64_t requested) {",
-            "    if (requested < 0 || (uint64_t)requested > SIZE_MAX / array->element_size) {",
+            "    if (requested < 0 || (uint64_t)requested > (SIZE_MAX - sizeof(*array)) / array->element_size) {",
             '        sk_runtime_error("Array capacity is invalid");',
             "    }",
             "    size_t capacity = (size_t)requested;",
@@ -475,6 +504,8 @@ class CEmitter:
                     arrays.append('    ' + ','.join(map(str, data[pos:pos + 32])) + ',')
                 arrays.append('    0};')
             lines[runtime_end:runtime_end] = arrays
+        if self.integer_helpers:
+            lines[runtime_end:runtime_end] = self._integer_conversions()
         if self.needs_interpolation:
             lines.insert(runtime_end, (RUNTIME / 'interpolate.h').read_text(encoding='ascii'))
         return "\n".join(lines) + "\n"
@@ -888,8 +919,11 @@ class CEmitter:
         """Use individual checked field copies for small, pointer-free records."""
         layout = self.structs.get(type_name)
         c_type = self._c_type(type_name)
+        # A pair of 32-bit fields fits in one register. Giving the backend a
+        # single memcpy avoids store-to-load stalls when reassembling it.
         if (not layout or layout.is_enum or not 2 <= len(layout.fields) <= 4
-                or any(f.resolved_type not in ('Int', 'Float', 'Bool') for f in layout.fields)):
+                or any(f.resolved_type not in SCALAR_TYPES for f in layout.fields)
+                or all(f.resolved_type in NARROW for f in layout.fields)):
             if store:
                 self._line(f"sk_array_set({target}, {index}, &{value}, sizeof({value}));")
             else:
@@ -1176,6 +1210,9 @@ class CEmitter:
         )
 
     def _constant_int_expression(self, expression: ast.Expr) -> int | None:
+        # The closed-form loop folds only prove bounds for 64-bit Int.
+        if expression.inferred_type != 'Int':
+            return None
         if isinstance(expression, ast.IntExpr):
             return expression.value
         if isinstance(expression, ast.NameExpr):
@@ -1185,7 +1222,7 @@ class CEmitter:
             if value is None or value == -(2**63):
                 return None
             return -value
-        if not isinstance(expression, ast.BinaryExpr) or expression.inferred_type != "Int":
+        if not isinstance(expression, ast.BinaryExpr):
             return None
         left = self._constant_int_expression(expression.left)
         right = self._constant_int_expression(expression.right)
@@ -1243,7 +1280,7 @@ class CEmitter:
         condition = statement.condition
         if not isinstance(condition, ast.BinaryExpr):
             return None
-        if condition.operator not in ("<", "<="):
+        if condition.left.inferred_type != 'Int' or condition.operator not in ("<", "<="):
             return None
         if not isinstance(condition.left, ast.NameExpr):
             return None
@@ -1372,12 +1409,13 @@ class CEmitter:
             if isinstance(node, ast.BinaryExpr) and node.operator == "+" and node.inferred_type == 'String':
                 return combine(collect(node.left), collect(node.right))
             if (isinstance(node, ast.CallExpr) and node.name == "str" and not node.module_path
-                    and node.arguments[0].inferred_type in ("Int", "Float")):
+                    and self._format_kind(node.arguments[0].inferred_type) in ('int', 'float')):
                 node = node.arguments[0]
-            if node.inferred_type in ('Int', 'Float'):
+            kind = self._format_kind(node.inferred_type)
+            if kind in ('int', 'float'):
                 buf = self._new_temp_name()
                 self._line(f"sk_number_buffer {buf};")
-                value = f"sk_format_{node.inferred_type.lower()}(&{buf}, {self._emit_expression(node)})"
+                value = f"sk_format_{kind}(&{buf}, {self._emit_expression(node)})"
             elif node.inferred_type == 'Bool':
                 value = f'sk_str_bool({self._emit_expression(node)})'
             else:
@@ -1427,7 +1465,7 @@ class CEmitter:
         # arm requires statements or roots and promotions preserve its type.
         condition = self._inline_condition(expression.condition) or self._emit_expression(expression.condition)
         kind = expression.inferred_type
-        if kind in ('Int', 'Float', 'Bool'):
+        if kind in SCALAR_TYPES:
             left = self._inline_condition(expression.then_value)
             right = self._inline_condition(expression.else_value)
             if left is not None and right is not None:
@@ -1471,11 +1509,12 @@ class CEmitter:
         if isinstance(expression, ast.InterpolatedExpr):
             if len(expression.parts) == 1:
                 part = expression.parts[0]
-                return f'sk_str_{part.inferred_type.lower()}({self._emit_expression(part)})'
+                return f'sk_str_{self._format_kind(part.inferred_type)}({self._emit_expression(part)})'
             return self._emit_parts(expression, printing=False)
         if isinstance(expression, ast.MapExpr):
             key_type, value_type = map_types(expression.inferred_type)
-            make = (f"sk_map_make(SK_KEY_{key_type.upper()}, sizeof({self._c_type(value_type)}), "
+            key_kind = key_type[1:] if key_type in NARROW else key_type.upper()
+            make = (f"sk_map_make(SK_KEY_{key_kind}, sizeof({self._c_type(value_type)}), "
                     f"{self._tracer(value_type)})")
             table = self._temporary(expression.inferred_type, make)
             for key, value in expression.entries:
@@ -1528,6 +1567,8 @@ class CEmitter:
             ):
                 return "(-INT64_C(9223372036854775807) - INT64_C(1))"
             operand = self._emit_expression(expression.operand)
+            if expression.operator == '-' and expression.inferred_type in NARROW:
+                return self._integer_call('to_' + expression.inferred_type.lower(), f'-((int64_t)({operand}))')
             if expression.operator == "-" and expression.inferred_type == "Int":
                 return f"sk_neg({operand})"
             return f"({expression.operator}{operand})"
@@ -1554,6 +1595,19 @@ class CEmitter:
                 expression.right.inferred_type,
                 self._emit_expression(expression.right),
             )
+            if expression.inferred_type in NARROW:
+                # Widen before the operator, including U16 * U16, which C may
+                # promote to signed int. Narrow only after the range check.
+                kind = expression.inferred_type
+                op = expression.operator
+                if op == '*' and kind == 'U32':
+                    return self._integer_call('mul_u32', f'{left}, {right}')
+                if op in ('/', '%'):
+                    helper = 'sk_div' if op == '/' else 'sk_rem'
+                    value = f'{helper}({left}, {right})'
+                else:
+                    value = f'(int64_t){left} {op} (int64_t){right}'
+                return self._integer_call('to_' + kind.lower(), value)
             if expression.inferred_type == "Int" and expression.operator in ("+", "-", "*", "/", "%"):
                 helper = {"+": "sk_add", "-": "sk_sub", "*": "sk_mul", "/": "sk_div", "%": "sk_rem"}
                 return f"{helper[expression.operator]}({left}, {right})"
@@ -1592,7 +1646,7 @@ class CEmitter:
                         return self._emit_parts(arg, printing=True)
                     if isinstance(arg, ast.CallExpr) and not arg.module_path and arg.name == "str":
                         arg = arg.arguments[0]
-                return f"sk_{expression.name}_{arg.inferred_type.lower()}({self._emit_expression(arg)})"
+                return f"sk_{expression.name}_{self._format_kind(arg.inferred_type)}({self._emit_expression(arg)})"
             values = []
             for i, arg in enumerate(self._value_arguments(expression)):
                 value = self._emit_expression(arg)
@@ -1708,8 +1762,17 @@ class CEmitter:
                 values = [self._root_argument(), *values]
             return f"{self._function_symbol(*key)}({', '.join(values)})"
         name = call.name
+        if name.startswith(('to_', 'try_to_')) and name.rsplit('_', 1)[-1].upper() in NARROW:
+            return self._integer_call(name, values[0])
+        if name == 'to_int' and call.arguments[0].inferred_type in NARROW:
+            return f'((int64_t){values[0]})'
+        if name == 'array_filled':
+            element = call.arguments[1].inferred_type
+            return f'sk_array_filled({values[0]}, &{values[1]}, sizeof({values[1]}), {self._tracer(element)})'
+        if name == 'bytes_from' and call.arguments[0].inferred_type == 'Array<U8>':
+            return f'sk_bytes_from_u8({values[0]})'
         if name in ('print', 'str'):
-            return f'sk_{name}_{call.arguments[0].inferred_type.lower()}({values[0]})'
+            return f'sk_{name}_{self._format_kind(call.arguments[0].inferred_type)}({values[0]})'
         if name == 'len':
             return f'{self._length_helper(call.arguments[0].inferred_type)}({values[0]})'
         if name in MAP_BUILTIN_NAMES:
@@ -1745,7 +1808,54 @@ class CEmitter:
             return '""'
         return '"' + "".join(f"\\{byte:03o}" for byte in encoded) + '"'
 
+    @staticmethod
+    def _format_kind(kind: str) -> str:
+        return 'int' if kind in INTEGERS else kind.lower()
+
+    def _integer_call(self, name: str, arguments: str) -> str:
+        self.integer_helpers.add(name)
+        return f'sk_{name}({arguments})'
+
+    def _integer_conversions(self) -> list[str]:
+        lines = []
+        for t, (low, high) in NARROW.items():
+            name = t.lower()
+            scalar = self._c_type(t)
+            test = f'value < {self._int_literal(low)} || value > {self._int_literal(high)}'
+            error = f'{t} value outside {low}..{high}'
+            if 'to_' + name in self.integer_helpers:
+                lines.extend([
+                    f'SK_INLINE {scalar} sk_to_{name}(int64_t value) {{',
+                    f'    if ({test}) sk_runtime_error("{error}");',
+                    f'    return ({scalar})value;',
+                    '}', '',
+                ])
+            if 'try_to_' + name not in self.integer_helpers:
+                continue
+            result = self._c_type(t + 'Result')
+            lines.extend([
+                f'static {result} sk_try_to_{name}(int64_t value) {{',
+                f'    {result} result = {{false, 0, SK_LITERAL("")}};',
+                f'    if ({test}) result.sk_f_error = SK_LITERAL("{error}");',
+                f'    else {{ result.sk_f_ok = true; result.sk_f_value = ({scalar})value; }}',
+                '    return result;',
+                '}', '',
+            ])
+        if 'mul_u32' not in self.integer_helpers:
+            return lines
+        # Two U32 operands can have a product larger than INT64_MAX.
+        lines.extend([
+            'SK_INLINE uint32_t sk_mul_u32(uint32_t left, uint32_t right) {',
+            '    uint64_t product = (uint64_t)left * right;',
+            '    if (product > UINT32_MAX) sk_runtime_error("U32 multiplication overflow");',
+            '    return (uint32_t)product;',
+            '}', '',
+        ])
+        return lines
+
     def _c_type(self, type_name: str | None) -> str:
+        if type_name in NARROW_C_TYPES:
+            return NARROW_C_TYPES[type_name]
         mapping = {
             "Int": "int64_t",
             "Float": "double",

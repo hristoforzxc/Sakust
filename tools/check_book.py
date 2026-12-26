@@ -156,7 +156,7 @@ def check_reader(page, root):
 
     for chapter, filename in [(46, '46-lambdas-3.sak'), (47, '47-selection-2.sak'), (48, '48-release-2.sak'),
                               (49, '49-interpolation-3.sak'), (50, '50-json-fields-5.sak'),
-                              (51, '51-json-patch-3.sak')]:
+                              (51, '51-json-patch-3.sak'), (52, '52-storage-3.sak')]:
         page.locator(f'#ch{chapter - 1} [rel=next]').click()
         expect(page.locator('article:visible')).to_have_id(f'ch{chapter}')
         with page.expect_download() as event:

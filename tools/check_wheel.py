@@ -81,6 +81,10 @@ def check(wheel: Path, *, with_js=False) -> None:
         run('init', 'demo')
         if run('run', 'demo') != b'Hello, demo!\n':
             raise ValueError('init/run failed')
+        shutil.copyfile(ROOT / 'tests/storage.sak', cwd / 'storage.sak')
+        if run('run', 'storage.sak').splitlines() != [b'-2147516544', b'65534', b'255/0/255', b'false']:
+            raise ValueError('installed compiler changed fixed-width integers or byte snapshots')
+        print('PASS fixed-width arithmetic, map keys and byte snapshots from the installed wheel')
         source = cwd / 'format.sak'
         mixed = b'func main(){print("// keep  ");}\n'
         want = b'func main() {\n    print("// keep  ");\n}\n'

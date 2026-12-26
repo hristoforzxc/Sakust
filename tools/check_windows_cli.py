@@ -123,6 +123,8 @@ def smoke(root, version, native):
         (cwd / 'paths.sak').write_text('import std.path; func main() { print(std.path.stem(::Windows, "a.csv")); }',
                                        encoding='utf-8')
         run('check', 'paths.sak')
+        shutil.copyfile(Path(__file__).resolve().parents[1] / 'tests/storage.sak', cwd / 'storage.sak')
+        run('check', 'storage.sak')
         run('pack', 'example', '-o', 'sample.sakpkg')
         digest = sha256((cwd / 'sample.sakpkg').read_bytes()).hexdigest()
         info = json.loads(run('inspect', 'sample.sakpkg', '--json'))
@@ -131,6 +133,9 @@ def smoke(root, version, native):
         run('check', 'копия')
         print('PASS portable version, spelling, fmt, emit-c, LSP signatureHelp and packages without Python on PATH')
         if native:
+            require(run('run', 'storage.sak').splitlines() == [b'-2147516544', b'65534', b'255/0/255', b'false'],
+                    'portable compiler changed fixed-width integers or byte snapshots')
+            print('PASS fixed-width arithmetic, map keys and byte snapshots from the portable CLI')
             argument = 'чай "лето" 🍵\\'
             output = (json.dumps(argument, ensure_ascii=False) + '\n').encode()
             require(run('run', name, '--', argument) == output, 'run changed the program output')

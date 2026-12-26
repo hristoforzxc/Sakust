@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import ast
-from .checker import ARRAY_OPERATIONS, BUILTIN_NAMES, CheckedProgram, LocalBindings, TypeChecker
+from .checker import ARRAY_OPERATIONS, BUILTIN_NAMES, RESULT_TYPES, CheckedProgram, LocalBindings, TypeChecker
 from .compiler import DocumentPaths, ImportTokenCache, check_document, load_document
 from .lexer import Lexer
 from .native import NativeCompilerError
@@ -457,6 +457,7 @@ def completions(path: Path, source: SourceFile, offset: int, buffers: dict[Path,
         if not result and index:
             result.extend(_items(index.files[path], False))
         result.extend({'label': name, 'kind': 3} for name in sorted(BUILTIN_NAMES))
+        result.extend({'label': name, 'kind': 22, 'detail': 'struct ' + name} for name in RESULT_TYPES)
         result.extend({'label': name, 'kind': 14} for name in (*Lexer._KEYWORDS, 'extern', 'defer', 'enum', 'match'))
         return result
     parts = []

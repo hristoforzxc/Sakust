@@ -1,0 +1,17 @@
+func main() {
+    let first: I8 = -128;
+    let delta: I16 = -32768;
+    let offset: I32 = -2147483648;
+    let limit: U16 = 65535;
+    var counts: Map<U32, U16> = { 4294967295: limit };
+    counts[10] = counts[4294967295] - 1;
+    var packet: Array<U8> = array_filled(3, 255);
+    packet[1] = 0;
+    let saved = bytes_from(packet);
+    packet[1] = 1;
+    let restored = byte_array(saved);
+    print(to_int(first) + to_int(delta) + to_int(offset));
+    print(counts[10]);
+    print(f"{restored[0]}/{restored[1]}/{restored[2]}");
+    print(try_to_u8(to_int(packet[0]) + 1).ok);
+}

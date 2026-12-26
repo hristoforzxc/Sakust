@@ -213,7 +213,7 @@ def search(page, url):
 
 def repairs(page, url, chapters):
     tasks = build_exercises()
-    assert {task['id'] for task in tasks} >= {'fix-29', 'fix-32', 'fix-39', 'fix-46', 'fix-47', 'fix-49', 'fix-50', 'fix-51'}
+    assert {task['id'] for task in tasks} >= {'fix-29', 'fix-32', 'fix-39', 'fix-46', 'fix-47', 'fix-49', 'fix-50', 'fix-51', 'fix-52'}
     total = len(tasks)
     fit(page, 320)
     page.locator('.jump a[href="#diagnostics"]').press('Enter')
@@ -283,7 +283,7 @@ def practice(page, url, chapters):
     fit(page, 390)
     exercises = page.locator('#exercises .exercise')
     count = exercises.count()
-    assert count >= 18
+    assert count >= 19
     page.locator('#answer-01').fill('7 + 5')
     page.locator('#answer-01').press('Enter')
     expect(page.locator('#answer-01')).to_have_attribute('aria-invalid', 'true')
@@ -340,7 +340,25 @@ def editions(page, url, chapters):
     latest = chapters[-1].name[:2]
     assert json.loads(event.value.path().read_bytes()) == {**legacy, 'chapters': ['01', latest], 'last': latest}
     event.value.delete()
-    print('PASS progress upgrade, older offline copy and re-export')
+    # The last 51-chapter edition used the first numbered progress key.
+    # Resume an unfinished visit, skip a completed visit, or start the new material.
+    for done, resume in ((['01'], '51'), (['01', '51'], '02'),
+                         ([f'{n:02}' for n in range(1, 52)], '52')):
+        previous = {**legacy, 'chapters': done, 'exercises': ['fix-51', 'task-51'], 'last': '51'}
+        page.evaluate("""([count, previous]) => {
+            localStorage.removeItem('sakust:progress:' + count);
+            localStorage.setItem('sakust:progress:51', JSON.stringify(previous));
+        }""", [len(chapters), previous])
+        page.reload()
+        expect(page.locator('#resume')).to_have_text('Продолжить · ' + resume)
+        expect(page.locator('[data-progress]')).to_have_text(f'{len(done)} из {len(chapters)}')
+        with page.expect_download() as event:
+            page.locator('#export').click()
+        assert json.loads(event.value.path().read_bytes()) == previous
+        event.value.delete()
+        assert page.evaluate("JSON.parse(localStorage.getItem('sakust:progress:51'))") == previous
+        assert page.evaluate("n => JSON.parse(localStorage.getItem('sakust:progress:' + n))", len(chapters)) == previous
+    print('PASS progress upgrade from both unnumbered and 51-chapter editions, older copy and re-export')
 
 
 def transfer(page, url, chapters):
@@ -352,7 +370,7 @@ def transfer(page, url, chapters):
     download = event.value
     assert download.suggested_filename == 'sakust-progress.json'
     exported = json.loads(download.path().read_bytes())
-    assert exported['chapters'] == ['01'] and {'task-48', 'task-49', 'task-50', 'task-51'} <= set(exported['exercises'])
+    assert exported['chapters'] == ['01'] and {'task-48', 'task-49', 'task-50', 'task-51', 'task-52'} <= set(exported['exercises'])
     total = len(EXERCISES)
     assert {key for key in exported['exercises'] if key.startswith('fix-')} == {f'fix-{e.chapter:02}' for e in EXERCISES}
     assert exported['last'] == chapters[-1].name[:2]
@@ -444,7 +462,8 @@ def coding(page, root, url):
     for path, source in copies:
         assert source.encode() == (root / path).read_bytes(), path
     download_source(page, root, page.locator('#library-48 a[download]').last, '48-release-2.sak')
-    for filename in ['49-interpolation-3.sak', '50-json-fields-5.sak', '51-json-patch-3.sak']:
+    for filename in ['49-interpolation-3.sak', '50-json-fields-5.sak', '51-json-patch-3.sak',
+                     '52-storage-3.sak']:
         page.goto(url + 'practice.html#library-' + filename[:2])
         download_source(page, root, page.locator(f'#library-{filename[:2]} a[download]').last, filename)
     page.locator('.jump a[href^="coding.html"]').click()

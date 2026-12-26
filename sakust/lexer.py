@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .integers import NARROW
 from .source import CompileError, SourceFile, Span
 from .tokens import Token
 
@@ -23,6 +24,7 @@ class Lexer:
         "true": "TRUE",
         "false": "FALSE",
         "Int": "TYPE_INT",
+        **{name: 'TYPE_' + name for name in NARROW},
         "Float": "TYPE_FLOAT",
         "Bool": "TYPE_BOOL",
         "String": "TYPE_STRING",

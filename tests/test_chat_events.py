@@ -38,6 +38,22 @@ class EventTests(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout), (2, b''))
             self.assertIn(b'1..32768', result.stderr)
 
+    def test_replayed_incoming_event_at_maximum_counter(self):
+        # Seed the reachable state after 2**32 - 1 incoming messages without
+        # writing a 64 GiB fixture. A stale event must never increment a U32.
+        source = events.SAK.read_text(encoding='utf-8')
+        seed = 'array_filled(size, Chat { last: 0, unread: 0 })'
+        self.assertEqual(source.count(seed), 1)
+        path = self.folder / 'full.sak'
+        path.write_text(source.replace(seed, 'array_filled(size, Chat { last: 4294967295, unread: 4294967295 })'),
+                        encoding='utf-8')
+        exe = build_executable(compile_source_file(path), self.folder / 'full.exe')
+        # The first block switches to replay mode for the next incoming event.
+        self.path.write_bytes(events.RECORD.pack(0, 4294967295, 0, 100) * 4097 + events.RECORD.pack(0, 1, 2, 0))
+        result = subprocess.run([exe, self.path, '1'], capture_output=True, timeout=15)
+        self.assertEqual((result.returncode, result.stderr), (0, b''))
+        self.assertEqual(result.stdout, b'0\t4098\t1\t4294967295\t0\t4294967295\n')
+
     def test_randomized_reference_and_block_boundaries(self):
         rng = random.Random(2327)
         for size, count in [(1, 27), (16, 4095), (2, 4096), (337, 4097), (32768, 110001)]:

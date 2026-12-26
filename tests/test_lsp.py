@@ -188,6 +188,33 @@ class LanguageServerTests(unittest.TestCase):
                 if active is not None:
                     self.assertIn(sig['parameters'][active]['label'], label)
 
+    def test_fixed_width_signatures_members_and_diagnostics(self):
+        self.signature_cases([
+            ('func main(){let a: Array<I16> = array_filled(3, §', 'array_filled(length: Int, value: T) -> Array<T>', 1),
+            ('func main(){try_to_u8(§', 'try_to_u8(value: Int) -> U8Result', 0),
+            ('func main(){to_i32(§', 'to_i32(value: Int) -> I32', 0),
+            ('func main(){byte_array(§', 'byte_array(value: Bytes) -> Array<U8>', 0),
+            ('func main(){bytes_from(§', 'bytes_from(value: Array<Int> | Array<U8>) -> Bytes', 0),
+        ])
+        p = self.path
+        line = '    let digits: Array<U8> = array_filled(7, 255);'
+        src = 'func main() {\n' + line + '\n    let r = try_to_i16(1);\n    print(r.value);\n}'
+        before = src.split('r.value')[0] + 'r.'
+        bad = src.replace('255', '256')
+        replies, reports = self.exchange(START + opened(p, src) + query('hover', 1, p, 1, line.index('digits')) +
+            query('completion', 2, p, 1, 4) + changed(p, before) + query('completion', 3, p, 3, 12) +
+            changed(p, bad, 3) + changed(p, src, 4) + STOP)
+        self.assertIn('digits: Array<U8>', replies[1]['result']['contents']['value'])
+        labels = [v['label'] for v in replies[2]['result']]
+        for label in ('I32', 'U8', 'I16Result', 'array_filled', 'try_to_u32', 'byte_array'):
+            self.assertEqual(labels.count(label), 1, label)
+        self.assertEqual({v['label']: v['detail'] for v in replies[3]['result']},
+                         {'ok': 'Bool', 'value': 'I16', 'error': 'String'})
+        issue, = reports[-2]['diagnostics']
+        self.assertEqual(issue['range'], region(1, line.index('255'), line.index('255') + 3))
+        self.assertIn('outside the U8 range (0..255)', issue['message'])
+        self.assertEqual(reports[-1]['diagnostics'], [])
+
     def test_signature_nested_calls_generics_and_interpolation(self):
         replace = 'replace(text: String, old: String, new: String) -> String'
         pair = 'pair<T, U>(x: T, y: U) -> T'

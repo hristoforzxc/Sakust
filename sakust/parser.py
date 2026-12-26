@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from . import ast
+from .integers import NARROW
 from .source import CompileError, SourceFile, Span
 from .tokens import Token
 
@@ -8,6 +9,7 @@ from .tokens import Token
 class Parser:
     _TYPE_NAMES = {
         "TYPE_INT": "Int",
+        **{'TYPE_' + name: name for name in NARROW},
         "TYPE_FLOAT": "Float",
         "TYPE_BOOL": "Bool",
         "TYPE_STRING": "String",

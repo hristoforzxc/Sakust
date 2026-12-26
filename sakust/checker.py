@@ -8,17 +8,19 @@ from dataclasses import dataclass
 from enum import Flag, auto
 
 from . import ast
+from .integers import INTEGERS, NARROW
 from .source import CompileError, SourceFile, Span
 from .stdlib import NATIVE_MODULES, SERIAL_HANDLES, WORKER_MODULES
 
 RESULT_TYPES = {"IoResult": "String", "IntResult": "Int", "FloatResult": "Float",
-                "LineResult": "String", "BytesResult": "Bytes"}
-SUPPORTED_TYPES = frozenset({"Int", "Float", "Bool", "String", "Bytes", "Unit", *RESULT_TYPES})
+                "LineResult": "String", "BytesResult": "Bytes",
+                **{kind + 'Result': kind for kind in NARROW}}
+SUPPORTED_TYPES = frozenset({*INTEGERS, "Float", "Bool", "String", "Bytes", "Unit", *RESULT_TYPES})
 MAX_INT = 2**63 - 1
 CONSTRAINTS = {
-    "Number": frozenset(("Int", "Float")),
-    "Ordered": frozenset(("Int", "Float", "String")),
-    "Equatable": frozenset(("Int", "Float", "String", "Bool", "Bytes")),
+    "Number": INTEGERS | {"Float"},
+    "Ordered": INTEGERS | {"Float", "String"},
+    "Equatable": INTEGERS | {"Float", "String", "Bool", "Bytes"},
 }
 BUILTIN_SIGNATURES = {
     "len": ("Int", ("String",)),
@@ -26,6 +28,7 @@ BUILTIN_SIGNATURES = {
     "utf8_char": ("String", ("Int",)),
     "copy_text": ("String", ("String",)),
     "bytes_from": ("Bytes", ("Array<Int>",)),
+    "byte_array": ("Array<U8>", ("Bytes",)),
     "copy_bytes": ("Bytes", ("Bytes",)),
     "encode_utf8": ("Bytes", ("String",)),
     "decode_utf8": ("String", ("Bytes",)),
@@ -65,6 +68,8 @@ BUILTIN_SIGNATURES = {
     "float_text": ("String", ("Float",)),
     "to_float": ("Float", ("Int",)),
     "to_int": ("Int", ("Float",)),
+    **{'to_' + t.lower(): (t, ('Int',)) for t in NARROW},
+    **{'try_to_' + t.lower(): (t + 'Result', ('Int',)) for t in NARROW},
     "try_to_int": ("IntResult", ("Float",)),
     "is_finite": ("Bool", ("Float",)),
     "abs": ("Int", ("Int",)),
@@ -75,7 +80,7 @@ BUILTIN_SIGNATURES = {
 ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear"))
 ARRAY_OPERATIONS = frozenset(("array_map", "array_filter", "array_fold", "array_any", "array_all"))
 MAP_BUILTIN_NAMES = frozenset(("has", "get_or"))
-BUILTIN_NAMES = frozenset(("print", "str", "parallel_map", "parallel_serve", "task_start", *BUILTIN_SIGNATURES,
+BUILTIN_NAMES = frozenset(("print", "str", "array_filled", "parallel_map", "parallel_serve", "task_start", *BUILTIN_SIGNATURES,
                            *ARRAY_BUILTIN_NAMES, *ARRAY_OPERATIONS, *MAP_BUILTIN_NAMES))
 
 # Stdin has a shared cursor. Workers return values to the caller for ordered
@@ -291,6 +296,10 @@ class TypeChecker:
         # templates need a finite layout when their parameters are left symbolic.
         self.type_flows.clear()
         for base, struct in self.structs.items():
+            # Unlike the results named by the C runtime, the fixed-width
+            # conversion results need a layout only upon first use.
+            if struct.is_builtin and RESULT_TYPES[base] in NARROW:
+                continue
             self.current_source = self.modules[struct.module_path].source
             args = tuple(self._template_bindings(struct).values())
             self._ensure_type(_applied_type(base, args), struct.span)
@@ -639,7 +648,7 @@ class TypeChecker:
         key, value = map_types(target) or ("Int", self._array_element_type(target))
         if value is None:
             self._fail(span, "indexing requires an Array value or a Map")
-        self._require_same_type(index.span, key, self._check_expression(index))
+        self._require_same_type(index.span, key, self._check_expression(index, key))
         return value
 
     def _variant_owner(self, expression: ast.VariantExpr, expected: str | None) -> str:
@@ -687,7 +696,61 @@ class TypeChecker:
         expression.inferred_type = args[0]
         return args[0]
 
+    @staticmethod
+    def _integer_literal(expression: ast.Expr) -> int | None:
+        if isinstance(expression, ast.IntExpr):
+            return expression.value
+        if (isinstance(expression, ast.UnaryExpr) and expression.operator == '-'
+                and isinstance(expression.operand, ast.IntExpr)):
+            return -expression.operand.value
+        return None
+
+    def _type_integer_literal(self, expression: ast.Expr, number: int, kind: str) -> None:
+        low, high = NARROW[kind]
+        if not low <= number <= high:
+            self._fail(expression.span, f'integer literal is outside the {kind} range ({low}..{high})')
+        if isinstance(expression, ast.UnaryExpr):
+            expression.operand.inferred_type = 'Int'
+        expression.inferred_type = kind
+
+    def _contextual_left(self, expression: ast.Expr, left: str, right: str) -> str:
+        """Give literal-only operands the same context in either order.
+
+        A later operand can supply a type after the left side defaulted to Int.
+        Never recheck conditions or calls, and never narrow a variable or the
+        result of an Int operation on variables. Check each literal separately.
+        """
+        if left != 'Int' or right not in NARROW:
+            return left
+        pending = [expression]
+        values = []
+        while pending:
+            node = pending.pop()
+            number = self._integer_literal(node)
+            values.append((node, number))
+            if number is not None:
+                continue
+            if isinstance(node, ast.BinaryExpr) and node.operator in ('+', '-', '*', '/', '%'):
+                pending.extend((node.right, node.left))
+            elif isinstance(node, ast.UnaryExpr) and node.operator == '-':
+                pending.append(node.operand)
+            elif isinstance(node, ast.IfExpr):
+                pending.extend((node.else_value, node.then_value))
+            else:
+                return left
+        for node, number in values:
+            if number is None:
+                node.inferred_type = right
+            else:
+                self._type_integer_literal(node, number, right)
+        return right
+
     def _check_expression(self, expression: ast.Expr, expected: str | None = None) -> str:
+        # Only literals can acquire a narrower type from their context. Treat
+        # the sign as part of a literal so e.g. -128 fits even though 128 does not.
+        if expected in NARROW and (number := self._integer_literal(expression)) is not None:
+            self._type_integer_literal(expression, number, expected)
+            return expected
         if isinstance(expression, ast.LambdaExpr):
             self._fail(expression.span, 'a lambda is only valid as the final callback of a sequential array operation')
         if isinstance(expression, ast.IfExpr):
@@ -696,7 +759,9 @@ class TypeChecker:
             left = self._check_expression(expression.then_value, expected)
             if left == 'Unit':
                 self._fail(expression.then_value.span, 'an if expression must produce a value, found Unit')
-            right = self._check_expression(expression.else_value, expected or left)
+            hint = left if left in NARROW else expected or left
+            right = self._check_expression(expression.else_value, hint)
+            left = self._contextual_left(expression.then_value, left, right)
             self._require_same_type(expression.else_value.span, left, right)
             expression.inferred_type = left
             return left
@@ -731,7 +796,7 @@ class TypeChecker:
             for part in expression.parts:
                 kind = self._check_expression(part)
                 if not self._printable(kind):
-                    self._fail(part.span, 'string interpolation accepts only Int, Float, Bool, or String, '
+                    self._fail(part.span, 'string interpolation accepts only integers, Float, Bool, or String, '
                                f'found {self._display_type(kind)}')
             expression.inferred_type = 'String'
             return 'String'
@@ -754,7 +819,7 @@ class TypeChecker:
             if not expression.entries and pair is None:
                 self._fail(expression.span, "empty Map requires a Map<K, V> type annotation")
             for key, value in expression.entries:
-                key_type = self._check_expression(key)
+                key_type = self._check_expression(key, pair[0] if pair else None)
                 value_type = self._check_expression(value, pair[1] if pair else None)
                 if pair is None:
                     self._validate_map_types(key_type, value_type, key.span)
@@ -817,20 +882,23 @@ class TypeChecker:
                     expression.operand.inferred_type = "Int"
                     expression.inferred_type = "Int"
                     return "Int"
-            operand_type = self._check_expression(expression.operand)
+            hint = expected if expression.operator == '-' and expected in NARROW else None
+            operand_type = self._check_expression(expression.operand, hint)
             if expression.operator == "!":
                 self._require_same_type(expression.operand.span, "Bool", operand_type)
                 expression.inferred_type = "Bool"
                 return "Bool"
             if not self._satisfies(operand_type, "Number"):
                 found = self._display_type(operand_type)
-                self._fail(expression.operand.span, f"unary '-' requires Int or Float, found {found}")
+                self._fail(expression.operand.span, f"unary '-' requires an integer or Float, found {found}")
             expression.inferred_type = operand_type
             return operand_type
 
         if isinstance(expression, ast.BinaryExpr):
-            left_type = self._check_expression(expression.left)
-            right_type = self._check_expression(expression.right)
+            hint = expected if expected in NARROW and expression.operator in ('+', '-', '*', '/', '%') else None
+            left_type = self._check_expression(expression.left, hint)
+            right_type = self._check_expression(expression.right, left_type if left_type in NARROW else hint)
+            left_type = self._contextual_left(expression.left, left_type, right_type)
             result_type = self._binary_result_type(expression, left_type, right_type)
             expression.inferred_type = result_type
             return result_type
@@ -895,17 +963,19 @@ class TypeChecker:
             argument_types = []
             for i, argument in enumerate(expression.arguments):
                 hint = hints[i] if i < len(hints) and (bindings or "$" not in hints[i]) else None
-                if i == 1 and not expression.module_path and expression.name == "push":
+                if i == 1 and not expression.module_path and expression.name == "array_filled":
+                    hint = self._array_element_type(expected)
+                elif i == 1 and not expression.module_path and expression.name == "push":
                     hint = self._array_element_type(argument_types[0])
-                elif i == 2 and not expression.module_path and expression.name == "get_or":
+                elif i in (1, 2) and not expression.module_path and expression.name in MAP_BUILTIN_NAMES:
                     pair = map_types(argument_types[0])
-                    hint = pair[1] if pair else None
+                    hint = pair[i - 1] if pair else None
                 argument_types.append(self._check_expression(argument, hint))
             if not expression.module_path and expression.name in ("print", "str"):
                 if len(argument_types) != 1:
                     self._fail(expression.name_span, f"'{expression.name}' expects 1 argument, found {len(argument_types)}")
                 if not self._printable(argument_types[0]):
-                    self._fail(expression.arguments[0].span, f"'{expression.name}' accepts only Int, Float, Bool, or String")
+                    self._fail(expression.arguments[0].span, f"'{expression.name}' accepts only integers, Float, Bool, or String")
                 expression.inferred_type = "Unit" if expression.name == "print" else "String"
                 return expression.inferred_type
 
@@ -916,6 +986,15 @@ class TypeChecker:
                     self._fail(expression.arguments[0].span, "'len' expects String, Bytes, Array or Map")
                 expression.inferred_type = "Int"
                 return "Int"
+
+            if not expression.module_path and expression.name == 'array_filled':
+                if len(argument_types) != 2:
+                    self._fail(expression.name_span, f"'array_filled' expects 2 arguments, found {len(argument_types)}")
+                self._require_same_type(expression.arguments[0].span, 'Int', argument_types[0])
+                if argument_types[1] == 'Unit':
+                    self._fail(expression.arguments[1].span, 'Array elements cannot have type Unit')
+                expression.inferred_type = f'Array<{argument_types[1]}>'
+                return expression.inferred_type
 
             if not expression.module_path and expression.name in ARRAY_BUILTIN_NAMES:
                 return self._check_array_builtin(expression, argument_types)
@@ -935,6 +1014,10 @@ class TypeChecker:
 
             if not expression.module_path and expression.name in BUILTIN_SIGNATURES:
                 return_type, parameter_types = BUILTIN_SIGNATURES[expression.name]
+                if expression.name == 'to_int' and argument_types and argument_types[0] in NARROW:
+                    parameter_types = (argument_types[0],)
+                if expression.name == 'bytes_from' and argument_types[:1] == ['Array<U8>']:
+                    parameter_types = ('Array<U8>',)
                 if expression.name in ("byte_at", "slice") and argument_types[:1] == ["Bytes"]:
                     parameter_types = ("Bytes", *parameter_types[1:])
                     if expression.name == "slice":
@@ -949,6 +1032,8 @@ class TypeChecker:
                     expression.arguments, argument_types, parameter_types
                 ):
                     self._require_same_type(argument.span, expected_type, actual_type)
+                if RESULT_TYPES.get(return_type) in NARROW:
+                    self._ensure_type(return_type, expression.name_span)
                 expression.inferred_type = return_type
                 return return_type
 
@@ -975,7 +1060,7 @@ class TypeChecker:
             if arity == 1:
                 yield from ('print', 'str', 'pop', 'clear')
             elif arity == 2:
-                yield from ('push', 'reserve', 'has', 'array_map', 'array_filter', 'array_any', 'array_all')
+                yield from ('push', 'reserve', 'has', 'array_filled', 'array_map', 'array_filter', 'array_any', 'array_all')
                 if {('std', 'task'), ('std', 'result')} <= self.imports[target]:
                     yield 'task_start'
             elif arity == 3:
@@ -1349,7 +1434,7 @@ class TypeChecker:
         return name
 
     def _printable(self, type_name: str) -> bool:
-        # Ordered admits Int, Float and String, including Number-constrained T.
+        # Ordered admits integers, Float and String, including Number-constrained T.
         return type_name == 'Bool' or self._satisfies(type_name, 'Ordered')
 
     def _satisfies(self, type_name: str, constraint: str) -> bool:
@@ -1380,10 +1465,10 @@ class TypeChecker:
             return left_type
         if operator in ("<", "<=", ">", ">="):
             if not self._satisfies(left_type, "Ordered"):
-                self._fail(expression.span, f"operator '{operator}' requires Int, Float or String operands")
+                self._fail(expression.span, f"operator '{operator}' requires numeric or String operands")
             return "Bool"
-        if operator == "%" and left_type != "Int":
-            self._fail(expression.span, "operator '%' requires Int operands")
+        if operator == "%" and left_type not in INTEGERS:
+            self._fail(expression.span, "operator '%' requires Int or fixed-width integer operands")
         if not self._satisfies(left_type, "Number"):
             self._fail(expression.span, f"operator '{operator}' requires numeric operands")
         return left_type
@@ -1484,8 +1569,8 @@ class TypeChecker:
                 self._check_type_visibility(struct, span)
 
     def _validate_map_types(self, key: str, value: str, span: Span) -> None:
-        if key not in ("Int", "Bool", "String") and not key.startswith("$"):
-            self._fail(span, f"Map key must be Int, Bool, or String, found {self._display_type(key)}")
+        if key not in INTEGERS and key not in ("Bool", "String") and not key.startswith("$"):
+            self._fail(span, f"Map key must be an integer, Bool, or String, found {self._display_type(key)}")
         if value == "Unit":
             self._fail(span, "Map values cannot have type Unit")
 

@@ -9,6 +9,7 @@ from . import ast
 from .checker import BUILTIN_NAMES, BUILTIN_SIGNATURES, TypeChecker, _type_parts
 from .compiler import ImportTokenCache, load_document
 from .editor import CHECK_ERRORS, Index, _probe_tails, code_tokens
+from .integers import NARROW
 from .lexer import Lexer
 from .parser import Parser
 from .source import CompileError, SourceFile, Span
@@ -31,6 +32,7 @@ _OPERATIONS = {
     'push': ('Unit', 'items: Array<T>', 'value: T'), 'pop': ('T', 'items: Array<T>'),
     'clear': ('Unit', 'items: Array<T>'), 'reserve': ('Unit', 'items: Array<T>', 'capacity: Int'),
     'has': ('Bool', 'map: Map<K, V>', 'key: K'), 'get_or': ('V', 'map: Map<K, V>', 'key: K', 'fallback: V'),
+    'array_filled': ('Array<T>', 'length: Int', 'value: T'),
     'array_map': ('Array<U>', 'items: Array<T>', 'transform: (T) => U'),
     'array_filter': ('Array<T>', 'items: Array<T>', 'predicate: (T) => Bool'),
     'array_any': ('Bool', 'items: Array<T>', 'predicate: (T) => Bool'),
@@ -45,7 +47,12 @@ def _builtin(name, *, combined=False):
     if name in _OPERATIONS:
         yield _OPERATIONS[name]
     elif name in ('print', 'str'):
-        yield 'Unit' if name == 'print' else 'String', 'value: Int | Float | Bool | String'
+        types = ('Int', 'Float', 'Bool', 'String', *NARROW)
+        yield 'Unit' if name == 'print' else 'String', 'value: ' + ' | '.join(types)
+    elif name == 'to_int':
+        yield 'Int', 'value: Float | ' + ' | '.join(NARROW)
+    elif name == 'bytes_from':
+        yield 'Bytes', 'value: Array<Int> | Array<U8>'
     elif name == 'len':
         yield 'Int', 'value: String | Bytes | Array<T> | Map<K, V>'
     elif name in ('slice', 'byte_at'):

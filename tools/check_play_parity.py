@@ -62,6 +62,11 @@ def cases():
                    'print(std.bits.shr(x, 32)); print(std.bits.popcount(x)); }'), 'c'
     yield 'binary', ('import std.binary; func main() { let x = std.binary.pack_i64be(-17); '
                      'print(std.binary.i64be(std.binary.try_unhex(std.binary.hex(x)).value, 0)); }'), 'c'
+    yield 'fixed widths', ('func main() { var a: Array<U8> = array_filled(17, 255); '
+                           'a[0] = try_to_u8(0).value; print(byte_array(bytes_from(a))[1]); '
+                           'let m: Map<I16, U32> = {-32768: 4294967295}; print(m[-32768]); }'), 'c'
+    yield 'byte range', 'func main() { let a: Array<U8> = array_filled(3, 256); }', 'source'
+    yield 'conversion required', 'func main() { let x = 13; let v: I8 = x; }', 'source'
     yield '64 KiB', BOUNDARY, 'c'
 
 
@@ -167,6 +172,9 @@ def completion_cases():
     from sakust.editor import completions
     from sakust.source import SourceFile
     docs = {
+        'integer type': ('func main() { let x: U| }', 'U32'),
+        'conversion': ('func main() { try_to_| }', 'try_to_i8'),
+        'conversion field': ('func main() { let r = try_to_u16(20); r.| }', 'value'),
         'local': ('func main() { let price = 600; print("🧪"); pri| }', 'price'),
         'module': ('import std.json; func main() { std.json.| }', 'quote'),
         'field': ('struct Book { title: String; price: Int; } func main() { '
@@ -191,6 +199,8 @@ def signature_cases():
     from sakust.signature_help import signature_help
     from sakust.source import SourceFile
     docs = {
+        'filled': ('func main() { let a: Array<U8> = array_filled(3, |', 'array_filled', 1),
+        'convert': ('func main() { print(try_to_i32(|', 'try_to_i32', 0),
         'nested': ('func main() { print("🧪"); replace(join(["a,b", "b"], |", "), "a", "b"); }', 'join', 1),
         'outer': ('func main() { replace(join(["a,b"], ","), "a", |', 'replace', 2),
         'lambda': ('func main() { array_fold([1,2], 0, (a, |x) => a+x); }', 'array_fold', 2),

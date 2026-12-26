@@ -59,7 +59,8 @@ def sources() -> dict[str, str]:
     files['frontend.py'] = (HERE / 'frontend.py').read_text(encoding='utf-8')
     files['check_practice.py'] = (ROOT / 'tools/check_practice.py').read_text(encoding='utf-8')
     required = {'sakust/' + name + '.py' for name in (
-        '__init__', 'compiler', 'lexer', 'parser', 'checker', 'codegen', 'editor', 'formatter', 'format_cli', 'signature_help')}
+        '__init__', 'compiler', 'integers', 'lexer', 'parser', 'checker', 'codegen', 'editor', 'formatter',
+        'format_cli', 'signature_help')}
     required.update({'sakust/std/json.sak', 'sakust/runtime/io.h'})
     if required - files.keys():
         raise ValueError(f'Missing compiler files: {sorted(required - files.keys())}')
