@@ -12,13 +12,13 @@ ALLOCATING_BUILTINS = frozenset({
 })
 
 
-# These primitives only examine scalar fields or existing buffers.
-READ_ONLY_NATIVE = frozenset({
+# These calls operate on scalars and existing buffers without allocating managed objects.
+NONALLOCATING_NATIVE = frozenset({
     *((('std', 'bits'), name) for name in (
         'and', 'or', 'xor', 'not', 'shl', 'shr', 'sar', 'rotl', 'rotr', 'popcount',
         'leading_zeros', 'trailing_zeros', 'pack32', 'high32', 'low32',
     )),
-    *((('std', 'binary'), name) for name in (
+    *((('std', 'binary'), prefix + name) for prefix in ('', 'get_', 'put_') for name in (
         'u16le', 'u16be', 'u32le', 'u32be', 'i16le', 'i16be', 'i32le', 'i32be', 'i64le', 'i64be',
     )),
     (('std', 'search'), 'byte'), (('std', 'search'), 'find_bytes'),
@@ -54,7 +54,7 @@ def collecting_functions(signatures):
     for key, signature in signatures.items():
         if not signature.declaration.type_parameters:
             if (signature.declaration.body is None and key[0] in NATIVE_MODULES
-                    and key not in READ_ONLY_NATIVE):
+                    and key not in NONALLOCATING_NATIVE):
                 # Runtime calls can return managed arrays, strings and structs.
                 callers.setdefault(None, set()).add(key)
             for target in effects(signature.declaration.body):

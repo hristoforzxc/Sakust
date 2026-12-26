@@ -349,6 +349,19 @@ def limits(page):
         print(f"{table[-32768]} {r.ok}");
     }""")
     expect_run(page, '255\n1\n255\n4294967295 false\n')
+    source(page, """import std.binary;
+        func main() {
+            var a: Array<U8> = array_filled(7, 0);
+            std.binary.put_i16be(a, 1, -2);
+            let saved = bytes_from(a);
+            std.binary.put_u32le(a, 3, 4294967295);
+            print(std.binary.get_i16be(a, 1)); print(std.binary.get_u32le(a, 3));
+            print(std.binary.hex(saved)); print(std.binary.hex(bytes_from(a)));
+        }""")
+    expect_run(page, '-2\n4294967295\n00fffe00000000\n00fffeffffffff\n')
+    source(page, 'import std.binary; func main() { std.binary.put_u32le(byte_array(encode_utf8("x")), 0, 1); }')
+    _, out, err = command(page)
+    assert not out and 'binary field out of bounds' in err, (out, err)
     source(page, 'func main() { let x: U8 = 255; print(x + 1); }')
     _, out, err = command(page)
     assert not out and 'U8 value outside 0..255' in err, (out, err)

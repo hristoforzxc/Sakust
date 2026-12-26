@@ -167,6 +167,36 @@ SK_BINARY_PACK(i32, 4)
 SK_BINARY_PACK(i64, 8)
 #undef SK_BINARY_PACK
 
+// Keep the array handle rooted by the caller. No view escapes the load or
+// store, so a later push, reserve or clear cannot invalidate a saved pointer.
+SK_INLINE unsigned char *sk_binary_field(sk_array *array, int64_t offset, unsigned width) {
+    sk_array_check_element_size(array, sizeof(uint8_t));
+    if (offset < 0 || (uint64_t)offset + width > array->length)
+        sk_runtime_error("binary field out of bounds");
+    return array->data + (size_t)offset;
+}
+
+#define SK_BINARY_ACCESS(name, width, order, little) \
+    SK_INLINE int64_t sk_binary_get_##name##order(sk_array *array, int64_t offset) { \
+        const char *p = (const char *)sk_binary_field(array, offset, width); \
+        return sk_binary_##name##order(sk_view(p, width), 0); \
+    } \
+    SK_INLINE void sk_binary_put_##name##order(sk_array *array, int64_t offset, int64_t value) { \
+        unsigned char *p = sk_binary_field(array, offset, width); \
+        sk_binary_store(p, (uint64_t)sk_binary_check_##name(value), width, little); \
+    }
+
+#define SK_BINARY_BOTH(name, width) \
+    SK_BINARY_ACCESS(name, width, le, true) \
+    SK_BINARY_ACCESS(name, width, be, false)
+SK_BINARY_BOTH(u16, 2)
+SK_BINARY_BOTH(i16, 2)
+SK_BINARY_BOTH(u32, 4)
+SK_BINARY_BOTH(i32, 4)
+SK_BINARY_BOTH(i64, 8)
+#undef SK_BINARY_BOTH
+#undef SK_BINARY_ACCESS
+
 // The text needs exactly two characters per byte. No array of String views.
 static sk_string sk_binary_hex(sk_string data) {
     static const char digits[] = "0123456789abcdef";

@@ -184,6 +184,94 @@ class BinaryTests(unittest.TestCase):
         ''', METER)
         self.assertEqual(self.invoke(exe, b'ab' * 131072 + b'4x', diagnostic=b'live=0'), b'')
 
+    def check_mutable_fields(self, command):
+        data = bytes.fromhex('80000000000000000000000000000080ffffffffffffffff') + self.data
+        expected = bytearray()
+        for offset in range(len(data)):
+            for name, width, order in FIELDS:
+                field = data[offset:offset + width]
+                if len(field) == width:
+                    expected.extend(int.from_bytes(field, order, signed=name[0] == 'i').to_bytes(8, 'little', signed=True))
+                    expected.extend(b'<' + field + b'>')
+        self.assertEqual(self.invoke(command, data), expected)
+        for name, width, order in FIELDS:
+            for offset in [-1, 9 - width, 2**32, 2**63 - 1]:
+                for operation in ('get', 'put'):
+                    with self.subTest(field=name, offset=offset, operation=operation):
+                        self.assertEqual(self.invoke([*command, operation + '_' + name, str(offset), '0'],
+                                                     bytes(8), 70, b'bounds'), b'')
+            if width < 8:
+                limit = 1 << (width * 8 - int(name[0] == 'i'))
+                for n in (limit, -limit - 1 if name[0] == 'i' else -1):
+                    with self.subTest(field=name, value=n):
+                        self.assertEqual(self.invoke([*command, 'put_' + name, '0', str(n)], bytes(8), 70,
+                                                     b'out of range for ' + name[:3].encode()), b'')
+
+    @staticmethod
+    def mutable_source():
+        cases, checks = [], []
+        for name, width, _ in FIELDS:
+            cases.append(f'if mode == "get_{name}" {{ print(std.binary.get_{name}(data, pos)); }}')
+            cases.append(f'if mode == "put_{name}" {{ std.binary.put_{name}(data, pos, n); }}')
+            checks.append(f'''
+                if i + {width} <= len(data) {{
+                    let x = std.binary.get_{name}(data, i);
+                    var buf: Array<U8> = array_filled({width + 2}, 0);
+                    buf[0] = 60;
+                    buf[{width + 1}] = 62;
+                    std.binary.put_{name}(buf, 1, x);
+                    assert(std.binary.get_{name}(buf, 1) == x, "unaligned read");
+                    write_stdout_bytes(std.binary.pack_i64le(x));
+                    write_stdout_bytes(bytes_from(buf));
+                }}''')
+        return '''
+            import std.binary;
+            func main() {
+                var data = byte_array(read_stdin_bytes());
+                if arg_count() == 3 {
+                    let mode = arg_at(0);
+                    let pos = parse_int(arg_at(1));
+                    let n = parse_int(arg_at(2));
+                    CASES
+                    return;
+                }
+                for i in 0..len(data) { CHECKS }
+            }
+        '''.replace('CASES', '\n'.join(cases)).replace('CHECKS', '\n'.join(checks))
+
+    def test_mutable_fields_preserve_surrounding_bytes_and_reject_invalid_offsets(self):
+        self.check_mutable_fields(self.build(self.mutable_source()))
+
+    @unittest.skipUnless(ZIG and shutil.which('node'), 'requires Zig and Node.js')
+    def test_mutable_fields_in_wasm32(self):
+        wasm = build_executable(self.compile(self.mutable_source()), self.root / 'mutable.wasm', 'wasm32-wasi')
+        self.check_mutable_fields(['node', '--no-warnings', ROOT / 'tests/wasi.cjs', wasm])
+
+    def test_mutable_field_loop_does_not_allocate_or_change_existing_snapshots(self):
+        source = '''
+            import std.binary;
+            func update(data: Array<U8>, n: Int) {
+                for i in 0..n {
+                    std.binary.put_u32be(data, 1, std.binary.get_u32be(data, 1) + 1);
+                    std.binary.put_i64le(data, 5, -i);
+                }
+            }
+            func main() {
+                var data: Array<U8> = array_filled(13, 0);
+                let saved = bytes_from(data);
+                let alias = data;
+                update(data, 1000000);
+                assert(std.binary.get_u32be(alias, 1) == 1000000, "shared");
+                assert(std.binary.get_i64le(data, 5) == -999999, "signed");
+                assert(std.binary.u32be(saved, 1) == 0, "snapshot");
+                assert(std.binary.i64le(saved, 5) == 0, "snapshot");
+            }
+        '''
+        from sakust.heap_effects import collecting_functions
+        self.assertNotIn(((), 'update'), collecting_functions(self.compile(source).checked.signatures))
+        exe = self.build(source, '#define HEAP_LIMIT 2048\n#define SK_BINARY_PORTABLE 1\n' + STRESS + METER)
+        self.assertEqual(self.invoke(exe, diagnostic=b'live=0'), b'')
+
     def check_binary_fields(self, cmd):
         values = bytearray()
         encoded = bytearray()

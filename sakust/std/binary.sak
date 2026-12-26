@@ -41,6 +41,47 @@ pub extern func pack_i64le(value: Int) -> Bytes;
 
 pub extern func pack_i64be(value: Int) -> Bytes;
 
+// Access fields in a reusable byte array. Writes never resize it.
+pub extern func get_u16le(data: Array<U8>, offset: Int) -> Int;
+
+pub extern func put_u16le(data: Array<U8>, offset: Int, value: Int);
+
+pub extern func get_u16be(data: Array<U8>, offset: Int) -> Int;
+
+pub extern func put_u16be(data: Array<U8>, offset: Int, value: Int);
+
+pub extern func get_i16le(data: Array<U8>, offset: Int) -> Int;
+
+pub extern func put_i16le(data: Array<U8>, offset: Int, value: Int);
+
+pub extern func get_i16be(data: Array<U8>, offset: Int) -> Int;
+
+pub extern func put_i16be(data: Array<U8>, offset: Int, value: Int);
+
+pub extern func get_u32le(data: Array<U8>, offset: Int) -> Int;
+
+pub extern func put_u32le(data: Array<U8>, offset: Int, value: Int);
+
+pub extern func get_u32be(data: Array<U8>, offset: Int) -> Int;
+
+pub extern func put_u32be(data: Array<U8>, offset: Int, value: Int);
+
+pub extern func get_i32le(data: Array<U8>, offset: Int) -> Int;
+
+pub extern func put_i32le(data: Array<U8>, offset: Int, value: Int);
+
+pub extern func get_i32be(data: Array<U8>, offset: Int) -> Int;
+
+pub extern func put_i32be(data: Array<U8>, offset: Int, value: Int);
+
+pub extern func get_i64le(data: Array<U8>, offset: Int) -> Int;
+
+pub extern func put_i64le(data: Array<U8>, offset: Int, value: Int);
+
+pub extern func get_i64be(data: Array<U8>, offset: Int) -> Int;
+
+pub extern func put_i64be(data: Array<U8>, offset: Int, value: Int);
+
 // Immutable views of equally sized records. A direct for loop can consume
 // them without building an intermediate array. Reject partial input.
 pub extern func records(data: Bytes, width: Int) -> Array<Bytes>;
