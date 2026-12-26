@@ -32,6 +32,20 @@ SK_INLINE int64_t sk_search_byte(sk_string data, int64_t value, int64_t start) {
     return found ? (int64_t)((uintptr_t)found - (uintptr_t)data.data) : -1;
 }
 
+// Two overlapping loads cover 8..16 bytes. memcpy keeps both reads valid
+// for unaligned slices, including the last byte before an unmapped page.
+SK_INLINE bool sk_search_equal(const char *a, const char *b, size_t size) {
+    if (size >= 8 && size <= 16) {
+        uint64_t x, y, z, w;
+        memcpy(&x, a, 8);
+        memcpy(&y, b, 8);
+        memcpy(&z, a + (size - 8), 8);
+        memcpy(&w, b + (size - 8), 8);
+        return ((x ^ y) | (z ^ w)) == 0;
+    }
+    return !memcmp(a, b, size);
+}
+
 // Short literals have bounded verification cost. On x86-64 check both ends
 // of 16 candidates at once, without reading past either logical slice.
 SK_INLINE size_t sk_search_short(const char *data, size_t count, const char *needle, size_t size) {
@@ -39,6 +53,22 @@ SK_INLINE size_t sk_search_short(const char *data, size_t count, const char *nee
 #ifdef SK_SEARCH_VECTOR
     const __m128i first = _mm_set1_epi8(needle[0]);
     const __m128i last = _mm_set1_epi8(needle[size - 1]);
+    // The high half of loadl is zero. Exclude those lanes explicitly for
+    // binary needles ending in NUL. The shift then leaves exactly count bits.
+    if (count < 8 && count + size - 1 >= 8) {
+        const char *tail = data + (count + size - 9);
+        __m128i a = _mm_loadl_epi64((const __m128i *)data);
+        __m128i b = _mm_loadl_epi64((const __m128i *)tail);
+        unsigned begins = (unsigned)_mm_movemask_epi8(_mm_cmpeq_epi8(first, a));
+        unsigned ends = (unsigned)_mm_movemask_epi8(_mm_cmpeq_epi8(last, b));
+        unsigned mask = begins & ((ends & 255) >> (8 - count));
+        while (mask) {
+            unsigned bit = sk_search_low_bit(mask);
+            if (sk_search_equal(data + bit, needle, size)) return bit;
+            mask &= mask - 1;
+        }
+        return count;
+    }
     // Fewer than 16 starts may still span a full vector of text. Align the
     // last 'count' end bits with the first 'count' start bits. The two loads
     // stay inside the supplied view, even when it ends exactly at a page.
@@ -51,7 +81,7 @@ SK_INLINE size_t sk_search_short(const char *data, size_t count, const char *nee
         unsigned mask = begins & (ends >> (16 - count));
         while (mask) {
             unsigned bit = sk_search_low_bit(mask);
-            if (!memcmp(data + bit, needle, size)) return bit;
+            if (sk_search_equal(data + bit, needle, size)) return bit;
             mask &= mask - 1;
         }
         return count;
@@ -83,7 +113,7 @@ SK_INLINE size_t sk_search_short(const char *data, size_t count, const char *nee
             _mm_cmpeq_epi8(first, a), _mm_cmpeq_epi8(last, b)));
         while (mask) {
             unsigned bit = sk_search_low_bit(mask);
-            if (!memcmp(data + i + bit, needle, size)) return i + bit;
+            if (sk_search_equal(data + i + bit, needle, size)) return i + bit;
             mask &= mask - 1;
         }
         if (count - i == 16) return count;
@@ -92,7 +122,7 @@ SK_INLINE size_t sk_search_short(const char *data, size_t count, const char *nee
 #endif
     while (i < count) {
         if (data[i] == needle[0] && data[i + size - 1] == needle[size - 1] &&
-                !memcmp(data + i, needle, size)) return i;
+                sk_search_equal(data + i, needle, size)) return i;
         ++i;
     }
     return count;

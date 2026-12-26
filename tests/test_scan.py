@@ -66,6 +66,15 @@ def fixtures(seed, samples):
         for sep in (0, 9, 43, 45, 47, 48, 57, 58, 127, 128, 255):
             add(b'\x80' + n + bytes([sep, 97]), 1, sep)
             add(n, 0, sep)
+    # Every split around the unrolled loop, with and without the eighth
+    # byte in the view. A sign byte may also be the requested separator.
+    for length in range(0, 22):
+        for sign in (b'', b'-', b'+'):
+            for sep in (0, 9, 43, 45, 255):
+                digits = sign + b'9' * length
+                for padding in (0, 1, 7, 16):
+                    add(b'\xff' + digits + bytes([sep]) + b'1' * padding, 1, sep)
+                add(digits, 0, sep)
     for _ in range(samples):
         before = rng.randbytes(rng.randrange(16))
         sep = rng.randrange(256)

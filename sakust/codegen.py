@@ -300,6 +300,7 @@ class CEmitter:
             "",
             (RUNTIME / "text.h").read_text(encoding="ascii"),
             (RUNTIME / "map.h").read_text(encoding="ascii"),
+            *(['#define SK_FS_WINDOWS 1'] if ('std', 'fs') in self.sources else []),
             (RUNTIME / "collect.h").read_text(encoding="ascii"),
             "static sk_string *sk_program_argv = NULL;",
             "",

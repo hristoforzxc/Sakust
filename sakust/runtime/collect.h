@@ -11,6 +11,10 @@ static void sk_trace_map(const void *slot) {
     if (m) sk_mark(&m->header);
 }
 
+#ifdef SK_FS_WINDOWS
+static bool sk_fs_recycle(sk_header *h);
+#endif
+
 static void sk_collect_heap(const sk_root *roots) {
     for (const sk_root *r = roots; r; r = r->parent) r->trace(r->slot);
     while (sk_gc.pending) {
@@ -39,6 +43,11 @@ static void sk_collect_heap(const sk_root *roots) {
             sk_gc.live -= h->bytes;
             if (h->kind == SK_ARRAY) free(((sk_array *)h)->data);
             if (h->kind == SK_MAP) free(((sk_map *)h)->buckets);
+#ifdef SK_FS_WINDOWS
+            // Only an unlinked and unmarked buffer may be reused. An escaped
+            // view (even one held by a nested collection) marks its owner.
+            if (roots && h->kind == SK_TEXT && sk_fs_recycle(h)) continue;
+#endif
             free(h);
         }
     }

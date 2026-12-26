@@ -152,6 +152,14 @@ class SearchTests(unittest.TestCase):
                 for at in range(count):
                     add(b'@' + b'a' * at + needle + b'b' * (count - at - 1), needle, 1)
                 add(b'a' * count + b'b' * (n - 1), needle, 0)
+                # Zero-filled SIMD lanes must never allow a candidate
+                # beyond the view. Test both ends and each internal byte.
+                binary = b'\x00' + b'\xff' * (n - 2) + b'\x00'
+                add(b'\x00' * (count - 1) + binary, binary, 0)
+                add(binary[:-1] + b'\xff' * count, binary, 0)
+                if 8 <= n <= 16:
+                    for j in range(1, n - 1):
+                        add(binary[:j] + b'\x01' + binary[j + 1:] + b'\0' * (count - 1), binary, 0)
         for n in (0, 1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 34, 63, 64, 65, 100, 257):
             for k in range(90):
                 pattern = rng.choice([b'a', b'ab', b'aba', b'\0\xff', rng.randbytes(13)])

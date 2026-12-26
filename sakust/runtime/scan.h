@@ -9,7 +9,9 @@ static sk_scan_Integer sk_scan_signed(sk_string data, size_t start) {
     return result;
 }
 
-SK_INLINE sk_scan_Integer sk_scan_integer(sk_string data, int64_t offset) {
+// A negative separator means a prefix scan. Inlining a fixed mode keeps
+// the common digit loop shared while eliminating the unused branch.
+SK_INLINE sk_scan_Integer sk_scan_decimal(sk_string data, int64_t offset, int64_t separator) {
     sk_scan_Integer bad = {false, 0, -1};
     if (offset < 0 || (uint64_t)offset >= data.length) return bad;
     size_t start = (size_t)offset, i = start;
@@ -18,7 +20,7 @@ SK_INLINE sk_scan_Integer sk_scan_integer(sk_string data, int64_t offset) {
     size_t stop = data.length - start < 18 ? data.length : start + 18;
     // Eliminate the repeated bounds test on common short fields. The slow
     // path below also handles a delimiter at the end of a short slice.
-    if (data.length - start >= 7) {
+    if (data.length - start >= 8) {
 #define SK_SCAN_DIGIT() do { \
         unsigned digit = (unsigned char)data.data[i] - (unsigned)'0'; \
         if (digit > 9) goto finish; \
@@ -28,6 +30,9 @@ SK_INLINE sk_scan_Integer sk_scan_integer(sk_string data, int64_t offset) {
         SK_SCAN_DIGIT(); SK_SCAN_DIGIT(); SK_SCAN_DIGIT(); SK_SCAN_DIGIT();
         SK_SCAN_DIGIT(); SK_SCAN_DIGIT(); SK_SCAN_DIGIT();
 #undef SK_SCAN_DIGIT
+        // The eighth byte is readable. Stop before the separator without
+        // rereading a short field or scanning it a second time.
+        if (separator >= 0 && (unsigned char)data.data[i] == separator) goto finish;
     }
     while (i < stop) {
         unsigned digit = (unsigned char)data.data[i] - (unsigned)'0';
@@ -36,17 +41,26 @@ SK_INLINE sk_scan_Integer sk_scan_integer(sk_string data, int64_t offset) {
         ++i;
     }
 finish:
-    if (i == start || i - start == 18) return sk_scan_signed(data, start);
+    if (i == start || i - start == 18) {
+        sk_scan_Integer parsed = sk_scan_signed(data, start);
+        if (!parsed.sk_f_ok) return bad;
+        i = (size_t)parsed.sk_f_next;
+        value = parsed.sk_f_value;
+    }
+    if (separator >= 0) {
+        if (i == data.length || (unsigned char)data.data[i] != separator) return bad;
+        ++i;
+    }
     sk_scan_Integer result = {true, value, (int64_t)i};
     return result;
+}
+
+SK_INLINE sk_scan_Integer sk_scan_integer(sk_string data, int64_t offset) {
+    return sk_scan_decimal(data, offset, -1);
 }
 
 SK_INLINE sk_scan_Integer sk_scan_integer_field(sk_string data, int64_t offset, int64_t separator) {
     sk_scan_Integer bad = {false, 0, -1};
     if (separator < 0 || separator > 255 || (separator >= '0' && separator <= '9')) return bad;
-    sk_scan_Integer result = sk_scan_integer(data, offset);
-    if (!result.sk_f_ok || (uint64_t)result.sk_f_next >= data.length ||
-            (unsigned char)data.data[result.sk_f_next] != separator) return bad;
-    ++result.sk_f_next;
-    return result;
+    return sk_scan_decimal(data, offset, separator);
 }

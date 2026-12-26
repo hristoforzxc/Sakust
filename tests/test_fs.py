@@ -400,6 +400,36 @@ os.execv(sys.argv[1], sys.argv[1:])'''
         self.assertEqual(r.stdout, b'first\n' + tail)
         self.assertRegex(r.stderr, rb'^heap peak=\d+ live=0\s*$')
 
+    def test_recycled_blocks_never_overwrite_escaped_views_or_leak_on_close(self):
+        self.build('''
+            import std.fs;
+            struct Snap { rows: Array<String>; }
+            func main() {
+                var saved: Array<Snap> = [];
+                for pass in 0..2 {
+                    let r = std.fs.open("rows").value;
+                    var count = 0;
+                    while true {
+                        let row = std.fs.line(r, 512);
+                        assert(row.ok, row.error);
+                        if row.done { break; }
+                        if count % 8192 == 0 {
+                            push(saved, Snap {rows: [slice(row.value, 1, len(row.value))]});
+                        }
+                        count = count + 1;
+                    }
+                    assert(count == 40000, "records");
+                    assert(std.fs.close(r).ok, "close");
+                }
+                for snap in saved { print(snap.rows[0]); }
+            }
+        ''', meter=True)
+        rows = [str(i).encode() + b'-' + bytes([65 + i % 26]) * (105 + i % 34) for i in range(40000)]
+        (self.root / 'rows').write_bytes(b''.join(b'!' + row + b'\r\n' for row in rows))
+        r = self.invoke()
+        self.assertEqual(r.stdout.splitlines(), rows[::8192] * 2)
+        self.assertRegex(r.stderr, rb'^heap peak=\d+ live=0\s*$')
+
     def test_split_scalars_crlf_limit_and_recovery_at_block_edges(self):
         self.build("""
             import std.fs;

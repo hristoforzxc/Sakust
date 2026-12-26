@@ -22,6 +22,7 @@ typedef struct sk_fs_entry {
     FILE *file;
     sk_fs_char *target, *scratch;
     sk_string window;
+    sk_buffer *spare;
     bool after_cr, failed, regular;
     // All delimited lines remaining in window are valid, starting at a scalar boundary.
     bool checked_lines;
@@ -52,6 +53,7 @@ SK_INLINE sk_fs_entry *sk_fs_reader(sk_fs_Reader reader) {
 }
 
 static void sk_fs_free(sk_fs_entry *e) {
+    free(e->spare);
     free(e->target);
     free(e->scratch);
     free(e);
@@ -123,6 +125,23 @@ static int64_t sk_fs_register(sk_fs_entry *e) {
 // Pipes, terminals and other streams retain the one-record stdio path.
 #define SK_FS_BLOCK ((size_t)32768)
 #define SK_FS_PREFIX ((size_t)2048)
+// Keep at most one previously collected allocation on the active reader.
+// It is private until sk_publish registers the next immutable view. A close
+// or worker shutdown frees the spare along with the reader, even on errors.
+static bool sk_fs_recycle(sk_header *h) {
+    if (h->bytes != sizeof(sk_buffer) + SK_FS_BLOCK + SK_FS_PREFIX + 1) return false;
+    sk_fs_entry *e = sk_fs_all;
+    if (!e || !e->regular || e->spare) return false;
+    e->spare = (sk_buffer *)h;
+    return true;
+}
+
+static sk_buffer *sk_fs_block(sk_fs_entry *e) {
+    sk_buffer *block = e->spare;
+    e->spare = NULL;
+    return block ? block : sk_resize_buffer(NULL, SK_FS_BLOCK + SK_FS_PREFIX);
+}
+
 static bool sk_fs_regular(FILE *stream) {
 #ifdef _WIN32
     return GetFileType((HANDLE)_get_osfhandle(_fileno(stream))) == FILE_TYPE_DISK;
@@ -293,7 +312,7 @@ static sk_line_result sk_fs_block_line(sk_fs_entry *e, size_t limit, size_t firs
     size_t prefix = 0, held = SK_FS_BLOCK + SK_FS_PREFIX;
     if (first_end && first_end == e->window.length && first_end <= limit && first_end <= SK_FS_PREFIX) {
         prefix = first_end;
-        block = sk_resize_buffer(NULL, held);
+        block = sk_fs_block(e);
         if (!block) goto oom;
         memcpy(block->data, e->window.data, prefix);
         e->window = SK_LITERAL("");
@@ -301,7 +320,7 @@ static sk_line_result sk_fs_block_line(sk_fs_entry *e, size_t limit, size_t firs
     for (;;) {
         sk_string data = e->window;
         if (!data.length) {
-            if (!block && !(block = sk_resize_buffer(NULL, held))) goto oom;
+            if (!block && !(block = sk_fs_block(e))) goto oom;
             size_t bytes = prefix + fread(block->data + prefix, 1, SK_FS_BLOCK, e->file);
             // A record spanning more than two blocks reuses this same private
             // allocation. Clear only the prefix, retaining its real capacity.
@@ -406,8 +425,16 @@ SK_INLINE sk_line_result sk_fs_line(sk_fs_Reader reader, int64_t limit) {
         size_t n = sk_fs_eol(data.data, data.length);
         if (n < data.length && n <= (size_t)limit &&
                 (e->checked_lines || (!memchr(data.data, 0, n) && sk_valid_utf8(data.data, n)))) {
-            e->after_cr = data.data[n] == '\r';
-            sk_fs_advance(e, n + 1);
+            // Consume a buffered CRLF at once. A trailing CR still needs a
+            // deferred check when the next call crosses the block boundary.
+            bool cr = data.data[n] == '\r';
+            size_t step = n + 1;
+            if (cr && step < data.length && data.data[step] == '\n') {
+                cr = false;
+                ++step;
+            }
+            e->after_cr = cr;
+            sk_fs_advance(e, step);
             sk_line_result ready = {true, sk_subview(data, 0, n), SK_LITERAL(""), false};
             return ready;
         }
