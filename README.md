@@ -54,7 +54,7 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 * Launch [Беседы](examples/inbox/README.md), a local message archive with a web UI, search, SQLite storage and transactional imports from [Telegram Desktop JSON](examples/inbox/telegram-example.json) or JSON Lines. Run `python -m sakust run examples/inbox -- local.sqlite` and open the printed loopback URL.
 * Move a search operation into a [native library](examples/chat_search/README.md). Run `python -m sakust lib examples/chat_search --export first --export recent --python --rust --java` to generate a C/C++ header, a shared library and bindings for Python, Rust and Java (64-bit JDK 22+).
 * [Search messages in your browser](https://hristoforzxc.github.io/Sakust/demos/search.html) or [use the same code in Node.js](examples/web_search/README.md). With Zig 0.14.1, run `python -m sakust lib examples/web_search/search.sak --js --export search --export search_block` and then `node examples/web_search/demo.mjs`. The compiler generates a WebAssembly module, a JavaScript loader and TypeScript declarations. Run `python examples/web_search/standalone.py` to build one HTML file that works offline.
-* [Synchronize chat counters](examples/chat_sync/README.md) in a native SQLite host or in [your browser](https://hristoforzxc.github.io/Sakust/demos/sync.html). The same Sakust library handles retries, detects missing events and returns a new snapshot only on success. Use `std.binary.get_u32le` and `std.binary.put_u32le` on `Array<U8>` to update individual fields in place.
+* [Synchronize chat counters](examples/chat_sync/README.md) in a native SQLite host or in [your browser](https://hristoforzxc.github.io/Sakust/demos/sync.html). The same Sakust library handles retries, detects missing events and returns a new snapshot only on success. For repeated updates, start a [local worker](examples/chat_sync/worker.sak) and drive it with the [Python client](examples/chat_sync/live.py). It keeps the state between requests and rolls back a rejected batch.
 * Read [binary delivery events](examples/chat_events.sak) with `for event in std.binary.records(data, 16)`. The loop checks the frame size and reads unaligned fields without allocating a list of records. Two `U32` fields store the sequence and unread count in eight bytes per chat. The example widens the count before processing retries, then checks the selected value before storing it.
 * Use [fixed-width integers](course/52-storage.md) in structs, arrays and map keys. Initialize an entire buffer with `var pixels: Array<U8> = array_filled(4096, 0);`. Use `try_to_u8(n)` for untrusted numbers, `byte_array(data)` for a mutable copy and `bytes_from(pixels)` for an immutable snapshot.
 * Extract one field from each JSON line with [jsonl_select](examples/jsonl_select.sak). Both `std.json.extract` and `extract_compact` validate the entire document, including skipped fields. Use [std.json_stream](docs/reference.ru.md#stdjson_stream) to read a large file one object at a time.
@@ -64,9 +64,9 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 
 The [course](course/README.md) takes you from the first terminal command to a
 warehouse service, incident recovery and a verified release. The [interactive
-edition](https://hristoforzxc.github.io/Sakust/) includes 52 chapters, 134 downloadable examples,
+edition](https://hristoforzxc.github.io/Sakust/) includes 52 chapters, 135 downloadable examples,
 19 output questions and nine compiler diagnostics to repair. Open the
-[browser editor](https://hristoforzxc.github.io/Sakust/play.html) to run 90 examples in the
+[browser editor](https://hristoforzxc.github.io/Sakust/play.html) to run 91 examples in the
 development build (the 0.3.0 download has 51 chapters, 131 sources and 85 runnable examples) or write your own program. It provides completions, signature help,
 typo fixes, formatting and five assignments with 50 tests. Download the source
 or the compiled WebAssembly module. Both compilation and execution work offline
@@ -619,6 +619,17 @@ empties that same array, including all aliases. You can reuse the array
 immediately. The runtime can transfer its storage to the result, or copy a
 small payload to avoid retaining a large unused reservation.
 
+Use `copy_into(dest, at, source, start, count)` to replace existing elements
+without resizing. It checks both ranges before writing. Offsets and counts are
+in elements. Nested arrays and maps retain their shared storage. For example,
+`copy_into(data, 1, data, 0, len(data) - 1)` shifts a nonempty array one
+place to the right. The first element remains in place.
+
+For a binary request on a pipe, call `try_read_chunk(n)` with the exact number
+of bytes expected. Check `ok` before using `value`, then check its length to
+detect a truncated request. Reply with `write_stdout_bytes` and `flush_stdout()`
+before waiting for the next request. See the [streaming exercise](course/52-storage.md).
+
 `Map<K,V>` takes `String`, `Bool` or any integer type as its key. A literal such as `{"tea": 2}`
 infers both types. Supply a type for `{}`. `m[k]` fails on a missing key;
 `has(m,k)` tests for presence and `get_or(m,k,default)` evaluates the default
@@ -876,6 +887,8 @@ language wrapper:
 | `flush_stdout()` | `() → Unit` | Flushes buffered output before waiting for a peer. A flush failure is a runtime error. |
 | `len(value)` | `String`, `Bytes`, `Array<T>` or `Map<K,V>` → `Int` | Bytes or element count. |
 | `bytes_from(xs)` | `Array<U8>` or `Array<Int>` → `Bytes` | Copies the bytes. Each `Int` must be in 0…255. |
+| `copy_into(dest, at, source, start, count)` | `Array<T>, Int, Array<T>, Int, Int → Unit` | Overwrite a checked range of a mutable array. Overlap is safe. A destination of type `Array<U8>` also accepts `Bytes` as the source. |
+| `try_read_chunk(n)` | `Int → BytesResult` | Wait for 1 to 16,777,216 bytes from stdin, EOF or an error. A short final chunk is valid. A successful empty chunk means EOF. |
 | `take_bytes(xs)` | mutable `Array<U8>` variable → `Bytes` | Returns its contents and empties the shared array. |
 | `byte_array(data)` | `Bytes` → `Array<U8>` | Copies the bytes into a mutable array. |
 | `byte_at(value, index)` | `String` or `Bytes`, `Int` → `Int` | Unsigned byte at a checked zero-based index. |

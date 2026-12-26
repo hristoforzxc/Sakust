@@ -11,6 +11,9 @@ static void sk_trace_map(const void *slot) {
     if (m) sk_mark(&m->header);
 }
 
+#ifdef SK_STDIN_REUSE
+static bool sk_stdin_recycle(sk_header *h);
+#endif
 #ifdef SK_FS_WINDOWS
 static bool sk_fs_recycle(sk_header *h);
 #endif
@@ -21,9 +24,16 @@ static void sk_release_object(sk_header *h, bool recycle) {
     sk_gc.live -= h->bytes;
     if (h->kind == SK_ARRAY) free(((sk_array *)h)->data);
     if (h->kind == SK_MAP) free(((sk_map *)h)->buckets);
-#ifdef SK_FS_WINDOWS
+#if defined(SK_FS_WINDOWS) || defined(SK_STDIN_REUSE)
     // An escaped view (even one held by a nested collection) marks its owner.
-    if (recycle && h->kind == SK_TEXT && sk_fs_recycle(h)) return;
+    if (recycle && h->kind == SK_TEXT) {
+#ifdef SK_FS_WINDOWS
+        if (sk_fs_recycle(h)) return;
+#endif
+#ifdef SK_STDIN_REUSE
+        if (sk_stdin_recycle(h)) return;
+#endif
+    }
 #else
     (void)recycle;
 #endif
@@ -32,7 +42,7 @@ static void sk_release_object(sk_header *h, bool recycle) {
 
 static void sk_collect_heap(const sk_root *roots) {
     for (const sk_root *r = roots; r; r = r->parent) r->trace(r->slot);
-#ifdef SK_FS_WINDOWS
+#if defined(SK_FS_WINDOWS) || defined(SK_STDIN_REUSE)
     sk_gc.untraced = 0;
 #endif
     while (sk_gc.pending) {
@@ -43,7 +53,7 @@ static void sk_collect_heap(const sk_root *roots) {
             if (a->trace) {
                 for (size_t i = 0; i < a->length; ++i) a->trace(a->data + i * a->element_size);
             }
-#ifdef SK_FS_WINDOWS
+#if defined(SK_FS_WINDOWS) || defined(SK_STDIN_REUSE)
             else sk_gc.untraced += h->bytes - sizeof(*a);
 #endif
         } else if (h->kind == SK_MAP) {

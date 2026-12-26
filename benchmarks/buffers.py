@@ -1,4 +1,4 @@
-"""Compare integer storage and the cost of returning chat snapshots through the native ABI."""
+"""Measure integer storage, native snapshot transfers and stateful chat updates."""
 
 from argparse import ArgumentParser
 from contextlib import nullcontext
@@ -34,11 +34,14 @@ HOST = HERE / 'buffers/sync_host.c'
 SYNC = ROOT / 'examples/chat_sync/sync.sak'
 TYPES = ('Int', 'U32', 'U16', 'U8')
 MODES = ('copy', 'take')
+SESSION = ('snapshots', 'session')
+PROGRAMS = {'storage': TYPES, 'sync': MODES, 'session': SESSION}
 CASES = {
     'storage': {'1M': (1000000,), '4M': (4000000,)},
     'sync': {'one': (65536, 64, 1), 'large': (1024, 32768, 1),
              'burst': (65536, 32768, 64), 'bulk': (1048576, 32768, 65536)},
 }
+CASES['session'] = CASES['sync'].copy()
 
 
 def sources():
@@ -63,9 +66,61 @@ def storage(kind):
 '''
 
 
+def replay(name):
+    # Both drivers use the same bounded stdin reader, batch boundaries and
+    # stdout contract. Only state lifetime and the cost of rollback differ.
+    if name == 'snapshots':
+        init = '''var zero: Array<U8> = array_filled(8 * to_int(chats), 0);
+    var state = take_bytes(zero);'''
+        step = 'state = sync.apply_batch(state, events, chats, true)?;'
+        result = 'state'
+    else:
+        init = 'let state = sync.start(chats)?;'
+        step = 'let accepted = sync.apply(state, events, true)?;'
+        result = 'sync.snapshot(state)'
+    return f'''import std.result;
+import sync;
+
+func run(chats: U16, batch: Int) -> Result<Bytes, String> {{
+    {init}
+    let width = 16 * batch;
+    let window = max(1, 4096 / batch) * width;
+    while true {{
+        let block = try_read_chunk(window);
+        if !block.ok {{ return ::Err(block.error); }}
+        if len(block.value) == 0 {{ break; }}
+        var offset = 0;
+        while offset < len(block.value) {{
+            let end = min(offset + width, len(block.value));
+            let events = slice(block.value, offset, end);
+            {step}
+            offset = end;
+        }}
+    }}
+    return ::Ok({result});
+}}
+
+func main() -> Int {{
+    if arg_count() != 2 {{ return 2; }}
+    let chats = parse_int(arg_at(0));
+    let batch = parse_int(arg_at(1));
+    if chats < 1 || chats > 32768 || batch < 1 || batch > 65536 {{ return 2; }}
+    match run(to_u16(chats), batch) {{
+        Err(message) {{ eprint(message); return 5; }}
+        Ok(output) {{ write_stdout_bytes(output); return 0; }}
+    }}
+}}
+'''
+
+
 def program(folder, name):
     path = folder / (name + '.sak')
-    if name in TYPES:
+    if name in SESSION:
+        (folder / 'sync.sak').write_bytes(SYNC.read_bytes())
+        body = replay(name)
+        path.write_text(body, 'ascii', newline='\n')
+        unit = compile_source_file(path).emit_c()
+    elif name in TYPES:
         body = storage(name)
         path.write_text(body, 'ascii', newline='\n')
         unit = compile_source_file(path).emit_c()
@@ -129,7 +184,7 @@ def build(folder, name, version):
         file = exe.with_suffix('.c')
         file.write_text(src, 'ascii', newline='\n')
         compile_c_file(file, exe)
-    if name in MODES:
+    if name in MODES + SESSION:
         for number, message in [(3, b'gap'), (0, b'invalid event')]:
             data = struct.pack('<IIIIIIII', 0, 1, 0, 12, 0, number, 1, 0)
             for batch in ('1', '2'):
@@ -152,7 +207,7 @@ def meter(command, expected, stdin):
 
 
 def measure(folder, suite, cycles):
-    names = list(TYPES if suite == 'storage' else MODES)
+    names = list(PROGRAMS[suite])
     runs = 2 * len(names) * cycles
     commands, builds = {}, {}
     version = compiler()[2]
@@ -169,7 +224,7 @@ def measure(folder, suite, cycles):
         results = {}
 
         def stream():
-            return path.open('rb') if suite == 'sync' else nullcontext(subprocess.DEVNULL)
+            return path.open('rb') if suite != 'storage' else nullcontext(subprocess.DEVNULL)
         for name in names:
             with stream() as file:
                 heap = meter([commands[name][1], *args], expected, file)
@@ -181,7 +236,7 @@ def measure(folder, suite, cycles):
                 if i >= 0:
                     results[name]['samples'].append(dict(round=i, slot=slot,
                                                         output_sha256=info['output_sha256'], **asdict(run)))
-        if suite == 'sync' and digest(path) != info['input_sha256']:
+        if suite != 'storage' and digest(path) != info['input_sha256']:
             raise ValueError('input changed')
         for name, row in results.items():
             row['summary'] = summary(row['samples'], info['rows'])
@@ -202,7 +257,7 @@ def verify(report, folder):
     require(report['schema'] == 'buffers/1' and suite in CASES and report['sources'] == sources(), 'sources')
     require(system in ('win32', 'linux') and report['cpu'] and report['platform'] and report['python']
             and positive(report['logical_cpus']), 'host')
-    names = list(TYPES if suite == 'storage' else MODES)
+    names = list(PROGRAMS[suite])
     cycles, runs = report['cycles'], report['runs']
     require(positive(cycles) and positive(runs) and runs == 2 * len(names) * cycles
             and runs == len(report['order']), 'sample count')
@@ -225,6 +280,14 @@ def verify(report, folder):
             if suite == 'storage':
                 width = {'Int': 8, 'U32': 4, 'U16': 2, 'U8': 1}[name]
                 require(0 < heap['peak_bytes'] - width * info['rows'] < 4096, (key, name, 'storage'))
+            elif suite == 'session':
+                size = info['chats'] * 8
+                window = max(1, 4096 // info['batch']) * info['batch'] * 16
+                require(size + window <= heap['peak_bytes'] < 16 * (size + window) + 1048576,
+                        (key, name, 'bounded memory'))
+                if name == 'snapshots':
+                    calls = (info['rows'] + info['batch'] - 1) // info['batch']
+                    require(heap['requested_bytes'] > size * (calls + 1), (key, name, 'snapshot traffic'))
             else:
                 calls = (info['rows'] + info['batch'] - 1) // info['batch']
                 # One current and one previous buffer, plus two copies in the copy variant.

@@ -67,6 +67,12 @@ def cases():
                              'print(std.binary.get_i16be(a, 1)); print(std.binary.get_u32le(a, 3)); }'), 'c'
     yield 'transfer', ('func main() { var a: Array<U8> = [0, 255]; let alias = a; '
                        'let b = take_bytes(a); print(len(alias)); print(byte_at(b, 1)); }'), 'c'
+    yield 'copy', ('func main() { var a: Array<U8> = array_filled(4, 0); '
+                   'copy_into(a, 0, encode_utf8("abc"), 0, 3); copy_into(a, 1, a, 0, 3); '
+                   'write_stdout_bytes(take_bytes(a)); }'), 'c'
+    yield 'wrong copy type', 'func main() { var a = [1]; copy_into(a, 0, encode_utf8("x"), 0, 1); }', 'source'
+    yield 'chunk', 'func main() { let r = try_read_chunk(16); if r.ok { write_stdout_bytes(r.value); } }', 'c'
+    yield 'wrong length', 'func main() { try_read_chunk(false); }', 'source'
     yield 'immutable transfer', 'func main() { let a: Array<U8> = [11]; take_bytes(a); }', 'source'
     yield 'wrong buffer type', ('import std.binary; func main() { let a: Array<Int> = [1, 2]; '
                                 'std.binary.put_u16be(a, 0, 3); }'), 'source'
@@ -207,6 +213,8 @@ def signature_cases():
     from sakust.signature_help import signature_help
     from sakust.source import SourceFile
     docs = {
+        'chunk': ('func main() { try_read_chunk(|', 'try_read_chunk', 0),
+        'copy': ('func main() { var a: Array<U8> = []; copy_into(a, 0, encode_utf8("x"), 0, |', 'copy_into', 4),
         'transfer': ('func main() { var xs: Array<U8> = []; take_bytes(|', 'take_bytes', 0),
         'filled': ('func main() { let a: Array<U8> = array_filled(3, |', 'array_filled', 1),
         'convert': ('func main() { print(try_to_i32(|', 'try_to_i32', 0),

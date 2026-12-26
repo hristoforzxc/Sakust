@@ -37,6 +37,7 @@ BUILTIN_SIGNATURES = {
     "try_read_bytes": ("BytesResult", ("String",)),
     "read_stdin_bytes": ("Bytes", ()),
     "try_read_stdin_bytes": ("BytesResult", ()),
+    "try_read_chunk": ("BytesResult", ("Int",)),
     "write_bytes": ("Unit", ("String", "Bytes")),
     "try_write_bytes": ("IoResult", ("String", "Bytes")),
     "write_stdout_bytes": ("Unit", ("Bytes",)),
@@ -77,7 +78,7 @@ BUILTIN_SIGNATURES = {
     "max": ("Int", ("Int", "Int")),
     "sqrt": ("Float", ("Float",)),
 }
-ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear", "take_bytes"))
+ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear", "take_bytes", "copy_into"))
 ARRAY_OPERATIONS = frozenset(("array_map", "array_filter", "array_fold", "array_any", "array_all"))
 MAP_BUILTIN_NAMES = frozenset(("has", "get_or"))
 BUILTIN_NAMES = frozenset(("print", "str", "array_filled", "parallel_map", "parallel_serve", "task_start", *BUILTIN_SIGNATURES,
@@ -88,7 +89,7 @@ BUILTIN_NAMES = frozenset(("print", "str", "array_filled", "parallel_map", "para
 SERIAL_BUILTINS = frozenset({
     'print', 'eprint', 'write_stdout', 'write_stdout_bytes', 'flush_stdout', 'write_text', 'try_write_text',
     'write_bytes', 'try_write_bytes', 'read_stdin', 'try_read_stdin', 'read_stdin_bytes',
-    'try_read_stdin_bytes', 'try_read_line', 'try_read_line_limit',
+    'try_read_stdin_bytes', 'try_read_chunk', 'try_read_line', 'try_read_line_limit',
 })
 FunctionKey = tuple[tuple[str, ...], str]
 
@@ -967,6 +968,8 @@ class TypeChecker:
                     hint = self._array_element_type(expected)
                 elif i == 1 and not expression.module_path and expression.name == "push":
                     hint = self._array_element_type(argument_types[0])
+                elif i == 2 and not expression.module_path and expression.name == "copy_into":
+                    hint = argument_types[0]
                 elif i in (1, 2) and not expression.module_path and expression.name in MAP_BUILTIN_NAMES:
                     pair = map_types(argument_types[0])
                     hint = pair[i - 1] if pair else None
@@ -1065,6 +1068,8 @@ class TypeChecker:
                     yield 'task_start'
             elif arity == 3:
                 yield from ('get_or', 'parallel_map', 'array_fold')
+            elif arity == 5:
+                yield 'copy_into'
             elif arity in (6, 7) and ('std', 'server') in self.imports[target]:
                 yield 'parallel_serve'
         # Walk source declarations, excluding generated generic specializations.
@@ -1517,7 +1522,7 @@ class TypeChecker:
     def _check_array_builtin(
         self, expression: ast.CallExpr, argument_types: list[str]
     ) -> str:
-        expected_count = 1 if expression.name in ("pop", "clear", "take_bytes") else 2
+        expected_count = {'pop': 1, 'clear': 1, 'take_bytes': 1, 'copy_into': 5}.get(expression.name, 2)
         if len(argument_types) != expected_count:
             self._fail(
                 expression.name_span,
@@ -1542,6 +1547,12 @@ class TypeChecker:
         elif expression.name == "take_bytes":
             self._require_same_type(first_argument.span, "Array<U8>", argument_types[0])
             result_type = "Bytes"
+        elif expression.name == "copy_into":
+            for i in (1, 3, 4):
+                self._require_same_type(expression.arguments[i].span, "Int", argument_types[i])
+            if not (element_type == "U8" and argument_types[2] == "Bytes"):
+                self._require_same_type(expression.arguments[2].span, argument_types[0], argument_types[2])
+            result_type = "Unit"
         elif expression.name == "clear":
             result_type = "Unit"
         else:

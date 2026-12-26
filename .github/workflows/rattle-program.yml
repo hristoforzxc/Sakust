@@ -142,12 +142,21 @@ jobs:
           python -B benchmarks/buffers.py --verify storage-linux.json
           python benchmarks/rattle/report.py storage-linux.json
           python benchmarks/rattle/report.py storage-linux.json 0
+      - name: Measure incremental chat sessions against full snapshots
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/buffers.py --suite session --output session-linux.json
+          python -B benchmarks/buffers.py --verify session-linux.json
+          python benchmarks/rattle/report.py session-linux.json
+          python benchmarks/rattle/report.py session-linux.json 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: buffers-linux
           path: |
             storage-linux.json
             sync-linux.json
+            session-linux.json
           if-no-files-found: error
       - name: Compare C compiler inlining and optimization policies
         run: |
@@ -214,6 +223,14 @@ jobs:
           python -B benchmarks/buffers.py --verify storage-windows.json
           python benchmarks/rattle/report.py storage-windows.json
           python benchmarks/rattle/report.py storage-windows.json 0
+      - name: Measure incremental chat sessions against full snapshots
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/buffers.py --suite session --output session-windows.json
+          python -B benchmarks/buffers.py --verify session-windows.json
+          python benchmarks/rattle/report.py session-windows.json
+          python benchmarks/rattle/report.py session-windows.json 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: windows-reports

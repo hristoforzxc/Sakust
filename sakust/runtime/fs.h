@@ -170,47 +170,10 @@ SK_INLINE sk_line_result sk_fs_line(sk_fs_Reader reader, int64_t limit) {
 static sk_fs_Chunk sk_fs_read(sk_fs_Reader reader, int64_t size) {
     sk_fs_Chunk result = {false, SK_LITERAL(""), SK_LITERAL(""), false};
     sk_fs_entry *entry = sk_fs_reader(reader);
-    sk_stream *e = entry ? &entry->stream : NULL;
-    if (!e) result.sk_f_error = SK_LITERAL("closed file handle");
-    else if (size < 1 || size > 16777216) result.sk_f_error = SK_LITERAL("expected 1..16777216 bytes");
-    else {
-        sk_fs_finish_cr(e);
-        // A raw read can leave the cursor in the middle of a UTF-8 scalar.
-        e->checked_lines = false;
-        if ((size_t)size <= e->window.length) {
-            result.sk_f_value = sk_subview(e->window, 0, (size_t)size);
-            result.sk_f_ok = true;
-            sk_fs_advance(e, (size_t)size);
-            return result;
-        }
-        sk_buffer *buf = sk_fs_buffer(e, (size_t)size);
-        if (!buf) {
-            result.sk_f_error = SK_LITERAL("out of memory");
-            return result;
-        }
-        size_t n = e->window.length;
-        if (n) {
-            memcpy(buf->data, e->window.data, n);
-            sk_fs_advance(e, n);
-        }
-        n += fread(buf->data + n, 1, (size_t)size - n, e->file);
-        if (ferror(e->file)) result.sk_f_error = SK_LITERAL("could not read file");
-        else {
-            result.sk_f_ok = true;
-            result.sk_f_done = n == 0;
-            if (n) {
-                size_t capacity = (size_t)size;
-                if (n < capacity / 4 && capacity >= 16384) {
-                    sk_buffer *compact = sk_resize_buffer(buf, n);
-                    if (compact) { buf = compact; capacity = n; }
-                }
-                result.sk_f_value = sk_publish(buf, n, capacity);
-                sk_fs_stream_budget(capacity);
-                return result;
-            }
-        }
-        free(buf);
-    }
+    result.sk_f_error = entry ? sk_stream_read(&entry->stream, size, &result.sk_f_value)
+                              : SK_LITERAL("closed file handle");
+    result.sk_f_ok = result.sk_f_error.length == 0;
+    result.sk_f_done = result.sk_f_ok && !result.sk_f_value.length;
     return result;
 }
 

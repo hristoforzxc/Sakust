@@ -85,11 +85,12 @@ class CEmitter:
         self.integer_helpers: set[str] = set()
         self.large_literals: dict[bytes, str] = {}
         server = ('std', 'server') in self.sources
-        self.stdin_window = library is None and not self.ffi_header() and any(
-            isinstance(node, ast.CallExpr) and not node.module_path and
-            node.name in ('try_read_line', 'try_read_line_limit')
-            for sig in self.checked.signatures.values() for node in ast.walk(sig.declaration.body)
-        )
+        input_calls = {node.name for sig in self.checked.signatures.values() for node in ast.walk(sig.declaration.body)
+                       if isinstance(node, ast.CallExpr) and not node.module_path
+                       and node.name in ('try_read_line', 'try_read_line_limit', 'try_read_chunk')}
+        chunks = 'try_read_chunk' in input_calls
+        self.stdin_window = library is None and not self.ffi_header() and bool(input_calls)
+        self.stdin_reuse = self.stdin_window and chunks
         self.lines = [
             *self._feature_macros(),
             "#define _CRT_SECURE_NO_WARNINGS",
@@ -345,6 +346,7 @@ class CEmitter:
             (RUNTIME / "text.h").read_text(encoding="ascii"),
             (RUNTIME / "map.h").read_text(encoding="ascii"),
             *(['#define SK_FS_WINDOWS 1'] if ('std', 'fs') in self.sources else []),
+            *(['#define SK_STDIN_REUSE 1'] if self.stdin_reuse else []),
             (RUNTIME / "collect.h").read_text(encoding="ascii"),
             "static sk_string *sk_program_argv = NULL;",
             "",
@@ -423,7 +425,9 @@ class CEmitter:
         self.lines.append((RUNTIME / "lines.h").read_text(encoding="ascii"))
         if self.stdin_window:
             self.lines.append('#define SK_STDIN_WINDOW 1')
-        if self.stdin_window or ('std', 'fs') in self.sources:
+        if chunks:
+            self.lines.append('#define SK_STDIN_CHUNKS 1')
+        if chunks or self.stdin_window or ('std', 'fs') in self.sources:
             self.lines.append((RUNTIME / "window.h").read_text(encoding="ascii"))
         self.lines.append(f'typedef {self._c_type("IoResult")} sk_io_result_t;')
         self.lines.append(f'typedef {self._c_type("BytesResult")} sk_bytes_result;')
@@ -574,6 +578,8 @@ class CEmitter:
             self.lines.extend(['#ifndef __wasi__', '    sk_parallel_shutdown();', '#endif'])
         if self.tasks:
             self.lines.append('    sk_task_shutdown();')
+        if self.stdin_reuse:
+            self.lines.append('    free(sk_stdin_stream.spare);')
         self.lines.extend(['    sk_collect_heap(NULL);', '    sk_free_program_arguments();',
                            f'    return {result};', '}'])
 
@@ -1768,9 +1774,13 @@ class CEmitter:
             return self._integer_call(name, values[0])
         if name == 'to_int' and call.arguments[0].inferred_type in NARROW:
             return f'((int64_t){values[0]})'
+        if name == 'try_read_chunk' and self.stdin_reuse:
+            return f'sk_try_read_chunk({self._root_argument()}, {values[0]})'
         if name == 'array_filled':
             element = call.arguments[1].inferred_type
             return f'sk_array_filled({values[0]}, &{values[1]}, sizeof({values[1]}), {self._tracer(element)})'
+        if name == 'copy_into' and call.arguments[2].inferred_type == 'Bytes':
+            return f"sk_copy_bytes_into({', '.join(values)})"
         if name == 'bytes_from' and call.arguments[0].inferred_type == 'Array<U8>':
             return f'sk_bytes_from_u8({values[0]})'
         if name in ('print', 'str'):

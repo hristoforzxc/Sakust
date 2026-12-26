@@ -324,3 +324,51 @@ SK_INLINE sk_line_result sk_stream_line(sk_stream *e, int64_t limit) {
     }
     return sk_fs_block_line(e, (size_t)limit, n);
 }
+
+// Fill a bounded binary request, stopping early only on EOF or an error.
+// A line read can already have buffered the beginning of this chunk.
+static sk_string sk_stream_read(sk_stream *e, int64_t size, sk_string *out) {
+    if (size < 1 || size > 16777216) return SK_LITERAL("expected 1..16777216 bytes");
+    sk_fs_finish_cr(e);
+    // A raw read can leave the cursor in the middle of a UTF-8 scalar.
+    e->checked_lines = false;
+    size_t capacity = (size_t)size;
+    if (capacity <= e->window.length) {
+        *out = sk_subview(e->window, 0, capacity);
+        sk_fs_advance(e, capacity);
+        return SK_LITERAL("");
+    }
+    // A short read may already have observed EOF, including a final line
+    // window. Its unread tail is immutable and can be returned directly.
+    if (feof(e->file) && !ferror(e->file)) {
+        if (e->window.length) {
+            *out = e->window;
+            e->window = SK_LITERAL("");
+        }
+        free(e->spare);
+        e->spare = NULL;
+        e->preferred = 0;
+        return SK_LITERAL("");
+    }
+    sk_buffer *buf = sk_fs_buffer(e, capacity);
+    if (!buf) return SK_LITERAL("out of memory");
+    size_t n = e->window.length;
+    if (n) {
+        memcpy(buf->data, e->window.data, n);
+        sk_fs_advance(e, n);
+    }
+    n += fread(buf->data + n, 1, capacity - n, e->file);
+    if (ferror(e->file)) {
+        free(buf);
+        return SK_LITERAL("could not read file");
+    }
+    if (n) {
+        if (n < capacity / 4 && capacity >= 16384) {
+            sk_buffer *compact = sk_resize_buffer(buf, n);
+            if (compact) { buf = compact; capacity = n; }
+        }
+        *out = sk_publish(buf, n, capacity);
+        sk_fs_stream_budget(capacity);
+    } else free(buf);
+    return SK_LITERAL("");
+}

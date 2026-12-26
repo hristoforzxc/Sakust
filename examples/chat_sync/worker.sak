@@ -1,0 +1,111 @@
+// One request at a time. No line delimiters inside arbitrary binary data.
+import sync;
+import std.binary;
+import std.result;
+
+func send(status: Int, body: Bytes) {
+    write_stdout_bytes(std.binary.pack_u32le(status));
+    write_stdout_bytes(std.binary.pack_u32le(len(body)));
+    write_stdout_bytes(body);
+    flush_stdout();
+}
+
+func reject(message: String) {
+    send(1, encode_utf8(message));
+}
+
+func serve(live: sync.Session) -> Int {
+    let empty = encode_utf8("");
+    while true {
+        let head = try_read_chunk(8);
+        if !head.ok {
+            eprint(head.error);
+            return 1;
+        }
+        if len(head.value) == 0 {
+            return 0;
+        }
+        if len(head.value) != 8 {
+            eprint("truncated request header");
+            return 1;
+        }
+        let command = std.binary.u32le(head.value, 0);
+        let size = std.binary.u32le(head.value, 4);
+        if size > 16777216 {
+            eprint("request exceeds 16 MiB");
+            return 1;
+        }
+        var body = empty;
+        if size > 0 {
+            let part = try_read_chunk(size);
+            if !part.ok {
+                eprint(part.error);
+                return 1;
+            }
+            if len(part.value) != size {
+                eprint("truncated request body");
+                return 1;
+            }
+            body = part.value;
+        }
+        if command == 0 && size == 0 {
+            send(0, empty);
+            return 0;
+        } else if command == 1 || command == 2 {
+            match sync.apply(live, body, command == 1) {
+                Ok(count) {
+                    send(0, std.binary.pack_u32le(count));
+                }
+                Err(message) {
+                    reject(message);
+                }
+            }
+        } else if command == 3 && size == 2 {
+            let chat = to_u16(std.binary.u16le(body, 0));
+            match sync.pending(live, chat) {
+                Ok(count) {
+                    send(0, std.binary.pack_u32le(to_int(count)));
+                }
+                Err(message) {
+                    reject(message);
+                }
+            }
+        } else if command == 4 && size == 0 {
+            send(0, sync.snapshot(live));
+        } else if command == 5 {
+            match sync.load(live, body) {
+                Ok(count) {
+                    send(0, empty);
+                }
+                Err(message) {
+                    reject(message);
+                }
+            }
+        } else {
+            reject("unknown command or invalid payload size");
+        }
+    }
+    return 0;
+}
+
+func main() -> Int {
+    if arg_count() != 1 {
+        eprint("usage: worker CHAT_COUNT");
+        return 2;
+    }
+    let size = try_parse_int(arg_at(0));
+    if !size.ok || size.value < 1 || size.value > 32768 {
+        eprint("expected 1..32768 chats");
+        return 2;
+    }
+    let chats = to_u16(size.value);
+    match sync.start(chats) {
+        Ok(live) {
+            return serve(live);
+        }
+        Err(message) {
+            eprint(message);
+            return 1;
+        }
+    }
+}

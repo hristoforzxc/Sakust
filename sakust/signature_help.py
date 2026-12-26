@@ -21,7 +21,7 @@ from .tokens import Token
 _NAMES = {
     'replace': ('text', 'old', 'new'), 'split': ('text', 'separator'), 'join': ('items', 'separator'),
     'assert': ('condition', 'message'), 'min': ('a', 'b'), 'max': ('a', 'b'), 'arg_at': ('index',),
-    'try_read_line_limit': ('max_bytes',), 'utf8_char': ('codepoint',),
+    'try_read_line_limit': ('max_bytes',), 'try_read_chunk': ('size',), 'utf8_char': ('codepoint',),
     **{key: ('path',) for key in ('read_text', 'try_read_text', 'read_bytes', 'try_read_bytes')},
     **{key: ('path', 'text') for key in ('write_text', 'try_write_text')},
     **{key: ('path', 'data') for key in ('write_bytes', 'try_write_bytes')},
@@ -47,6 +47,9 @@ _OPERATIONS = {
 def _builtin(name, *, combined=False):
     if name in _OPERATIONS:
         yield _OPERATIONS[name]
+    elif name == 'copy_into':
+        yield 'Unit', 'dest: Array<T>', 'at: Int', 'source: Array<T>', 'start: Int', 'count: Int'
+        yield 'Unit', 'dest: Array<U8>', 'at: Int', 'source: Bytes', 'start: Int', 'count: Int'
     elif name in ('print', 'str'):
         types = ('Int', 'Float', 'Bool', 'String', *NARROW)
         yield 'Unit' if name == 'print' else 'String', 'value: ' + ' | '.join(types)
@@ -163,11 +166,12 @@ def _find_call(module, call):
     return None, None
 
 
-def _first_type(call):
+def _argument_type(call, position=0):
     # Slices preserve the input type. Literals and fixed builtins need no
     # speculative check even in an unfinished document.
-    while call.arguments:
-        value = call.arguments[0]
+    while len(call.arguments) > position:
+        value = call.arguments[position]
+        position = 0
         if value.inferred_type:
             return value.inferred_type
         if isinstance(value, (ast.StringExpr, ast.InterpolatedExpr)):
@@ -179,11 +183,11 @@ def _first_type(call):
         call = value
 
 
-def _probe_first_type(path, source, tokens, call, buffers, import_cache):
-    # Keep the real first argument and its enclosing scopes. Try the original
+def _probe_type(path, source, tokens, call, buffers, import_cache, position=0):
+    # Keep the actual argument and its enclosing scopes. Try the original
     # document first, then close unfinished delimiters as completion does.
-    if call.arguments:
-        span = call.arguments[0].span
+    if len(call.arguments) > position:
+        span = call.arguments[position].span
         prefix = source.text[:span.end]
         before = [t for t in tokens if t.span.start < span.start]
         tails = _probe_tails(path, prefix, span.start, before, source.text[span.end:])
@@ -197,7 +201,7 @@ def _probe_first_type(path, source, tokens, call, buffers, import_cache):
             program, _ = load_document(path, {**buffers, path: candidate.encode()}, import_cache=import_cache)
             module = next(m for m in program.modules if Path(m.source.path).resolve() == path)
             func, node = _find_call(module, call)
-            if not node or not node.arguments:
+            if not node or len(node.arguments) <= position:
                 return None
             checker = TypeChecker(program.modules[0].source)
             checker._check_declarations(program)
@@ -207,7 +211,7 @@ def _probe_first_type(path, source, tokens, call, buffers, import_cache):
                 # The checker annotates earlier arguments before reporting a
                 # missing argument or an error further down the same function.
                 pass
-            return node.arguments[0].inferred_type
+            return node.arguments[position].inferred_type
         except CHECK_ERRORS:
             continue
 
@@ -312,13 +316,14 @@ def signature_help(path: Path, source: SourceFile, offset: int, buffers: dict[Pa
         combined = False
         if call.name == 'parallel_serve':
             selected = int(active >= 6 or (checked is not None and len(checked.arguments) == 7))
-        elif call.name in ('slice', 'byte_at'):
-            kind = _first_type(checked or call)
-            if kind is None and (call.arguments or offset < len(source.text)):
+        elif call.name in ('slice', 'byte_at', 'copy_into'):
+            position = 2 if call.name == 'copy_into' else 0
+            kind = _argument_type(checked or call, position)
+            if kind is None and (len(call.arguments) > position or offset < len(source.text)):
                 # Earlier function bodies cannot open delimiters around this argument.
-                kind = _probe_first_type(path, source, tokens[function_start:], call, buffers, import_cache)
+                kind = _probe_type(path, source, tokens[function_start:], call, buffers, import_cache, position)
             selected = int(kind == 'Bytes')
-            combined = kind not in ('String', 'Bytes')
+            combined = call.name != 'copy_into' and kind not in ('String', 'Bytes')
         signatures = [_info(call.name, *item) for item in _builtin(call.name, combined=combined)]
     else:
         if checked:

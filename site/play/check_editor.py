@@ -314,6 +314,17 @@ def limits(page):
     stdin.fill('ё' * 4096 + '1')
     assert '8192' in command(page)[0]
     expect(stdin).to_have_attribute('aria-invalid', 'true')
+    stdin.fill('строка\nя🙂!')
+    source(page, '''func main() {
+        print(try_read_line().value);
+        print(try_read_chunk(4294967297).ok);
+        let first = try_read_chunk(3).value;
+        let last = try_read_chunk(10).value;
+        print(len(first)); print(len(last));
+        print(decode_utf8(first + last));
+        print(len(try_read_chunk(1).value));
+    }''')
+    expect_run(page, 'строка\nfalse\n3\n4\nя🙂!\n0\n')
     stdin.fill('')
     program = 'func main() { for i in 0..1024 { print("1234567890123456789012345678901"); } }'
     source(page, program)
@@ -360,6 +371,16 @@ def limits(page):
             print(len(a));
         }""")
     expect_run(page, '-2\n4294967295\n00fffe00000000\n00fffeffffffff\n0\n')
+    source(page, '''func main() {
+        var a: Array<U8> = array_filled(7, 0);
+        copy_into(a, 0, encode_utf8("abc123"), 0, 6);
+        copy_into(a, 1, a, 0, 6);
+        print(decode_utf8(take_bytes(a)));
+    }''')
+    expect_run(page, 'aabc123\n')
+    source(page, 'func main() { var a = [1]; copy_into(a, 0, a, 0, 4294967296); }')
+    _, out, err = command(page)
+    assert not out and 'copy range out of bounds' in err, (out, err)
     source(page, 'import std.binary; func main() { std.binary.put_u32le(byte_array(encode_utf8("x")), 0, 1); }')
     _, out, err = command(page)
     assert not out and 'binary field out of bounds' in err, (out, err)

@@ -463,9 +463,9 @@ def coding(page, root, url):
         assert source.encode() == (root / path).read_bytes(), path
     download_source(page, root, page.locator('#library-48 a[download]').last, '48-release-2.sak')
     for filename in ['49-interpolation-3.sak', '50-json-fields-5.sak', '51-json-patch-3.sak',
-                     '52-storage-3.sak']:
+                     '52-storage-3.sak', '52-storage-4.sak']:
         page.goto(url + 'practice.html#library-' + filename[:2])
-        download_source(page, root, page.locator(f'#library-{filename[:2]} a[download]').last, filename)
+        download_source(page, root, page.locator(f'#library-{filename[:2]} a[href="solutions/{filename}"][download]'), filename)
     page.locator('.jump a[href^="coding.html"]').click()
     expect(page.locator('article h1')).to_contain_text('Тренажёр Sakust')
     expect(page.locator('article')).to_contain_text('python tools/check_practice.py --show cart')

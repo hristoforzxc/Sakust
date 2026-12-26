@@ -7,6 +7,8 @@ python -B benchmarks/buffers.py --suite storage --output storage.json
 python -B benchmarks/buffers.py --verify storage.json
 python -B benchmarks/buffers.py --suite sync --output sync.json
 python -B benchmarks/buffers.py --verify sync.json
+python -B benchmarks/buffers.py --suite session --output session.json
+python -B benchmarks/buffers.py --verify session.json
 ```
 
 Each program gets two warmups and 24 measured process launches by default. Each pair reverses the launch order. Over a cycle every program occupies each position twice. Set `--cycles 1` for a shorter run. Every timed launch checks all output bytes and expects empty stderr. The OS measures elapsed time, CPU time and peak resident memory or working set. On Windows we also record peak commit. CPU counters can round short invocations down to zero. A missing Linux peak stays null. The reported p95 is the nearest rank, including process startup, input and output.
@@ -29,3 +31,12 @@ The [C host](sync_host.c) calls the [Sakust library](../../examples/chat_sync/sy
 | bulk | 1,048,576 | 32,768 | 65,536 | 16 |
 
 The host reads up to 1 MiB at a time and passes each batch as a borrowed view. Every call validates the full previous snapshot, checks event ordering including retries, updates the state and returns a terminated buffer. A deterministic generator models the number of incoming messages since the last receipt for each chat and checks all eight output bytes per chat. Separate negative cases check invalid events and sequence gaps both inside a call and after a successful call. Use [the integration tests](../../tests/test_chat_sync.py) to check rollback across SQLite transactions and equivalence with WebAssembly.
+
+## Incremental chat sessions
+
+The `session` suite replays the four cases in the table through two native Sakust programs. Both programs start with empty chats, read the same redirected stdin in 64 KiB blocks (1 MiB for `bulk`), split each block at identical batch boundaries and write one final snapshot. A Python model checks the entire snapshot on every run. There are no host-language calls, network round trips, worker protocol frames or database commits in these timings.
+
+* `snapshots` calls `sync.apply_batch` for every batch. It validates the entire prior snapshot and takes ownership of the updated buffer on success.
+* `session` calls `sync.start` once, `sync.apply` on every batch and `sync.snapshot` once. A single event needs no undo data. Sparse batches save the first prior value of each changed chat. Dense batches reuse a full backup. This backup can raise the peak even when the program requests fewer bytes in total.
+
+The timed inputs include duplicate deliveries and stale sequences. Both programs enforce contiguous updates. The [worker tests](../../tests/test_chat_worker.py) check late errors, atomic rollback, restart, shared access and bounded memory separately. Compare results within one case and one machine. This suite measures state-management choices within Sakust. Use [the binary event suite](../chat_events.py) for the separate language comparison.

@@ -12,7 +12,7 @@ EXPORTS = ('--export', 'apply_batch', '--export', 'unread')
 
 
 def check_sync(run, cwd, python, env, *, with_js=False):
-    for name in ('sync.sak', 'store.py'):
+    for name in ('sync.sak', 'store.py', 'worker.sak', 'live.py'):
         shutil.copyfile(EXAMPLE / name, cwd / name)
     run('lib', 'sync.sak', *EXPORTS, '--python')
     rows = [(0, 1, 0, 50), (1, 1, 0, 22), (0, 1, 0, 50), (1, 2, 2, 0)]
@@ -23,6 +23,12 @@ def check_sync(run, cwd, python, env, *, with_js=False):
         if proc.stderr or json.loads(proc.stdout) != dict(chats=2, unread=1, first=1):
             raise ValueError(('native chat sync', proc.stdout, proc.stderr))
     print('PASS native chat library, SQLite and replay from an installed compiler')
+    run('build', 'worker.sak')
+    proc = subprocess.run([python, '-I', 'live.py'], capture_output=True, cwd=cwd, env=env, timeout=30, check=True)
+    if proc.stderr or proc.stdout.splitlines() != [b'accepted 2', b'gap in chat 1 at event 2, expected 2',
+                                                  b'after rollback 1 1', b'after restart 0 1']:
+        raise ValueError(('stateful chat sync', proc.stdout, proc.stderr))
+    print('PASS live chat process, rollback and restore from an installed compiler')
     if with_js:
         for name in ('demo.mjs', 'records.mjs'):
             shutil.copyfile(EXAMPLE / name, cwd / name)

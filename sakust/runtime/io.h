@@ -4,17 +4,20 @@
 #ifdef SK_STDIN_WINDOW
 static sk_stream sk_stdin_stream;
 #define sk_stdin_after_cr sk_stdin_stream.after_cr
+static sk_stream *sk_input_stream(void) {
+    if (!sk_stdin_stream.file) {
+        sk_stdin_stream.file = stdin;
+        sk_stdin_stream.regular = sk_fs_regular(stdin);
+    }
+    return &sk_stdin_stream;
+}
 #else
 static SK_LOCAL bool sk_stdin_after_cr;
 #endif
 
 static sk_line_result sk_try_read_line_limit(int64_t limit) {
 #ifdef SK_STDIN_WINDOW
-    if (!sk_stdin_stream.file) {
-        sk_stdin_stream.file = stdin;
-        sk_stdin_stream.regular = sk_fs_regular(stdin);
-    }
-    return sk_stream_line(&sk_stdin_stream, limit);
+    return sk_stream_line(sk_input_stream(), limit);
 #else
     return sk_read_line_from(stdin, &sk_stdin_after_cr, limit);
 #endif
@@ -41,6 +44,26 @@ static sk_array *sk_byte_array(sk_string bytes) {
     return array;
 }
 
+// Validate both element ranges before forming either pointer. Empty arrays
+// may have a null backing store. Length and allocated width already fit size_t.
+SK_INLINE void sk_copy_range(sk_array *dest, int64_t at, const void *source, size_t length,
+                             int64_t start, int64_t count, size_t width) {
+    sk_array_check_element_size(dest, width);
+    if (at < 0 || start < 0 || count < 0 || (uint64_t)at > dest->length || (uint64_t)start > length ||
+            (uint64_t)count > dest->length - (size_t)at || (uint64_t)count > length - (size_t)start)
+        sk_runtime_error("copy range out of bounds");
+    if (count) memmove(dest->data + (size_t)at * width, (const unsigned char *)source + (size_t)start * width,
+                       (size_t)count * width);
+}
+
+static void sk_array_copy_into(sk_array *dest, int64_t at, const sk_array *source, int64_t start, int64_t count) {
+    sk_copy_range(dest, at, source->data, source->length, start, count, source->element_size);
+}
+
+static void sk_copy_bytes_into(sk_array *dest, int64_t at, sk_string source, int64_t start, int64_t count) {
+    sk_copy_range(dest, at, source.data, source.length, start, count, 1);
+}
+
 static sk_string sk_bytes_from_u8(const sk_array *values) {
     sk_array_check_element_size(values, sizeof(uint8_t));
     if (!values->length) return SK_LITERAL("");
@@ -58,7 +81,7 @@ static sk_string sk_array_take_bytes(sk_array *values) {
         result = sk_bytes_from_u8(values);
         free(values->data);
         sk_backing(&values->header, capacity, 0);
-#ifdef SK_FS_WINDOWS
+#if defined(SK_FS_WINDOWS) || defined(SK_STDIN_REUSE)
         // The last collection may have counted this pointer-free store.
         // Keep the streaming budget conservative until the next collection.
         sk_gc.untraced -= capacity < sk_gc.untraced ? capacity : sk_gc.untraced;
@@ -240,6 +263,49 @@ static sk_bytes_result sk_try_read_bytes(sk_string path) {
     if (fclose(file) && result.sk_f_ok) return sk_bytes_error(SK_LITERAL("could not close file after reading"));
     return result;
 }
+
+#ifdef SK_STDIN_REUSE
+// Only the main thread may own a spare for stdin. Worker heaps can be
+// collected on that same thread while its original heap is frozen.
+static bool sk_stdin_recycle(sk_header *h) {
+#ifdef SK_PARALLEL
+    if (sk_in_worker) return false;
+#endif
+    sk_stream *e = &sk_stdin_stream;
+    if (!e->preferred || e->spare || h->bytes != sizeof(sk_buffer) + e->preferred + 1) return false;
+    e->spare = (sk_buffer *)h;
+    return true;
+}
+#endif
+
+#ifdef SK_STDIN_CHUNKS
+#ifdef SK_STDIN_REUSE
+static sk_bytes_result sk_try_read_chunk(const sk_root *roots, int64_t size) {
+    sk_stream *e = sk_input_stream();
+    // A nested loop may have polled while the last block was still rooted.
+    // Recheck it immediately before another large allocation. Avoid walking
+    // a large retained graph on every read. Never allocate for an invalid size.
+    if (e->preferred && (uint64_t)size == e->preferred && !e->spare && e->window.length < e->preferred &&
+            sk_gc.live >= e->preferred && sk_gc.live - sk_gc.untraced < 5 * e->preferred)
+        sk_collect_heap(roots);
+#else
+static sk_bytes_result sk_try_read_chunk(int64_t size) {
+#endif
+    sk_bytes_result result = {false, SK_LITERAL(""), SK_LITERAL("")};
+#ifdef SK_STDIN_WINDOW
+    result.sk_f_error = sk_stream_read(sk_input_stream(), size, &result.sk_f_value);
+#else
+    // No read-ahead. Library and FFI users can share the stdio cursor.
+    sk_stream stream = {0};
+    stream.file = stdin;
+    stream.after_cr = sk_stdin_after_cr;
+    result.sk_f_error = sk_stream_read(&stream, size, &result.sk_f_value);
+    sk_stdin_after_cr = stream.after_cr;
+#endif
+    result.sk_f_ok = result.sk_f_error.length == 0;
+    return result;
+}
+#endif
 
 static sk_bytes_result sk_try_read_stdin_bytes(void) {
     sk_string prefix = SK_LITERAL("");

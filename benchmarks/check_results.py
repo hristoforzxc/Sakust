@@ -16,7 +16,7 @@ from history_scan import schedule, summary
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / 'benchmarks/results'
 DRIVERS = {'history': 'history_scan.py', 'events': 'chat_events.py', 'jsonl': 'jsonl_measure.py'}
-EXTRA = {'sync': 'buffers.py', 'storage': 'buffers.py'}
+EXTRA = {'sync': 'buffers.py', 'storage': 'buffers.py', 'session': 'buffers.py'}
 SYSTEMS = {'linux': 'linux', 'windows': 'win32'}
 
 
@@ -74,9 +74,12 @@ def main():
         commit = run['commit']
         if not re.fullmatch('[0-9a-f]{40}', commit) or folder != commit[:7] or set(run['jobs']) != set(SYSTEMS):
             raise ValueError(f'invalid run metadata for {folder}')
-        drivers = DRIVERS if 'suites' not in run else {**DRIVERS, **EXTRA}
-        if list(run.get('suites', DRIVERS)) != list(drivers):
+        suites = run.get('suites', list(DRIVERS))
+        # Older measurements predate the memory and session benchmarks.
+        expected = {**DRIVERS, **EXTRA}
+        if suites not in (list(DRIVERS), list(expected)[:-1], list(expected)):
             raise ValueError(f'incomplete suites for {folder}')
+        drivers = {name: expected[name] for name in suites}
         reports = {RESULTS / folder / f'{case}-{system}.json': driver
                    for case, driver in drivers.items() for system in SYSTEMS}
         if set(run['sha256']) != {p.name for p in reports}:
