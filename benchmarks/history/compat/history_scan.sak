@@ -1,0 +1,92 @@
+// Search a UTF-8 log without loading the entire history. Tabs after the
+// third separator belong to the message. Keep only a summary and the last hit.
+import std.fs;
+import std.result;
+import std.search;
+
+struct Summary {
+    rows: Int;
+    unread: Int;
+    hits: Int;
+    unread_hits: Int;
+    last_chat: Int;
+    last_id: Int;
+    last_text: String;
+}
+
+func scan(file: std.fs.Reader, query: String) -> Result<Summary, String> {
+    var rows = 0;
+    var unread = 0;
+    var hits = 0;
+    var unread_hits = 0;
+    var last_chat = 0;
+    var last_id = 0;
+    var last_text = "";
+    while true {
+        let line = std.fs.line(file, 1048576);
+        if !line.ok {
+            return ::Err(f"line {rows + 1}: {line.error}");
+        }
+        if line.done {
+            break;
+        }
+        rows = rows + 1;
+        let text = line.value;
+        let bytes = encode_utf8(text);
+        let a = std.search.byte(bytes, 9, 0);
+        let b = std.search.byte(bytes, 9, a + 1);
+        if a < 1 || b <= a + 1 || b + 3 > len(text) || byte_at(text, b + 2) != 9 {
+            return ::Err(f"line {rows}: expected chat, id, unread and text");
+        }
+        let chat = try_parse_int(slice(text, 0, a));
+        let id = try_parse_int(slice(text, a + 1, b));
+        let flag = byte_at(text, b + 1) - 48;
+        if !chat.ok || chat.value <= 0 || !id.ok || id.value <= 0 || flag < 0 || flag > 1 {
+            return ::Err(f"line {rows}: expected positive IDs and unread 0 or 1");
+        }
+        unread = unread + flag;
+        let body = slice(text, b + 3, len(text));
+        if std.search.contains(body, query) {
+            hits = hits + 1;
+            unread_hits = unread_hits + flag;
+            last_chat = chat.value;
+            last_id = id.value;
+            last_text = body;
+        }
+    }
+    return ::Ok(Summary { rows: rows, unread: unread, hits: hits, unread_hits: unread_hits,
+            last_chat: last_chat, last_id: last_id, last_text: last_text });
+}
+
+func run(path: String, query: String) -> Result<Summary, String> {
+    let file = std.fs.open(path);
+    if !file.ok {
+        return ::Err(file.error);
+    }
+    let summary = scan(file.value, query);
+    let closed = std.fs.close(file.value);
+    if !closed.ok {
+        return ::Err(closed.error);
+    }
+    return summary;
+}
+
+func main() -> Int {
+    if arg_count() != 2 {
+        eprint("usage: history_scan HISTORY.tsv QUERY");
+        return 2;
+    }
+    match run(arg_at(0), arg_at(1)) {
+        Err(problem) {
+            eprint(problem);
+            return 1;
+        }
+        Ok(r) {
+            print(f"{r.rows}\t{r.unread}\t{r.hits}\t{r.unread_hits}");
+            if r.hits > 0 {
+                print(f"{r.last_chat}\t{r.last_id}\t{r.last_text}");
+            }
+            return 0;
+        }
+    }
+}
