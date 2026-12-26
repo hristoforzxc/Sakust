@@ -48,7 +48,7 @@ jobs:
         run: |
           npm --prefix build/js-check install --ignore-scripts --no-audit --no-fund --no-save typescript@5.9.3
           python -c "from pathlib import Path; print('SAKUST_TSC=' + str(Path('build/js-check/node_modules/typescript/bin/tsc').resolve(strict=True)))" >> "$GITHUB_ENV"
-      - run: python -m unittest discover -s tests -v
+      - run: python tools/ci_check.py -m unittest discover -s tests -v
       - run: python tools/check_registry.py
       - run: python tools/check_course.py --export build/solutions
       - run: python -m sakust fmt --check build/solutions/37-format-1.sak
@@ -144,25 +144,25 @@ jobs:
         run: python -m pip install playwright==1.65.0
       - name: Check JS bindings, memory reuse and recovery in Chrome
         if: runner.os == 'Windows'
-        run: python tools/ci_browser.py tools/check_javascript.py
+        run: python tools/ci_check.py tools/check_javascript.py
       - name: Check message search in a worker over HTTP and offline
         if: runner.os == 'Windows'
-        run: python tools/ci_browser.py tools/check_web_search.py --html dist/windows-x64/academy/demos/search.html
+        run: python tools/ci_check.py tools/check_web_search.py --html dist/windows-x64/academy/demos/search.html
       - name: Check the file reader offline with Chrome
         if: runner.os == 'Windows'
-        run: python tools/ci_browser.py tools/check_book.py dist/windows-x64
+        run: python tools/ci_check.py tools/check_book.py dist/windows-x64
       - name: Check desktop and mobile inbox, downloads and Telegram import
         if: runner.os == 'Windows'
-        run: python tools/ci_browser.py tools/check_inbox.py
+        run: python tools/ci_check.py tools/check_inbox.py
       - name: Check the embedded course over HTTP and file URLs
         if: runner.os == 'Windows'
-        run: python tools/ci_browser.py site/check.py dist/windows-x64/academy
+        run: python tools/ci_check.py site/check.py dist/windows-x64/academy
       - name: Compile and run the editable course examples in Chrome
         if: runner.os == 'Windows'
-        run: python tools/ci_browser.py site/play/check_editor.py dist/windows-x64/academy
+        run: python tools/ci_check.py site/play/check_editor.py dist/windows-x64/academy
       - name: Compare browser compiler responses with the CLI
         if: runner.os == 'Windows'
-        run: python tools/ci_browser.py tools/check_play_parity.py dist/windows-x64/academy/play
+        run: python tools/ci_check.py tools/check_play_parity.py dist/windows-x64/academy/play
       - name: Upload the portable CLI
         id: cli
         if: runner.os == 'Windows'
