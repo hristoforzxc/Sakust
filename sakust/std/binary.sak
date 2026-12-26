@@ -11,6 +11,9 @@ pub extern func u32be(data: Bytes, offset: Int) -> Int;
 // them without building an intermediate array. Reject partial input.
 pub extern func records(data: Bytes, width: Int) -> Array<Bytes>;
 
+// Join arbitrary binary fragments, including embedded NUL and split UTF-8.
+pub extern func join(parts: Array<Bytes>, separator: Bytes) -> Bytes;
+
 pub func hex(data: Bytes) -> String {
     let alphabet = "0123456789abcdef";
     var out: Array<String> = [];

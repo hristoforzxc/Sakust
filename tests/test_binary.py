@@ -82,6 +82,22 @@ class BinaryTests(unittest.TestCase):
             self.assertEqual(run.stderr, b'')
         return run.stdout
 
+    def test_join_keeps_raw_bytes_and_lifetimes_across_slices(self):
+        exe = self.build('''
+            import std.binary;
+            func main() {
+                let data = read_stdin_bytes();
+                let empty: Array<Bytes> = [];
+                assert(len(std.binary.join(empty, data)) == 0, "empty");
+                assert(std.binary.join([data], data) == data, "single");
+                var parts = [slice(data, 1, 4), encode_utf8(""), slice(data, 4, len(data))];
+                let value = std.binary.join(parts, bytes_from([0, 255]));
+                clear(parts);
+                write_stdout_bytes(value);
+            }
+        ''', STRESS)
+        self.assertEqual(self.invoke(exe, b'abc\x00\x81\xff'), b'bc\x00\x00\xff\x00\xff\x81\xff')
+
     def check_offsets(self, command):
         self.assertEqual(self.invoke(command, self.data), self.expected)
         for mode, size in [('read16', 2), ('read32', 4)]:

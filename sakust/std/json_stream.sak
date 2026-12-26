@@ -1,0 +1,310 @@
+// Pull one value at a time from a borrowed file. A reader owns the bytes it
+// read ahead. All copies share its position, stack and first error.
+import std.binary;
+import std.fs;
+import std.json;
+import std.result;
+
+pub enum Part {
+    StartObject;
+    StartArray;
+    EndObject;
+    EndArray;
+    Value(std.json.Value);
+    Done;
+}
+
+pub struct Item {
+    key: String;
+    offset: Int;
+    part: Part;
+}
+
+struct Position {
+    data: Bytes;
+    base: Int;
+    index: Int;
+    eof: Bool;
+}
+
+struct Frame {
+    close: Int;
+    seen: Bool;
+    names: Map<String, Bool>;
+    key_bytes: Int;
+}
+
+struct State {
+    file: std.fs.Reader;
+    limit: Int;
+    pos: Array<Position>;
+    frames: Array<Frame>;
+    errors: Array<String>;
+}
+
+pub struct Reader {
+    state: State;
+}
+
+func frame(close: Int) -> Frame {
+    return Frame { close: close, seen: false, names: {}, key_bytes: 0 };
+}
+
+// limit bounds one materialized value and, separately, the raw key bytes
+// in each open object. An array can contain any number of values.
+pub func from_file(file: std.fs.Reader, limit: Int) -> Reader {
+    let start = Position { data: encode_utf8(""), base: 0, index: 0, eof: false };
+    let state = State { file: file, limit: limit, pos: [start], frames: [frame(-1)], errors: [] };
+    return Reader { state: state };
+}
+
+func refill(state: State, base: Int) -> std.result.Result<Position, String> {
+    let block = std.fs.read(state.file, 65536);
+    if !block.ok {
+        return ::Err(f"JSON byte {base}: {block.error}");
+    }
+    var start = 0;
+    if base == 0 && len(block.value) >= 3 && byte_at(block.value, 0) == 239 &&
+        byte_at(block.value, 1) == 187 && byte_at(block.value, 2) == 191 {
+        start = 3;
+    }
+    return ::Ok(Position { data: block.value, base: base, index: start, eof: block.done });
+}
+
+func space(c: Int) -> Bool {
+    return c == 32 || c == 10 || c == 13 || c == 9;
+}
+
+func peek(state: State) -> std.result.Result<Int, String> {
+    var cursor = state.pos;
+    var p = cursor[0];
+    while !p.eof {
+        let data = p.data;
+        var i = p.index;
+        while i < len(data) {
+            let c = byte_at(data, i);
+            if !space(c) {
+                p.index = i;
+                cursor[0] = p;
+                return ::Ok(c);
+            }
+            i = i + 1;
+        }
+        p = refill(state, p.base + i)?;
+    }
+    cursor[0] = p;
+    return ::Ok(-1);
+}
+
+func offset(state: State) -> Int {
+    let p = state.pos[0];
+    return p.base + p.index;
+}
+
+func advance(state: State) {
+    var cursor = state.pos;
+    var p = cursor[0];
+    p.index = p.index + 1;
+    cursor[0] = p;
+}
+
+// Locate one raw value. Let std.json.parse validate its entire grammar,
+// including nested objects, duplicate names and escaped surrogate pairs.
+// A split token is joined once, before UTF-8 validation.
+func raw(state: State, first: Int) -> std.result.Result<String, String> {
+    let start = offset(state);
+    var cursor = state.pos;
+    var p = cursor[0];
+    let scalar = first != 34 && first != 91 && first != 123;
+    var depth = 0;
+    var quoted = false;
+    var escaped = false;
+    var parts: Array<Bytes> = [];
+    var complete = false;
+    while true {
+        var i = p.index;
+        let data = p.data;
+        while i < len(data) {
+            let c = byte_at(data, i);
+            if scalar && (space(c) || c == 44 || c == 93 || c == 125) {
+                complete = true;
+                break;
+            }
+            if p.base + i - start >= state.limit {
+                return ::Err(f"JSON byte {start}: value exceeds byte limit");
+            }
+            i = i + 1;
+            if scalar {
+                continue;
+            }
+            if quoted {
+                if escaped {
+                    escaped = false;
+                } else if c == 92 {
+                    escaped = true;
+                } else if c == 34 {
+                    quoted = false;
+                    if depth == 0 {
+                        complete = true;
+                        break;
+                    }
+                }
+            } else if c == 34 {
+                quoted = true;
+            } else if c == 91 || c == 123 {
+                depth = depth + 1;
+                if depth + len(state.frames) - 1 > 64 {
+                    return ::Err(f"JSON byte {p.base + i - 1}: maximum nesting depth is 64");
+                }
+            } else if c == 93 || c == 125 {
+                depth = depth - 1;
+                if depth == 0 {
+                    complete = true;
+                    break;
+                }
+            }
+        }
+        var bytes = slice(data, p.index, i);
+        if complete || p.eof {
+            p.index = i;
+            cursor[0] = p;
+            if len(parts) > 0 {
+                push(parts, bytes);
+                bytes = std.binary.join(parts, encode_utf8(""));
+            }
+            let decoded = try_decode_utf8(bytes);
+            if !decoded.ok {
+                return ::Err(f"JSON byte {start}: {decoded.error}");
+            }
+            return ::Ok(decoded.value);
+        }
+        push(parts, bytes);
+        p = refill(state, p.base + i)?;
+    }
+    return ::Err("missing JSON value");
+}
+
+func parsed(state: State, first: Int) -> std.result.Result<std.json.Value, String> {
+    let start = offset(state);
+    let data = raw(state, first)?;
+    let value = std.json.parse(data);
+    if !value.ok {
+        return ::Err(f"JSON byte {start + value.offset}: {value.error}");
+    }
+    return ::Ok(value.value);
+}
+
+func step(state: State, whole: Bool) -> std.result.Result<Item, String> {
+    if state.limit < 1 || state.limit > 16777216 {
+        return ::Err("expected JSON byte limit in 1..16777216");
+    }
+    var stack = state.frames;
+    let top = len(stack) - 1;
+    var parent = stack[top];
+    var c = peek(state)?;
+    let pos = offset(state);
+    if top == 0 && parent.seen {
+        if c != -1 {
+            return ::Err(f"JSON byte {pos}: trailing input");
+        }
+        return ::Ok(Item { key: "", offset: pos, part: ::Done });
+    }
+    if top > 0 && c == parent.close {
+        advance(state);
+        pop(stack);
+        if c == 93 {
+            return ::Ok(Item { key: "", offset: pos, part: ::EndArray });
+        }
+        return ::Ok(Item { key: "", offset: pos, part: ::EndObject });
+    }
+    if parent.seen {
+        if c != 44 {
+            return ::Err(f"JSON byte {pos}: expected comma or closing delimiter");
+        }
+        advance(state);
+        c = peek(state)?;
+    }
+    var key = "";
+    if parent.close == 125 {
+        let key_at = offset(state);
+        if c != 34 {
+            return ::Err(f"JSON byte {key_at}: expected a member name");
+        }
+        let name = parsed(state, c)?;
+        parent.key_bytes = parent.key_bytes + (offset(state) - key_at);
+        if parent.key_bytes > state.limit {
+            return ::Err(f"JSON byte {key_at}: member names exceed byte limit");
+        }
+        // Retaining a name must not pin its entire input window.
+        key = copy_text(std.json.text(name));
+        var names = parent.names;
+        if has(names, key) {
+            return ::Err(f"JSON byte {key_at}: duplicate member name");
+        }
+        names[key] = true;
+        let after = peek(state)?;
+        if after != 58 {
+            return ::Err(f"JSON byte {offset(state)}: expected ':'");
+        }
+        advance(state);
+        c = peek(state)?;
+    }
+    parent.seen = true;
+    stack[top] = parent;
+    let start = offset(state);
+    if c == -1 || c == 44 || c == 58 || c == 93 || c == 125 {
+        return ::Err(f"JSON byte {start}: expected a JSON value");
+    }
+    if !whole && (c == 91 || c == 123) {
+        if top >= 64 {
+            return ::Err(f"JSON byte {start}: maximum nesting depth is 64");
+        }
+        advance(state);
+        if c == 91 {
+            push(stack, frame(93));
+            return ::Ok(Item { key: key, offset: start, part: ::StartArray });
+        }
+        push(stack, frame(125));
+        return ::Ok(Item { key: key, offset: start, part: ::StartObject });
+    }
+    let value = parsed(state, c)?;
+    return ::Ok(Item { key: key, offset: start, part: ::Value(value) });
+}
+
+func guarded(input: Reader, whole: Bool) -> std.result.Result<Item, String> {
+    var errors = input.state.errors;
+    if len(errors) > 0 {
+        return ::Err(errors[0]);
+    }
+    match step(input.state, whole) {
+        Err(reason) {
+            push(errors, reason);
+            return ::Err(reason);
+        }
+        Ok(item) {
+            return ::Ok(item);
+        }
+    }
+}
+
+// Enter containers one at a time. Always advance through Done to validate EOF.
+pub func next(input: Reader) -> std.result.Result<Item, String> {
+    return guarded(input, false);
+}
+
+// Materialize one complete subtree, or report the end of the current container.
+pub func read(input: Reader) -> std.result.Result<Item, String> {
+    return guarded(input, true);
+}
+
+// Consume and validate through the matching close of an open container.
+pub func skip_rest(input: Reader) -> std.result.Result<Bool, String> {
+    let depth = len(input.state.frames);
+    if depth == 1 {
+        return ::Err("no open JSON container");
+    }
+    while len(input.state.frames) >= depth {
+        let item = next(input)?;
+    }
+    return ::Ok(true);
+}

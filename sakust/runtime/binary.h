@@ -19,6 +19,11 @@ SK_INLINE int64_t sk_binary_count(sk_string data, int64_t width) {
     return (int64_t)(data.length / (uint64_t)width);
 }
 
+// Bytes and String use the same immutable, explicitly sized view.
+static sk_string sk_binary_join(sk_array *parts, sk_string separator) {
+    return sk_join(parts, separator);
+}
+
 static sk_array *sk_binary_records(sk_string data, int64_t width) {
     int64_t count = sk_binary_count(data, width);
     sk_array *records = sk_array_make(sizeof(sk_string), sk_trace_string, 0);
