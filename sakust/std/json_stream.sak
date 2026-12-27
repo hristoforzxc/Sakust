@@ -131,80 +131,59 @@ func advance(state: State) {
     cursor[0] = p;
 }
 
-// Locate one raw value. Let std.json.parse validate its entire grammar,
-// including nested objects, duplicate names and escaped surrogate pairs.
-// A split token is joined once, before UTF-8 validation.
+// Keep only scalar state across input windows. No fragment is decoded or
+// copied until the complete token has been located.
+struct Boundary {
+    index: Int;
+    depth: Int;
+    quoted: Bool;
+    escaped: Bool;
+    complete: Bool;
+}
+
+extern func scan(data: Bytes, start: Int, remaining: Int, nesting: Int, scalar: Bool, previous: Boundary) -> Boundary;
+
+func locate(state: State, p: Position, start: Int, scalar: Bool, previous: Boundary) -> std.result.Result<Boundary, String> {
+    let nesting = 65 - len(state.frames);
+    let remaining = state.limit - (p.base + p.index - start);
+    let end = scan(p.data, p.index, remaining, nesting, scalar, previous);
+    if end.depth > nesting {
+        return ::Err(f"JSON byte {p.base + end.index - 1}: maximum nesting depth is 64");
+    }
+    if !end.complete && end.index < len(p.data) {
+        return ::Err(f"JSON byte {start}: value exceeds byte limit");
+    }
+    return ::Ok(end);
+}
+
 func raw(state: State, first: Int) -> std.result.Result<String, String> {
-    let start = offset(state);
     var cursor = state.pos;
     var p = cursor[0];
+    let start = p.base + p.index;
     let scalar = first != 34 && first != 91 && first != 123;
-    var depth = 0;
-    var quoted = false;
-    var escaped = false;
-    var parts: Array<Bytes> = [];
-    var complete = false;
-    while true {
-        var i = p.index;
-        let data = p.data;
-        while i < len(data) {
-            let c = byte_at(data, i);
-            if scalar && (space(c) || c == 44 || c == 93 || c == 125) {
-                complete = true;
-                break;
-            }
-            if p.base + i - start >= state.limit {
-                return ::Err(f"JSON byte {start}: value exceeds byte limit");
-            }
-            i = i + 1;
-            if scalar {
-                continue;
-            }
-            if quoted {
-                if escaped {
-                    escaped = false;
-                } else if c == 92 {
-                    escaped = true;
-                } else if c == 34 {
-                    quoted = false;
-                    if depth == 0 {
-                        complete = true;
-                        break;
-                    }
-                }
-            } else if c == 34 {
-                quoted = true;
-            } else if c == 91 || c == 123 {
-                depth = depth + 1;
-                if depth + len(state.frames) - 1 > 64 {
-                    return ::Err(f"JSON byte {p.base + i - 1}: maximum nesting depth is 64");
-                }
-            } else if c == 93 || c == 125 {
-                depth = depth - 1;
-                if depth == 0 {
-                    complete = true;
-                    break;
-                }
+    let initial = Boundary { index: 0, depth: 0, quoted: false, escaped: false, complete: false };
+    var end = locate(state, p, start, scalar, initial)?;
+    var bytes = slice(p.data, p.index, end.index);
+    if !end.complete && !p.eof {
+        var parts = [bytes];
+        while !end.complete && !p.eof {
+            p = refill(state, p.base + end.index)?;
+            end = locate(state, p, start, scalar, end)?;
+            if end.index > p.index {
+                push(parts, slice(p.data, p.index, end.index));
             }
         }
-        var bytes = slice(data, p.index, i);
-        if complete || p.eof {
-            p.index = i;
-            cursor[0] = p;
-            if len(parts) > 0 {
-                push(parts, bytes);
-                bytes = std.binary.join(parts, encode_utf8(""));
-            }
-            let decoded = try_decode_utf8(bytes);
-            if !decoded.ok {
-                return ::Err(f"JSON byte {start}: {decoded.error}");
-            }
-            return ::Ok(decoded.value);
+        if len(parts) > 1 {
+            bytes = std.binary.join(parts, encode_utf8(""));
         }
-        push(parts, bytes);
-        p = refill(state, p.base + i)?;
     }
-    return ::Err("missing JSON value");
+    p.index = end.index;
+    cursor[0] = p;
+    let decoded = try_decode_utf8(bytes);
+    if !decoded.ok {
+        return ::Err(f"JSON byte {start}: {decoded.error}");
+    }
+    return ::Ok(decoded.value);
 }
 
 func parsed(state: State, first: Int) -> std.result.Result<std.json.Value, String> {

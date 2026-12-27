@@ -260,6 +260,79 @@ class InboxTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM messages').fetchone(), (0,))
 
+    def test_first_archive_duplicates_and_conflicts_keep_the_initial_read_state(self):
+        other = dict(MESSAGE, key='m2', text='Добавлено')
+        same = dict(MESSAGE, unread=False)
+        for bad in (dict(same, who='Игорь'), dict(same, text='изменено'), dict(same, at=99),
+                    dict(same, mine=True), dict(same, chat='b'), dict(other, chat='absent')):
+            self.backup.write_bytes(lines(CHAT, dict(CHAT, key='b'), MESSAGE, same, bad))
+            self.assertIn(b'line 5: conflicting key or missing chat', self.run_app('import', self.backup, code=1))
+            with closing(sqlite3.connect(self.db)) as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM messages').fetchone(), (0,))
+                self.assertEqual(db.execute('SELECT count(*) FROM chats').fetchone(), (0,))
+        self.backup.write_bytes(lines(CHAT, MESSAGE, same, other, MESSAGE))
+        for _ in range(2):
+            self.assertEqual(self.run_app('import', self.backup), b'5 records\n')
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT key,unread FROM messages ORDER BY seq').fetchall(),
+                             [('m1', 1), ('m2', 1)])
+
+    def test_failed_trigger_never_retries_a_write_outside_the_transaction(self):
+        self.backup.write_bytes(lines(CHAT))
+        self.run_app('import', self.backup)
+        self.backup.write_bytes(lines(MESSAGE, dict(MESSAGE, key='m2'), dict(MESSAGE, key='m3')))
+        with closing(sqlite3.connect(self.db)) as db:
+            for mode in ('ROLLBACK', 'FAIL', 'ABORT'):
+                with self.subTest(mode=mode):
+                    db.execute(f"""CREATE TRIGGER cancel AFTER INSERT ON messages
+                        WHEN NEW.key='m2' AND EXISTS (SELECT 1 FROM messages WHERE key='m1')
+                        BEGIN SELECT RAISE({mode},'reject'); END""")
+                    db.commit()
+                    self.assertIn(b'line 2:', self.run_app('import', self.backup, code=1))
+                    self.assertEqual(db.execute('SELECT key FROM messages').fetchall(), [])
+                    self.assertEqual(db.execute('SELECT key FROM chats').fetchall(), [('a',)])
+                    db.execute('DROP TRIGGER cancel')
+                    db.commit()
+        self.assertEqual(self.run_app('import', self.backup), b'3 records\n')
+
+    def test_first_telegram_merge_rejects_conflicting_keys_and_rolls_back(self):
+        msg = dict(type='message', id=7, date_unixtime='343', text='история', from_id='user5')
+        row = dict(type='personal_chat', id=84, name='Ира', messages=[msg, dict(msg, text='other')])
+        path = self.folder / 'telegram.json'
+        path.write_bytes(lines(row))
+        self.assertIn(b'conflicting Telegram record', self.run_app('import-telegram', path, code=1))
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM sqlite_master').fetchone(), (0,))
+        path.write_bytes(lines(dict(row, messages=[msg])))
+        self.run_app('import-telegram', path)
+        path.write_bytes(lines(dict(row, messages=[msg, dict(msg, id=8)])))
+        self.run_app('import-telegram', path)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT key FROM messages ORDER BY seq').fetchall(),
+                             [('tg_user_84_7',), ('tg_user_84_8',)])
+
+    def test_ordered_replay_switches_to_key_lookup_before_first_change(self):
+        batch = [dict(MESSAGE, key=f'm{i}', at=1000+i, text=f'hello {i}') for i in range(101)]
+        self.backup.write_bytes(lines(CHAT, *batch))
+        self.run_app('import', self.backup)
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute('UPDATE messages SET unread=0 WHERE seq<=98')
+            db.commit()
+        new = dict(MESSAGE, key='tail')
+        for change in [dict(at=1), dict(who='Elena'), dict(text='edit'), dict(chat='other'),
+                       dict(mine=True, unread=False)]:
+            self.backup.write_bytes(lines(CHAT, *batch[:-1], dict(batch[-1], **change)))
+            self.assertIn(b'line 102:', self.run_app('import', self.backup, code=1))
+        self.backup.write_bytes(lines(CHAT, *batch, new, dict(batch[0], text='late conflict')))
+        self.assertIn(b'line 104:', self.run_app('import', self.backup, code=1))
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT count(*),sum(unread) FROM messages').fetchone(), (101, 3))
+        self.backup.write_bytes(lines(*batch[:79], new, *reversed(batch[79:]), new, batch[0]))
+        self.run_app('import', self.backup)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT count(*),sum(unread) FROM messages').fetchone(), (102, 4))
+            self.assertEqual(db.execute('SELECT key FROM messages ORDER BY seq DESC LIMIT 1').fetchone(), ('tail',))
+
     def test_read_marker_only_advances_until_the_seen_message_and_survives_replay(self):
         other = dict(MESSAGE, key='m2', text='Принесу хлеб')
         path = '/api/messages?chat=a&before=0&unread=1&q='

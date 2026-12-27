@@ -154,6 +154,10 @@ class CEmitter:
         chunks = 'try_read_chunk' in input_calls
         self.stdin_window = library is None and not self.ffi_header() and bool(input_calls)
         self.stdin_reuse = self.stdin_window and chunks
+        # Tasks can exit the process while the main thread is still writing.
+        self.buffer_output = self.stdin_window and not (self.tasks or self.handlers) and any(
+            isinstance(node, ast.CallExpr) and not node.module_path and node.name == 'print'
+            for sig in self.checked.signatures.values() for node in ast.walk(sig.declaration.body))
         self.lines = [
             *self._feature_macros(),
             "#define _CRT_SECURE_NO_WARNINGS",
@@ -189,6 +193,11 @@ class CEmitter:
             *(["#define SK_PARALLEL 1"] if self.checked.threaded else []),
             *(['static unsigned sk_task_count;'] if self.tasks else []),
             (RUNTIME / "heap.h").read_text(encoding="ascii"),
+            *([(RUNTIME / 'output.h').read_text(encoding='ascii')] if self.buffer_output else []),
+            '#ifndef SK_FILE_OUTPUT',
+            '#define sk_drain_output() true',
+            '#define sk_sync_output() true',
+            '#endif',
             *([library.header(types_only=True), (RUNTIME / 'library.h').read_text(encoding='ascii')] if library else [
                 "static void sk_runtime_exit(void) {",
                 "#ifdef SK_PARALLEL",
@@ -200,6 +209,7 @@ class CEmitter:
                 "}",
                 "",
                 "static void sk_runtime_error(const char *message) {",
+                '    (void)sk_sync_output();',
                 '    fprintf(stderr, "Sakust runtime error: %s\\n", message);',
                 "    sk_runtime_exit();",
                 "}",
@@ -257,14 +267,17 @@ class CEmitter:
             "}",
             "",
             "static void sk_print_int(int64_t value) {",
+            '    if (!sk_drain_output()) sk_runtime_error("could not write standard output");',
             '    printf("%lld\\n", (long long)value);',
             "}",
             "",
             "static void sk_print_float(double value) {",
+            '    if (!sk_drain_output()) sk_runtime_error("could not write standard output");',
             '    printf("%.15g\\n", value);',
             "}",
             "",
             "static void sk_print_bool(bool value) {",
+            '    if (!sk_drain_output()) sk_runtime_error("could not write standard output");',
             '    printf("%s\\n", value ? "true" : "false");',
             "}",
             "",
@@ -550,6 +563,12 @@ class CEmitter:
                 '}', '',
             ])
 
+        self.records = None
+        if ('std', 'json_record') in self.sources:
+            from .json_records import RecordEmitter
+            self.records = RecordEmitter(self, functions)
+            self.lines.extend(self.records.definitions())
+
         for function in functions:
             self._emit_function(function)
             self.lines.append("")
@@ -622,6 +641,8 @@ class CEmitter:
                 "    }",
             ]
         )
+        if self.buffer_output:
+            self.lines.extend(['#ifdef SK_FILE_OUTPUT', '    sk_output_regular = sk_fs_regular(stdout);', '#endif'])
         if self.stdin_window:
             self.lines.append('    const sk_root sk_input_roots = {' + self._program_roots() +
                               ', &sk_stdin_stream.window, sk_trace_string};')
@@ -657,6 +678,10 @@ class CEmitter:
             self.lines.extend(['#ifndef __wasi__', '    sk_parallel_shutdown();', '#endif'])
         if self.tasks:
             self.lines.append('    sk_task_shutdown();')
+        if self.buffer_output:
+            self.lines.extend(['#ifdef SK_FILE_OUTPUT',
+                               '    if (!sk_sync_output())',
+                               '        sk_runtime_error("could not flush standard output");', '#endif'])
         if self.stdin_reuse:
             self.lines.append('    free(sk_stdin_stream.spare);')
         self.lines.extend(['    sk_collect_heap(NULL);', '    sk_free_program_arguments();',
@@ -724,7 +749,10 @@ class CEmitter:
             # The caller's argument temporaries cover all immutable parameters.
             self.root = "sk_parent"
             self._line("sk_gc_poll(sk_parent);")
-        if function.module_path == ('std', 'task') and function.specialization_of:
+        if function.module_path == ('std', 'json_record') and function.specialization_of:
+            for line in self.records.wrapper(function):
+                self._line(line)
+        elif function.module_path == ('std', 'task') and function.specialization_of:
             name = function.specialization_of
             token = 'sk_v_job.sk_f_token.sk_f_id'
             if name == 'join':
@@ -1779,6 +1807,11 @@ class CEmitter:
                     if isinstance(arg, ast.CallExpr) and not arg.module_path and arg.name == "str":
                         arg = arg.arguments[0]
                 return f"sk_{expression.name}_{self._format_kind(arg.inferred_type)}({self._emit_expression(arg)})"
+            if (expression.name == 'join' and not expression.module_path and expression.resolved_name is None
+                    and isinstance(expression.arguments[0], ast.ArrayExpr)
+                    and 2 <= len(items := expression.arguments[0].elements) <= 16
+                    and any(self._json_quote(item) for item in items)):
+                return self._emit_json_join(items, expression.arguments[1])
             if expression.inferred_type == 'Bytes' and (transform := self.byte_plans.transform(expression)):
                 return self._emit_byte_transform(*transform)
             if (expression.name == 'bytes_from' and not expression.module_path
@@ -1794,6 +1827,10 @@ class CEmitter:
                 return self._emit_pipeline(expression, plan)
             values = []
             for i, arg in enumerate(self._value_arguments(expression)):
+                if (isinstance(arg, ast.ArrayExpr) and len(arg.elements) <= 16
+                        and self._borrows_literal(expression, i)):
+                    values.append(self._literal_argument(arg))
+                    continue
                 value = self._emit_expression(arg)
                 # Immediate array updates already have a checked, rooted variable.
                 if i != 0 or expression.module_path or expression.name not in ('push', 'pop', 'reserve'):
@@ -1801,6 +1838,69 @@ class CEmitter:
                 values.append(value)
             return self._call_with_values(expression, values)
         raise AssertionError(f"unhandled expression: {type(expression).__name__}")
+
+    @staticmethod
+    def _json_quote(node: ast.Expr) -> bool:
+        return (isinstance(node, ast.CallExpr) and node.resolved_module_path == ('std', 'json')
+                and node.resolved_name == 'quote')
+
+    def _emit_json_join(self, items: list[ast.Expr], separator: ast.Expr) -> str:
+        # Validate the size of each escaped field in source order. Keep the
+        # original owners rooted across later arguments and write all fields
+        # into a single allocation once the separator is available.
+        array = self._new_temp_name()
+        self._line(f'sk_json_part {array}[{len(items)}];')
+        for i, item in enumerate(items):
+            quoted = self._json_quote(item)
+            node = item.arguments[0] if quoted else item
+            outer = self.root
+            if (isinstance(node, ast.CallExpr) and node.name == 'str' and not node.module_path
+                    and node.resolved_name is None and self._format_kind(node.arguments[0].inferred_type) in ('int', 'float')):
+                arg = node.arguments[0]
+                buf = self._new_temp_name()
+                self._line(f'sk_number_buffer {buf};')
+                value = f'sk_format_{self._format_kind(arg.inferred_type)}(&{buf}, {self._emit_expression(arg)})'
+            else:
+                value = self._emit_expression(node)
+            helper = 'sk_json_quoted_part' if quoted else 'sk_json_plain_part'
+            self._line(f'{array}[{i}] = {helper}({value});')
+            self.root = outer
+            self._root_slot('String', f'{array}[{i}].text')
+        sep = self._capture(separator)
+        return f'sk_json_join({array}, {len(items)}, {sep})'
+
+    @staticmethod
+    def _borrows_literal(call: ast.CallExpr, index: int) -> bool:
+        # These immediate consumers never mutate the array, expose it in
+        # their result or save its address. SQLite cursors copy bindings.
+        # User functions, deferred calls and take_bytes must keep the usual
+        # managed, growable storage even for an empty literal.
+        if call.resolved_name is None:
+            return index == 0 and not call.module_path and call.name in ('join', 'bytes_from')
+        if call.resolved_module_path == ('std', 'binary'):
+            return index == 0 and call.resolved_name == 'join'
+        if call.resolved_module_path == ('std', 'sqlite_json'):
+            return call.resolved_name == 'write_lines' and index in (2, 3)
+        if call.resolved_module_path == ('std', 'sqlite'):
+            return index == {'exec': 2, 'query': 2, 'cursor': 2, 'execute': 1, 'restart': 1,
+                                 'compare_next': 1}.get(call.resolved_name)
+        return False
+
+    def _literal_argument(self, expr: ast.ArrayExpr) -> str:
+        # Evaluate left to right and root each element across later arguments.
+        # The view itself is stack storage and must never enter the GC roots.
+        element = expr.inferred_type[6:-1]
+        ctype = self._c_type(element)
+        values = [self._capture(item) for item in expr.elements]
+        slot = self._new_temp_name()
+        self._line(f'sk_array {slot} = {{0}};')
+        self._line(f'{slot}.element_size = sizeof({ctype});')
+        if values:
+            data = self._new_temp_name()
+            self._line(f"{ctype} {data}[] = {{{', '.join(values)}}};")
+            self._line(f'{slot}.data = (unsigned char *){data};')
+            self._line(f'{slot}.length = {slot}.capacity = {len(values)};')
+        return '&' + slot
 
     def _emit_pipeline(self, call, plan, *, packed=False):
         # Evaluate the source once. Each lambda captures the lexical slots
@@ -2131,7 +2231,7 @@ class CEmitter:
             self._line(operation + ';')
             return value
         if name == 'flush_stdout':
-            return '(fflush(stdout) ? sk_runtime_error("could not flush standard output") : (void)0)'
+            return '((!sk_drain_output() || fflush(stdout)) ? sk_runtime_error("could not flush standard output") : (void)0)'
         if name == 'assert':
             line, column = self.source.location(call.name_span.start)
             values = [*values, self._c_string(f'{self.source_label}:{line}:{column}')]

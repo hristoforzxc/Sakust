@@ -162,6 +162,10 @@ static void sk_parallel_shutdown(void) {
 static sk_array *sk_parallel_map(const sk_array *input, int64_t workers, sk_transform apply,
                                  size_t size, sk_trace trace) {
     if (workers < 1 || workers > SK_WORKERS) sk_runtime_error("parallel_map workers must be in 1..64");
+#ifdef SK_FILE_OUTPUT
+    // A failed worker uses _Exit without running the caller's exit handlers.
+    if (sk_output_used && !sk_sync_output()) sk_runtime_error("could not flush standard output");
+#endif
     sk_array *out = sk_array_make(size, trace, 0);
     if (!input->length) return out;
     sk_array_reserve(out, sk_array_len(input));

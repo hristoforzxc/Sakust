@@ -103,6 +103,11 @@ static sk_sqlite_OpenResult sk_sqlite_connect(sk_string path, int64_t timeout, i
     // A Sakust slice need not have a terminator at its logical end.
     // Only the explicit temporary constructor can ask SQLite for an empty name.
     sk_string name = temporary ? SK_LITERAL("") : sk_copy_text(path);
+    // Only this task can use the connection. Its statements and aliases
+    // live in the same thread-local registry and never cross a worker join.
+#ifndef SK_SQLITE_SERIALIZED
+    flags |= SQLITE_OPEN_NOMUTEX;
+#endif
     int rc = sqlite3_open_v2(name.data, &db, flags, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_busy_timeout(db, (int)timeout);
     if (rc == SQLITE_OK) rc = sqlite3_exec(db, "PRAGMA foreign_keys = ON", NULL, NULL, NULL);
@@ -168,7 +173,14 @@ static sk_sqlite_Status sk_sqlite_close(sk_sqlite_Database handle) {
     return sk_sqlite_ok();
 }
 
-static int sk_sqlite_bind(sqlite3_stmt *stmt, int index, const sk_sqlite_Value *v) {
+// Synchronous calls finish or clear all bindings before the next GC safe
+// point. Only a retained cursor needs SQLite-owned copies of its inputs.
+#if defined(SK_SQLITE_COPY_INPUT) || defined(SK_LIBRARY)
+#define SK_SQLITE_BORROW false
+#else
+#define SK_SQLITE_BORROW true
+#endif
+static int sk_sqlite_bind(sqlite3_stmt *stmt, int index, const sk_sqlite_Value *v, bool borrow) {
     sk_string kind = v->sk_f_kind;
     if (sk_equal(kind, SK_LITERAL("integer"))) return sqlite3_bind_int64(stmt, index, v->sk_f_i);
     if (sk_equal(kind, SK_LITERAL("real"))) {
@@ -179,12 +191,12 @@ static int sk_sqlite_bind(sqlite3_stmt *stmt, int index, const sk_sqlite_Value *
     if (sk_equal(kind, SK_LITERAL("text"))) {
         sk_string s = v->sk_f_text;
         if (s.length > INT_MAX) return SQLITE_TOOBIG;
-        return sqlite3_bind_text(stmt, index, s.data, (int)s.length, SQLITE_TRANSIENT);
+        return sqlite3_bind_text(stmt, index, s.data, (int)s.length, borrow ? SQLITE_STATIC : SQLITE_TRANSIENT);
     }
     if (sk_equal(kind, SK_LITERAL("blob"))) {
         sk_string s = v->sk_f_bytes;
         if (s.length > INT_MAX) return SQLITE_TOOBIG;
-        return sqlite3_bind_blob(stmt, index, s.data, (int)s.length, SQLITE_TRANSIENT);
+        return sqlite3_bind_blob(stmt, index, s.data, (int)s.length, borrow ? SQLITE_STATIC : SQLITE_TRANSIENT);
     }
     return SQLITE_MISMATCH;
 }
@@ -206,20 +218,20 @@ static sk_sqlite_Status sk_sqlite_prepare(sqlite3 *db, sk_string sql, bool query
     return sk_sqlite_ok();
 }
 
-static sk_sqlite_Status sk_sqlite_bind_all(sqlite3_stmt *stmt, sk_array *params) {
+static sk_sqlite_Status sk_sqlite_bind_all(sqlite3_stmt *stmt, sk_array *params, bool borrow) {
     if ((size_t)sqlite3_bind_parameter_count(stmt) != params->length)
         return sk_sqlite_error(SQLITE_RANGE, "wrong SQL parameter count");
     sk_array_check_element_size(params, sizeof(sk_sqlite_Value));
     const sk_sqlite_Value *values = (const sk_sqlite_Value *)params->data;
     for (size_t i = 0; i < params->length; ++i) {
-        int rc = sk_sqlite_bind(stmt, (int)i + 1, &values[i]);
+        int rc = sk_sqlite_bind(stmt, (int)i + 1, &values[i], borrow);
         if (rc != SQLITE_OK) return sk_sqlite_error(rc, sqlite3_errstr(rc));
     }
     return sk_sqlite_ok();
 }
 
 static sk_sqlite_Status sk_sqlite_run(sqlite3_stmt *stmt, sk_array *params) {
-    sk_sqlite_Status status = sk_sqlite_bind_all(stmt, params);
+    sk_sqlite_Status status = sk_sqlite_bind_all(stmt, params, SK_SQLITE_BORROW);
     if (!status.sk_f_ok) return status;
     int rc = sqlite3_step(stmt);
     if (rc != SQLITE_DONE) return sk_sqlite_error(rc, sqlite3_errmsg(sqlite3_db_handle(stmt)));
@@ -243,7 +255,7 @@ static sk_sqlite_PrepareResult sk_sqlite_register(sk_sqlite_Database handle, sk_
     sk_sqlite_entry *entry = *sk_sqlite_find(handle);
     sqlite3_stmt *stmt = NULL;
     sk_sqlite_Status status = sk_sqlite_prepare(entry ? entry->db : NULL, sql, bindings != NULL, &stmt);
-    if (status.sk_f_ok && bindings) status = sk_sqlite_bind_all(stmt, bindings);
+    if (status.sk_f_ok && bindings) status = sk_sqlite_bind_all(stmt, bindings, false);
     if (status.sk_f_ok && entry->serial == INT64_MAX)
         status = sk_sqlite_error(SQLITE_FULL, "SQLite statement counter exhausted");
     sk_sqlite_command *item = NULL;
@@ -297,7 +309,14 @@ static sk_sqlite_Status sk_sqlite_execute(sk_sqlite_Statement handle, sk_array *
     int rc = sqlite3_reset(stmt);
     if (status.sk_f_ok && rc != SQLITE_OK) status = sk_sqlite_error(rc, sqlite3_errmsg(sqlite3_db_handle(stmt)));
     rc = sqlite3_clear_bindings(stmt);
-    if (status.sk_f_ok && rc != SQLITE_OK) status = sk_sqlite_error(rc, sqlite3_errstr(rc));
+    if (rc != SQLITE_OK) {
+        // A command that could not release borrowed values cannot be reused.
+        sk_sqlite_command *dead = *slot;
+        *slot = dead->next;
+        sqlite3_finalize(stmt);
+        free(dead);
+        if (status.sk_f_ok) status = sk_sqlite_error(rc, sqlite3_errstr(rc));
+    }
     return status;
 }
 
@@ -329,7 +348,7 @@ static sk_sqlite_Status sk_sqlite_restart(sk_sqlite_Cursor cursor, sk_array *par
     int clear = sqlite3_clear_bindings(item->stmt);
     if (rc != SQLITE_OK) return sk_sqlite_error(rc, sqlite3_errstr(rc));
     if (clear != SQLITE_OK) return sk_sqlite_error(clear, sqlite3_errstr(clear));
-    sk_sqlite_Status status = sk_sqlite_bind_all(item->stmt, params);
+    sk_sqlite_Status status = sk_sqlite_bind_all(item->stmt, params, false);
     if (status.sk_f_ok) item->state = SK_SQL_READING;
     else sqlite3_clear_bindings(item->stmt);
     return status;
@@ -342,9 +361,15 @@ static sk_array *sk_sqlite_values(void) {
 static sk_sqlite_Status sk_sqlite_row(sqlite3_stmt *stmt, sk_array *row) {
     int cols = sqlite3_column_count(stmt);
     sk_array_reserve(row, cols);
+    sk_sqlite_Value *cells = (sk_sqlite_Value *)row->data;
+    // SQLite column pointers are valid until the next step, reset or finalize.
+    // Gather short fields only; one retained key must not pin a large blob.
+    sk_string *fields[16];
+    size_t count = 0, used = 0;
     for (int i = 0; i < cols; ++i) {
         sk_sqlite_Value value = {SK_LITERAL("null"), 0, 0.0, SK_LITERAL(""), SK_LITERAL("")};
         int type = sqlite3_column_type(stmt, i);
+        bool deferred = false;
         if (type == SQLITE_INTEGER) {
             value.sk_f_kind = SK_LITERAL("integer");
             value.sk_f_i = sqlite3_column_int64(stmt, i);
@@ -364,45 +389,106 @@ static sk_sqlite_Status sk_sqlite_row(sqlite3_stmt *stmt, sk_array *row) {
                 if (memchr(s.data, 0, n) || !sk_valid_utf8(s.data, n))
                     return sk_sqlite_error(SQLITE_MISMATCH, "SQLite text must be UTF-8 without NUL");
                 value.sk_f_kind = SK_LITERAL("text");
-                value.sk_f_text = sk_copy_text(s);
+                value.sk_f_text = s;
             } else {
                 value.sk_f_kind = SK_LITERAL("blob");
-                value.sk_f_bytes = sk_copy_bytes(s);
+                value.sk_f_bytes = s;
             }
+            sk_string *field = type == SQLITE_TEXT ? &value.sk_f_text : &value.sk_f_bytes;
+            if (!n) *field = SK_LITERAL("");
+            else if (n <= 4096 - used && count < 16) {
+                used += n;
+                deferred = true;
+            } else *field = sk_copy_bytes(s);
         }
-        sk_array_push(row, &value, sizeof(value));
+        cells[i] = value;
+        if (deferred) fields[count++] = type == SQLITE_TEXT ? &cells[i].sk_f_text : &cells[i].sk_f_bytes;
     }
+    if (count) {
+        sk_buffer *block = sk_text_buffer(used);
+        size_t pos = 0;
+        for (size_t j = 0; j < count; ++j) {
+            sk_string *field = fields[j];
+            memcpy(block->data + pos, field->data, field->length);
+            field->data = block->data + pos;
+            field->owner = &block->header;
+            pos += field->length;
+        }
+        sk_publish(block, used, used);
+    }
+    row->length = (size_t)cols;
     return sk_sqlite_ok();
 }
 
-static sk_sqlite_Row sk_sqlite_next(sk_sqlite_Cursor cursor) {
-    sk_sqlite_command **slot = sk_sqlite_lookup(cursor.sk_f_token, true);
-    sk_array *values = sk_sqlite_values();
-    sk_sqlite_Status status = sk_sqlite_ok();
-    bool done = false;
-    if (!slot) status = sk_sqlite_error(SQLITE_MISUSE, "closed SQLite cursor");
-    else {
-        sk_sqlite_command *item = *slot;
-        if (item->state == SK_SQL_DONE) done = true;
-        else if (item->state == SK_SQL_FAILED)
-            status = sk_sqlite_error(SQLITE_MISUSE, "SQLite cursor must be restarted");
-        else {
-            int rc = sqlite3_step(item->stmt);
-            if (rc == SQLITE_ROW) status = sk_sqlite_row(item->stmt, values);
-            else if (rc == SQLITE_DONE) done = true;
-            else status = sk_sqlite_error(rc, sqlite3_errmsg(sqlite3_db_handle(item->stmt)));
-            if (done || !status.sk_f_ok) {
-                // End the read snapshot even when conversion of a column failed.
-                // Never step past DONE: some SQLite builds implicitly restart.
-                rc = sqlite3_reset(item->stmt);
-                if (status.sk_f_ok && rc != SQLITE_OK) status = sk_sqlite_error(rc, sqlite3_errstr(rc));
-                sqlite3_clear_bindings(item->stmt);
-                item->state = status.sk_f_ok ? SK_SQL_DONE : SK_SQL_FAILED;
-                if (!status.sk_f_ok) sk_array_clear(values);
-            }
+// Compare without retaining SQLite column pointers or copying the row.
+// Byte equality with a Sakust string already proves well-formed UTF-8.
+static sk_sqlite_Status sk_sqlite_compare_row(sqlite3_stmt *stmt, const sk_array *expected, bool *equal) {
+    sk_array_check_element_size(expected, sizeof(sk_sqlite_Value));
+    const sk_sqlite_Value *cells = (const sk_sqlite_Value *)expected->data;
+    int cols = sqlite3_column_count(stmt);
+    if (expected->length != (size_t)cols) return sk_sqlite_ok();
+    for (int i = 0; i < cols; ++i) {
+        int type = sqlite3_column_type(stmt, i);
+        const sk_sqlite_Value *v = cells + i;
+        if (type == SQLITE_INTEGER) {
+            if (!sk_equal(v->sk_f_kind, SK_LITERAL("integer")) || sqlite3_column_int64(stmt, i) != v->sk_f_i)
+                return sk_sqlite_ok();
+        } else if (type == SQLITE_FLOAT) {
+            if (!sk_equal(v->sk_f_kind, SK_LITERAL("real")) || sqlite3_column_double(stmt, i) != v->sk_f_f)
+                return sk_sqlite_ok();
+        } else if (type == SQLITE_NULL) {
+            if (!sk_equal(v->sk_f_kind, SK_LITERAL("null"))) return sk_sqlite_ok();
+        } else {
+            bool text = type == SQLITE_TEXT;
+            if (!sk_equal(v->sk_f_kind, text ? SK_LITERAL("text") : SK_LITERAL("blob"))) return sk_sqlite_ok();
+            const void *p = text ? (const void *)sqlite3_column_text(stmt, i) : sqlite3_column_blob(stmt, i);
+            if (!p && (text || sqlite3_errcode(sqlite3_db_handle(stmt)) == SQLITE_NOMEM))
+                return sk_sqlite_error(SQLITE_NOMEM, "cannot read SQLite value");
+            size_t n = (size_t)sqlite3_column_bytes(stmt, i);
+            sk_string s = text ? v->sk_f_text : v->sk_f_bytes;
+            if (n != s.length || (n && memcmp(p, s.data, n))) return sk_sqlite_ok();
         }
     }
+    *equal = true;
+    return sk_sqlite_ok();
+}
+
+static sk_sqlite_Status sk_sqlite_advance(sk_sqlite_Cursor cursor, sk_array *values,
+        const sk_array *expected, bool *equal, bool *done) {
+    sk_sqlite_command **slot = sk_sqlite_lookup(cursor.sk_f_token, true);
+    if (!slot) return sk_sqlite_error(SQLITE_MISUSE, "closed SQLite cursor");
+    sk_sqlite_command *item = *slot;
+    if (item->state == SK_SQL_DONE) { *done = true; return sk_sqlite_ok(); }
+    if (item->state == SK_SQL_FAILED) return sk_sqlite_error(SQLITE_MISUSE, "SQLite cursor must be restarted");
+    int rc = sqlite3_step(item->stmt);
+    sk_sqlite_Status status = sk_sqlite_ok();
+    if (rc == SQLITE_ROW) {
+        status = expected ? sk_sqlite_compare_row(item->stmt, expected, equal) : sk_sqlite_row(item->stmt, values);
+        if (status.sk_f_ok) return status;
+    } else if (rc == SQLITE_DONE) *done = true;
+    else status = sk_sqlite_error(rc, sqlite3_errmsg(sqlite3_db_handle(item->stmt)));
+    // End the read snapshot even when conversion of a column failed. Never
+    // step past DONE: some SQLite builds implicitly restart at that point.
+    rc = sqlite3_reset(item->stmt);
+    if (status.sk_f_ok && rc != SQLITE_OK) status = sk_sqlite_error(rc, sqlite3_errstr(rc));
+    sqlite3_clear_bindings(item->stmt);
+    item->state = status.sk_f_ok ? SK_SQL_DONE : SK_SQL_FAILED;
+    return status;
+}
+
+static sk_sqlite_Row sk_sqlite_next(sk_sqlite_Cursor cursor) {
+    sk_array *values = sk_sqlite_values();
+    bool done = false;
+    sk_sqlite_Status status = sk_sqlite_advance(cursor, values, NULL, NULL, &done);
+    if (!status.sk_f_ok) sk_array_clear(values);
     sk_sqlite_Row result = {status.sk_f_ok, done && status.sk_f_ok, values, status.sk_f_code, status.sk_f_error};
+    return result;
+}
+
+static sk_sqlite_Comparison sk_sqlite_compare_next(sk_sqlite_Cursor cursor, sk_array *expected) {
+    bool done = false, equal = false;
+    sk_sqlite_Status status = sk_sqlite_advance(cursor, NULL, expected, &equal, &done);
+    sk_sqlite_Comparison result = {status.sk_f_ok, done && status.sk_f_ok, equal, status.sk_f_code, status.sk_f_error};
     return result;
 }
 
@@ -414,7 +500,7 @@ static sk_sqlite_Result sk_sqlite_query(sk_sqlite_Database handle, sk_string sql
     sk_array *rows = sk_array_make(sizeof(sk_array *), sk_trace_array, 0);
     sk_sqlite_Status status = max_rows < 0 ? sk_sqlite_error(SQLITE_RANGE, "negative row limit")
                                              : sk_sqlite_prepare(db, sql, true, &stmt);
-    if (status.sk_f_ok) status = sk_sqlite_bind_all(stmt, params);
+    if (status.sk_f_ok) status = sk_sqlite_bind_all(stmt, params, SK_SQLITE_BORROW);
     while (status.sk_f_ok) {
         int rc = sqlite3_step(stmt);
         if (rc == SQLITE_DONE) break;

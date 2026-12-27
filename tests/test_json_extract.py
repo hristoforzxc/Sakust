@@ -125,6 +125,76 @@ class ExtractTests(unittest.TestCase):
             pairs += [('', f'[{obj},{obj}]'), ('/0', f'[{obj},{obj[:-1]},"0":0}}]')]
         self.compare(pairs)
 
+    def test_cached_document_validates_every_scalar_key_path_and_suffix(self):
+        # Consecutive documents share delimiters, including a member name
+        # encoded with an escape, but never rely on constant scalar types.
+        def line(a, b, c):
+            return (r' { "\u0061/b": [ ' + a + ', {"~":' + b + '} ], "tail":' + c + ' } ')
+
+        path = '/a~1b/1/~0'
+        values = ['0', '1e400', '-0.00e+2', 'false', 'true', 'null', '""', '"🥝"',
+                  r'"a\u002fb"', r'"\\\""', r'"\uD83D\uDE03"', r'"a\/b"', r'"\b\f\t\n\r"']
+        pairs = [(path, line(a, b, a)) for a in values for b in values]
+        seed = line('22', '"data"', 'null')
+        wrong = ['-', '1.', '00', '-2e', '1e+', 'trux', 'fals', 'nul', '"', '"\t"',
+                 r'"\h"', r'"\u0000"', r'"\ud801"', r'"\ud801\u000f"', '{]', '[}', '']
+        # The first extraction of each mutation must follow a successful
+        # replay, even after the previous case triggered a retry cooldown.
+        mutations = [seed[:i] for i in range(len(seed))]
+        mutations += [seed[:i] + '?' + seed[i+1:] for i in range(len(seed))]
+        mutations += [seed + 'x', seed + '0', seed.replace('tail', 'a/b'),
+                      seed.replace('tail', r'\u0061\/b'), seed.replace('tail', 'tall'),
+                      seed.replace('"~"', '"/"'), seed.replace('"data"', '[1,2]'),
+                      seed.replace('"data"', '{ "k": true }'),
+                      '{"tail":1,"a/b":[true,{"~":"order"}]}']
+        for value in wrong:
+            mutations.extend((line(value, '0', '0'), line('0', value, '0'), line('0', '0', value)))
+        for doc in mutations:
+            pairs.extend([(path, seed)] * 2 + [(path, doc)])
+        for other in ['/tail', '/a~1b/0', '/a~1b/1/~1', '/a~1b/1/~2', '/a~1b/1', '/', '', 'bad']:
+            pairs.extend([(path, seed), (other, seed), (other, seed + '!')])
+        expected = self.compare(pairs)
+        # The uncached native selector is an independent reference for exact
+        # success offsets. The Sakust tree parser above checks error priority.
+        c, exe = self.root / 'uncached.c', self.root / 'uncached.exe'
+        c.write_text('#define SK_JSON_NO_SHAPE 1\n' + self.app.emit_c(), 'ascii')
+        self.app.link(c, exe, 'native', ())
+        self.assertEqual(self.compare(pairs, [exe]), expected)
+
+    def test_layout_limits_and_reused_storage(self):
+        pairs = []
+        for size in (1, 2, 3, 4, 7, 8, 15, 16, 17, 191, 192, 193, 1535, 1536, 1537):
+            key = 'k' * size
+            for count in (1, 95, 96, 97):
+                doc = '{"' + key + '":[' + ','.join(['1'] * count) + ']}'
+                path = '/' + key + '/0'
+                pairs += [(path, doc), (path, doc.replace('1', '2')),
+                          (path, doc.replace('k', 'q', 1)), (path, doc[:-1])]
+        # Force input block reuse. Both pointer and value must belong to
+        # this call even after crossing a GC safe point and a refill.
+        pairs += [('/v', '{"v":' + str(i) + ',"comment":"' + 'x' * (i % 250) + '"}') for i in range(4200)]
+        self.assertEqual(self.compare(pairs)[-1], '5 4199')
+
+    def test_scalar_projection_in_workers_and_after_reordered_or_invalid_rows(self):
+        exe = build_executable(compile_source_file(ROOT / 'examples/jsonl_select.sak'), self.root / 'multi.exe')
+        records, expected = [], []
+        for i in range(3081):
+            value = [False, None, '🙂 / ' + str(i), i][i % 4]
+            row = {'seq': i, 'v': value, 'tail': True}
+            if i % 523 == 0:
+                row = dict(reversed(list(row.items())))
+            records.append(json.dumps(row, ensure_ascii=True, separators=(',', ':')))
+            expected.append(json.dumps(value, ensure_ascii=False))
+        wire = ('\n'.join(records) + '\n').encode()
+        want = ('\n'.join(expected) + '\n').encode()
+        for count in ('1', '2', '4', '16'):
+            for tail in [b'', b'{"seq":7,"v":false,"tail":1e+}\n{"v":3}\n']:
+                result = subprocess.run([exe, count, '/v'], input=wire + tail, capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, int(bool(tail)), result.stderr)
+                self.assertEqual(result.stdout, want)
+                error = b'line 3082: JSON byte 29: expected exponent digits\n' if tail else b''
+                self.assertEqual(result.stderr, error)
+
     def test_compact_spelling_of_all_escapes_and_original_whitespace(self):
         text = ''.join(chr(i) for i in range(1, 256)) + ' ☃ Привет 🦁 '
         value = {text: [text, True, -1.25, {}, [], 'a  b  c']}
@@ -189,7 +259,8 @@ class ExtractTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which(os.environ.get('SAKUST_ZIG', 'zig')) and shutil.which('node'), 'WASI')
     def test_borrowed_views_and_skipped_errors_in_wasi(self):
         module = build_executable(self.app, self.root / 'extract.wasm', target='wasm32-wasi')
-        pairs = [('/a/2', '{"a":[1,2,"🐈"]}'), ('/no', '[1]'), ('bad', '[1,]'),
+        pairs = [('/a/2', '{"a":[1,2,"🐈"]}'), ('/a/2', '{"a":[false,"x",0]}'),
+                 ('/a/2', '{"a":[false,"x",true],"a":0}'), ('/no', '[1]'), ('bad', '[1,]'),
                  ('/0' * 64, '[' * 64 + 'false' + ']' * 64), ('/a', r'{"a":1,"b":"\ud800"}')]
         self.assertEqual(self.compare(pairs, ['node', '--no-warnings', ROOT / 'tests/wasi.cjs', module]),
                          self.compare(pairs))

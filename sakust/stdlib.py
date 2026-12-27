@@ -12,20 +12,26 @@ NATIVE_MODULES = {
     ('std', 'csv_stream'): (None, None),  # borrows the std.fs cursor
     ('std', 'http'): ('winhttp', 'curl'),
     ('std', 'json'): (None, None),
+    ('std', 'json_record'): (None, None),
+    ('std', 'json_stream'): (None, None),
     ('std', 'scan'): (None, None),
     ('std', 'search'): (None, None),
     ('std', 'server'): ('ws2_32', None),
     ('std', 'sqlite'): ('winsqlite3', 'sqlite3'),
+    ('std', 'sqlite_json'): (None, None),  # uses std.sqlite, std.json and std.fs
     ('std', 'task'): (None, None),
     ('std', 'time'): (None, None),
 }
 
 # These use only memory owned by the guest, including in the browser.
-PORTABLE_MODULES = frozenset({('std', 'binary'), ('std', 'bits'), ('std', 'json'), ('std', 'scan'), ('std', 'search')})
+PORTABLE_MODULES = frozenset({('std', 'binary'), ('std', 'bits'), ('std', 'json'),
+                              ('std', 'json_record'), ('std', 'scan'), ('std', 'search')})
 WASI_MODULES = PORTABLE_MODULES | frozenset({
-    ('std', 'dir'), ('std', 'env'), ('std', 'fs'), ('std', 'csv_stream'), ('std', 'time'),
+    ('std', 'dir'), ('std', 'env'), ('std', 'fs'), ('std', 'csv_stream'), ('std', 'json_stream'), ('std', 'time'),
 })
-WORKER_MODULES = PORTABLE_MODULES | frozenset({('std', 'dir'), ('std', 'http'), ('std', 'time')})
+WORKER_MODULES = PORTABLE_MODULES | frozenset({
+    ('std', 'dir'), ('std', 'http'), ('std', 'json_stream'), ('std', 'time'),
+})
 SERIAL_HANDLES = frozenset({
     'std.fs.Reader', 'std.fs.Writer', 'std.sqlite.Database', 'std.sqlite.Statement', 'std.sqlite.Cursor',
     'std.server.Listener', 'std.server.Request', 'std.task.Task',

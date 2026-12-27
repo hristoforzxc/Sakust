@@ -1,0 +1,10 @@
+import std.json;
+import std.result;
+
+// Use exact struct field names. Missing or null Option fields become None.
+// Unknown fields are validated and skipped. All other fields are required.
+pub extern func decode<T>(source: String) -> std.result.Result<T, String>;
+
+// Compact JSON in declaration order. None becomes null. Cyclic or overly
+// deep data and non-finite Float values produce Err instead of invalid JSON.
+pub extern func encode<T>(value: T) -> std.result.Result<String, String>;

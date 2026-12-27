@@ -417,6 +417,17 @@ func merge(db: std.sqlite.Database, owner: String) -> std.result.Result<Bool, St
     }
     // Replay identical records without overwriting local read state. A key
     // with different content still reaches the UNIQUE constraint.
+    var filter = "";
+    if !inbox.store.empty_history(db) {
+        filter = """
+            WHERE NOT EXISTS (
+                SELECT 1 FROM messages m WHERE m.key=a.key AND m.chat=a.chat AND m.who=a.who
+                AND m.body=a.body AND m.stamp=a.stamp AND m.mine=a.mine
+            )
+        """;
+    }
+    // Reading the destination inside INSERT SELECT forces SQLite to stage
+    // the rows again. For a new history, stream directly from tg_messages.
     let written = std.sqlite.exec(db, """
         WITH incoming AS (
             SELECT t.rowid AS seq,c.key||'_'||t.msg AS key,c.key AS chat,t.who,t.body,t.stamp,
@@ -425,11 +436,7 @@ func merge(db: std.sqlite.Database, owner: String) -> std.result.Result<Bool, St
         )
         INSERT INTO messages(key,chat,who,body,stamp,mine,unread)
         SELECT a.key,a.chat,a.who,a.body,a.stamp,a.mine,0 FROM incoming a
-        WHERE NOT EXISTS (
-            SELECT 1 FROM messages m WHERE m.key=a.key AND m.chat=a.chat AND m.who=a.who
-            AND m.body=a.body AND m.stamp=a.stamp AND m.mine=a.mine
-        ) ORDER BY a.seq
-    """, [std.sqlite.text(owner)]);
+    """ + " " + filter + " ORDER BY a.seq", [std.sqlite.text(owner)]);
     if written.code == 19 {
         return ::Err("conflicting Telegram record");
     }

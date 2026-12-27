@@ -17,10 +17,15 @@ typedef char sk_fs_char;
 #define sk_fs_unlink unlink
 #endif
 
+#ifndef SK_FS_WRITE_BYTES
+#define SK_FS_WRITE_BYTES 65536
+#endif
+
 typedef struct sk_fs_entry {
     int64_t id;
     sk_stream stream;
-    bool failed;
+    bool failed, started;
+    char *write_buffer;
     sk_fs_char *target, *scratch;
     struct sk_fs_entry *next;
 } sk_fs_entry;
@@ -50,6 +55,7 @@ SK_INLINE sk_fs_entry *sk_fs_reader(sk_fs_Reader reader) {
 
 static void sk_fs_free(sk_fs_entry *e) {
     free(e->stream.spare);
+    free(e->write_buffer);
     free(e->target);
     free(e->scratch);
     free(e);
@@ -257,6 +263,21 @@ static sk_fs_StageResult sk_fs_stage(sk_string path) {
 static sk_fs_Status sk_fs_write(sk_fs_Writer writer, sk_string data) {
     sk_fs_entry *e = *sk_fs_find(writer.sk_f_token.sk_f_id, true);
     if (!e) return sk_fs_status(SK_LITERAL("closed file handle"));
+#if !defined(__wasi__) && !defined(SK_FS_DEFAULT_WRITER)
+    // Select a buffer once, before any operation on the new stream. Large
+    // binary writes already bypass stdio's small buffer. Keep the storage
+    // alive until fclose, including the error, discard and shutdown paths.
+    if (!e->started) {
+        e->started = true;
+        if (data.length < 4096) {
+            e->write_buffer = malloc(SK_FS_WRITE_BYTES);
+            if (e->write_buffer && setvbuf(e->stream.file, e->write_buffer, _IOFBF, SK_FS_WRITE_BYTES)) {
+                free(e->write_buffer);
+                e->write_buffer = NULL;
+            }
+        }
+    }
+#endif
     if (e->failed || fwrite(data.data, 1, data.length, e->stream.file) != data.length || ferror(e->stream.file)) {
         e->failed = true;
         return sk_fs_status(SK_LITERAL("could not write temporary file"));

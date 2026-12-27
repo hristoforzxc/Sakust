@@ -22,6 +22,8 @@ NONALLOCATING_NATIVE = frozenset({
     *((('std', 'binary'), prefix + name) for prefix in ('', 'get_', 'put_') for name in (
         'u16le', 'u16be', 'u32le', 'u32be', 'i16le', 'i16be', 'i32le', 'i32be', 'i64le', 'i64be',
     )),
+    (('std', 'json'), 'remember_tree'),
+    (('std', 'json_stream'), 'scan'),
     (('std', 'search'), 'byte'), (('std', 'search'), 'find_bytes'),
     (('std', 'scan'), 'integer'), (('std', 'scan'), 'integer_field'),
 })

@@ -89,33 +89,45 @@ static uint32_t sk_json_decode(sk_string s, size_t *cursor, sk_json_Token *error
     return cp;
 }
 
-// Only strings with escapes need storage. Find the closing delimiter first,
-// bounding the allocation by the raw token rather than the rest of the file.
-static sk_json_Token sk_json_unescape(sk_string s, size_t begin, size_t first) {
-    size_t end = first;
-    while (end < s.length && s.data[end] == '\\' && s.length - end >= 2)
-        end = sk_json_run(s, end + 2);
-    size_t capacity = end - begin;
-    sk_buffer *b = sk_text_buffer(capacity);
+// Unescaping never expands the input. The caller owns the destination until
+// it has checked the closing quote and can publish the complete string.
+static sk_json_Token sk_json_unescape_into(sk_string s, size_t begin, size_t first, char *dst) {
     size_t n = first - begin;
-    if (n) memcpy(b->data, s.data + begin, n);
+    if (n) memcpy(dst, s.data + begin, n);
     size_t i = first;
     while (i < s.length && s.data[i] == '\\') {
         sk_json_Token error;
         uint32_t cp = sk_json_decode(s, &i, &error);
-        if (!cp) { free(b); return error; }
-        n += sk_encode_scalar(b->data + n, cp);
+        if (!cp) return error;
+        n += sk_encode_scalar(dst + n, cp);
         size_t next = sk_json_run(s, i);
-        if (next > i) memcpy(b->data + n, s.data + i, next - i);
+        if (next > i) memcpy(dst + n, s.data + i, next - i);
         n += next - i;
         i = next;
     }
     if (i == s.length || s.data[i] != '"') {
-        free(b);
         return sk_json_bad(i, i == s.length ? SK_LITERAL("unterminated string")
                                             : SK_LITERAL("unescaped control character"));
     }
-    sk_json_Token token = {sk_publish(b, n, capacity), (int64_t)(i + 1), SK_LITERAL("")};
+    sk_json_Token token = {sk_view(dst, n), (int64_t)(i + 1), SK_LITERAL("")};
+    return token;
+}
+
+// Only strings with escapes need storage. Find the closing delimiter first,
+// bounding the allocation by the raw token rather than the rest of the file.
+static size_t sk_json_escape_bound(sk_string s, size_t begin, size_t first) {
+    size_t end = first;
+    while (end < s.length && s.data[end] == '\\' && s.length - end >= 2)
+        end = sk_json_run(s, end + 2);
+    return end - begin;
+}
+
+static sk_json_Token sk_json_unescape(sk_string s, size_t begin, size_t first) {
+    size_t capacity = sk_json_escape_bound(s, begin, first);
+    sk_buffer *b = sk_text_buffer(capacity);
+    sk_json_Token token = sk_json_unescape_into(s, begin, first, b->data);
+    if (token.sk_f_error.length) free(b);
+    else token.sk_f_data = sk_publish(b, token.sk_f_data.length, capacity);
     return token;
 }
 
@@ -155,13 +167,35 @@ static char *sk_json_encode_escape(char *dst, char byte) {
     return dst;
 }
 
-static sk_string sk_json_quote(sk_string s) {
+// A quoted field borrows the current string until the final copy. Plain
+// parts have first == SIZE_MAX. No pointer escapes the enclosing expression.
+typedef struct {
+    sk_string text;
+    size_t first, length;
+} sk_json_part;
+
+SK_INLINE sk_json_part sk_json_plain_part(sk_string s) {
+    sk_json_part part = {s, SIZE_MAX, s.length};
+    return part;
+}
+
+SK_INLINE sk_json_part sk_json_quoted_part(sk_string s) {
     size_t first = sk_json_run(s, 0);
     size_t length = sk_concat_length(s.length, 2);
     for (size_t i = first; i < s.length; i = sk_json_run(s, i + 1))
         length = sk_concat_length(length, sk_json_escape(s.data[i]) ? 1 : 5);
-    sk_buffer *b = sk_text_buffer(length);
-    char *dst = b->data;
+    if (length >= SIZE_MAX - sizeof(sk_buffer)) sk_runtime_error("String is too long");
+    sk_json_part part = {s, first, length};
+    return part;
+}
+
+static char *sk_json_write_part(char *dst, sk_json_part part) {
+    sk_string s = part.text;
+    size_t first = part.first;
+    if (first == SIZE_MAX) {
+        if (s.length) memcpy(dst, s.data, s.length);
+        return dst + s.length;
+    }
     *dst++ = '"';
     if (first) memcpy(dst, s.data, first);
     dst += first;
@@ -173,6 +207,96 @@ static sk_string sk_json_quote(sk_string s) {
         i = next;
     }
     *dst = '"';
+    return dst + 1;
+}
+
+static sk_string sk_json_quote(sk_string s) {
+    sk_json_part part = sk_json_quoted_part(s);
+    sk_buffer *b = sk_text_buffer(part.length);
+    sk_json_write_part(b->data, part);
+    return sk_publish(b, part.length, part.length);
+}
+
+// Compute the aggregate size only after the separator has been evaluated,
+// with exactly the checked arithmetic of join. At least two parts are present.
+static sk_string sk_json_join(const sk_json_part *parts, size_t count, sk_string sep) {
+    int64_t length = sk_mul((int64_t)count - 1, sk_len(sep));
+    for (size_t i = 0; i < count; ++i) length = sk_add(length, (int64_t)parts[i].length);
+    sk_buffer *b = sk_text_buffer((uint64_t)length);
+    char *dst = b->data;
+    for (size_t i = 0; i < count; ++i) {
+        if (i && sep.length) {
+            memcpy(dst, sep.data, sep.length);
+            dst += sep.length;
+        }
+        dst = sk_json_write_part(dst, parts[i]);
+    }
+    return sk_publish(b, (size_t)length, (size_t)length);
+}
+
+// Traverse a preorder subtree twice. Between passes no managed value can
+// change: there is no callback, collection point or shared writable input.
+// The first pass checks the links and computes the exact byte count. The
+// second writes directly to that allocation, including all keys and escapes.
+typedef struct { size_t begin, end; bool object; } sk_json_frame;
+
+SK_INLINE size_t sk_json_punctuation(char *out, size_t pos, char c) {
+    if (!out) return sk_concat_length(pos, 1);
+    out[pos] = c;
+    return pos + 1;
+}
+
+SK_INLINE size_t sk_json_append(char *out, size_t pos, sk_string text, bool quoted) {
+    if (!out) return sk_concat_length(pos, quoted ? sk_json_quoted_part(text).length : text.length);
+    if (!quoted) {
+        if (text.length) memcpy(out + pos, text.data, text.length);
+        return pos + text.length;
+    }
+    sk_json_part part = {text, sk_json_run(text, 0), 0};
+    return (size_t)(sk_json_write_part(out + pos, part) - out);
+}
+
+static size_t sk_json_render_pass(const sk_json_Node *nodes, size_t first, size_t limit, char *out) {
+    sk_json_frame stack[64];
+    size_t depth = 0, pos = 0;
+    for (size_t i = first; i < limit; ++i) {
+        const sk_json_Node *node = nodes + i;
+        if (depth) {
+            const sk_json_frame *parent = stack + depth - 1;
+            if (i != parent->begin) pos = sk_json_punctuation(out, pos, ',');
+            if (parent->object) {
+                pos = sk_json_append(out, pos, node->sk_f_key, true);
+                pos = sk_json_punctuation(out, pos, ':');
+            }
+        }
+        bool object = sk_equal(node->sk_f_tag, SK_LITERAL("object"));
+        if (object || sk_equal(node->sk_f_tag, SK_LITERAL("array"))) {
+            size_t end = depth ? stack[depth - 1].end : limit;
+            if (depth == 64 || node->sk_f_next <= (int64_t)i || (uint64_t)node->sk_f_next > end)
+                sk_runtime_error("invalid JSON subtree");
+            sk_json_frame group = {i + 1, (size_t)node->sk_f_next, object};
+            stack[depth++] = group;
+            pos = sk_json_punctuation(out, pos, object ? '{' : '[');
+        } else {
+            if (node->sk_f_next != (int64_t)(i + 1)) sk_runtime_error("invalid JSON scalar");
+            pos = sk_json_append(out, pos, node->sk_f_data, sk_equal(node->sk_f_tag, SK_LITERAL("string")));
+        }
+        while (depth && i + 1 == stack[depth - 1].end) {
+            --depth;
+            pos = sk_json_punctuation(out, pos, stack[depth].object ? '}' : ']');
+        }
+        if (!depth) break;
+    }
+    return pos;
+}
+
+static sk_string sk_json_render(sk_array *tree, int64_t index) {
+    sk_array_check_element_size(tree, sizeof(sk_json_Node));
+    size_t first = sk_array_index(tree, index);
+    const sk_json_Node *nodes = (const sk_json_Node *)tree->data;
+    size_t length = sk_json_render_pass(nodes, first, tree->length, NULL);
+    sk_buffer *b = sk_text_buffer(length);
+    sk_json_render_pass(nodes, first, tree->length, b->data);
     return sk_publish(b, length, length);
 }
 
@@ -201,6 +325,24 @@ static sk_json_Token sk_json_number(sk_string s, int64_t start) {
     }
     sk_json_Token token = {sk_subview(s, (size_t)start, i - (size_t)start), (int64_t)i, SK_LITERAL("")};
     return token;
+}
+
+// Render a finite binary64 value with enough digits for round-tripping.
+// A host library can use a comma; never change the caller's locale. Reject
+// any spelling outside the JSON grammar rather than publishing invalid JSON.
+static sk_string sk_json_decimal(sk_number_buffer *tmp, double x) {
+    if (!sk_is_finite(x)) return SK_LITERAL("");
+    int n = snprintf(tmp->bytes, sizeof(tmp->bytes), "%.17g", x);
+    if (n <= 0 || (size_t)n >= sizeof(tmp->bytes) - 2) return SK_LITERAL("");
+    char *comma = strchr(tmp->bytes, ',');
+    if (comma) *comma = '.';
+    if (!strpbrk(tmp->bytes, ".eE")) {
+        tmp->bytes[n++] = '.';
+        tmp->bytes[n++] = '0';
+    }
+    sk_string text = sk_view(tmp->bytes, (size_t)n);
+    sk_json_Token token = sk_json_number(text, 0);
+    return !token.sk_f_error.length && (uint64_t)token.sk_f_next == text.length ? text : SK_LITERAL("");
 }
 
 SK_INLINE sk_json_Token sk_json_literal(sk_string s, int64_t start, sk_string expected) {
@@ -360,6 +502,16 @@ static bool sk_json_slow_scalar(sk_json_cursor *p, int c) {
     return true;
 }
 
+// Called on the first digit. A leading zero ends an integer, so unexpected
+// extra digits still fail the following delimiter check. A fraction or
+// exponent asks the full numeric decoder to restart at the token boundary.
+SK_INLINE size_t sk_json_integer_end(sk_string s, size_t at) {
+    size_t end = at + 1;
+    if (s.data[at] != '0') while (sk_json_digit(s, end)) ++end;
+    if (end < s.length && (s.data[end] == '.' || s.data[end] == 'e' || s.data[end] == 'E')) return 0;
+    return end;
+}
+
 SK_INLINE bool sk_json_scalar(sk_json_cursor *p, int c) {
     size_t i = p->at;
     sk_string s = p->source;
@@ -368,10 +520,8 @@ SK_INLINE bool sk_json_scalar(sk_json_cursor *p, int c) {
         if (i == s.length || s.data[i] != '"') return sk_json_string_tail(p, i);
         ++i;
     } else if (c >= '0' && c <= '9') {
-        ++i;
-        if (c != '0') while (sk_json_digit(s, i)) ++i;
-        if (i < s.length && (s.data[i] == '.' || s.data[i] == 'e' || s.data[i] == 'E'))
-            return sk_json_slow_scalar(p, c);
+        i = sk_json_integer_end(s, i);
+        if (!i) return sk_json_slow_scalar(p, c);
     } else if (c == 't' && s.length - i >= 4 && !memcmp(s.data + i, "true", 4)) i += 4;
     else if (c == 'f' && s.length - i >= 5 && !memcmp(s.data + i, "false", 5)) i += 5;
     else if (c == 'n' && s.length - i >= 4 && !memcmp(s.data + i, "null", 4)) i += 4;
@@ -554,11 +704,155 @@ static sk_string sk_json_compact_span(sk_string s) {
     return sk_publish(b, (size_t)(out - b->data), s.length);
 }
 
+#ifndef SK_JSON_NO_SHAPE
+// A fixed ring of recently validated layouts. Stop speculating after a
+// run of misses. This bounds extra work on unpredictable input and keeps
+// all storage local to the worker, without retaining a document or tree.
+#ifdef __wasi__
+#define SK_JSON_LAYOUTS 2
+#else
+#define SK_JSON_LAYOUTS 8
+#endif
+typedef struct { unsigned char last, next, misses, skip; } sk_json_ring;
+
+SK_INLINE bool sk_json_train(sk_json_ring *r) {
+    if (r->skip) { --r->skip; return false; }
+    if (r->misses >= SK_JSON_LAYOUTS + 2) {
+        r->skip = 15;
+        r->misses = 0;
+        return false;
+    }
+    ++r->misses;
+    r->last = r->next;
+    r->next = (unsigned char)((r->next + 1) % SK_JSON_LAYOUTS);
+    return true;
+}
+
+// A successful scalar selection fixes the path, all container delimiters
+// and all object member names. Reuse that proof only when every such byte
+// matches, in order. Scalar values can change type, spelling and length.
+// Store no pointers into a previous input or managed heap. Each worker has
+// its own bounded set of plans.
+typedef struct {
+    uint16_t end[97];
+    uint16_t count, selected, path_length;
+    char literal[1536];
+} sk_json_shape;
+
+static SK_LOCAL sk_json_shape sk_json_recent[SK_JSON_LAYOUTS];
+static SK_LOCAL sk_json_ring sk_json_select_ring;
+
+SK_INLINE bool sk_json_same(const char *a, const char *b, size_t n) {
+    if (n >= 8 && n <= 16)
+        return !memcmp(a, b, 8) && !memcmp(a + n - 8, b + n - 8, 8);
+    if (n >= 4 && n < 8)
+        return !memcmp(a, b, 4) && !memcmp(a + n - 4, b + n - 4, 4);
+    if (n >= 2 && n < 4) return *a == *b && !memcmp(a + n - 2, b + n - 2, 2);
+    if (n <= 1) return !n || *a == *b;
+    return !memcmp(a, b, n);
+}
+
+// Learn only from a completely valid document. A quoted token followed
+// by a colon (after any whitespace) is a name and remains in the literal.
+// The stored fragments separate successive values and include the suffix.
+static void sk_json_learn(sk_json_shape *shape, sk_string s, sk_string path, size_t chosen) {
+    sk_json_cursor p = {s, path, 0, false, false, {false, SK_LITERAL(""), 0, SK_LITERAL(""), false}};
+    size_t used = path.length, first = 0, count = 0, selected = SIZE_MAX;
+    memcpy(shape->literal, path.data, used);
+    while (p.at < s.length) {
+        size_t at = p.at;
+        int c = (unsigned char)s.data[at];
+        if (c <= ' ' || c == ',' || c == ':' || c == '{' || c == '}' || c == '[' || c == ']') {
+            ++p.at;
+            continue;
+        }
+        if (!sk_json_scalar(&p, c)) return;
+        size_t end = p.at;
+        if (c == '"' && sk_json_space(&p) == ':') continue;
+        if (count == 96 || at - first > sizeof(shape->literal) - used) return;
+        memcpy(shape->literal + used, s.data + first, at - first);
+        used += at - first;
+        shape->end[count] = (uint16_t)used;
+        if (at == chosen) selected = count;
+        first = end;
+        ++count;
+    }
+    if (selected == SIZE_MAX || s.length - first > sizeof(shape->literal) - used) return;
+    memcpy(shape->literal + used, s.data + first, s.length - first);
+    shape->end[count] = (uint16_t)(used + s.length - first);
+    shape->selected = (uint16_t)selected;
+    shape->path_length = (uint16_t)path.length;
+    shape->count = (uint16_t)count;
+}
+
+static bool sk_json_replay(const sk_json_shape *shape, sk_json_cursor *p) {
+    const char *data = p->source.data;
+    size_t n = p->source.length, prev = shape->path_length;
+    size_t last = shape->end[shape->count - 1];
+    size_t tail = shape->end[shape->count] - last;
+    p->at = 0;
+    if (p->path.length != prev || !sk_json_same(p->path.data, shape->literal, prev) ||
+            n < last - prev + tail + shape->count ||
+            !sk_json_same(data + n - tail, shape->literal + last, tail)) return false;
+    for (size_t i = 0; i < shape->count; ++i) {
+        size_t end = shape->end[i], len = end - prev;
+        if (len >= n - p->at || !sk_json_same(data + p->at, shape->literal + prev, len)) return false;
+        prev = end;
+        size_t at = p->at + len;
+        p->at = at;
+        p->rewrite = false;
+        if (!sk_json_scalar(p, (unsigned char)data[at])) return false;
+        if (i == shape->selected) {
+            p->result.sk_f_offset = (int64_t)at;
+            p->result.sk_f_value = sk_subview(p->source, at, p->at - at);
+            p->selected_needs_compaction = p->rewrite;
+        }
+    }
+    if (tail != n - p->at) return false;
+    p->result.sk_f_error = SK_LITERAL("");
+    p->result.sk_f_ok = true;
+    return true;
+}
+#endif
+
 static sk_json_Selection sk_json_select(sk_string s, sk_string path, bool compact) {
     sk_json_cursor p = {s, path, 0, false, false, {false, SK_LITERAL(""), 0, SK_LITERAL(""), false}};
+#ifndef SK_JSON_NO_SHAPE
+    sk_json_ring *ring = &sk_json_select_ring;
+    if (!ring->skip && path.length && path.length <= 192 && s.length <= 65536) {
+        // Several layouts may differ only in the last field. Do not scan
+        // a long common prefix once per entry on an unfamiliar document.
+        size_t inspected = 0;
+        for (unsigned i = 0; i < SK_JSON_LAYOUTS; ++i) {
+            unsigned slot = (ring->last + i) % SK_JSON_LAYOUTS;
+            const sk_json_shape *shape = &sk_json_recent[slot];
+            if (!shape->count) continue;
+            if (sk_json_replay(shape, &p)) {
+                ring->last = (unsigned char)slot;
+                ring->misses = 0;
+                if (compact && p.selected_needs_compaction)
+                    p.result.sk_f_value = sk_json_compact_span(p.result.sk_f_value);
+                return p.result;
+            }
+            inspected += p.at;
+            if (inspected > s.length) break;
+        }
+        // Never reuse an error or range from an unsuccessful attempt.
+        sk_json_cursor reset = {s, path, 0, false, false, {false, SK_LITERAL(""), 0, SK_LITERAL(""), false}};
+        p = reset;
+    }
+#endif
     int c = sk_json_space(&p);
     if (sk_json_walk(&p, c, 0, 0) && sk_json_space(&p) != -1)
         sk_json_reject(&p, p.at, SK_LITERAL("trailing input"), false);
+#ifndef SK_JSON_NO_SHAPE
+    if (p.result.sk_f_ok && path.length && path.length <= 192 && s.length <= 65536 &&
+            p.result.sk_f_value.data[0] != '{' && p.result.sk_f_value.data[0] != '[' && sk_json_train(ring)) {
+        sk_json_shape *shape = &sk_json_recent[ring->last];
+        shape->count = 0;
+        sk_json_learn(shape, s, path, (size_t)p.result.sk_f_offset);
+    }
+#endif
     if (compact && p.result.sk_f_ok && p.selected_needs_compaction)
         p.result.sk_f_value = sk_json_compact_span(p.result.sk_f_value);
     return p.result;
@@ -570,4 +864,186 @@ static sk_json_Selection sk_json_extract(sk_string s, sk_string path) {
 
 static sk_json_Selection sk_json_extract_compact(sk_string s, sk_string path) {
     return sk_json_select(s, path, true);
+}
+
+// Cache just the syntax of a small, completely checked tree. Each entry
+// describes one preorder node, its key within the preceding literal and
+// the index after its subtree. Values, input pointers and array addresses
+// never survive a call. Keys containing escapes use the normal parser.
+#ifndef SK_JSON_NO_SHAPE
+typedef struct {
+    uint16_t end, key, length;
+    uint8_t group, next;
+} sk_json_pattern;
+
+typedef struct {
+    // Match the document parser's maximum initial reservation.
+    sk_json_pattern nodes[128];
+    char literal[1536];
+    uint16_t count, used;
+    uint16_t prefix;
+} sk_json_template;
+
+static SK_LOCAL sk_json_template sk_json_previous[SK_JSON_LAYOUTS];
+static SK_LOCAL sk_json_ring sk_json_tree_ring;
+
+static void sk_json_learn_tree(sk_json_template *plan, sk_string s, sk_array *tree) {
+    sk_json_cursor p = {s, SK_LITERAL(""), 0, false, false, {false, SK_LITERAL(""), 0, SK_LITERAL(""), false}};
+    bool object[65] = {false};
+    size_t depth = 0, used = 0;
+    const sk_json_Node *nodes = (const sk_json_Node *)tree->data;
+    for (size_t j = 0; j < tree->length; ++j) {
+        size_t begin = p.at;
+        int c = sk_json_space(&p);
+        while (c == '}' || c == ']') {
+            if (!depth) return;
+            --depth;
+            ++p.at;
+            c = sk_json_space(&p);
+        }
+        if (c == ',') { ++p.at; c = sk_json_space(&p); }
+        size_t key = 0, length = 0;
+        if (object[depth]) {
+            if (c != '"') return;
+            key = ++p.at - begin;
+            size_t end = sk_json_run(s, p.at);
+            if (end == s.length || s.data[end] != '"') return;
+            length = end - p.at;
+            p.at = end + 1;
+            if (sk_json_space(&p) != ':') return;
+            ++p.at;
+            c = sk_json_space(&p);
+        }
+        uint8_t group = 0;
+        if (c == '[' || c == '{') {
+            if (depth == 64) return;
+            object[++depth] = c == '{';
+            group = c == '{' ? 2 : 1;
+            ++p.at;
+        }
+        size_t bytes = p.at - begin;
+        if (bytes > sizeof(plan->literal) - used) return;
+        memcpy(plan->literal + used, s.data + begin, bytes);
+        used += bytes;
+        sk_json_pattern entry = {(uint16_t)used, (uint16_t)key, (uint16_t)length, group,
+                                 (uint8_t)nodes[j].sk_f_next};
+        plan->nodes[j] = entry;
+        if (!group && !sk_json_scalar(&p, c)) return;
+    }
+    if (s.length - p.at > sizeof(plan->literal) - used) return;
+    memcpy(plan->literal + used, s.data + p.at, s.length - p.at);
+    plan->used = (uint16_t)(used + s.length - p.at);
+    plan->count = (uint16_t)tree->length;
+    size_t j = 0;
+    while (j + 1 < plan->count && plan->nodes[j].group) ++j;
+    plan->prefix = plan->nodes[j].end;
+}
+
+// No safe point inside this call. Initialize each node before publishing
+// the array; use the original scalar decoders for numbers and escapes.
+static bool sk_json_build_tree(const sk_json_template *plan, sk_string s, sk_array *tree, size_t *inspected) {
+    size_t at = 0, prev = 0;
+    // A changed root, prefix or suffix cannot be a hit. In particular, a
+    // scalar following a large object should not reserve the old tree size.
+    size_t prefix = plan->prefix;
+    size_t suffix = plan->used - plan->nodes[plan->count - 1].end;
+    if (s.length < plan->used || !sk_json_same(s.data, plan->literal, prefix) ||
+            !sk_json_same(s.data + s.length - suffix, plan->literal + plan->used - suffix, suffix)) return false;
+    sk_array_reserve(tree, plan->count);
+    sk_json_Node *nodes = (sk_json_Node *)tree->data;
+    for (size_t j = 0; j < plan->count; ++j) {
+        sk_json_pattern entry = plan->nodes[j];
+        size_t len = entry.end - prev;
+        if (entry.end > prefix && (len > s.length - at ||
+                !sk_json_same(s.data + at, plan->literal + prev, len))) {
+            goto miss;
+        }
+        sk_json_Node *node = nodes + j;
+        node->sk_f_key = sk_subview(s, at + entry.key, entry.length);
+        node->sk_f_next = entry.next;
+        at += len;
+        prev = entry.end;
+        if (entry.group) {
+            node->sk_f_tag = entry.group == 2 ? SK_LITERAL("object") : SK_LITERAL("array");
+            node->sk_f_data = SK_LITERAL("");
+            continue;
+        }
+        if (at == s.length) goto miss;
+        unsigned c = (unsigned char)s.data[at];
+        if (c == '"') {
+            sk_json_Token value = sk_json_quoted(s, (int64_t)at);
+            if (value.sk_f_error.length) goto miss;
+            node->sk_f_tag = SK_LITERAL("string");
+            node->sk_f_data = value.sk_f_data;
+            at = (size_t)value.sk_f_next;
+        } else if (c == 't' && s.length - at >= 4 && !memcmp(s.data + at, "true", 4)) {
+            node->sk_f_tag = SK_LITERAL("bool");
+            node->sk_f_data = SK_LITERAL("true");
+            at += 4;
+        } else if (c == 'f' && s.length - at >= 5 && !memcmp(s.data + at, "false", 5)) {
+            node->sk_f_tag = SK_LITERAL("bool");
+            node->sk_f_data = SK_LITERAL("false");
+            at += 5;
+        } else if (c == 'n' && s.length - at >= 4 && !memcmp(s.data + at, "null", 4)) {
+            node->sk_f_tag = SK_LITERAL("null");
+            node->sk_f_data = SK_LITERAL("null");
+            at += 4;
+        } else if (c == '-' || c - '0' <= 9) {
+            size_t start = at;
+            size_t end = c == '-' ? 0 : sk_json_integer_end(s, at);
+            if (end) at = end;
+            else {
+                sk_json_Token value = sk_json_number(s, (int64_t)start);
+                if (value.sk_f_error.length) goto miss;
+                at = (size_t)value.sk_f_next;
+            }
+            node->sk_f_tag = SK_LITERAL("number");
+            node->sk_f_data = sk_subview(s, start, at - start);
+        } else goto miss;
+    }
+    if (s.length - at != suffix) goto miss;
+    tree->length = plan->count;
+    return true;
+miss:
+    *inspected += at;
+    return false;
+}
+#endif
+
+static bool sk_json_reuse_tree(sk_string s, sk_array *tree) {
+#ifndef SK_JSON_NO_SHAPE
+    sk_json_ring *ring = &sk_json_tree_ring;
+    if (ring->skip || s.length > 65536) return false;
+    size_t inspected = 0;
+    for (unsigned i = 0; i < SK_JSON_LAYOUTS; ++i) {
+        unsigned slot = (ring->last + i) % SK_JSON_LAYOUTS;
+        const sk_json_template *plan = &sk_json_previous[slot];
+        if (!plan->count) continue;
+        sk_header *saved = sk_gc.objects;
+        if (sk_json_build_tree(plan, s, tree, &inspected)) {
+            ring->last = (unsigned char)slot;
+            ring->misses = 0;
+            return true;
+        }
+        // Only unpublished decoded strings were allocated during the attempt.
+        sk_json_drop_temps(saved);
+        if (inspected > s.length) break;
+    }
+#else
+    (void)s; (void)tree;
+#endif
+    return false;
+}
+
+static void sk_json_remember_tree(sk_string s, sk_array *tree) {
+#ifndef SK_JSON_NO_SHAPE
+    sk_json_ring *ring = &sk_json_tree_ring;
+    if (s.length <= 65536 && tree->length >= 2 && tree->length <= 128 && sk_json_train(ring)) {
+        sk_json_template *plan = &sk_json_previous[ring->last];
+        plan->count = 0;
+        sk_json_learn_tree(plan, s, tree);
+    }
+#else
+    (void)s; (void)tree;
+#endif
 }

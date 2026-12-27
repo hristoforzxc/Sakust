@@ -1,6 +1,7 @@
 // All writes, including a whole archive import, happen inside one transaction.
 import std.json;
 import std.json_field;
+import std.json_record;
 import std.result;
 import std.sqlite;
 
@@ -116,7 +117,47 @@ func bit(flag: Bool) -> std.sqlite.Value {
     return std.sqlite.integer(0);
 }
 
+// BEGIN IMMEDIATE keeps this decision valid for the complete batch. The
+// ordinary path also preserves any application-specific trigger behavior.
+enum History {
+    General;
+    Empty;
+    Ordered;
+}
+
+func history(db: std.sqlite.Database) -> History {
+    let check = std.sqlite.query(db, """
+        SELECT NOT EXISTS (SELECT 1 FROM messages)
+        WHERE NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='trigger')
+            AND NOT EXISTS (SELECT 1 FROM sqlite_temp_master WHERE type='trigger')
+    """, [], 1);
+    if !check.ok || len(check.rows) != 1 {
+        return ::General;
+    }
+    if check.rows[0][0].i == 1 {
+        return ::Empty;
+    }
+    return ::Ordered;
+}
+
+pub func empty_history(db: std.sqlite.Database) -> Bool {
+    match history(db) {
+        Empty {
+            return true;
+        }
+        General {
+            return false;
+        }
+        Ordered {
+            return false;
+        }
+    }
+}
+
 pub struct Batch {
+    db: std.sqlite.Database;
+    fresh: Bool;
+    replay: Array<std.sqlite.Cursor>;
     chats: std.sqlite.Statement;
     messages: std.sqlite.Statement;
 }
@@ -134,21 +175,50 @@ pub func prepare(db: std.sqlite.Database) -> std.result.Result<Batch, String> {
     if !chat.ok {
         return ::Err(chat.error);
     }
-    let message = std.sqlite.prepare_exec(db, """
+    var fresh = false;
+    var replay: Array<std.sqlite.Cursor> = [];
+    match history(db) {
+        Empty {
+            fresh = true;
+        }
+        General {}
+        Ordered {
+            let rows = std.sqlite.cursor(db, "SELECT key,chat,who,body,stamp,mine FROM messages ORDER BY seq", []);
+            if rows.ok {
+                push(replay, rows.value);
+            }
+        }
+    }
+    var sql = """
         INSERT INTO messages(key,chat,who,body,stamp,mine,unread)
         SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS (
             SELECT 1 FROM messages WHERE key=?1 AND chat=?2 AND who=?3
             AND body=?4 AND stamp=?5 AND mine=?6
         )
-    """);
+    """;
+    if fresh {
+        sql = "INSERT INTO messages(key,chat,who,body,stamp,mine,unread) VALUES (?,?,?,?,?,?,?)";
+    }
+    let message = std.sqlite.prepare_exec(db, sql);
     if !message.ok {
+        if len(replay) > 0 {
+            std.sqlite.finish(pop(replay));
+        }
         std.sqlite.finalize(chat.value);
         return ::Err(message.error);
     }
-    return ::Ok(Batch { chats: chat.value, messages: message.value });
+    return ::Ok(Batch { db: db, fresh: fresh, replay: replay, chats: chat.value, messages: message.value });
+}
+
+func stop_replay(batch: Batch) {
+    var replay = batch.replay;
+    if len(replay) > 0 {
+        std.sqlite.finish(pop(replay));
+    }
 }
 
 pub func finish(batch: Batch) {
+    stop_replay(batch);
     std.sqlite.finalize(batch.chats);
     std.sqlite.finalize(batch.messages);
 }
@@ -163,9 +233,33 @@ func inserted(step: std.sqlite.Status) -> std.result.Result<Bool, String> {
     return ::Err("database write failed");
 }
 
+struct Message {
+    kind: String;
+    key: String;
+    chat: String;
+    who: String;
+    text: String;
+    at: Int;
+    mine: Bool;
+    unread: Bool;
+}
+
 pub func put(batch: Batch, line: String) -> std.result.Result<Bool, String> {
     if len(line) > 65536 {
         return ::Err("record exceeds 65536 bytes");
+    }
+    // Messages account for most lines. A different record kind can still
+    // have some of the same fields, so dispatch only after checking kind.
+    var problem = "";
+    match std.json_record.decode<Message>(line) {
+        Ok(record) {
+            if record.kind == "message" {
+                return put_message(batch, record);
+            }
+        }
+        Err(reason) {
+            problem = reason;
+        }
     }
     let parsed = std.json.parse(line);
     if !parsed.ok {
@@ -178,20 +272,63 @@ pub func put(batch: Batch, line: String) -> std.result.Result<Bool, String> {
         let title = field_text(v, "title", 180)?;
         return inserted(std.sqlite.execute(batch.chats, [std.sqlite.text(key), std.sqlite.text(title)]));
     }
-    if kind != "message" {
-        return ::Err("unknown record kind");
+    if kind == "message" {
+        return ::Err(problem);
     }
-    let chat = key_of(v, "chat")?;
-    let author = field_text(v, "who", 180)?;
-    let text = field_text(v, "text", 8192)?;
-    let stamp = std.json_field.integer(v, "at")?;
-    let mine = std.json_field.boolean(v, "mine")?;
-    let unread = std.json_field.boolean(v, "unread")?;
+    return ::Err("unknown record kind");
+}
+
+func put_message(batch: Batch, record: Message) -> std.result.Result<Bool, String> {
+    let key = record.key;
+    let chat = record.chat;
+    let author = record.who;
+    let text = record.text;
+    let stamp = record.at;
+    let mine = record.mine;
+    let unread = record.unread;
+    if !valid_key(key) {
+        return ::Err("invalid key in key");
+    }
+    if !valid_key(chat) {
+        return ::Err("invalid key in chat");
+    }
+    if len(author) > 180 || trim(author) == "" {
+        return ::Err("empty or oversized who");
+    }
+    if len(text) > 8192 || trim(text) == "" {
+        return ::Err("empty or oversized text");
+    }
     if stamp < 0 || stamp > 253402300799999 || mine && unread {
         return ::Err("invalid timestamp or unread flag");
     }
-    return inserted(std.sqlite.execute(batch.messages, [std.sqlite.text(key), std.sqlite.text(chat),
-                std.sqlite.text(author), std.sqlite.text(text), std.sqlite.integer(stamp), bit(mine), bit(unread)]));
+    // An archive normally follows the original insertion order. Compare
+    // the validated fields directly, ignoring only the local read marker.
+    // Close the scan before the first write, then reconcile by key as usual.
+    if len(batch.replay) > 0 {
+        let row = std.sqlite.compare_next(batch.replay[0], [std.sqlite.text(key), std.sqlite.text(chat),
+                std.sqlite.text(author), std.sqlite.text(text), std.sqlite.integer(stamp), bit(mine)]);
+        if !row.ok {
+            return ::Err("database read failed");
+        }
+        if row.equal {
+            return ::Ok(true);
+        }
+        stop_replay(batch);
+    }
+    let status = std.sqlite.execute(batch.messages, [std.sqlite.text(key), std.sqlite.text(chat),
+            std.sqlite.text(author), std.sqlite.text(text), std.sqlite.integer(stamp), bit(mine), bit(unread)]);
+    if batch.fresh && status.code == 19 && std.sqlite.in_transaction(batch.db) {
+        // A key can also repeat within the first archive. Compare the original
+        // content without issuing a second write or resetting local read state.
+        let same = std.sqlite.query(batch.db, """
+            SELECT 1 FROM messages WHERE key=? AND chat=? AND who=? AND body=? AND stamp=? AND mine=?
+        """, [std.sqlite.text(key), std.sqlite.text(chat), std.sqlite.text(author), std.sqlite.text(text),
+                std.sqlite.integer(stamp), bit(mine)], 1);
+        if same.ok && len(same.rows) == 1 {
+            return ::Ok(true);
+        }
+    }
+    return inserted(status);
 }
 
 pub func mark_read(db: std.sqlite.Database, body: String) -> std.result.Result<Bool, String> {

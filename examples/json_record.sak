@@ -1,0 +1,26 @@
+import std.json_record;
+import std.option;
+import std.result;
+
+struct Message {
+    id: Int;
+    text: String;
+    labels: Array<String>;
+    reply: std.option.Option<Int>;
+}
+
+func normalize(source: String) -> std.result.Result<String, String> {
+    let message = std.json_record.decode<Message>(source)?;
+    return std.json_record.encode(message);
+}
+
+func main() {
+    match normalize("{\"text\":\"чай\",\"labels\":[\"покупки\"],\"id\":7}") {
+        Ok(s) {
+            print(s);
+        }
+        Err(reason) {
+            eprint(reason);
+        }
+    }
+}

@@ -154,6 +154,45 @@ class JsonStreamTests(unittest.TestCase):
         raw = json.dumps([value], ensure_ascii=False)
         self.assertEqual(json.loads(self.run_data(raw, 'rows').splitlines()[1].split(' ', 2)[2]), value)
 
+    def test_refill_preserves_slash_parity_unicode_and_exact_byte_limits(self):
+        cases = [(b'123e+9', False), (b'true', False), (b'false', False), (b'null', False),
+                 (b'"' + b'\\' * 5 + b'"x"', False), (b'"' + b'\\' * 6 + b'"', False),
+                 (br'"\uD83D\uDE00"', False), (br'"\uD800\u0021"', True),
+                 (b'{"a":["\xf0\x9f\x94\x86",[]]}', False), (b'{"a":"\xf0\x9f"}', True),
+                 (b'"\\q"', True), (br'"a\"b\\"', False), (b'"\\', True)]
+        # The file reader will refill in the middle of the token. In-memory
+        # parsing sees the same byte offset in one contiguous window.
+        for token, bad in cases:
+            for i in sorted({1, len(token) // 2, len(token) - 1, len(token)}):
+                prefix = b'[' + b' ' * (65535 - i)
+                wire = prefix + token + b',0]'
+                with self.subTest(token=token, first_bytes=i):
+                    want = self.run_data(wire, 'rows', len(token), bad=bad, memory=True)
+                    self.assertEqual(self.run_data(wire, 'rows', len(token), bad=bad), want)
+                    if not bad:
+                        row = want.splitlines()[1]
+                        self.assertEqual(int(row.split(' ', 1)[0]), len(prefix))
+                        self.assertEqual(json.loads(row.split(' ', 2)[2]), json.loads(token))
+            if not bad:
+                wire = b'[' + b' ' * (65536 - len(token)) + token + b']'
+                self.assertIn('value exceeds byte limit', self.run_data(wire, 'rows', len(token) - 1, bad=True))
+
+    def test_deep_cross_block_values_and_eof_at_the_boundary(self):
+        for count in (63, 64):
+            token = b'[' * count + b'"{}[]"' + b']' * count
+            prefix = b'[' + b' ' * (65535 - 62)
+            data = prefix + token + b']'
+            for memory in (False, True):
+                result = self.run_data(data, 'rows', len(token), bad=count > 63, memory=memory)
+                if count > 63:
+                    self.assertIn(f'JSON byte {len(prefix)+63}: maximum nesting depth is 64', result)
+                else:
+                    self.assertIn(token.decode(), result)
+        for value in (b'false', b'"x"', b'1.2E3', b'{}'):
+            wire = b' ' * (65536 - len(value)) + value
+            self.assertEqual(self.run_data(wire, 'whole', len(value)),
+                             f'{65536 - len(value)} "" {value.decode()}\n')
+
     def test_malformed_documents_never_reach_done_even_in_ignored_values(self):
         for raw in ['', ' ', '[', '{', ']', 'x', '[1,]', '{"x":0,}', 'truefalse', 'true false',
                     '1 2', '[1 2]', '01', '[,]', '"a" "b"', '{"a":1,"\\u0061":2}', '[}', '{"a" 1}',

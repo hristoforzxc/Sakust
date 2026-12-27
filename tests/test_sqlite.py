@@ -39,6 +39,38 @@ class SQLiteTests(unittest.TestCase):
         compilation.link(c, exe, 'native', ())
         return subprocess.check_output([exe, self.db], timeout=15)
 
+    def test_compare_next_uses_strict_types_and_shares_cursor_progress(self):
+        self.program('''
+            let db = std.sqlite.open_temporary().value;
+            let sql = "SELECT ?1,?2,-1,1.25,NULL,x'' UNION ALL SELECT 'a',x'00',4,5,NULL,x''";
+            let fields = [std.sqlite.text(copy_text("猫")), std.sqlite.blob(bytes_from([0,255]))];
+            let cur = std.sqlite.cursor(db, sql, fields).value;
+            let first = std.sqlite.compare_next(cur, [std.sqlite.text("猫"), std.sqlite.blob(bytes_from([0,255])),
+                std.sqlite.integer(-1), std.sqlite.real(1.25), std.sqlite.null(), std.sqlite.blob(bytes_from([]))]);
+            assert(first.ok && !first.done && first.equal && first.code == 0, first.error);
+            assert(std.sqlite.next(cur).values[2].i == 4, "consumed exactly one row");
+            for i in 0..2 {
+                let end = std.sqlite.compare_next(cur, []);
+                assert(end.ok && end.done && !end.equal, "EOF");
+            }
+            for bad in [std.sqlite.real(-1.0), std.sqlite.text("-1"), std.sqlite.null(), std.sqlite.integer(0)] {
+                assert(std.sqlite.restart(cur, fields).ok, "restart");
+                let r = std.sqlite.compare_next(cur, [fields[0], fields[1], bad, std.sqlite.real(1.25),
+                    std.sqlite.null(), std.sqlite.blob(bytes_from([]))]);
+                assert(r.ok && !r.done && !r.equal, "type or value mismatch");
+                let short = std.sqlite.compare_next(cur, [std.sqlite.text("a")]);
+                assert(short.ok && !short.done && !short.equal && std.sqlite.next(cur).done, "arity");
+            }
+            assert(std.sqlite.finish(cur).ok && !std.sqlite.compare_next(cur, []).ok, "closed");
+            let fail = std.sqlite.cursor(db, "SELECT abs(?)", [std.sqlite.integer(-9223372036854775807-1)]).value;
+            let broken = std.sqlite.compare_next(fail, [std.sqlite.integer(1)]);
+            assert(!broken.ok && !broken.done && !broken.equal && broken.code != 0, "step failed");
+            assert(!std.sqlite.next(fail).ok, "restarted after failure");
+            assert(std.sqlite.restart(fail, [std.sqlite.integer(-1)]).ok, "restart");
+            assert(std.sqlite.compare_next(fail, [std.sqlite.integer(1)]).equal, "recovered");
+            assert(std.sqlite.close(db).ok && !std.sqlite.compare_next(fail, []).ok, "closed db");
+        ''', stress=True)
+
     def test_cursor_reuse_aliases_retained_rows_and_eof_under_gc(self):
         result = self.program('''
             let db = std.sqlite.open(arg_at(0)).value;
@@ -335,6 +367,77 @@ class SQLiteTests(unittest.TestCase):
             assert(std.sqlite.close(db).ok && !std.sqlite.in_transaction(db), "closed");
         ''')
         self.assertEqual(output, b'false\n')
+
+    def test_mixed_columns_remain_independent_after_stepping_restarting_and_closing(self):
+        out = self.program('''
+            let db = std.sqlite.open(arg_at(0)).value;
+            let sql = """
+                SELECT ?1,?2,'👁',x'0000ff',zeroblob(8192),zeroblob(4079),null,'',x'',
+                       '9','10','11','12','13','14','15','16','17','18','19','20',0,0.125
+                UNION ALL
+                SELECT 'new',x'09','other',x'00',x'',x'',null,'',x'',
+                       '9','10','11','12','13','14','15','16','17','18','19','20',1,1.0
+            """;
+            let cur = std.sqlite.cursor(db, sql, [std.sqlite.text(copy_text("owned")),
+                std.sqlite.blob(bytes_from([0,1,255]))]).value;
+            let first = std.sqlite.next(cur);
+            assert(first.ok && !first.done, first.error);
+            let bytes = first.values[1].bytes;
+            let eye = first.values[2].text;
+            assert(std.sqlite.next(cur).values[0].text == "new", "next row");
+            let again = std.sqlite.restart(cur, [std.sqlite.text("next"), std.sqlite.blob(bytes_from([6]))]);
+            assert(again.ok, again.error);
+            let other = std.sqlite.next(cur);
+            assert(other.ok && other.values[0].text == "next", other.error);
+            assert(std.sqlite.finish(cur).ok, "finish");
+            let wide = std.sqlite.query(db, """
+                SELECT 'a','b','c','d','e','f','g','h','i','j','k','l','m','n','o','p','q','r', x'ff00'
+            """, [], 1);
+            assert(wide.ok, wide.error);
+            assert(std.sqlite.close(db).ok, "close");
+            for i in 0..120 { let junk = copy_text(f"trash {i}"); }
+            let row = first.values;
+            assert(row[0].text == "owned" && eye == "👁" && bytes == bytes_from([0,1,255]), "slices");
+            assert(row[3].bytes == bytes_from([0,0,255]) && len(row[4].bytes) == 8192, "large blob");
+            assert(len(row[5].bytes) == 4079 && row[6].kind == "null", "tail");
+            assert(row[7].text == "" && row[8].kind == "blob" && len(row[8].bytes) == 0, "empty");
+            for i in 9..21 { assert(row[i].text == str(i), "column mismatch"); }
+            assert(row[21].i == 0 && row[22].f == 0.125, "numbers");
+            assert(wide.rows[0][18].bytes == bytes_from([255,0]), "extra blob");
+            for i in 0..18 { write_stdout(wide.rows[0][i].text); }
+        ''', stress=True)
+        self.assertEqual(out, b'abcdefghijklmnopqr')
+
+    def test_short_keys_do_not_keep_large_blob_allocations_alive(self):
+        self.source.write_text('''
+            import std.sqlite;
+            func key(cur: std.sqlite.Cursor) -> String {
+                let row = std.sqlite.next(cur);
+                assert(row.ok && len(row.values[1].bytes) == 131072, "large blob");
+                return row.values[0].text;
+            }
+            func main() {
+                let db = std.sqlite.open_temporary().value;
+                let cur = std.sqlite.cursor(db, """
+                    WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<63)
+                    SELECT 'k'||i, zeroblob(131072), x'000102ff' FROM n
+                """, []).value;
+                var saved: Array<String> = [];
+                for i in 0..64 { push(saved, key(cur)); }
+                assert(std.sqlite.finish(cur).ok && std.sqlite.close(db).ok, "close");
+                for i in 0..64 { assert(saved[i] == f"k{i}", "stale view"); }
+                print(len(saved));
+            }
+        ''', encoding='ascii')
+        app = compile_source_file(self.source)
+        unit = self.root / 'bounded.c'
+        meter = (ROOT / 'tests/heap_meter.h').read_text('ascii')
+        unit.write_text('#define _POSIX_C_SOURCE 200809L\n#define SK_GC_STRESS 1\n' + meter + '\n' + app.emit_c(), 'ascii')
+        exe = unit.with_suffix('.exe')
+        app.link(unit, exe, 'native', ())
+        p = subprocess.run([exe], capture_output=True, cwd=self.root, timeout=25)
+        self.assertEqual((p.returncode, p.stdout), (0, b'64\n'), p.stderr)
+        self.assertRegex(p.stderr, rb'^heap peak=\d+ live=0\s*$')
 
     def test_typed_parameters_and_owned_results_survive_gc_and_close(self):
         output = self.program('''

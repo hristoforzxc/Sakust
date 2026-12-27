@@ -9,6 +9,7 @@ pub struct Cursor { token: StatementToken; }
 pub struct CursorResult { ok: Bool; value: Cursor; code: Int; error: String; }
 pub struct Status { ok: Bool; code: Int; error: String; }
 pub struct Value { kind: String; i: Int; f: Float; text: String; bytes: Bytes; }
+pub struct Comparison { ok: Bool; done: Bool; equal: Bool; code: Int; error: String; }
 pub struct Row { ok: Bool; done: Bool; values: Array<Value>; code: Int; error: String; }
 pub struct Result { ok: Bool; rows: Array<Array<Value>>; code: Int; error: String; }
 
@@ -44,6 +45,9 @@ pub extern func finalize(stmt: Statement) -> Status;
 // Restart discards unread rows and replaces all bindings. Finish invalidates all copies.
 pub extern func cursor(db: Database, sql: String, params: Array<Value>) -> CursorResult;
 pub extern func next(cursor: Cursor) -> Row;
+// Consume one row without allocating a retained copy. Compare storage classes
+// and values exactly, including NULL with NULL. A mismatch still advances.
+pub extern func compare_next(cursor: Cursor, expected: Array<Value>) -> Comparison;
 pub extern func restart(cursor: Cursor, params: Array<Value>) -> Status;
 pub extern func finish(cursor: Cursor) -> Status;
 pub extern func query(db: Database, sql: String, params: Array<Value>, max_rows: Int) -> Result;

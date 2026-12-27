@@ -1,0 +1,11 @@
+// Probe the SQLite library linked to the native Sakust programs on this host.
+import std.sqlite;
+
+func main() {
+    let db = std.sqlite.open(":memory:");
+    assert(db.ok, db.error);
+    let version = std.sqlite.query(db.value, "SELECT sqlite_version() || ' ' || sqlite_source_id()", [], 1);
+    assert(version.ok, version.error);
+    print(version.rows[0][0].text);
+    assert(std.sqlite.close(db.value).ok, "close");
+}

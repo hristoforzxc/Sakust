@@ -1,0 +1,17 @@
+import std.fs;
+import std.json;
+import std.sqlite;
+
+pub struct Result {
+    ok: Bool;
+    rows: Int;
+    code: Int;
+    error: String;
+}
+
+// Append one compact JSON object per row, with an LF after each one.
+// The SQL column labels become unique JSON keys. Named boolean columns
+// accept only 0, 1 or NULL. A failure prevents publishing this writer.
+// The caller owns the snapshot, transaction and final file publication.
+pub extern func write_lines(db: std.sqlite.Database, sql: String, params: Array<std.sqlite.Value>,
+    booleans: Array<String>, writer: std.fs.Writer) -> Result;

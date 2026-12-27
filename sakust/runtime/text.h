@@ -64,11 +64,12 @@ static int sk_compare_text(sk_string a, sk_string b) {
 }
 
 static void sk_write_stdout(sk_string value) {
-    if (fwrite(value.data, 1, value.length, stdout) != value.length)
+    if (!sk_drain_output() || fwrite(value.data, 1, value.length, stdout) != value.length)
         sk_runtime_error("could not write standard output");
 }
 
 static void sk_eprint(sk_string value) {
+    if (!sk_sync_output()) sk_runtime_error("could not flush standard output");
     fwrite(value.data, 1, value.length, stderr);
     fputc('\n', stderr);
 }
@@ -78,15 +79,39 @@ static void sk_assert(bool condition, sk_string message, const char *location) {
 #ifdef SK_LIBRARY
     sk_lib_assertion(location, message.data, message.length);
 #else
+    (void)sk_sync_output();
     fprintf(stderr, "%s: assertion failed: ", location);
     sk_eprint(message);
     sk_runtime_exit();
 #endif
 }
 
+// Reserve exactly one record, including its LF. A null result selects
+// the stdio path without exposing a partially constructed record.
+SK_INLINE char *sk_buffer_line(size_t length) {
+#ifdef SK_FILE_OUTPUT
+    if (sk_output_regular && length < sizeof(sk_output_block)) {
+        if (length >= sizeof(sk_output_block) - sk_output_used && !sk_drain_output())
+            sk_runtime_error("could not write standard output");
+        char *line = sk_output_block + sk_output_used;
+        sk_output_used += length + 1;
+        return line;
+    }
+#else
+    (void)length;
+#endif
+    return NULL;
+}
+
 static void sk_print_string(sk_string value) {
+    char *line = sk_buffer_line(value.length);
+    if (line) {
+        if (value.length) memcpy(line, value.data, value.length);
+        line[value.length] = '\n';
+        return;
+    }
     sk_write_stdout(value);
-    putchar('\n');
+    if (putchar('\n') == EOF) sk_runtime_error("could not write standard output");
 }
 
 // Concatenation checks run at the original expression boundaries, before any output.
@@ -98,17 +123,18 @@ static size_t sk_concat_length(size_t a, size_t b) {
 
 static void sk_print_parts(const sk_string *parts, size_t count, size_t length) {
     char row[512];
-    if (length < sizeof(row)) {
-        char *out = row;
+    char *line = sk_buffer_line(length);
+    if (line || length < sizeof(row)) {
+        char *out = line ? line : row;
         for (size_t i = 0; i < count; ++i) {
             memcpy(out, parts[i].data, parts[i].length);
             out += parts[i].length;
         }
         *out = '\n';
-        fwrite(row, 1, length + 1, stdout);
+        if (!line) sk_write_stdout(sk_view(row, length + 1));
     } else {
-        for (size_t i = 0; i < count; ++i) fwrite(parts[i].data, 1, parts[i].length, stdout);
-        putchar('\n');
+        for (size_t i = 0; i < count; ++i) sk_write_stdout(parts[i]);
+        if (putchar('\n') == EOF) sk_runtime_error("could not write standard output");
     }
 }
 

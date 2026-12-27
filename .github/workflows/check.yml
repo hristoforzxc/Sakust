@@ -25,6 +25,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_byte_ownership.py' -v
           python3 -m unittest discover -s tests -p 'test_array_*.py' -v
           python3 -m unittest discover -s tests -p 'test_integer_ranges.py' -v
+          python3 -m unittest discover -s tests -p 'test_json_record.py' -v
   test:
     outputs:
       publish_id: ${{ steps.publish.outputs.artifact-id }}
@@ -102,6 +103,9 @@ jobs:
           done
           python -m sakust fmt --check examples/telemetry.sak
           python -m sakust fmt --check examples/byte_transform.sak
+          python -m sakust fmt --check examples/json_record.sak
+          python -m sakust fmt --check sakust/std/json_record.sak
+          python -m sakust fmt --check sakust/std/sqlite_json.sak
           python benchmarks/select_csv.py
           python benchmarks/build_cache.py
           python benchmarks/lsp_latency.py

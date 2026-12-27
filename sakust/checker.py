@@ -1147,6 +1147,15 @@ class TypeChecker:
         expression.resolved_name = expression.name
         if signature.declaration.type_parameters:
             self._ensure_type(return_type, expression.name_span)
+            if expression.resolved_module_path == ('std', 'json_record') and self.current_template is None:
+                # A codec cannot manufacture opaque handles or expose fields
+                # whose declared type is private to another module.
+                from .json_records import record_types
+                try:
+                    for member in record_types(bindings['T'], self.layouts):
+                        self._check_visible_leaves(member, expression.name_span)
+                except ValueError as error:
+                    self._fail(expression.name_span, str(error))
             if self.current_template is not None:
                 self._record_type_flows(self.current_template, signature.declaration, bindings, expression.name_span)
             else:

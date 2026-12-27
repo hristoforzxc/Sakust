@@ -133,8 +133,14 @@ func result(tree: Array<Node>, index: Int, pos: Int, error: String) -> Result {
     return Result { ok: error == "", value: Value { tree: tree, index: index }, offset: pos, error: error };
 }
 
+// An exact match on known syntax can reconstruct a fresh preorder array.
+// The original parser handles all misses and owns every diagnostic.
+extern func reuse_tree(s: String, tree: Array<Node>) -> Bool;
+extern func remember_tree(s: String, tree: Array<Node>);
+
 pub func parse(s: String) -> Result {
     var tree: Array<Node> = [];
+    if reuse_tree(s, tree) { return result(tree, 0, len(s), ""); }
     // Estimate only for containers. A long string still occupies a single node.
     let start = skip_space(s, 0);
     let c = peek(s, start);
@@ -147,6 +153,7 @@ pub func parse(s: String) -> Result {
     if root.error != "" { return result([], -1, root.next, root.error); }
     let end = skip_space(s, root.next);
     if end != len(s) { return result([], -1, end, "trailing input"); }
+    remember_tree(s, tree);
     return result(tree, 0, end, "");
 }
 
@@ -231,30 +238,15 @@ pub func pointer(root: Value, path: String) -> Result {
 
 pub extern func quote(s: String) -> String;
 
-func emit(tree: Array<Node>, index: Int, out: Array<String>) {
-    let node = tree[index];
-    if node.tag == "string" { push(out, quote(node.data)); return; }
-    let object = node.tag == "object";
-    if !object && node.tag != "array" { push(out, node.data); return; }
-    if object { push(out, "{"); } else { push(out, "["); }
-    var i = index + 1;
-    while i < node.next {
-        if i != index + 1 { push(out, ","); }
-        if object { push(out, quote(tree[i].key)); push(out, ":"); }
-        emit(tree, i, out);
-        i = tree[i].next;
-    }
-    if object { push(out, "}"); } else { push(out, "]"); }
-}
+// Containers need only the final string, even when they contain many keys.
+extern func render(tree: Array<Node>, index: Int) -> String;
 
 pub func stringify(v: Value) -> String {
     let tag = kind(v);
     if tag == "invalid" { return ""; }
     if tag == "string" { return quote(v.tree[v.index].data); }
     if tag != "array" && tag != "object" { return v.tree[v.index].data; }
-    var out: Array<String> = [];
-    emit(v.tree, v.index, out);
-    return join(out, "");
+    return render(v.tree, v.index);
 }
 
 // Extract a view of exactly one value after checking the entire document.

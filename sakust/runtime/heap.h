@@ -10,7 +10,7 @@
 
 // All managed objects start with this header. Allocation never starts a
 // collection: roots are exact only at the compiler's explicit safe points.
-typedef enum { SK_TEXT, SK_ARRAY, SK_MAP } sk_kind;
+typedef enum { SK_TEXT, SK_ARRAY, SK_MAP, SK_STRING_PAGE } sk_kind;
 typedef struct sk_header {
     struct sk_header *next;
     struct sk_header *pending;

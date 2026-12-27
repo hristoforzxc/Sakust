@@ -56,6 +56,13 @@ func archive(db: std.sqlite.Database, action: String, path: String) -> std.resul
 
 func process(db: std.sqlite.Database, action: String, path: String) -> Int {
     defer std.sqlite.close(db);
+    // This connection makes one pass over the archive. Limit the page
+    // cache on this connection only, leaving journaling and sync intact.
+    let cache = std.sqlite.exec(db, "PRAGMA cache_size = -256", []);
+    if !cache.ok {
+        eprint(cache.error);
+        return 1;
+    }
     if action == "import" {
         let problem = inbox.store.initialize(db);
         if problem != "" {

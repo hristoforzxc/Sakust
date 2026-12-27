@@ -22,7 +22,12 @@ def rows(data):
             peak = s['median_peak_rss_bytes']
             rss = 'n/a' if peak is None else f'{peak/1024:g}'
             yield f"| {key} | {program} | {s['median_ms']} | {s['p95_ms']} | {s['median_cpu_ms']} | {rss} |"
-    if data['schema'] in ('buffers/1', 'telemetry/1', 'transform/1'):
+    if data['schema'] == 'inbox/1':
+        yield ''
+        yield f"SQLite {data['builds']['Sakust']['sqlite'].split()[0]}, {data['per_chat'] * data['chats']:,} messages."
+        yield 'Current Sakust and Rust request 256 KiB of page cache. Both old-app builds use the SQLite default.'
+        yield 'Heap counters cover Sakust allocation requests in a separate run. SQLite and system memory are excluded.'
+    if data['schema'] in ('buffers/1', 'telemetry/1', 'transform/1', 'inbox/1'):
         yield ''
         yield '| Input | Program | Requests | Total requested bytes | Peak heap bytes |'
         yield '| --- | --- | ---: | ---: | ---: |'
@@ -41,7 +46,7 @@ def main():
         label = data['suite']
     else:
         label = {'telemetry/1': 'telemetry', 'transform/1': 'transform', 'events/1': 'events',
-                 'jsonl/1': 'jsonl', 'jsonl/2': 'jsonl', 2: 'history'}[data['schema']]
+                 'jsonl/1': 'jsonl', 'jsonl/2': 'jsonl', 'inbox/1': 'inbox', 2: 'history'}[data['schema']]
     if len(sys.argv) == 3:
         # One check annotation accepts up to 4096 characters. Keep each
         # section under the per-step limit, even on high sample counts.
