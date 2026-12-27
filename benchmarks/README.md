@@ -14,9 +14,11 @@
 
 [Raw Linux and Windows reports with checksums](results/README.md) · [Results in Russian](../docs/comparison.ru.md#поиск-и-обработка-сообщений)
 
-On revision `0849a84` the default Linux build scanned 300,000 short messages in 8.685 ms, compared with 19.037 ms for Rust with memchr and 22.441 ms for Rattle. Replaying one million events after reconnecting took 11.822 ms with GCC, 6.298 ms with Clang and 6.176 ms with Zig targeting musl. Rust release took 9.877 ms and Rattle took 9.332 ms. Rust with musl led on notifications and Rattle led on 32,768 chats. On Windows, Sakust led on reconnections, with C++17 first on the other two streams.
+On revision `bcb2a81` the default Linux build scanned 300,000 short messages in 6.425 ms, compared with 14.000 ms for Rust with memchr and 16.191 ms for Rattle. Replaying one million events after reconnecting took 8.610 ms with GCC, 4.966 ms with Clang and 4.862 ms with Zig targeting musl. Rust release took 7.369 ms and Rattle took 7.348 ms. Rattle led on notifications and on 32,768 chats. On Windows, Sakust led on reconnections, with C++17 first on the other two streams.
 
-In the C host, passing a Sakust session handle for 1,024 single updates on 32,768 chats took 1.065 ms on Linux and 3.204 ms on Windows. Passing full snapshots took 20.641 ms and 13.846 ms respectively. Full snapshots had slightly lower medians with batches of 65,536 events. These are median command times within each job. Use `python benchmarks/check_results.py` to check the archived samples and `--replay` in a full Git clone to regenerate each revision's reference data.
+In the C host, passing a Sakust session handle for 1,024 single updates on 32,768 chats took 0.747 ms on Linux and 4.631 ms on Windows. Passing full snapshots took 15.730 ms and 22.624 ms respectively. With 65,536 events per batch the difference was less than 0.25 ms on each system.
+
+Summing readings in the 64–191 band took 2.068 ms on Linux compared with 131.551 ms for the same Sakust source built with `47baea2`. Rust release took 9.185 ms and Rattle took 32.572 ms. Hand-written Rust AVX2 was faster at 1.836 ms. The static Rattle executable had the lowest peak RSS. These are median command times within each job. Use `python benchmarks/check_results.py` to check the archived samples and `--replay` in a full Git clone to regenerate each revision's reference data.
 
 ## Sakust 0.3.0 on Windows x64
 

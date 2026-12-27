@@ -175,7 +175,8 @@ function render(page) {
 }
 for (const page of docs) render(page);
 const results = resources.find(page => page.href === 'comparison.html');
-results.html = results.html.replace('</h1>', () => '</h1>' + comparison(read(results.file)));
+const reports = new Map();
+results.html = results.html.replace('</h1>', () => '</h1>' + comparison(read(results.file), reports));
 const outputs = new Map([
     ['index.html', layout(data, 'index.html', 'Sakust с нуля', home(data))],
     ['practice.html', layout(data, 'practice.html', 'Практика', practice(data, highlight))],
@@ -242,6 +243,8 @@ for (const [path, html] of outputs) {
         links++;
     }
 }
+mkdirSync(resolve(dest, 'reports'), {recursive: true});
+for (const [path, bytes] of reports) write(path, bytes);
 mkdirSync(resolve(dest, 'solutions'), {recursive: true});
 mkdirSync(resolve(dest, 'assets'), {recursive: true});
 write('.nojekyll', '');

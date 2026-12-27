@@ -1,6 +1,7 @@
-// Keep the chart usable from the offline kit. Embed only the summaries from
-// the measured revision cited in the article, with no third-party scripts.
+// Keep the chart and its downloads usable from the offline kit. File URLs
+// cannot fetch sibling JSON reliably. Inflate only a selected report on demand.
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { esc, repository } from './views.mjs';
 
@@ -11,19 +12,20 @@ const batches = {
 const suites = {
     events: ['События', {notifications: 'Уведомления', reconnect: 'Переподключение', 'many chats': '32 768 чатов'}],
     history: ['Поиск', {short: 'Короткие сообщения', international: 'Unicode', long: 'Длинные сообщения', absent: 'Нет совпадений'}],
+    telemetry: ['Сумма байтов', {middle: 'Диапазон 64–191', all: 'Все байты', high: 'Диапазон 249–255'}],
     jsonl: ['JSON Lines', {small: 'Короткие записи', wide: 'Широкие записи'}],
     host: ['Библиотека Sakust в C', batches], session: ['Сессии Sakust', batches],
     sync: ['Передача буфера Sakust', batches], storage: ['Массивы Sakust', {'1M': 'Миллион элементов', '4M': 'Четыре миллиона элементов'}],
 };
 const bytes = path => readFileSync(new URL('../benchmarks/results/' + path, import.meta.url));
 
-export function comparison(markdown) {
+export function comparison(markdown, downloads) {
     const revision = markdown.match(/\[Сборка ([a-f0-9]{7})\]/)?.[1];
     const manifest = JSON.parse(bytes('runs.json'))[revision];
     if (!manifest || !markdown.includes('/commit/' + manifest.commit) || !markdown.includes('/actions/runs/' + manifest.run)) {
         throw Error('The comparison article must cite an archived commit and run');
     }
-    const reports = {};
+    const reports = {}, compressed = {};
     let options = '';
     for (const [suite, [title, cases]] of Object.entries(suites)) {
         options += `<option value="${suite}">${esc(title)}</option>`;
@@ -34,6 +36,8 @@ export function comparison(markdown) {
             if (createHash('sha256').update(raw).digest('hex') !== manifest.sha256[file]) {
                 throw Error('Unverified report ' + file);
             }
+            downloads.set('reports/' + file, raw);
+            compressed[file] = gzipSync(raw, {level: 9}).toString('base64');
             const data = JSON.parse(raw);
             if (data.system !== (os === 'windows' ? 'win32' : 'linux') ||
                 Object.keys(data.cases).sort().join() !== Object.keys(cases).sort().join()) {
@@ -43,7 +47,7 @@ export function comparison(markdown) {
             for (const [key, {input, results}] of Object.entries(data.cases)) {
                 const rows = Object.entries(results).map(([name, {summary: s, heap}]) => {
                     const metrics = [s.median_ms, s.p95_ms, s.median_peak_rss_bytes];
-                    if (heap) metrics.push(heap.peak_bytes, heap.requested_bytes);
+                    if (heap) metrics.push(heap.peak_bytes, heap.requested_bytes, heap.calls);
                     if (metrics.some(n => n !== null && (!Number.isFinite(n) || n < 0))) throw Error('Invalid measurement ' + file);
                     return [name, ...metrics];
                 });
@@ -61,13 +65,16 @@ export function comparison(markdown) {
             <label>Метрика<select id="measure-metric">
                 <option value="1">Время · медиана</option><option value="2">Время · p95</option>
                 <option value="3">Память процесса · пик</option><option value="4">Куча · пик</option>
-                <option value="5">Куча · сумма запросов</option>
+                <option value="5">Куча · сумма запросов</option><option value="6">Куча · число запросов</option>
             </select></label>
         </div>
         <p id="measure-info" role="status"></p>
         <ol id="measure-rows" aria-label="Результаты по возрастанию"></ol>
         <p id="measure-note"></p>
-        <div class="measure-links"><a id="measure-json" data-base="${repository}/blob/main/benchmarks/results/${revision}/">Исходные измерения (JSON)</a>
+        <div class="measure-links">
+            <a id="measure-file" download>Скачать замеры (JSON)</a>
+            <a id="measure-json" data-base="${repository}/blob/main/benchmarks/results/${revision}/">Открыть на GitHub</a>
             <a id="measure-link">Ссылка на график</a></div>
+        <script type="application/json" id="measure-downloads">${JSON.stringify(compressed)}</script>
     </section>`;
 }

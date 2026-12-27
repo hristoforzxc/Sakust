@@ -55,12 +55,12 @@
             }
             const {rows, count} = series[scenario.value];
             for (const option of metric.options) {
-                option.disabled = rows.some(row => row[+option.value] == null);
+                option.disabled = !rows.some(row => row[+option.value] != null);
             }
             if (metric.selectedOptions[0]?.disabled) metric.value = '1';
             const column = +metric.value;
-            const unit = column < 3 ? 'мс' : column === 3 ? 'КиБ' : 'Б';
-            const ordered = [...rows].sort((a, b) => a[column] - b[column]);
+            const unit = column < 3 ? 'мс' : column === 3 ? 'КиБ' : column === 6 ? 'шт.' : 'Б';
+            const ordered = rows.filter(row => row[column] != null).sort((a, b) => a[column] - b[column]);
             const maximum = ordered.at(-1)[column] || 1;
             const elements = ordered.map(row => {
                 const name = row[0], value = row[column];
@@ -82,20 +82,46 @@
                 return el;
             });
             list.replaceChildren(...elements);
-            const total = suite === 'storage' ? 'Элементов' : 'Записей';
+            const total = suite === 'storage' ? 'Элементов' : suite === 'telemetry' ? 'Байт' : 'Записей';
             $('#measure-info').textContent = `${total} — ${int.format(count)} · Запусков на вариант — ${runs} · ${cpu}`;
             const notes = ['', 'Медиана времени от запуска до завершения программы.',
                 '95-й процентиль времени запуска и работы программы. Редкие задержки влияют на эту оценку.',
                 os === 'linux' ? 'Медиана пиков RSS. Статическая линковка влияет на расход памяти.' : 'Медиана пиков рабочего набора процесса.',
                 'Максимальный объём одновременно занятой памяти по счётчику выделений.',
-                'Сумма всех запросов к выделителю, включая повторные выделения.'];
-            const scope = rows[0].length > 4 ? ' Сравниваются варианты одной задачи на Sakust.' :
+                'Сумма всех запросов к выделителю, включая повторные выделения.',
+                'Число обращений к выделителю памяти за один запуск.'];
+            const scope = ordered.length !== rows.length ?
+                ' Данные есть для ' + ordered.length + ' из ' + rows.length + ' вариантов. Остальные скрыты.' :
+                column >= 4 ? ' Счётчик включён в отдельной сборке Sakust.' :
                 suite === 'jsonl' ? ' Число после названия обозначает количество потоков.' :
-                os === 'linux' ? ' Для Rattle использован режим --unproved -O3.' : '';
-            $('#measure-note').textContent = notes[column] + ' Меньше — лучше.' + scope;
+                ordered.some(row => row[0] === 'Rattle') ? ' Для Rattle использован режим --unproved -O3.' : '';
+            const counter = column >= 4 && ordered.length !== rows.length ? ' Счётчики кучи доступны только у Sakust.' : '';
+            $('#measure-note').textContent = notes[column] + ' Меньше — лучше.' + scope + counter;
+            $('#measure-file').href = 'reports/' + id + '.json';
             source.href = source.dataset.base + id + '.json';
             const params = new URLSearchParams({suite, input: scenario.value, os, metric: metric.value});
             $('#measure-link').href = 'comparison.html?' + params + '#measure';
+        }
+        if (location.protocol === 'file:' && typeof DecompressionStream === 'function') {
+            const downloads = JSON.parse($('#measure-downloads').textContent);
+            const file = $('#measure-file');
+            file.addEventListener('click', async event => {
+                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                const name = file.getAttribute('href').split('/').pop();
+                try {
+                    const raw = Uint8Array.from(atob(downloads[name]), ch => ch.charCodeAt(0));
+                    const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'));
+                    const blob = await new Response(stream, {headers: {'Content-Type': 'application/json'}}).blob();
+                    const saved = document.createElement('a');
+                    saved.href = URL.createObjectURL(blob);
+                    saved.download = name;
+                    saved.click();
+                    setTimeout(() => URL.revokeObjectURL(saved.href), 10000);
+                } catch {
+                    say('Открой файл reports/' + name + ' в папке курса.');
+                }
+            });
         }
         measure.addEventListener('change', updateChart);
         const params = new URLSearchParams(location.search);

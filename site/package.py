@@ -1,6 +1,8 @@
 """Export the checked course to a reproducible ZIP or a Windows kit directory."""
 
 import argparse
+import json
+import re
 from hashlib import sha256
 from pathlib import Path
 import sys
@@ -21,6 +23,22 @@ PLAY_STATIC = ('play/editor.css', 'play/clang-NOTICES.txt', 'play/frontend-NOTIC
 ASSETS = ('assets/sakust-avatar.svg', 'assets/sakust-social-preview.png')
 
 
+def reports():
+    base = ROOT / 'benchmarks/results'
+    article = (ROOT / 'docs/comparison.ru.md').read_text('utf-8')
+    revision = re.search(r'\[Сборка ([0-9a-f]{7})\]', article)[1]
+    manifest = json.loads((base / 'runs.json').read_bytes())[revision]['sha256']
+    files = {}
+    for name, digest in manifest.items():
+        if not re.fullmatch(r'[a-z]+-(linux|windows)\.json', name):
+            raise ValueError('Unexpected report name')
+        path = base / revision / name
+        if sha256(path.read_bytes()).hexdigest() != digest:
+            raise ValueError('Report SHA-256 mismatch for ' + name)
+        files['reports/' + name] = path
+    return files
+
+
 def inventory(site, solutions):
     # Use the chapter sources as a third reference. A truncated export must not
     # agree with an equally incomplete copy of the site.
@@ -30,6 +48,7 @@ def inventory(site, solutions):
         raise ValueError('Missing or unexpected solutions in check_course.py --export')
     sources = {name: ROOT / 'site' / name for name in STATIC}
     sources.update({name: ROOT / name for name in ASSETS})
+    sources.update(reports())
     for folder in ('lab', 'lab/answers'):
         sources.update({folder + '/' + p.name: p for p in (ROOT / 'site' / folder).glob('*.sak')})
     sources.update({'solutions/' + name: solutions / name for name in programs})

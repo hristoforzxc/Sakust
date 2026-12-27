@@ -1,6 +1,8 @@
 """Check the generated course under a Pages-style URL prefix and over file://."""
 
 import argparse
+import base64
+import gzip
 import json
 from contextlib import contextmanager
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -111,16 +113,20 @@ def comparison(page, url):
     revision = re.search(r'\[Сборка ([0-9a-f]{7})\]', (ROOT / 'docs/comparison.ru.md').read_text('utf-8'))[1]
     folder = ROOT / 'benchmarks/results' / revision
     expected = {}
+    embedded = json.loads(page.locator('#measure-downloads').text_content())
+    assert set(embedded) == {p.name for p in folder.glob('*.json')}
     for path in folder.glob('*.json'):
+        assert gzip.decompress(base64.b64decode(embedded[path.name], validate=True)) == path.read_bytes()
         suite, os = path.stem.split('-')
         report = json.loads(path.read_bytes())
         for key, case in report['cases'].items():
             entries = case['results']
             for number, field in enumerate(('median_ms', 'p95_ms', 'median_peak_rss_bytes',
-                                            'peak_bytes', 'requested_bytes'), 1):
+                                            'peak_bytes', 'requested_bytes', 'calls'), 1):
                 values = [(name, r['summary' if number <= 3 else 'heap'].get(field))
                           for name, r in entries.items() if number <= 3 or 'heap' in r]
-                if len(values) == len(entries) and all(n is not None for _, n in values):
+                values = [v for v in values if v[1] is not None]
+                if values:
                     expected[f'{suite}/{key}/{os}/{number}'] = [list(v) for v in sorted(values, key=lambda v: v[1])]
     actual = chart.evaluate('''root => {
         const [suite, task, os, metric] = root.querySelectorAll('select');
@@ -145,6 +151,9 @@ def comparison(page, url):
                 const link = new URL(root.querySelector('#measure-link').href);
                 const params = ['suite', 'input', 'os', 'metric'].map(k => link.searchParams.get(k));
                 if (params.join('/') !== id || link.hash !== '#measure') throw Error('Wrong chart link ' + id);
+                const report = root.querySelector('#measure-file');
+                const file = 'reports/' + suite.value + '-' + os.value + '.json';
+                if (report.getAttribute('href') !== file || !report.hasAttribute('download')) throw Error('Wrong report ' + id);
                 result[id] = rows.map(row => {
                     const value = Number(row.dataset.value);
                     if (row.classList.contains('minimum') !== (value === best)) throw Error('Incorrect minimum ' + id);
@@ -159,6 +168,28 @@ def comparison(page, url):
         return result;
     }''')
     assert actual == expected and len(expected) > 100, sorted(set(actual) ^ set(expected))
+    page.goto(url + 'comparison.html?suite=telemetry&input=high&os=linux&metric=6#measure')
+    expect(page.locator('#measure-suite')).to_have_value('telemetry')
+    expect(page.locator('#measure-case')).to_have_value('high')
+    expect(page.locator('#measure-metric')).to_have_value('6')
+    expect(page.locator('#measure-info')).to_contain_text('Байт')
+    expect(page.locator('#measure-note')).to_contain_text('только у Sakust')
+    expect(chart.locator('li[data-program="Rattle"]')).to_have_count(0)
+    expect(chart.locator('li[data-program="Sakust"]')).to_have_count(1)
+    page.select_option('#measure-metric', '1')
+    expect(chart.locator('li[data-program="Rattle"]')).to_have_count(1)
+    for path in sorted(folder.glob('*.json')):
+        family, host = path.stem.split('-')
+        page.select_option('#measure-suite', family)
+        page.select_option('#measure-os', host)
+        # Chromium can drop the eleventh download in one second. Pace this
+        # batch of separate user gestures, including when the page is local.
+        page.wait_for_timeout(125)
+        with page.expect_download(timeout=20000) as download:
+            page.locator('#measure-file').click()
+        assert download.value.suggested_filename == path.name
+        assert download.value.path().read_bytes() == path.read_bytes(), path.name
+        download.value.delete()
     page.select_option('#measure-suite', 'host')
     page.select_option('#measure-case', 'large')
     page.select_option('#measure-os', 'windows')
@@ -193,7 +224,7 @@ def comparison(page, url):
     for width in (320, 768, 1366):
         fit(page, width)
         assert chart.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
-    print(f'PASS {len(actual)} chart views, metric changes, report links and responsive layout')
+    print(f'PASS {len(actual)} chart views, metric changes, offline reports and responsive layout')
 
 
 def reader(page, root, url, chapters):

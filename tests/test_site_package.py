@@ -29,6 +29,9 @@ class CoursePackaging(unittest.TestCase):
             (self.site / folder).mkdir(parents=True)
         for name in MODULE['GENERATED'] | {'.sakust-site', 'lab/fragment.html'}:
             (self.site / name).write_bytes(b'generated')
+        (self.site / 'reports').mkdir()
+        for name, path in MODULE['reports']().items():
+            (self.site / name).write_bytes(path.read_bytes())
         for name in MODULE['STATIC']:
             (self.site / name).write_bytes((ROOT / 'site' / name).read_bytes())
         for name in MODULE['ASSETS']:
@@ -97,6 +100,13 @@ class CoursePackaging(unittest.TestCase):
             package(self.site, self.checked, self.zip)
         (self.site / 'play.html').unlink()
         with self.assertRaisesRegex(ValueError, 'play/frontend.js'):
+            package(self.site, self.checked, self.zip)
+        self.assertFalse(self.zip.exists())
+
+    def test_rejects_modified_offline_report(self):
+        report = next((self.site / 'reports').glob('*.json'))
+        report.write_bytes(b'{}')
+        with self.assertRaisesRegex(ValueError, 'Changed course asset'):
             package(self.site, self.checked, self.zip)
         self.assertFalse(self.zip.exists())
 
