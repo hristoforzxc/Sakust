@@ -964,7 +964,14 @@ class TypeChecker:
             argument_types = []
             for i, argument in enumerate(expression.arguments):
                 hint = hints[i] if i < len(hints) and (bindings or "$" not in hints[i]) else None
-                if i == 1 and not expression.module_path and expression.name == "array_filled":
+                # Both Array<Int> and Array<U8> are valid. Inferring a map's
+                # element type from its callback avoids forcing an explicit U8
+                # result to Int. Keep the default hint for empty literals.
+                if (i == 0 and not expression.module_path and expression.name == 'bytes_from'
+                        and isinstance(argument, ast.CallExpr) and not argument.module_path
+                        and argument.name == 'array_map'):
+                    hint = None
+                elif i == 1 and not expression.module_path and expression.name == "array_filled":
                     hint = self._array_element_type(expected)
                 elif i == 1 and not expression.module_path and expression.name == "push":
                     hint = self._array_element_type(argument_types[0])

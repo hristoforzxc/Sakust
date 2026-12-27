@@ -21,6 +21,8 @@ jobs:
         run: |
           test "$(uname -m)" = aarch64
           python3 -m unittest discover -s tests -p 'test_byte_fold.py' -v
+          python3 -m unittest discover -s tests -p 'test_byte_map.py' -v
+          python3 -m unittest discover -s tests -p 'test_byte_ownership.py' -v
           python3 -m unittest discover -s tests -p 'test_array_*.py' -v
           python3 -m unittest discover -s tests -p 'test_integer_ranges.py' -v
   test:
@@ -99,6 +101,7 @@ jobs:
             python -m sakust fmt --check "$source"
           done
           python -m sakust fmt --check examples/telemetry.sak
+          python -m sakust fmt --check examples/byte_transform.sak
           python benchmarks/select_csv.py
           python benchmarks/build_cache.py
           python benchmarks/lsp_latency.py

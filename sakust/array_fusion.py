@@ -48,7 +48,7 @@ def _consume(statement, name, source):
             and call.name in ('print', 'eprint')):
         outer, call = call, call.arguments[0]
     if (not isinstance(call, ast.CallExpr) or call.module_path or call.resolved_name is not None
-            or call.name not in ('len', 'array_filter', 'array_map', 'array_fold', 'array_any', 'array_all')):
+            or call.name not in ('len', 'bytes_from', 'array_filter', 'array_map', 'array_fold', 'array_any', 'array_all')):
         return None
     arg = call.arguments[0]
     if not isinstance(arg, ast.NameExpr) or arg.name != name:

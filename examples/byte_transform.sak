@@ -1,0 +1,64 @@
+// Transform a raw byte stream in bounded blocks. Output may already contain
+// the completed prefix if a subsequent read or write fails.
+import std.fs;
+
+func lowercase(data: Bytes) -> Bytes {
+    let values = byte_array(data);
+    let mapped = array_map(values, x => if x >= 65 && x <= 90 { to_int(x) + 32 } else { to_int(x) });
+    return bytes_from(mapped);
+}
+
+func square(data: Bytes) -> Bytes {
+    return bytes_from(array_map(byte_array(data), x => to_int(x) * to_int(x) / 255));
+}
+
+func invert(data: Bytes) -> Bytes {
+    return bytes_from(array_map(byte_array(data), x => 255 - to_int(x)));
+}
+
+func convert(file: std.fs.Reader, mode: String) -> Int {
+    while true {
+        let block = std.fs.read(file, 65536);
+        if !block.ok {
+            eprint(block.error);
+            return 1;
+        }
+        if block.done {
+            return 0;
+        }
+        let data = block.value;
+        if mode == "lower" {
+            write_stdout_bytes(lowercase(data));
+        } else if mode == "square" {
+            write_stdout_bytes(square(data));
+        } else if mode == "invert" {
+            write_stdout_bytes(invert(data));
+        } else {
+            write_stdout_bytes(invert(square(data)));
+        }
+    }
+}
+
+func main() -> Int {
+    if arg_count() != 2 {
+        eprint("usage: byte_transform FILE lower|square|invert|negative");
+        return 2;
+    }
+    let mode = arg_at(1);
+    if mode != "lower" && mode != "square" && mode != "invert" && mode != "negative" {
+        eprint("unknown byte transform");
+        return 2;
+    }
+    let input = std.fs.open(arg_at(0));
+    if !input.ok {
+        eprint(input.error);
+        return 1;
+    }
+    let result = convert(input.value, mode);
+    let closed = std.fs.close(input.value);
+    if !closed.ok {
+        eprint(closed.error);
+        return 1;
+    }
+    return result;
+}

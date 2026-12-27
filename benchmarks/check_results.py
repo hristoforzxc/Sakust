@@ -28,8 +28,8 @@ def check(path, digest, system):
     suite = path.stem.split('-')[0]
     if suite in EXTRA and (data.get('schema') != 'buffers/1' or data.get('suite') != suite):
         raise ValueError(f'{path}: inconsistent buffer workload')
-    if suite == 'telemetry' and data.get('schema') != 'telemetry/1':
-        raise ValueError(f'{path}: inconsistent telemetry workload')
+    if suite in ('telemetry', 'transform') and data.get('schema') != f'{suite}/1':
+        raise ValueError(f'{path}: inconsistent {suite} workload')
     builds = list(data['builds'])
     count = data['runs']
     order = schedule(builds, count)
@@ -78,9 +78,9 @@ def main():
             raise ValueError(f'invalid run metadata for {folder}')
         suites = run.get('suites', list(DRIVERS))
         # The initial three workloads were extended first by sync and storage,
-        # then sessions, native library hosts and byte reductions.
-        expected = {**DRIVERS, **EXTRA, 'telemetry': 'telemetry.py'}
-        if len(suites) not in (3, 5, 6, 7, 8) or suites != list(expected)[:len(suites)]:
+        # then sessions, native library hosts, byte reductions and byte maps.
+        expected = {**DRIVERS, **EXTRA, 'telemetry': 'telemetry.py', 'transform': 'transform.py'}
+        if len(suites) not in (3, 5, 6, 7, 8, 9) or suites != list(expected)[:len(suites)]:
             raise ValueError(f'incomplete suites for {folder}')
         drivers = {name: expected[name] for name in suites}
         reports = {RESULTS / folder / f'{case}-{system}.json': driver

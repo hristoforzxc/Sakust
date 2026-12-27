@@ -10,6 +10,10 @@ on:
       - 'benchmarks/history/**'
       - 'benchmarks/events/**'
       - 'benchmarks/chat_events.py'
+      - 'benchmarks/byte_stream.py'
+      - 'benchmarks/transform.py'
+      - 'benchmarks/transform/**'
+      - 'examples/byte_transform.sak'
       - 'benchmarks/telemetry.py'
       - 'benchmarks/telemetry/**'
       - 'examples/telemetry.sak'
@@ -122,6 +126,33 @@ jobs:
         with:
           name: telemetry-linux
           path: telemetry-linux.json
+          if-no-files-found: error
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bcb2a81f3e25be7c8b0e3a657458b71f7282bb20
+          path: pre-transform
+          persist-credentials: false
+      - name: Compare byte transforms with full binary output
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/transform.py --baseline pre-transform --clang --rattle rattle-bin --rattle-sources upstream --output transform-linux.json 2>&1 | tee "$RUNNER_TEMP/transform.log"
+          python -B benchmarks/transform.py --verify transform-linux.json
+          python benchmarks/rattle/report.py transform-linux.json
+          python benchmarks/rattle/report.py transform-linux.json 0
+      - name: Publish remaining byte transform samples
+        run: python benchmarks/rattle/report.py transform-linux.json 1
+      - if: failure()
+        name: Show byte transform diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/transform.log"; then
+            tail -9 "$RUNNER_TEMP/transform.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: transform-linux
+          path: transform-linux.json
           if-no-files-found: error
       - name: Measure JSON Lines with one and four workers
         run: |
@@ -240,6 +271,28 @@ jobs:
           python benchmarks/rattle/report.py telemetry-windows.json 0
       - name: Publish remaining telemetry samples
         run: python benchmarks/rattle/report.py telemetry-windows.json 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bcb2a81f3e25be7c8b0e3a657458b71f7282bb20
+          path: pre-transform
+          persist-credentials: false
+      - name: Compare byte transforms with full binary output
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/transform.py --baseline pre-transform --output transform-windows.json 2>&1 | tee "$RUNNER_TEMP/transform.log"
+          python -B benchmarks/transform.py --verify transform-windows.json
+          python benchmarks/rattle/report.py transform-windows.json
+          python benchmarks/rattle/report.py transform-windows.json 0
+      - name: Publish remaining byte transform samples
+        run: python benchmarks/rattle/report.py transform-windows.json 1
+      - if: failure()
+        name: Show byte transform diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/transform.log"; then
+            tail -9 "$RUNNER_TEMP/transform.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
       - name: Report history
         run: |
           python benchmarks/rattle/report.py history-windows.json
