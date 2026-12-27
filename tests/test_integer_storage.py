@@ -283,6 +283,8 @@ class IntegerStorageTests(unittest.TestCase):
             self.assertNotIn('_' + name + 'Result', empty)
         self.assertNotIn('sk_mul_u32(', empty)
         code = self.compile('func main() { let n: U8 = 3; print(n + n); }').emit_c()
+        self.assertNotIn('sk_to_u8(', code)  # Both operands have the exact value 3.
+        code = self.compile('func twice(n: U8) -> U8 { return n + n; } func main() { print(twice(3)); }').emit_c()
         self.assertIn('sk_to_u8(', code)
         self.assertNotIn('sk_try_to_u8(', code)
         self.assertNotIn('_U8Result', code)

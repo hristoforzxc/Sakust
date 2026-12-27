@@ -22,12 +22,14 @@ def rows(data):
             peak = s['median_peak_rss_bytes']
             rss = 'n/a' if peak is None else f'{peak/1024:g}'
             yield f"| {key} | {program} | {s['median_ms']} | {s['p95_ms']} | {s['median_cpu_ms']} | {rss} |"
-    if data['schema'] == 'buffers/1':
+    if data['schema'] in ('buffers/1', 'telemetry/1'):
         yield ''
         yield '| Input | Program | Requests | Total requested bytes | Peak heap bytes |'
         yield '| --- | --- | ---: | ---: | ---: |'
         for key, case in data['cases'].items():
             for program, result in case['results'].items():
+                if 'heap' not in result:
+                    continue
                 h = result['heap']
                 yield f"| {key} | {program} | {h['calls']} | {h['requested_bytes']} | {h['peak_bytes']} |"
 
@@ -38,7 +40,7 @@ def main():
     if data['schema'] == 'buffers/1':
         label = data['suite']
     else:
-        label = {'events/1': 'events', 'jsonl/1': 'jsonl', 'jsonl/2': 'jsonl', 2: 'history'}[data['schema']]
+        label = {'telemetry/1': 'telemetry', 'events/1': 'events', 'jsonl/1': 'jsonl', 'jsonl/2': 'jsonl', 2: 'history'}[data['schema']]
     if len(sys.argv) == 3:
         # One check annotation accepts up to 4096 characters. Keep each
         # section under the per-step limit, even on high sample counts.
@@ -48,6 +50,9 @@ def main():
             print(f'::notice title=Sample data::{label}.json xz/base64 {i:06d} {packed[i:i+4000]}')
         return
     summary = '\n'.join(rows(data))
+    if not os.environ.get('GITHUB_STEP_SUMMARY'):
+        print(summary)
+        return
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
         print(summary, file=f)
     print(f'::notice title={label} results::' + summary.replace('%', '%25').replace('\n', '%0A'))

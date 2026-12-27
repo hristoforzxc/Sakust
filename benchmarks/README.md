@@ -2,6 +2,10 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## Streaming byte reductions
+
+[Run the telemetry comparison](telemetry/README.md) on x86-64 Linux or Windows. It measures the same checked Sakust expression with automatic SIMD, with a scalar implementation and with AVX2 disabled. Rust and C++ controls include both ordinary loops and explicit vector code. The Linux workflow also runs the same Rust-dialect loop with Rattle. Each run checks the entire result against an independent byte histogram.
+
 ## Storage, native buffer transfers and incremental updates
 
 [Compare array widths and chat snapshot handoffs](buffers/README.md) with the same inputs, alternating order, separate allocation counters and full output checks. Run `python benchmarks/buffers.py --suite sync --output sync.json` for the native component and `python benchmarks/buffers.py --suite storage --output storage.json` for compact arrays. Run `python benchmarks/buffers.py --suite session --output session.json` to compare reconstructing chat state on each batch with keeping a live session. The [protocol client](../examples/chat_sync/live.py) can exercise the separate worker process. The session benchmark calls both APIs directly from Sakust. Run `python benchmarks/buffers.py --suite host --output host.json` to compare snapshots with a persistent Sakust handle in the same C host. Verify all output bytes, samples and allocation counters with `python benchmarks/buffers.py --verify host.json`.

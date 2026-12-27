@@ -1,0 +1,59 @@
+// Sum unsigned sensor readings in an inclusive band, one block at a time.
+import std.fs;
+import std.result;
+
+func band_sum(data: Bytes, low: Int, high: Int) -> Int {
+    return array_fold(
+        array_map(
+            array_filter(byte_array(data), sample => to_int(sample) >= low && to_int(sample) <= high),
+            sample => to_int(sample)
+        ),
+        0,
+        (total, value) => total + value
+    );
+}
+
+func scan(path: String, low: Int, high: Int) -> Result<String, String> {
+    let input = std.fs.open(path);
+    if !input.ok {
+        return ::Err(input.error);
+    }
+    defer std.fs.close(input.value);
+    var count = 0;
+    var sum = 0;
+    while true {
+        let block = std.fs.read(input.value, 65536);
+        if !block.ok {
+            return ::Err(block.error);
+        }
+        if block.done {
+            break;
+        }
+        count = count + len(block.value);
+        sum = sum + band_sum(block.value, low, high);
+    }
+    return ::Ok(f"{count}\t{sum}");
+}
+
+func main() -> Int {
+    if arg_count() != 3 {
+        eprint("usage: telemetry FILE LOW HIGH");
+        return 2;
+    }
+    let low = try_parse_int(arg_at(1));
+    let high = try_parse_int(arg_at(2));
+    if !low.ok || !high.ok || low.value < 0 || high.value > 255 || low.value > high.value {
+        eprint("expected 0 <= LOW <= HIGH <= 255");
+        return 2;
+    }
+    match scan(arg_at(0), low.value, high.value) {
+        Ok(output) {
+            print(output);
+            return 0;
+        }
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+    }
+}

@@ -10,6 +10,9 @@ on:
       - 'benchmarks/history/**'
       - 'benchmarks/events/**'
       - 'benchmarks/chat_events.py'
+      - 'benchmarks/telemetry.py'
+      - 'benchmarks/telemetry/**'
+      - 'examples/telemetry.sak'
       - 'benchmarks/buffers.py'
       - 'benchmarks/buffers/**'
       - 'examples/chat_sync/sync.sak'
@@ -99,6 +102,26 @@ jobs:
         with:
           name: events-linux
           path: events-linux.json
+          if-no-files-found: error
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 47baea2055b51a66cd0c382fe82505ae541ef957
+          path: pre-fusion
+          persist-credentials: false
+      - name: Measure streaming byte reductions against native and manual SIMD controls
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/telemetry.py --baseline pre-fusion --clang --rattle rattle-bin --rattle-sources upstream --output telemetry-linux.json
+          python -B benchmarks/telemetry.py --verify telemetry-linux.json
+          python benchmarks/rattle/report.py telemetry-linux.json
+          python benchmarks/rattle/report.py telemetry-linux.json 0
+      - name: Publish remaining telemetry samples
+        run: python benchmarks/rattle/report.py telemetry-linux.json 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: telemetry-linux
+          path: telemetry-linux.json
           if-no-files-found: error
       - name: Measure JSON Lines with one and four workers
         run: |
@@ -192,6 +215,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 47baea2055b51a66cd0c382fe82505ae541ef957
+          path: pre-fusion
+          persist-credentials: false
       - name: Measure Windows programs
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -202,6 +230,16 @@ jobs:
             python -B -u benchmarks/chat_events.py --baseline baseline --rows 1000000 --cycles 2 --output events-windows.json
             python -B -u benchmarks/jsonl_measure.py --baseline baseline --output jsonl-windows.json
           } 2>&1 | Tee-Object -FilePath compare.log
+      - name: Measure streaming byte reductions against native and manual SIMD controls
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/telemetry.py --baseline pre-fusion --output telemetry-windows.json
+          python -B benchmarks/telemetry.py --verify telemetry-windows.json
+          python benchmarks/rattle/report.py telemetry-windows.json
+          python benchmarks/rattle/report.py telemetry-windows.json 0
+      - name: Publish remaining telemetry samples
+        run: python benchmarks/rattle/report.py telemetry-windows.json 1
       - name: Report history
         run: |
           python benchmarks/rattle/report.py history-windows.json

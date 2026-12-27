@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -7,8 +8,11 @@ if TYPE_CHECKING:
     from .library import Library
 
 from . import ast
+from .array_fusion import additive_range, join_bindings, pipeline
+from .byte_fold import byte_fold, byte_loop, byte_test
 from .checker import ARRAY_BUILTIN_NAMES, MAP_BUILTIN_NAMES, CheckedProgram, map_types
 from .heap_effects import collecting_functions, effects
+from .integer_ranges import proven_operations
 from .integers import INTEGERS, NARROW, NARROW_C_TYPES
 from .stdlib import NATIVE_MODULES
 
@@ -29,7 +33,6 @@ class CEmitter:
         self.temporary_count = 0
         self.constant_ints: dict[str, int] = {}
         self.structs = checked.struct_layouts
-        self.collectors = collecting_functions(checked.signatures)
         self.transforms = {key: f'sk_transform_{i}' for i, key in enumerate(checked.parallel_workers)}
         self.handlers = {key: f'sk_handler_{i}' for i, key in enumerate(checked.server_handlers)}
         self.root: str | None = None
@@ -78,10 +81,48 @@ class CEmitter:
         return '\n'.join(['#ifndef SAKUST_FFI_H', '#define SAKUST_FFI_H', *self._feature_macros(), '#include <stdbool.h>',
                           '#include <stddef.h>', '#include <stdint.h>', *declarations.values(), '#endif', ''])
 
+    def _plan_arrays(self) -> None:
+        # Plan before computing the calling convention. Only allocations that
+        # actually remain after fusion need parent roots and collection polls.
+        self.intervals = {}
+        self.proven = set()
+        self.pipelines = {}
+        self.elided = set()
+        signatures = self.checked.signatures.copy()
+        for key, signature in self.checked.signatures.items():
+            function = signature.declaration
+            if function.type_parameters or function.body is None:
+                continue
+            function = join_bindings(function)
+            if function is not signature.declaration:
+                signatures[key] = replace(signature, declaration=function)
+            calls = []
+            self.proven.update(proven_operations(function, intervals=self.intervals, array_calls=calls))
+            # Preorder ensures that only the outer consumer claims a producer.
+            for call in calls:
+                if isinstance(call, ast.ForEachStmt):
+                    self.elided.add(id(call.collection))
+                    continue
+                if id(call) in self.elided:
+                    continue
+                plan = pipeline(call, self.proven)
+                if plan is None:
+                    continue
+                self.pipelines[id(call)] = plan
+                source = call.arguments[0]
+                while source is not plan.source:
+                    self.elided.add(id(source))
+                    source = source.arguments[0]
+        self.checked = replace(self.checked, signatures=signatures)
+        self.collectors = collecting_functions(signatures, elided=self.elided)
+
     def emit(self, *, tests: tuple[ast.FunctionDecl, ...] = (), library: Library | None = None) -> str:
+        self._plan_arrays()
         self.unused_roots.clear()
         self.temporary_count = 0
         self.needs_interpolation = False
+        self.needs_byte_fold = False
+        self.needs_byte_test = False
         # A native host needs an independent, terminated byte store. Build it
         # once at a direct return site. Other uses keep the usual inline text
         # allocation. The owner remains traceable through defers and calls
@@ -525,6 +566,11 @@ class CEmitter:
             lines[runtime_end:runtime_end] = arrays
         if self.integer_helpers:
             lines[runtime_end:runtime_end] = self._integer_conversions()
+        if self.needs_byte_fold:
+            headers = ['cpu.h', 'byte_fold.h']
+            if self.needs_byte_test:
+                headers.append('byte_test.h')
+            lines[runtime_end:runtime_end] = [(RUNTIME / name).read_text(encoding='ascii') for name in headers]
         if self.needs_interpolation:
             lines.insert(runtime_end, (RUNTIME / 'interpolate.h').read_text(encoding='ascii'))
         return "\n".join(lines) + "\n"
@@ -740,7 +786,8 @@ class CEmitter:
         self.root = outer
 
     def _poll_loop(self, *nodes) -> None:
-        if self.root and any(key is None or key in self.collectors for key in effects(nodes, repeated=True)):
+        if self.root and any(key is None or key in self.collectors
+                             for key in effects(nodes, repeated=True, elided=self.elided)):
             self._line(f"sk_gc_poll({self._root_argument()});")
 
     def _emit_statement_body(self, statement: ast.Stmt) -> None:
@@ -771,7 +818,8 @@ class CEmitter:
 
         if isinstance(statement, ast.AssignIndexStmt):
             if not (statement.is_map and self._emit_map_accumulation(statement)):
-                self._emit_store(f"sk_v_{statement.name}", statement.index, statement.value, statement.is_map)
+                self._emit_store(f"sk_v_{statement.name}", statement.index, statement.value, statement.is_map,
+                                 in_bounds=id(statement) in self.proven)
             self.constant_ints.clear()
             return
 
@@ -888,7 +936,8 @@ class CEmitter:
             self._line(
                 f"for (int64_t sk_v_{statement.name} = {start}; "
                 f"sk_v_{statement.name} < {end}; "
-                f"sk_v_{statement.name} = sk_add(sk_v_{statement.name}, INT64_C(1))) {{"
+                # The induction variable is immutable and still below an Int upper bound.
+                f"++sk_v_{statement.name}) {{"
             )
             self.indent += 1
             self._poll_loop(statement.body)
@@ -936,16 +985,23 @@ class CEmitter:
             return "sk_len"
         return "sk_map_len" if map_types(type_name) else "sk_array_len"
 
-    def _array_transfer(self, target: str, index: str, value: str, type_name: str, *, store: bool) -> None:
+    def _array_transfer(self, target: str, index: str, value: str | dict[str, str], type_name: str, *,
+                        store: bool, in_bounds: bool = False) -> None:
         """Use individual checked field copies for small, pointer-free records."""
         layout = self.structs.get(type_name)
         c_type = self._c_type(type_name)
-        # A pair of 32-bit fields fits in one register. Giving the backend a
-        # single memcpy avoids store-to-load stalls when reassembling it.
+        # Load compact records in one copy. When the RHS is a literal, its
+        # fields are already in separate locals. Packing them into a struct
+        # first would force some C backends to re-read them from the stack.
         if (not layout or layout.is_enum or not 2 <= len(layout.fields) <= 4
                 or any(f.resolved_type not in SCALAR_TYPES for f in layout.fields)
-                or all(f.resolved_type in NARROW for f in layout.fields)):
-            if store:
+                or (isinstance(value, str) and all(f.resolved_type in NARROW for f in layout.fields))):
+            if in_bounds:
+                self._line(f"sk_array_check_element_size({target}, sizeof({c_type}));")
+                slot = f"{target}->data + (size_t){index} * sizeof({c_type})"
+                dest, src = (slot, f"&{value}") if store else (f"&{value}", slot)
+                self._line(f"memcpy({dest}, {src}, sizeof({c_type}));")
+            elif store:
                 self._line(f"sk_array_set({target}, {index}, &{value}, sizeof({value}));")
             else:
                 self._line(f"sk_array_get({target}, {index}, &{value}, sizeof({c_type}));")
@@ -956,22 +1012,31 @@ class CEmitter:
         addr = self._new_temp_name()
         qualifier = '' if store else 'const '
         self._line(f"sk_array_check_element_size({target}, sizeof({c_type}));")
-        self._line(f"{qualifier}unsigned char *{addr} = {target}->data + "
-                   f"sk_array_index({target}, {index}) * sizeof({c_type});")
+        offset = f"(size_t){index}" if in_bounds else f"sk_array_index({target}, {index})"
+        self._line(f"{qualifier}unsigned char *{addr} = {target}->data + {offset} * sizeof({c_type});")
         for field in layout.fields:
             member = f'sk_f_{field.name}'
             slot = f'{addr} + offsetof({c_type}, {member})'
-            local = f'&{value}.{member}'
-            dest, src = (slot, local) if store else (local, slot)
-            self._line(f"memcpy({dest}, {src}, sizeof({value}.{member}));")
+            local = value[field.name] if isinstance(value, dict) else f'{value}.{member}'
+            dest, src = (slot, '&' + local) if store else ('&' + local, slot)
+            self._line(f"memcpy({dest}, {src}, sizeof({local}));")
 
-    def _emit_store(self, target: str, index: ast.Expr, value: ast.Expr, is_map: bool) -> None:
+    def _emit_store(self, target: str, index: ast.Expr, value: ast.Expr, is_map: bool, *,
+                    in_bounds: bool = False) -> None:
         key = self._temporary(index.inferred_type, self._emit_expression(index))
+        if (not is_map and isinstance(value, ast.StructExpr) and 2 <= len(value.fields) <= 4
+                and all(expr.inferred_type in SCALAR_TYPES for _, expr in value.fields)):
+            # Capture in source order, then store in layout order. A later
+            # expression may read the old row, resize the array, or fail.
+            parts = {name: self._temporary(expr.inferred_type, self._emit_expression(expr))
+                     for name, expr in value.fields}
+            self._array_transfer(target, key, parts, value.inferred_type, store=True, in_bounds=in_bounds)
+            return
         item = self._temporary(value.inferred_type, self._emit_expression(value))
         if is_map:
             self._line(f"sk_map_set({target}, &{key}, &{item}, sizeof({item}));")
         else:
-            self._array_transfer(target, key, item, value.inferred_type, store=True)
+            self._array_transfer(target, key, item, value.inferred_type, store=True, in_bounds=in_bounds)
 
     @staticmethod
     def _accumulation(statement: ast.Stmt) -> tuple[ast.Expr, ast.Expr] | None:
@@ -1063,13 +1128,25 @@ class CEmitter:
                 self._line(f"while ({advance}) {{")
             self.indent += 1
         else:
+            direct_bytes = id(collection) in self.elided
+            if direct_bytes:
+                collection = collection.arguments[0]
+                kind = 'Bytes'
             source = self._temporary(kind, self._emit_expression(collection))
             end = self._temporary("Int", f"{self._length_helper(kind)}({source})")
-            self._line(f"for (int64_t sk_i = 0; sk_i < {end}; ++sk_i) {{")
+            start = '0'
+            if reduction := byte_loop(statement, self.proven):
+                variable, vector, interval = reduction
+                result = f'sk_v_{variable}'
+                start = self._additive_prefix(result, end, interval)
+                self._emit_byte_fold(source, kind, start, result, vector)
+            self._line(f"for (int64_t sk_i = {start}; sk_i < {end}; ++sk_i) {{")
             self.indent += 1
             if indexed:
                 self._line(f"int64_t sk_v_{statement.name} = sk_i;")
-            if kind in ("String", "Bytes"):
+            if direct_bytes:
+                self._line(f"uint8_t {name} = (uint8_t){source}.data[sk_i];")
+            elif kind in ("String", "Bytes"):
                 self._line(f"int64_t {name} = sk_byte_at({source}, sk_i);")
             else:
                 entries = [(name, pair[0], f"{source}->keys")] if pair else [(name, kind[6:-1], source)]
@@ -1077,7 +1154,10 @@ class CEmitter:
                     entries.append((f"sk_v_{statement.value_name}", pair[1], f"{source}->values"))
                 for variable, item_type, array in entries:
                     self._line(f"{self._c_type(item_type)} {variable};")
-                    self._line(f"sk_array_get({array}, sk_i, &{variable}, sizeof({variable}));")
+                    if id(statement) in self.proven:
+                        self._array_transfer(array, 'sk_i', variable, item_type, store=False, in_bounds=True)
+                    else:
+                        self._line(f"sk_array_get({array}, sk_i, &{variable}, sizeof({variable}));")
                     self._root_slot(item_type, variable)
         self._poll_loop(statement.body)
         self._emit_block(statement.body, loop=True)
@@ -1591,6 +1671,8 @@ class CEmitter:
             ):
                 return "(-INT64_C(9223372036854775807) - INT64_C(1))"
             operand = self._emit_expression(expression.operand)
+            if id(expression) in self.proven:
+                return f'(({self._c_type(expression.inferred_type)})(-((int64_t)({operand}))))'
             if expression.operator == '-' and expression.inferred_type in NARROW:
                 return self._integer_call('to_' + expression.inferred_type.lower(), f'-((int64_t)({operand}))')
             if expression.operator == "-" and expression.inferred_type == "Int":
@@ -1619,6 +1701,13 @@ class CEmitter:
                 expression.right.inferred_type,
                 self._emit_expression(expression.right),
             )
+            if id(expression) in self.proven:
+                # The proof concerns this operator only. Both checked operands
+                # above must still run, even for a multiplication by zero.
+                if expression.inferred_type == 'Int':
+                    return f'({left} {expression.operator} {right})'
+                result = f'(int64_t){left} {expression.operator} (int64_t){right}'
+                return f'(({self._c_type(expression.inferred_type)})({result}))'
             if expression.inferred_type in NARROW:
                 # Widen before the operator, including U16 * U16, which C may
                 # promote to signed int. Narrow only after the range check.
@@ -1656,7 +1745,8 @@ class CEmitter:
             if map_types(expression.target.inferred_type):
                 self._line(f"sk_map_get({target}, &{index}, &{value}, sizeof({c_type}));")
             else:
-                self._array_transfer(target, index, value, value_type, store=False)
+                self._array_transfer(target, index, value, value_type, store=False,
+                                     in_bounds=id(expression) in self.proven)
             self._root_slot(value_type, value)
             return value
         if isinstance(expression, ast.FieldExpr):
@@ -1671,6 +1761,14 @@ class CEmitter:
                     if isinstance(arg, ast.CallExpr) and not arg.module_path and arg.name == "str":
                         arg = arg.arguments[0]
                 return f"sk_{expression.name}_{self._format_kind(arg.inferred_type)}({self._emit_expression(arg)})"
+            if plan := self.pipelines.get(id(expression)):
+                # Evaluate the source once. Each lambda captures the lexical
+                # slots at its own call, before the following stage's seed.
+                source = self._capture(plan.source)
+                stages = [(op, [self._capture(x) for x in op.array_lambda.captures])
+                          for op in plan.producers]
+                values = [source, *(self._capture(x) for x in self._value_arguments(expression)[1:])]
+                return self._emit_array_operation(expression, values, plan.source.inferred_type, stages)
             values = []
             for i, arg in enumerate(self._value_arguments(expression)):
                 value = self._emit_expression(arg)
@@ -1699,59 +1797,145 @@ class CEmitter:
         finally:
             self.lambda_slots = outer
 
-    def _emit_array_operation(self, call: ast.CallExpr, values: list[str]) -> str:
-        key = call.array_callback
+    def _additive_prefix(self, result, end, interval):
+        # For every prefix, at most one term is added per source element.
+        # Use unsigned subtraction to measure distance to both Int limits
+        # even with a seed of INT64_MIN. Keep the original checked suffix.
+        low, high = interval
+        stop = self._temporary('Int', end)
+        for step, room in ((high, f'(uint64_t)INT64_MAX - (uint64_t){result}'),
+                           (-low, f'(uint64_t){result} - (uint64_t)INT64_MIN')):
+            if step > 0:
+                count = self._new_temp_name()
+                self._line(f'uint64_t {count} = ({room}) / UINT64_C({step});')
+                self._line(f'if ({count} < (uint64_t){stop}) {stop} = (int64_t){count};')
+        return stop
+
+    def _byte_data(self, source, source_type):
+        self.needs_byte_fold = True
+        if source_type in ('String', 'Bytes'):
+            return f'(const unsigned char *){source}.data'
+        self._line(f'sk_array_check_element_size({source}, sizeof(uint8_t));')
+        return f'{source}->data'
+
+    def _emit_byte_fold(self, source, source_type, stop, result, vector):
+        data = self._byte_data(source, source_type)
+        a, b = (('' if n >= 0 else '-') + f'INT64_C({abs(n)})' for n in (vector.scale, vector.offset))
+        self._line(f'{result} = sk_byte_fold({data}, (size_t){stop}, {result}, '
+                   f'{vector.low}, {vector.high}, {a}, {b});')
+
+    def _emit_array_operation(self, call: ast.CallExpr, values: list[str], source_type: str | None = None,
+                              stages=()) -> str:
         expr = call.array_lambda
-        element = call.arguments[0].inferred_type[6:-1]
+        fused = source_type is not None
+        source_type = source_type or call.arguments[0].inferred_type
         source = values[0]
-        end = self._temporary("Int", f"sk_array_len({source})")
+        end = self._temporary('Int', f'{self._length_helper(source_type)}({source})')
         fold = call.name == 'array_fold'
         predicate = call.name in ('array_any', 'array_all')
-        if fold:
+        if call.name == 'len':
+            # Only total producers can have disappeared. Maps after the last
+            # filter do not affect cardinality, including the all-map case.
+            while stages and stages[-1][0].name == 'array_map':
+                stages = stages[:-1]
+            if not stages:
+                return end
+            result = self._temporary('Int', '0')
+            if vector := byte_fold(call, source_type, stages, self.proven):
+                self._emit_byte_fold(source, source_type, end, result, vector)
+                return result
+        elif fold:
             result = self._temporary(call.inferred_type, values[1])
         elif predicate:
+            if test := byte_test(call, source_type, stages, values[1:], self.proven):
+                vector, inside = test
+                self.needs_byte_test = True
+                data = self._byte_data(source, source_type)
+                invert = '!' if call.name == 'array_all' else ''
+                return (f'{invert}sk_byte_match({data}, (size_t){end}, {vector.low}, {vector.high}, '
+                        f'{str(inside).lower()})')
             result = self._temporary('Bool', 'true' if call.name == 'array_all' else 'false')
         else:
             output = call.inferred_type[6:-1]
             make = f"sk_array_make(sizeof({self._c_type(output)}), {self._tracer(output)}, 0)"
             result = self._temporary(call.inferred_type, make)
-            if call.name == 'array_map':
+            if call.name == 'array_map' and not any(op.name == 'array_filter' for op, _ in stages):
                 self._line(f"sk_array_reserve({result}, {end});")
-        # Re-read each slot through the checked array API: a callback may
+        start = '0'
+        interval = additive_range(call, self.proven, self.intervals)
+        if interval is not None:
+            stop = self._additive_prefix(result, end, interval)
+            vector = byte_fold(call, source_type, stages, self.proven)
+            if vector is not None:
+                self._emit_byte_fold(source, source_type, stop, result, vector)
+            else:
+                operation = id(expr.body)
+                self.proven.add(operation)
+                try:
+                    self._array_loop(call, values, source_type, stages, result, start, stop, fused=True)
+                finally:
+                    self.proven.remove(operation)
+            start = stop
+        self._array_loop(call, values, source_type, stages, result, start, end, fused=fused)
+        return result
+
+    def _array_loop(self, call, values, source_type, stages, result, start, end, *, fused):
+        key = call.array_callback
+        expr = call.array_lambda
+        source = values[0]
+        element = 'U8' if source_type == 'Bytes' else source_type[6:-1]
+        fold = call.name == 'array_fold'
+        predicate = call.name in ('array_any', 'array_all')
+        # Outside a fused pipeline, re-read each checked slot. A callback may
         # reallocate the input through an alias, or drop its last reference to
         # the current item. Keep the copy live until the callback has returned.
         outer = self.root
         index = self._new_temp_name()
-        self._line(f"for (int64_t {index} = 0; {index} < {end}; ++{index}) {{")
+        self._line(f"for (int64_t {index} = {start}; {index} < {end}; ++{index}) {{")
         self.indent += 1
-        if expr:
+        if expr and not fused:
             # Named callbacks poll on function entry. Inline bodies allocating
             # transient objects need the same safe point between iterations.
             self._poll_loop(expr.body)
-        item = self._temporary(element, '{0}')
-        self._line(f"sk_array_get({source}, {index}, &{item}, sizeof({item}));")
-        args = [result, item] if fold else [item]
-        if expr:
-            invoke = self._invoke_lambda(expr, values[2 if fold else 1:], args)
+        if source_type == 'Bytes':
+            item = self._temporary('U8', f'(uint8_t){source}.data[{index}]')
         else:
-            if key in self.collectors:
-                args.insert(0, self._root_argument())
-            invoke = f"{self._function_symbol(*key)}({', '.join(args)})"
-        if fold:
-            self._line(f"{result} = {invoke};")
-        elif predicate:
-            self._line(f"{result} = {invoke};")
-            stop = result if call.name == 'array_any' else '!' + result
-            self._line(f"if ({stop}) break;")
-        elif call.name == 'array_filter':
-            self._line(f"if ({invoke}) sk_array_push({result}, &{item}, sizeof({item}));")
+            item = self._temporary(element, '{0}')
+            if fused:
+                self._array_transfer(source, index, item, element, store=False, in_bounds=True)
+            else:
+                self._line(f"sk_array_get({source}, {index}, &{item}, sizeof({item}));")
+        for op, captures in stages:
+            body = self._invoke_lambda(op.array_lambda, captures, [item])
+            if op.name == 'array_filter':
+                self._line(f'if (!({body})) continue;')
+            else:
+                item = self._temporary(op.array_lambda.body.inferred_type, body)
+        if call.name == 'len':
+            # At most one increment per element. The source length is an Int.
+            self._line(f'++{result};')
         else:
-            value = self._temporary(output, invoke)
-            self._line(f"sk_array_push({result}, &{value}, sizeof({value}));")
+            args = [result, item] if fold else [item]
+            if expr:
+                invoke = self._invoke_lambda(expr, values[2 if fold else 1:], args)
+            else:
+                if key in self.collectors:
+                    args.insert(0, self._root_argument())
+                invoke = f"{self._function_symbol(*key)}({', '.join(args)})"
+            if fold:
+                self._line(f"{result} = {invoke};")
+            elif predicate:
+                self._line(f"{result} = {invoke};")
+                stop = result if call.name == 'array_any' else '!' + result
+                self._line(f"if ({stop}) break;")
+            elif call.name == 'array_filter':
+                self._line(f"if ({invoke}) sk_array_push({result}, &{item}, sizeof({item}));")
+            else:
+                value = self._temporary(call.inferred_type[6:-1], invoke)
+                self._line(f"sk_array_push({result}, &{value}, sizeof({value}));")
         self.root = outer
         self.indent -= 1
         self._line("}")
-        return result
 
     def _task_result(self, result: str, result_type: str, operation: str) -> None:
         # Both operations write Ok in place, or return a static error string.
@@ -1787,6 +1971,8 @@ class CEmitter:
             return f"{self._function_symbol(*key)}({', '.join(values)})"
         name = call.name
         if name.startswith(('to_', 'try_to_')) and name.rsplit('_', 1)[-1].upper() in NARROW:
+            if id(call) in self.proven:
+                return f'(({self._c_type(call.inferred_type)}){values[0]})'
             return self._integer_call(name, values[0])
         if name == 'to_int' and call.arguments[0].inferred_type in NARROW:
             return f'((int64_t){values[0]})'

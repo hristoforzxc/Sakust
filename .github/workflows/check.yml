@@ -9,6 +9,20 @@ permissions:
   contents: read
   actions: read
 jobs:
+  arm64:
+    name: ARM64 native reductions and checked loops
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Compare NEON and scalar code with independent oracles
+        run: |
+          test "$(uname -m)" = aarch64
+          python3 -m unittest discover -s tests -p 'test_byte_fold.py' -v
+          python3 -m unittest discover -s tests -p 'test_array_*.py' -v
+          python3 -m unittest discover -s tests -p 'test_integer_ranges.py' -v
   test:
     outputs:
       publish_id: ${{ steps.publish.outputs.artifact-id }}
@@ -84,6 +98,7 @@ jobs:
                         examples/report_path.sak examples/profile_patch.sak sakust/std/json_field.sak sakust/std/path.sak; do
             python -m sakust fmt --check "$source"
           done
+          python -m sakust fmt --check examples/telemetry.sak
           python benchmarks/select_csv.py
           python benchmarks/build_cache.py
           python benchmarks/lsp_latency.py

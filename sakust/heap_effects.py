@@ -27,7 +27,7 @@ NONALLOCATING_NATIVE = frozenset({
 })
 
 
-def effects(node, *, repeated=False):
+def effects(node, *, repeated=False, elided=frozenset()):
     """Yield None for allocation or a concrete call target for a possible one."""
     # Return expressions execute at most once per call. Count them for the
     # function's roots, but never as a reason to poll on every loop iteration.
@@ -37,6 +37,10 @@ def effects(node, *, repeated=False):
         elif isinstance(node, ast.BinaryExpr) and node.inferred_type in ('String', 'Bytes'):
             yield None
         elif isinstance(node, ast.CallExpr):
+            # Only the producer itself disappeared. The traversal still visits
+            # its source and all nested arguments and lambda bodies.
+            if id(node) in elided:
+                continue
             if node.array_callback is not None or node.array_lambda is not None:
                 if node.name in ('array_map', 'array_filter'):
                     yield None  # map and filter allocate a fresh array
@@ -49,7 +53,7 @@ def effects(node, *, repeated=False):
                 yield None
 
 
-def collecting_functions(signatures):
+def collecting_functions(signatures, *, elided=frozenset()):
     # Reverse reachability also covers mutually recursive specializations.
     callers = {}
     for key, signature in signatures.items():
@@ -58,7 +62,7 @@ def collecting_functions(signatures):
                     and key not in NONALLOCATING_NATIVE):
                 # Runtime calls can return managed arrays, strings and structs.
                 callers.setdefault(None, set()).add(key)
-            for target in effects(signature.declaration.body):
+            for target in effects(signature.declaration.body, elided=elided):
                 callers.setdefault(target, set()).add(key)
     pending = [None]
     found = set()

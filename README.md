@@ -60,6 +60,7 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 * Use [fixed-width integers](course/52-storage.md) in structs, arrays and map keys. Initialize an entire buffer with `var pixels: Array<U8> = array_filled(4096, 0);`. Use `try_to_u8(n)` for untrusted numbers, `byte_array(data)` for a mutable copy and `bytes_from(pixels)` for an immutable snapshot.
 * Extract one field from each JSON line with [jsonl_select](examples/jsonl_select.sak). Both `std.json.extract` and `extract_compact` validate the entire document, including skipped fields. Use [std.json_stream](docs/reference.ru.md#stdjson_stream) to read a large file one object at a time.
 * Scan a TSV history with [bounded reads](examples/history_scan.sak) and compare it against Rust, C++ and Rattle using [the same input and output checks](benchmarks/history_scan.py).
+* Sum a range of sensor readings with [filter, map and fold](examples/telemetry.sak). For example, `python -m sakust run examples/telemetry.sak -- readings.bin 64 191` reports the number of bytes and the sum of values from 64 through 191. The compiler can process this expression in a single pass over each immutable block. [Compare it with ordinary loops and hand-written SIMD](benchmarks/telemetry/README.md).
 
 ## Learn Sakust in Russian
 
