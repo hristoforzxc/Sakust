@@ -2,9 +2,13 @@
 
 [Сравнение на русском](../docs/comparison.ru.md) · [Лабораторная работа](../course/16-compiler.md)
 
+## Message archives
+
+[Reproduce Inbox backup, restore and replay](inbox/README.md) on six chats with 30,000 messages in total. On `a656fb9` replay took 27.921 ms on Linux and 29.552 ms on Windows, compared with 40.336 and 40.534 ms for the Rust implementation. The two programs use the same SQLite library on each host. The Sakust process had a lower median peak RSS on Linux and a higher median peak working set on Windows. For Windows restore, Sakust had a lower median and a higher p95. The test uses the common JSON Lines format and excludes the separate Telegram Desktop reader.
+
 ## Streaming byte transformations
 
-[Reproduce the complete output comparison](transform/README.md) for ASCII lowercasing, normalized squares, inversion and their composition. On `9748bcf` the two-stage `negative` command took 7.613 ms on Linux and 14.835 ms on Windows, down from 77.467 and 165.478 ms with `bcb2a81` on the same source. On Linux, Rattle had lower medians in two of four modes and lower peak RSS in all four. The driver checks every output byte and measures allocation counts separately from time and process memory.
+[Reproduce the complete output comparison](transform/README.md) for ASCII lowercasing, normalized squares, inversion and their composition. On `a656fb9` the two-stage `negative` command took 9.148 ms on Linux and 11.177 ms on Windows, down from 121.084 and 110.719 ms with `bcb2a81` on the same source. On Linux, Rattle had lower medians in three of four modes and lower peak RSS in all four. The driver checks every output byte and measures allocation counts separately from time and process memory.
 
 ## Streaming byte reductions
 
@@ -18,11 +22,11 @@
 
 [Raw Linux and Windows reports with checksums](results/README.md) · [Results in Russian](../docs/comparison.ru.md#поиск-и-обработка-сообщений)
 
-On revision `9748bcf` the default Linux build scanned 300,000 short messages in 7.397 ms. Rust with memchr took 15.670 ms and Rattle took 17.969 ms. Replaying one million events after reconnecting took 9.519 ms with GCC, 5.350 ms with Clang and 5.230 ms with Zig targeting musl. Rust release took 8.023 ms and Rattle took 7.692 ms. Rust musl led on notifications and Rattle on 32,768 chats. On Windows, Sakust led on reconnections, with C++17 first on the other two streams.
+On revision `a656fb9` the default Linux build scanned 300,000 short messages in 8.944 ms. Rust with memchr took 16.806 ms and Rattle took 21.549 ms. On Windows, Rust with memchr led on short records and absent queries. Replaying one million events after reconnecting on Linux took 9.136 ms with GCC, 5.154 ms with Clang and 4.915 ms with Zig targeting musl. Rust release took 8.085 ms and Rattle took 7.464 ms. Static C++17 led on notifications and Rattle on 32,768 chats. On Windows, Sakust led on reconnections, with C++17 first on the other two streams.
 
-In the C host, passing a Sakust session handle for 1,024 single updates on 32,768 chats took 1.000 ms on Linux and 4.929 ms on Windows. Passing full snapshots took 17.405 ms and 23.416 ms respectively. With 65,536 events per batch the difference was less than 0.25 ms on each system.
+In the C host, passing a Sakust session handle for 1,024 single updates on 32,768 chats took 1.164 ms on Linux and 4.010 ms on Windows. Passing full snapshots took 62.254 ms and 18.972 ms respectively. With 65,536 events per batch the difference was less than 0.5 ms on each system.
 
-Summing readings in the 64–191 band took 2.713 ms on Linux compared with 143.206 ms for the same Sakust source built with `47baea2`. Rust release took 10.398 ms and Rattle took 35.653 ms. Hand-written C++17 AVX2 was faster at 2.374 ms. The static Rattle executable had the lowest peak RSS in this workload. These are median command times within each job. Use `python benchmarks/check_results.py` to check the archived samples and `--replay` in a full Git clone to regenerate each revision's reference data.
+Summing readings in the 64–191 band took 2.288 ms on Linux compared with 167.686 ms for the same Sakust source built with `47baea2`. Rust release took 10.294 ms and Rattle took 41.286 ms. Hand-written C++17 AVX2 was faster at 2.231 ms. The static Rattle executable had the lowest peak RSS in this workload. These are median command times within each job. Use `python benchmarks/check_results.py` to check the archived samples and `--replay` in a full Git clone to regenerate each revision's reference data.
 
 ## Sakust 0.3.0 on Windows x64
 

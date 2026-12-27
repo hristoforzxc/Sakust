@@ -46,7 +46,7 @@
         }
         function updateChart() {
             const suite = task.value, os = platform.value, id = suite + '-' + os;
-            const {cpu, runs, series} = reports[id];
+            const {cpu, runs, sqlite, series} = reports[id];
             if (scenario.dataset.task !== suite) {
                 const last = scenario.value;
                 scenario.replaceChildren(...Object.entries(series).map(([key, item]) => new Option(item.label, key)));
@@ -59,7 +59,10 @@
             }
             if (metric.selectedOptions[0]?.disabled) metric.value = '1';
             const column = +metric.value;
-            const unit = column < 3 ? 'мс' : column === 3 ? 'КиБ' : column === 6 ? 'шт.' : 'Б';
+            const time = column < 3 || column === 7;
+            const heap = column >= 4 && column <= 6;
+            const memory = column === 3 || column === 8;
+            const unit = time ? 'мс' : memory ? 'КиБ' : column === 6 ? 'шт.' : 'Б';
             const ordered = rows.filter(row => row[column] != null).sort((a, b) => a[column] - b[column]);
             const maximum = ordered.at(-1)[column] || 1;
             const elements = ordered.map(row => {
@@ -74,7 +77,7 @@
                 bar.style.width = 100 * value / maximum + '%';
                 track.append(bar);
                 const amount = document.createElement('span');
-                amount.textContent = (column < 3 ? ms.format(value) : int.format(column === 3 ? value / 1024 : value)) + ' ' + unit;
+                amount.textContent = (time ? ms.format(value) : int.format(memory ? value / 1024 : value)) + ' ' + unit;
                 el.dataset.program = name;
                 el.dataset.value = value;
                 el.classList.toggle('minimum', value === ordered[0][column]);
@@ -82,21 +85,28 @@
                 return el;
             });
             list.replaceChildren(...elements);
-            const total = suite === 'storage' ? 'Элементов' : ['telemetry', 'transform'].includes(suite) ? 'Байт' : 'Записей';
-            $('#measure-info').textContent = `${total} — ${int.format(count)} · Запусков на вариант — ${runs} · ${cpu}`;
+            const total = suite === 'inbox' ? 'Сообщений' : suite === 'storage' ? 'Элементов' :
+                ['telemetry', 'transform'].includes(suite) ? 'Байт' : 'Записей';
+            $('#measure-info').textContent = `${total} — ${int.format(count)} · Запусков на вариант — ${runs} · ${cpu}` +
+                (sqlite ? ' · SQLite ' + sqlite : '');
             const notes = ['', 'Медиана времени от запуска до завершения программы.',
                 '95-й процентиль времени запуска и работы программы. Редкие задержки влияют на эту оценку.',
                 os === 'linux' ? 'Медиана пиков RSS. Статическая линковка влияет на расход памяти.' : 'Медиана пиков рабочего набора процесса.',
                 'Максимальный объём одновременно занятой памяти по счётчику выделений.',
                 'Сумма всех запросов к выделителю, включая повторные выделения.',
-                'Число обращений к выделителю памяти за один запуск.'];
+                'Число обращений к выделителю памяти за один запуск.',
+                'Медиана суммарного времени всех потоков на процессоре.' + (os === 'windows' ?
+                    ' На Windows короткий запуск может дать 0 мс из-за шага системного таймера.' : ''),
+                'Медиана пиков выделенной процессу виртуальной памяти (commit). Windows может хранить часть этих страниц вне оперативной памяти.'];
             const scope = ordered.length !== rows.length ?
                 ' Данные есть для ' + ordered.length + ' из ' + rows.length + ' вариантов. Остальные скрыты.' :
-                column >= 4 ? ' Счётчик включён в отдельной сборке Sakust.' :
+                heap ? ' Счётчик включён в отдельной сборке Sakust.' :
                 suite === 'jsonl' ? ' Число после названия обозначает количество потоков.' :
                 ordered.some(row => row[0] === 'Rattle') ? ' Для Rattle использован режим --unproved -O3.' : '';
-            const counter = column >= 4 && ordered.length !== rows.length ? ' Счётчики кучи доступны только у Sakust.' : '';
-            $('#measure-note').textContent = notes[column] + ' Меньше — лучше.' + scope + counter;
+            const counter = heap && ordered.length !== rows.length ? ' Счётчики кучи доступны только у Sakust.' : '';
+            const detail = suite !== 'inbox' ? '' : heap ? ' Внутренние выделения SQLite не учитываются.' :
+                ' Sakust compat и Sakust 9748bcf запускают старый код приложения с новым и старым компилятором соответственно.';
+            $('#measure-note').textContent = notes[column] + ' Меньше — лучше.' + scope + counter + detail;
             $('#measure-file').href = 'reports/' + id + '.json';
             source.href = source.dataset.base + id + '.json';
             const params = new URLSearchParams({suite, input: scenario.value, os, metric: metric.value});

@@ -11,6 +11,7 @@ const batches = {
 };
 const suites = {
     events: ['События', {notifications: 'Уведомления', reconnect: 'Переподключение', 'many chats': '32 768 чатов'}],
+    inbox: ['Архив сообщений', {backup: 'Экспорт в JSON Lines', restore: 'Восстановление в новую базу', replay: 'Повторный импорт'}],
     history: ['Поиск', {short: 'Короткие сообщения', international: 'Unicode', long: 'Длинные сообщения', absent: 'Нет совпадений'}],
     transform: ['Преобразование байтов', {
         lower: 'Строчные буквы ASCII', square: 'Квадрат с делением на 255',
@@ -50,14 +51,17 @@ export function comparison(markdown, downloads) {
             const series = {};
             for (const [key, {input, results}] of Object.entries(data.cases)) {
                 const rows = Object.entries(results).map(([name, {summary: s, heap}]) => {
-                    const metrics = [s.median_ms, s.p95_ms, s.median_peak_rss_bytes];
-                    if (heap) metrics.push(heap.peak_bytes, heap.requested_bytes, heap.calls);
+                    // Metric numbers are part of saved chart URLs. Reserve heap slots even for unmetered programs.
+                    const metrics = [s.median_ms, s.p95_ms, s.median_peak_rss_bytes,
+                        heap?.peak_bytes ?? null, heap?.requested_bytes ?? null, heap?.calls ?? null,
+                        s.median_cpu_ms, s.median_peak_commit_bytes];
                     if (metrics.some(n => n !== null && (!Number.isFinite(n) || n < 0))) throw Error('Invalid measurement ' + file);
                     return [name, ...metrics];
                 });
                 series[key] = {label: cases[key], count: input.rows, rows};
             }
-            reports[id] = {cpu: data.cpu, runs: data.runs, series};
+            const sqlite = suite === 'inbox' ? data.builds.Sakust.sqlite.split(' ')[0] : undefined;
+            reports[id] = {cpu: data.cpu, runs: data.runs, sqlite, series};
         }
     }
     return `<section id="measure" hidden data-reports="${esc(JSON.stringify(reports))}" aria-labelledby="measure-title">
@@ -68,7 +72,9 @@ export function comparison(markdown, downloads) {
             <label>Система<select id="measure-os"><option value="linux">Linux</option><option value="windows">Windows</option></select></label>
             <label>Метрика<select id="measure-metric">
                 <option value="1">Время · медиана</option><option value="2">Время · p95</option>
-                <option value="3">Память процесса · пик</option><option value="4">Куча · пик</option>
+                <option value="7">Время CPU · медиана</option>
+                <option value="3">Память процесса · пик</option><option value="8">Пик commit · Windows</option>
+                <option value="4">Куча · пик</option>
                 <option value="5">Куча · сумма запросов</option><option value="6">Куча · число запросов</option>
             </select></label>
         </div>

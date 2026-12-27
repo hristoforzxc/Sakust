@@ -122,9 +122,10 @@ def comparison(page, url):
         for key, case in report['cases'].items():
             entries = case['results']
             for number, field in enumerate(('median_ms', 'p95_ms', 'median_peak_rss_bytes',
-                                            'peak_bytes', 'requested_bytes', 'calls'), 1):
-                values = [(name, r['summary' if number <= 3 else 'heap'].get(field))
-                          for name, r in entries.items() if number <= 3 or 'heap' in r]
+                                            'peak_bytes', 'requested_bytes', 'calls',
+                                            'median_cpu_ms', 'median_peak_commit_bytes'), 1):
+                section = 'heap' if 4 <= number <= 6 else 'summary'
+                values = [(name, r[section].get(field)) for name, r in entries.items() if section in r]
                 values = [v for v in values if v[1] is not None]
                 if values:
                     expected[f'{suite}/{key}/{os}/{number}'] = [list(v) for v in sorted(values, key=lambda v: v[1])]
@@ -159,7 +160,12 @@ def comparison(page, url):
                     if (row.classList.contains('minimum') !== (value === best)) throw Error('Incorrect minimum ' + id);
                     const percent = parseFloat(row.querySelector('.measure-track span').style.width);
                     if (Math.abs(percent - 100 * value / max) > .001) throw Error('Wrong scale ' + id);
-                    if (!row.firstElementChild.textContent || !row.lastElementChild.textContent) throw Error('Missing text');
+                    const suffix = ({1: 'мс', 2: 'мс', 3: 'КиБ', 4: 'Б', 5: 'Б', 6: 'шт.', 7: 'мс', 8: 'КиБ'})[metric.value];
+                    const shown = row.lastElementChild.textContent;
+                    if (!row.firstElementChild.textContent || !shown.endsWith(' ' + suffix)) throw Error('Wrong units ' + id);
+                    const raw = Number(shown.slice(0, -suffix.length).split(/\\s/).join('').replace(',', '.'));
+                    const wanted = suffix === 'КиБ' ? value / 1024 : value;
+                    if (!Number.isFinite(raw) || Math.abs(raw - wanted) > .00051) throw Error('Wrong displayed amount ' + id);
                     return [row.dataset.program, value];
                 });
             }
@@ -168,6 +174,29 @@ def comparison(page, url):
         return result;
     }''')
     assert actual == expected and len(expected) > 100, sorted(set(actual) ^ set(expected))
+    page.goto(url + 'comparison.html?suite=inbox&input=replay&os=windows&metric=7#measure')
+    expect(page.locator('#measure-suite')).to_have_value('inbox')
+    expect(page.locator('#measure-case')).to_have_value('replay')
+    expect(page.locator('#measure-info')).to_contain_text('Сообщений')
+    expect(page.locator('#measure-info')).to_contain_text('SQLite')
+    expect(page.locator('#measure-metric')).to_have_value('7')
+    expect(page.locator('#measure-note')).to_contain_text('процессоре')
+    expect(chart.locator('li')).to_have_count(4)
+    rust = chart.locator('li[data-program="Rust release"]')
+    expect(rust).to_have_count(1)
+    page.select_option('#measure-metric', '6')
+    expect(rust).to_have_count(0)
+    expect(chart.locator('li')).to_have_count(3)
+    expect(page.locator('#measure-note')).to_contain_text('Внутренние выделения SQLite')
+    page.select_option('#measure-metric', '8')
+    expect(rust).to_have_count(1)
+    expect(page.locator('#measure-note')).to_contain_text('commit')
+    page.select_option('#measure-os', 'linux')
+    expect(page.locator('#measure-metric')).to_have_value('1')
+    expect(page.locator('#measure-file')).to_have_attribute('href', 'reports/inbox-linux.json')
+    for width in (320, 768):
+        fit(page, width)
+        assert chart.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
     page.goto(url + 'comparison.html?suite=transform&input=negative&os=linux&metric=1#measure')
     expect(page.locator('#measure-suite')).to_have_value('transform')
     expect(page.locator('#measure-case')).to_have_value('negative')
