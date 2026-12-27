@@ -82,7 +82,7 @@
                 return el;
             });
             list.replaceChildren(...elements);
-            const total = suite === 'storage' ? 'Элементов' : suite === 'telemetry' ? 'Байт' : 'Записей';
+            const total = suite === 'storage' ? 'Элементов' : ['telemetry', 'transform'].includes(suite) ? 'Байт' : 'Записей';
             $('#measure-info').textContent = `${total} — ${int.format(count)} · Запусков на вариант — ${runs} · ${cpu}`;
             const notes = ['', 'Медиана времени от запуска до завершения программы.',
                 '95-й процентиль времени запуска и работы программы. Редкие задержки влияют на эту оценку.',
