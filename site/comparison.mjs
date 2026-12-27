@@ -12,6 +12,10 @@ const batches = {
 const suites = {
     events: ['События', {notifications: 'Уведомления', reconnect: 'Переподключение', 'many chats': '32 768 чатов'}],
     history: ['Поиск', {short: 'Короткие сообщения', international: 'Unicode', long: 'Длинные сообщения', absent: 'Нет совпадений'}],
+    transform: ['Преобразование байтов', {
+        lower: 'Строчные буквы ASCII', square: 'Квадрат с делением на 255',
+        invert: 'Инверсия', negative: 'Квадрат и инверсия',
+    }],
     telemetry: ['Сумма байтов', {middle: 'Диапазон 64–191', all: 'Все байты', high: 'Диапазон 249–255'}],
     jsonl: ['JSON Lines', {small: 'Короткие записи', wide: 'Широкие записи'}],
     host: ['Библиотека Sakust в C', batches], session: ['Сессии Sakust', batches],
