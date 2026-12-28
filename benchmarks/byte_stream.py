@@ -36,9 +36,9 @@ class StreamSuite:
     sources: tuple[Path, ...]
     required: tuple[str, ...]
     wide: tuple[str, ...]
-    previous: str
-    previous_c: str
-    previous_meter: str
+    previous: str | None
+    previous_c: str | None
+    previous_meter: str | None
     cases: tuple[str, ...]
     rust: Path
     cpp: Path
@@ -49,6 +49,10 @@ class StreamSuite:
     check_inputs: Callable
     simd: Path | None = None
     max_requested: int = 98304
+    max_bytes: int = MAX_BYTES
+    check_heap: Callable | None = None
+    max_baseline: int = MAX_BYTES
+    min_peak: int = 65536
 
     def hashes(self):
         return {p.relative_to(ROOT).as_posix(): sha256(p.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
@@ -94,6 +98,8 @@ def prepare(folder, args, suite):
     wide = supports_avx2(folder, cc, env)
     names = [*suite.required, *(suite.wide if wide else ())]
     if args.baseline:
+        if not suite.previous:
+            raise ValueError('this suite uses a built-in control')
         names.append(suite.previous)
     if args.clang:
         names.append('Sakust clang')
@@ -162,12 +168,13 @@ def verify(report, folder, suite):
     require(system in ('win32', 'linux') and report['cpu'] and report['python'] and report['platform'] and
             report['machine'].lower() in ('amd64', 'x86_64') and positive(report['logical_cpus']), 'host')
     size = report['rows']
-    require(positive(size) and size <= MAX_BYTES and positive(report['cycles']) and report['cycles'] <= 16, 'size')
+    require(positive(size) and size <= suite.max_bytes and positive(report['cycles']) and report['cycles'] <= 16, 'size')
     names = list(report['builds'])
     require(type(report['avx2']) is bool, 'missing ISA metadata')
+    require(suite.previous not in names or size <= suite.max_baseline, 'baseline input size')
     required = [*suite.required, *(suite.wide if report['avx2'] else ())]
     optional = (suite.previous, 'Sakust clang', 'Rattle')
-    require(names == [*required, *(n for n in optional if n in names)], 'build set or order')
+    require(names == [*required, *(n for n in optional if n and n in names)], 'build set or order')
     runs = 2 * len(names) * report['cycles']
     require(positive(report['runs']) and report['runs'] == runs and report['order'] == schedule(names, runs) and
             report['warmups'] == schedule(names, 2), 'launch order')
@@ -219,8 +226,10 @@ def verify(report, folder, suite):
                 require(positive(h['calls']) and positive(h['peak_bytes']) and positive(h['requested_bytes']) and
                         h['requested_bytes'] >= h['peak_bytes'] and type(h['live_bytes']) is int and h['live_bytes'] == 0,
                         (key, name, 'allocation counters'))
-                require(h['peak_bytes'] >= 65536, (key, name, 'missing input buffer'))
-                if name != suite.previous:
+                require(h['peak_bytes'] >= suite.min_peak, (key, name, 'missing input buffer'))
+                if suite.check_heap:
+                    suite.check_heap(name, key, info, h)
+                elif name != suite.previous:
                     # Include the final short read and fixed argument/formatting costs.
                     require(h['calls'] <= 24 and h['requested_bytes'] < suite.max_requested,
                             (key, name, 'unbounded temporary storage'))
@@ -228,6 +237,8 @@ def verify(report, folder, suite):
 
 
 def measure(folder, args, suite):
+    if args.baseline and args.rows > suite.max_baseline:
+        raise ValueError(f'with --baseline use at most --rows {suite.max_baseline}')
     commands, counters, builds, wide = prepare(folder, args, suite)
     names = list(commands)
     runs = 2 * args.cycles * len(names)
@@ -270,20 +281,24 @@ def main(suite, description):
     dest = parser.add_mutually_exclusive_group(required=True)
     dest.add_argument('--output', type=Path)
     dest.add_argument('--verify', type=Path)
-    parser.add_argument('--rows', type=int, default=16 * 1024 * 1024 + 29, help='input size in bytes')
+    parser.add_argument('--rows', type=int, default=min(suite.max_bytes, 16 * 1024 * 1024 + 29),
+                        help='input size in bytes')
     parser.add_argument('--cycles', type=int, default=1)
-    parser.add_argument('--baseline', type=Path, help='checkout or archive of ' + suite.previous)
+    if suite.previous:
+        parser.add_argument('--baseline', type=Path, help='checkout or archive of ' + suite.previous)
+    else:
+        parser.set_defaults(baseline=None)
     parser.add_argument('--rattle', type=Path)
     parser.add_argument('--rattle-sources', type=Path)
     parser.add_argument('--clang', action='store_true')
     args = parser.parse_args()
-    if not 1 <= args.rows <= MAX_BYTES or not 1 <= args.cycles <= 16:
-        parser.error(f'expected 1..{MAX_BYTES} bytes and 1..16 cycles')
+    if not 1 <= args.rows <= suite.max_bytes or not 1 <= args.cycles <= 16:
+        parser.error(f'expected 1..{suite.max_bytes} bytes and 1..16 cycles')
     if bool(args.rattle) != bool(args.rattle_sources):
         parser.error('supply --rattle and --rattle-sources together')
     if not args.verify:
         if sys.platform not in ('linux', 'win32') or platform.machine().lower() not in ('x86_64', 'amd64'):
-            parser.error('the explicit SSE2 controls require x86-64 Windows or Linux')
+            parser.error('the native comparisons require x86-64 Windows or Linux')
         if (args.rattle or args.clang) and sys.platform != 'linux':
             parser.error('Rattle and Clang measurements require Linux')
     with TemporaryDirectory(prefix=suite.schema.partition('/')[0] + '-') as temp:

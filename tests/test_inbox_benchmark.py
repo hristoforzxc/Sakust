@@ -23,6 +23,31 @@ with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'bench
 
 
 class InboxBenchmarkTests(unittest.TestCase):
+    def test_secondary_indexes_and_replay_constraints_are_mandatory(self):
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp).resolve() / 'data.db'
+            oracle.database(db, 3, 1)
+            original = db.read_bytes()
+            for sql in [
+                'DROP INDEX history',
+                'DROP INDEX unread_messages',
+                'DROP INDEX history; CREATE INDEX history ON messages(seq,chat)',
+                'DROP INDEX history; CREATE INDEX history ON messages(chat,seq DESC)',
+                'DROP INDEX history; CREATE INDEX history ON messages(chat COLLATE NOCASE,seq)',
+                'DROP INDEX unread_messages; CREATE INDEX unread_messages ON messages(chat,seq)',
+                'DROP INDEX unread_messages; CREATE INDEX unread_messages ON messages(chat,seq) WHERE unread=0',
+            ]:
+                db.write_bytes(original)
+                with closing(sqlite3.connect(db)) as conn:
+                    conn.executescript(sql)
+                with self.subTest(sql=sql), self.assertRaisesRegex(ValueError, 'history|unread_messages'):
+                    oracle.inspect_db(db, 3, 1)
+            for clause in [' REFERENCES chats(key)', ' UNIQUE']:
+                with closing(sqlite3.connect(':memory:')) as conn:
+                    conn.executescript(oracle.SCHEMA.replace(clause, ''))
+                    with self.subTest(clause=clause), self.assertRaisesRegex(ValueError, 'key'):
+                        oracle.inspect_indexes(conn)
+
     def test_independent_archive_and_every_database_row(self):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve()

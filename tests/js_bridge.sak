@@ -63,7 +63,11 @@ pub func wrapper<T>(value: T) -> T {
 }
 
 pub func repeat(text: String) -> String {
-    return wrapper(text + text);
+    var repeated = "";
+    for i in 0..2 {
+        repeated = repeated + wrapper(text);
+    }
+    return repeated;
 }
 
 pub func depth(n: Int) -> Int {

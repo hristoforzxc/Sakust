@@ -1,0 +1,77 @@
+// Keep slices until the file is closed, then return them in reverse order.
+// Each block chooses its own starting offset from the first byte.
+import std.fs;
+
+func width(mode: String) -> Int {
+    if mode == "none" {
+        return 0;
+    }
+    if mode == "sparse" {
+        return 24;
+    }
+    if mode == "page" {
+        return 4096;
+    }
+    if mode == "dense" {
+        return 61440;
+    }
+    return -1;
+}
+
+func main() -> Int {
+    if arg_count() != 3 {
+        eprint("usage: saved_views FILE none|sparse|page|dense SIZE");
+        return 2;
+    }
+    let take = width(arg_at(1));
+    let size = try_parse_int(arg_at(2));
+    if take < 0 || !size.ok || size.value < 0 || size.value > 67108864 {
+        eprint("invalid mode or file size (expected 0..67108864)");
+        return 2;
+    }
+    let file = std.fs.open(arg_at(0));
+    if !file.ok {
+        eprint(file.error);
+        return 1;
+    }
+    var saved: Array<Bytes> = [];
+    if take > 0 {
+        reserve(saved, (size.value + 65535) / 65536);
+    }
+    var total = 0;
+    var check = 0;
+    while true {
+        let block = std.fs.read(file.value, 65536);
+        if !block.ok {
+            std.fs.close(file.value);
+            eprint(block.error);
+            return 1;
+        }
+        if block.done {
+            break;
+        }
+        let data = block.value;
+        let n = len(data);
+        total = total + n;
+        if total > size.value {
+            break;
+        }
+        let first = byte_at(data, 0);
+        check = check + first + byte_at(data, n - 1);
+        if take > 0 {
+            let start = if n > 256 { first + 1 } else { 0 };
+            let stop = min(n, start + take);
+            push(saved, slice(data, start, stop));
+        }
+    }
+    let closed = std.fs.close(file.value);
+    if !closed.ok || total != size.value {
+        eprint("file size changed or close failed");
+        return 1;
+    }
+    print(f"{total} {check}");
+    while len(saved) > 0 {
+        write_stdout_bytes(pop(saved));
+    }
+    return 0;
+}

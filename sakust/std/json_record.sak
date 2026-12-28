@@ -1,9 +1,44 @@
 import std.json;
 import std.result;
 
-// Use exact struct field names. Missing or null Option fields become None.
+// Preserve an exact JSON number, including trailing zeros, exponent and
+// sign. Encoding checks the entire spelling even for hand-built values.
+pub struct Number {
+    raw: String;
+}
+
+// Normalize a string or an array of fragments to one string. An array
+// element can be a string or a T with a single String field. Joined<String>
+// accepts only string elements. Encoding always writes the normalized text.
+pub struct Joined<T> {
+    value: String;
+}
+
+// An untagged union of two disjoint JSON kinds, such as String and Array.
+// The leading token selects the branch, so no speculative retry is needed.
+pub enum Either<A, B> {
+    First(A);
+    Second(B);
+}
+
+// Use field names or explicit json(...) names. Missing or null Option fields become None.
 // Unknown fields are validated and skipped. All other fields are required.
 pub extern func decode<T>(source: String) -> std.result.Result<T, String>;
+
+// An alternate schema is different from a syntax error. Keep its already
+// validated tree so callers can handle mixed collections without reparsing.
+pub struct Mismatch {
+    value: std.json.Value;
+    reason: String;
+}
+
+pub enum Inspection<T> {
+    Decoded(T);
+    Other(Mismatch);
+    Invalid(std.json.Result);
+}
+
+pub extern func inspect<T>(source: String) -> Inspection<T>;
 
 // Compact JSON in declaration order. None becomes null. Cyclic or overly
 // deep data and non-finite Float values produce Err instead of invalid JSON.

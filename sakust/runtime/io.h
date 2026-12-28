@@ -81,11 +81,7 @@ static sk_string sk_array_take_bytes(sk_array *values) {
         result = sk_bytes_from_u8(values);
         free(values->data);
         sk_backing(&values->header, capacity, 0);
-#if defined(SK_FS_WINDOWS) || defined(SK_STDIN_REUSE)
-        // The last collection may have counted this pointer-free store.
-        // Keep the streaming budget conservative until the next collection.
-        sk_gc.untraced -= capacity < sk_gc.untraced ? capacity : sk_gc.untraced;
-#endif
+        sk_leaf_resize(capacity, 0);
     } else {
         result = sk_view((const char *)values->data, length);
         sk_array *owner = sk_array_allocate(1, NULL, 0);
@@ -110,7 +106,7 @@ static sk_string sk_lib_snapshot(const sk_array *values) {
     sk_array_check_element_size(values, sizeof(uint8_t));
     if (!values->length) return SK_LITERAL("");
     sk_array *owner = sk_byte_array(sk_view((const char *)values->data, values->length));
-    sk_string result = {(const char *)owner->data, owner->length, &owner->header};
+    sk_string result = {(const char *)owner->data, owner->length, {&owner->header}};
     return result;
 }
 
@@ -128,10 +124,7 @@ static sakust_buffer sk_lib_buffer(sk_string value) {
             data = a->capacity > n ? a->data : realloc(a->data, n + 1);
             if (!data) sk_runtime_error("out of memory");
             a->data = NULL;
-#if defined(SK_FS_WINDOWS) || defined(SK_STDIN_REUSE)
-            // The store may have been counted at the last collection.
-            sk_gc.untraced -= a->capacity < sk_gc.untraced ? a->capacity : sk_gc.untraced;
-#endif
+            sk_leaf_resize(a->capacity, 0);
             // The host now owns the payload. Drop the small wrapper too if it
             // is at the head, so repeated snapshots of live state cost no GC.
             if (sk_gc.objects == &a->header) {
@@ -185,8 +178,10 @@ static sk_io_result_t sk_io_error(sk_string message) {
 }
 
 static sk_io_result_t sk_try_decode_utf8(sk_string data) {
-    if (memchr(data.data, 0, data.length)) return sk_io_error(SK_LITERAL("text file contains a NUL byte"));
-    if (!sk_valid_utf8(data.data, data.length)) return sk_io_error(SK_LITERAL("text file is not valid UTF-8"));
+    if (!sk_valid_text(data.data, data.length)) {
+        if (memchr(data.data, 0, data.length)) return sk_io_error(SK_LITERAL("text file contains a NUL byte"));
+        return sk_io_error(SK_LITERAL("text file is not valid UTF-8"));
+    }
     sk_io_result_t result = {true, data, SK_LITERAL("")};
     return result;
 }
@@ -318,13 +313,13 @@ static sk_bytes_result sk_try_read_chunk(int64_t size) {
 #endif
     sk_bytes_result result = {false, SK_LITERAL(""), SK_LITERAL("")};
 #ifdef SK_STDIN_WINDOW
-    result.sk_f_error = sk_stream_read(sk_input_stream(), size, &result.sk_f_value);
+    result.sk_f_error = sk_stream_read(sk_input_stream(), size, &result.sk_f_value, true);
 #else
     // No read-ahead. Library and FFI users can share the stdio cursor.
     sk_stream stream = {0};
     stream.file = stdin;
     stream.after_cr = sk_stdin_after_cr;
-    result.sk_f_error = sk_stream_read(&stream, size, &result.sk_f_value);
+    result.sk_f_error = sk_stream_read(&stream, size, &result.sk_f_value, true);
     sk_stdin_after_cr = stream.after_cr;
 #endif
     result.sk_f_ok = result.sk_f_error.length == 0;

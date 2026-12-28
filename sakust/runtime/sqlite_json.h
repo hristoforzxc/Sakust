@@ -107,7 +107,7 @@ static sk_sqlite_Status sk_sqlite_json_rows(sqlite3_stmt *stmt, const sk_array *
                 const char *p = (const char *)sqlite3_column_text(stmt, i);
                 if (!p) return sk_sqlite_error(SQLITE_NOMEM, "cannot read SQLite text");
                 size_t n = (size_t)sqlite3_column_bytes(stmt, i);
-                if (memchr(p, 0, n) || !sk_valid_utf8(p, n))
+                if (!sk_valid_text(p, n))
                     return sk_sqlite_error(SQLITE_MISMATCH, "SQLite text must be UTF-8 without NUL");
                 if (!sk_sqlite_json_string(out, sk_view(p, n))) goto io_error;
                 continue;

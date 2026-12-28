@@ -1,6 +1,7 @@
 """Prove when the normal result of one integer operation needs no runtime check.
 
-Only immutable bindings carry facts across statements. Calls can resize arrays
+Only immutable bindings feed the expression environment. Counted loops
+can separately prove updates to scalar locals. Calls can resize arrays
 and change their elements, so we never infer the value of a second load from
 an earlier one. The emitter still evaluates both operands in source order.
 """
@@ -11,6 +12,7 @@ from typing import NamedTuple
 from . import ast
 from .array_bounds import ArrayBounds
 from .integers import INTEGERS, NARROW
+from .loop_ranges import LoopBounds
 
 
 INT = (-(1 << 63), (1 << 63) - 1)
@@ -61,7 +63,8 @@ class _Fact(NamedTuple):
     below: frozenset[str] = frozenset()  # strictly less than these array lengths
 
 
-def proven_operations(function: ast.FunctionDecl, *, intervals=None, array_calls=None) -> set[int]:
+def proven_operations(function: ast.FunctionDecl, *, intervals=None, array_calls=None,
+                      loop_guards=None, fixed_storage=None) -> set[int]:
     """Return AST identities, not names. A shadowed binding starts a new fact."""
     safe = set()
     bounds = {} if intervals is None else intervals
@@ -79,6 +82,13 @@ def proven_operations(function: ast.FunctionDecl, *, intervals=None, array_calls
 
     def value(expr):
         return bounds.get(id(expr), NARROW.get(expr.inferred_type, INT))
+
+    loops = LoopBounds(arrays, value, INT)
+
+    def checked_slot(node, name, *, repeated=False):
+        safe.add(id(node))
+        if fixed_storage is not None and (repeated or loops.stack) and name in arrays.fixed:
+            fixed_storage.add(name)
 
     def refine(env, condition, truth):
         if isinstance(condition, ast.UnaryExpr) and condition.operator == '!':
@@ -134,7 +144,10 @@ def proven_operations(function: ast.FunctionDecl, *, intervals=None, array_calls
                 return limit
             if node.name == 'byte_at':
                 return NARROW['U8']
-            if node.name == 'abs' or (node.name == 'len' and node.arguments[0].inferred_type.startswith('Array<')):
+            if node.name == 'len':
+                size = loops.length(node.arguments[0])
+                return 0, INT[1] if size is None else size
+            if node.name == 'abs':
                 return 0, INT[1]
             if node.name in ('min', 'max'):
                 combine = min if node.name == 'min' else max
@@ -168,9 +181,13 @@ def proven_operations(function: ast.FunctionDecl, *, intervals=None, array_calls
             visit(node.statements, env.copy())
         elif isinstance(node, ast.VarDeclStmt):
             visit(node.initializer, env)
+            loops.bind(node)
             env.pop(node.name, None)
             if not node.mutable and node.resolved_type in INTEGERS:
                 env[node.name] = _Fact(value(node.initializer))
+        elif isinstance(node, ast.AssignStmt):
+            visit(node.value, env)
+            loops.assign(node)
         elif isinstance(node, (ast.IfStmt, ast.IfExpr)):
             visit(node.condition, env)
             yes, no = env.copy(), env.copy()
@@ -188,13 +205,20 @@ def proven_operations(function: ast.FunctionDecl, *, intervals=None, array_calls
                 visit(node.else_value, no)
                 if node.inferred_type in INTEGERS:
                     bounds[id(node)] = result(node, env)
+        elif isinstance(node, ast.WhileStmt):
+            visit(node.condition, env)
+            loops.enter()
+            visit(node.body, env)
+            loops.leave(node, safe, loop_guards)
         elif isinstance(node, ast.ForStmt):
             visit(node.start, env)
             visit(node.end, env)
             inner = env.copy()
             interval = _intersect(INT, (value(node.start)[0], value(node.end)[1] - 1))
             inner[node.name] = _Fact(interval, arrays.lengths(node.end))
+            loops.enter()
             visit(node.body, inner)
+            loops.leave(node, safe, loop_guards)
         elif isinstance(node, ast.ForEachStmt):
             collection = node.collection
             if (array_calls is not None and isinstance(collection, ast.CallExpr) and not collection.module_path
@@ -209,13 +233,16 @@ def proven_operations(function: ast.FunctionDecl, *, intervals=None, array_calls
             inner.pop(node.value_name, None)
             below = frozenset()
             if isinstance(node.collection, ast.NameExpr) and node.collection.name in arrays.minimum:
-                safe.add(id(node))
+                checked_slot(node, node.collection.name, repeated=True)
                 below = frozenset((node.collection.name,))
             if node.value_name and not kind.startswith('Map<'):
-                inner[node.name] = _Fact((0, INT[1] - 1), below)
+                length = loops.length(node.collection)
+                inner[node.name] = _Fact((0, (length or INT[1]) - 1), below)
             if kind in ('String', 'Bytes'):
                 inner[node.value_name or node.name] = _Fact(NARROW['U8'])
+            loops.enter()
             visit(node.body, inner)
+            loops.leave(node, safe, loop_guards)
         elif isinstance(node, ast.MatchArm):
             inner = env.copy()
             inner.pop(node.binding, None)
@@ -254,8 +281,8 @@ def proven_operations(function: ast.FunctionDecl, *, intervals=None, array_calls
                 inner.pop(param.name, None)
             visit(node.body, inner)
         elif isinstance(node, (ast.Expr, ast.Stmt)):
-            if (array_calls is not None and isinstance(node, ast.CallExpr) and node.name == 'len'
-                    and node.resolved_name is None and not node.module_path and id(node) not in deferred):
+            if (array_calls is not None and isinstance(node, ast.CallExpr) and id(node) not in deferred
+                    and (node.array_callback or (node.name == 'len' and node.resolved_name is None and not node.module_path))):
                 array_calls.append(node)
             for field in fields(node):
                 if field.init:
@@ -264,9 +291,9 @@ def proven_operations(function: ast.FunctionDecl, *, intervals=None, array_calls
                 bounds[id(node)] = result(node, env)
             if isinstance(node, ast.IndexExpr) and isinstance(node.target, ast.NameExpr):
                 if in_bounds(node.target.name, node.index, env):
-                    safe.add(id(node))
+                    checked_slot(node, node.target.name)
             if isinstance(node, ast.AssignIndexStmt) and not node.is_map and in_bounds(node.name, node.index, env):
-                safe.add(id(node))
+                checked_slot(node, node.name)
 
     visit(function.body, {p.name: _Fact(NARROW.get(p.resolved_type, INT)) for p in function.parameters
                           if p.resolved_type in INTEGERS})

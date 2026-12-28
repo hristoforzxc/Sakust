@@ -58,10 +58,13 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 * Keep a [chat session in the application process](examples/chat_sync/README.md#сессия-внутри-приложения). Use `lib --handle Session` to update a live index with new events, read one counter and checkpoint only when needed. Run the same library from [Python](examples/chat_sync/direct.py) and [JavaScript](examples/chat_sync/direct.mjs).
 * Read [binary delivery events](examples/chat_events.sak) with `for event in std.binary.records(data, 16)`. The loop checks the frame size and reads unaligned fields without allocating a list of records. Two `U32` fields store the sequence and unread count in eight bytes per chat. The example widens the count before processing retries, then checks the selected value before storing it.
 * Use [fixed-width integers](course/52-storage.md) in structs, arrays and map keys. Initialize an entire buffer with `var pixels: Array<U8> = array_filled(4096, 0);`. Use `try_to_u8(n)` for untrusted numbers, `byte_array(data)` for a mutable copy and `bytes_from(pixels)` for an immutable snapshot.
-* [Decode JSON into a typed struct](examples/json_record.sak) with `std.json_record.decode<Message>(source)`. The compiler generates readers and writers for nested structs, arrays and optional fields. [Export a SQLite query to JSON Lines](examples/inbox/src/archive.sak) with `std.sqlite_json.write_lines`. [Measure the complete archive commands](benchmarks/inbox/README.md) against Rust on the same database.
+* [Import a Telegram Desktop export](examples/inbox/README.md#импорт-из-telegram-desktop) with `std.json_record.Joined` for formatted fragments, `Number` for exact numeric spelling and `json("text", "text_entities")` for ordered field names. [Compare first import and replay](benchmarks/inbox/README.md#telegram-desktop-json) with streaming and whole-file Rust readers.
+* [Decode JSON into a typed struct](examples/json_record.sak) with `std.json_record.decode<Message>(source)`. The compiler generates readers and writers for nested structs, arrays and optional fields. Use `std.json_record.Either` for fields with two distinct JSON kinds. [Read a mixed stream](examples/json_stream_record.sak) with `std.json_stream.read_record<T>`. [Export a SQLite query to JSON Lines](examples/inbox/src/archive.sak) with `std.sqlite_json.write_lines`. [Measure the complete archive commands](benchmarks/inbox/README.md) against Rust on the same database.
 * Extract one field from each JSON line with [jsonl_select](examples/jsonl_select.sak). Both `std.json.extract` and `extract_compact` validate the entire document, including skipped fields. Use [std.json_stream](docs/reference.ru.md#stdjson_stream) to read a large file one object at a time.
 * Scan a TSV history with [bounded reads](examples/history_scan.sak) and compare it against Rust, C++ and Rattle using [the same input and output checks](benchmarks/history_scan.py).
 * Sum a range of sensor readings with [filter, map and fold](examples/telemetry.sak). For example, `python -m sakust run examples/telemetry.sak -- readings.bin 64 191` reports the number of bytes and the sum of values from 64 through 191. The compiler can process this expression in a single pass over each immutable block. [Compare it with ordinary loops and hand-written SIMD](benchmarks/telemetry/README.md).
+* [Format a transcript or frame a binary file](examples/compose.sak) with ordinary loops. [Compare the same source](benchmarks/compose/README.md) with incremental growth, a previous compiler, Rust, C++ and Rattle.
+* [Keep selected file slices](examples/saved_views.sak) after closing a reader. [Measure retained memory](benchmarks/views/README.md) for a few bytes, a page or most of each block. Use `std.fs.tell` and `std.fs.seek` to revisit a position in a regular file.
 * [Transform a binary file](examples/byte_transform.sak) one 64 KiB block at a time with `array_map` and `bytes_from`. The compiler can combine multiple byte transforms and reuse private input blocks while preserving every retained view. [Run the output check and benchmark](benchmarks/transform/README.md).
 
 ## Learn Sakust in Russian
@@ -1437,12 +1440,19 @@ parameters; C handles function call frames. Strings use UTF-8: literals are
 static data, and command-line arguments are converted from Windows UTF-16 into
 owned UTF-8 buffers that remain valid until `main` returns. File paths use native
 UTF-16 on Windows. `String` and `Bytes` store a pointer, length and owner. A
-nonempty slice keeps the full allocation alive; use `copy_text` or `copy_bytes`
-to retain only the slice. Arrays and maps have stable shared handles.
+nonempty slice initially shares its backing buffer. Use `copy_text` or
+`copy_bytes` when you need an independent copy immediately. Arrays and maps
+have stable shared handles.
 
-The nonmoving mark-and-sweep collector traces typed roots and follows live
-elements iteratively, including cycles. Allocation does not trigger collection;
-the compiler inserts safe points at relevant function entries and loops.
+The mark-and-sweep collector traces typed roots and follows live elements
+iteratively, including cycles. The compiler inserts safe points at relevant
+function entries and loops. Allocation alone never starts a collection.
+In file and reusable standard input programs, a large text or byte buffer
+may be retained only by small slices inside arrays or maps. At a safe point
+the collector can pack those slices into a smaller buffer and release the
+original. A direct reference in a local, argument, task or input window pins
+the original. Dense views, a full tracking table or a failed optional allocation
+also keep it intact. [Compare saved slices and explicit copies](benchmarks/views/README.md).
 The initial trigger is 512 KiB, then twice the live bytes with that floor.
 This is a trigger, not a memory cap. See [the memory lab](course/12-memory.md).
 

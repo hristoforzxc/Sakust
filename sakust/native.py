@@ -178,6 +178,10 @@ def compile_c_file(c_file: Path, output_path: Path, target: str = "native", *,
         command.extend(f'{name}.lib' for name in libraries)
         if shared:
             command.extend(['/LD', '/link', '/IMPLIB:' + str(output_path.with_suffix('.lib'))])
+        elif 'ws2_32' in libraries:
+            # Local commands in a multi-purpose executable may never open a
+            # socket. /link must follow all inputs and compiler switches.
+            command.extend(['delayimp.lib', '/link', '/DELAYLOAD:WS2_32.dll'])
     else:
         if target == "native":
             cc = shutil.which(os.environ.get("CC", "cc"))

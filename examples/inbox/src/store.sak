@@ -61,12 +61,9 @@ pub func schema(db: std.sqlite.Database, create: Bool) -> String {
     return "";
 }
 
-pub func initialize(db: std.sqlite.Database) -> String {
-    let start = std.sqlite.begin(db);
-    if !start.ok {
-        return start.error;
-    }
-    defer rollback(db);
+// Check the columns before the first write. A failed import must also roll
+// back the new tables and the application and schema version numbers.
+pub func ensure_schema(db: std.sqlite.Database) -> String {
     let error = schema(db, true);
     if error != "" {
         return error;
@@ -75,8 +72,18 @@ pub func initialize(db: std.sqlite.Database) -> String {
         SELECT c.id,c.key,c.title,m.seq,m.key,m.chat,m.who,m.body,m.stamp,m.mine,m.unread
         FROM chats c, messages m LIMIT 0
     """, [], 0);
-    if !probe.ok {
-        return probe.error;
+    return probe.error;
+}
+
+pub func initialize(db: std.sqlite.Database) -> String {
+    let start = std.sqlite.begin(db);
+    if !start.ok {
+        return start.error;
+    }
+    defer rollback(db);
+    let error = ensure_schema(db);
+    if error != "" {
+        return error;
     }
     return std.sqlite.commit(db).error;
 }
@@ -138,6 +145,20 @@ func history(db: std.sqlite.Database) -> History {
         return ::Empty;
     }
     return ::Ordered;
+}
+
+pub func ordered_history(db: std.sqlite.Database) -> Bool {
+    match history(db) {
+        Ordered {
+            return true;
+        }
+        General {
+            return false;
+        }
+        Empty {
+            return false;
+        }
+    }
 }
 
 pub func empty_history(db: std.sqlite.Database) -> Bool {
@@ -250,22 +271,25 @@ pub func put(batch: Batch, line: String) -> std.result.Result<Bool, String> {
     }
     // Messages account for most lines. A different record kind can still
     // have some of the same fields, so dispatch only after checking kind.
-    var problem = "";
-    match std.json_record.decode<Message>(line) {
-        Ok(record) {
+    match std.json_record.inspect<Message>(line) {
+        Decoded(record) {
             if record.kind == "message" {
                 return put_message(batch, record);
             }
+            // A chat with every message field also matches Message. Its
+            // title is an unknown field in that schema, so recover it here.
+            return put_other(batch, std.json.parse(line).value, "");
         }
-        Err(reason) {
-            problem = reason;
+        Other(other) {
+            return put_other(batch, other.value, other.reason);
+        }
+        Invalid(error) {
+            return ::Err(f"invalid JSON at byte {error.offset}");
         }
     }
-    let parsed = std.json.parse(line);
-    if !parsed.ok {
-        return ::Err(f"invalid JSON at byte {parsed.offset}");
-    }
-    let v = parsed.value;
+}
+
+func put_other(batch: Batch, v: std.json.Value, problem: String) -> std.result.Result<Bool, String> {
     let kind = std.json_field.string(v, "kind")?;
     let key = key_of(v, "key")?;
     if kind == "chat" {

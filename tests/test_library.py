@@ -34,6 +34,11 @@ SOURCE = '''
         if use_prefix { return ::Ok(f"Привет, {text}!"); }
         return ::Ok(text);
     }
+    pub func surround(text: String, count: Int) -> String {
+        var result = text;
+        for i in 0..count { result = "<" + result + ">"; }
+        return result;
+    }
     pub func fail(message: String) -> std.result.Result<Int, String> { return ::Err(message); }
     pub func find(data: Bytes, needle: Bytes) -> Int { return std.search.find_bytes(data, needle, 0); }
     pub func abandoned(path: String, crash: Bool) -> String {
@@ -82,7 +87,7 @@ SOURCE = '''
         return ::Ok(to_u32(to_int(seq) + to_int(delta)));
     }
 '''
-PUBLIC = ('add', 'enabled', 'ping', 'ratio', 'raw', 'message', 'fail', 'find', 'abandoned',
+PUBLIC = ('add', 'enabled', 'ping', 'ratio', 'raw', 'message', 'surround', 'fail', 'find', 'abandoned',
           'echo_u8', 'echo_i8', 'echo_u16', 'echo_i16', 'echo_u32', 'echo_i32', 'adjust')
 
 
@@ -119,6 +124,7 @@ assert m.enabled() is True and m.ping() is None and m.ratio(6.5, 2) == 3.25
 assert m.raw(b'\xff\x00\x01') == b'\x00\x01'
 assert m.raw(b'A') == b'' and m.find(b'\xff\0a', b'\0') == 1
 assert m.message('привет 🍵', True) == 'Привет, привет 🍵!'
+assert m.surround('ёж', 5000) == '<' * 5000 + 'ёж' + '>' * 5000
 for fn, args, status, reason in [
     (m.add, (2**63 - 1, 1), 2, 'overflow'),
     (m.message, ('\0', False), 1, 'UTF-8'),
@@ -224,6 +230,10 @@ int main() {
     assert(!reply.data && !reply.length);
     sakust_messages_buffer_free(&reply);
     sakust_messages_buffer_free(nullptr);
+    assert(sakust_messages_surround("abc", 3, 10, &reply) == SAKUST_OK);
+    assert(sakust_messages_ping() == SAKUST_OK);
+    assert(reply.length == 23 && !memcmp(reply.data, "<<<<<<<<<<abc>>>>>>>>>>\0", 24));
+    sakust_messages_buffer_free(&reply);
     assert(sakust_messages_raw(b, sizeof(b), &reply) == SAKUST_OK);
     assert(reply.length == 3 && !memcmp(reply.data, b + 1, 3));
     sakust_messages_buffer_free(&reply);

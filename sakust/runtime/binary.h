@@ -26,11 +26,10 @@ static sk_string sk_binary_join(sk_array *parts, sk_string separator) {
 
 static sk_array *sk_binary_records(sk_string data, int64_t width) {
     int64_t count = sk_binary_count(data, width);
-    sk_array *records = sk_array_make(sizeof(sk_string), sk_trace_string, 0);
-    sk_array_reserve(records, count);
-    for (int64_t i = 0; i < count; ++i) {
-        sk_string row = sk_subview(data, (size_t)(i * width), (size_t)width);
-        sk_array_push(records, &row, sizeof(row));
+    sk_array *records = sk_array_allocate(sizeof(sk_string), sk_trace_string, (uint64_t)count);
+    sk_string *items = (sk_string *)records->data;
+    for (size_t i = 0; i < records->length; ++i) {
+        items[i] = sk_subview(data, i * (size_t)width, (size_t)width);
     }
     return records;
 }

@@ -32,11 +32,11 @@ COMPAT = 'Sakust compat'
 REVISION = '9748bcf1363d5fa5ba6336c299f254d87b2f60ff'
 PREVIOUS_APP = 'f3a58b8653b25ccf28c7a3b0bf7b9f7beae50b5491523ce4d1654d43364bb0ed'
 PREVIOUS_C = '19330b9707a199fafcb8eaa083397b20828c16eca988148afe59279097d19149'
-COMPAT_C = '180051d29c9667afd4e1fa3dd040be487a10beb7553dbf79b16f09f50d34ae24'
+COMPAT_C = '31053014ff42e9c028aa9892c7199f0f71d7b02ec2cbd24400099c7bc3f820ac'
 REQUIRED = ('Sakust', 'Rust release')
 CASES = ('backup', 'restore', 'replay')
 FILES = (METER, TOTALS, Path(__file__).resolve(), PROBE,
-         *(PEER / p for p in ('Cargo.toml', 'Cargo.lock', 'src/main.rs')),
+         *(PEER / p for p in ('Cargo.toml', 'Cargo.lock', 'src/main.rs', 'src/telegram.rs')),
          *(HERE / p for p in ('inbox_oracle.py', 'inbox_import.py', 'history_scan.py', 'process_sample.py',
                                'process_sample.c', 'byte_stream.py', 'buffers.py', 'run_benchmarks.py')))
 
@@ -56,10 +56,13 @@ def sources():
 
 
 def options(name, system):
-    if name == 'Rust release':
+    if name in ('Rust release', 'Rust slice'):
         return ['--release', '--offline', '--locked']
     if system == 'win32':
-        return ['/std:c11', '/W4', '/MT', '/O2', '/GL', '/utf-8', 'bcrypt.lib', 'winsqlite3.lib', 'ws2_32.lib']
+        flags = ['/std:c11', '/W4', '/MT', '/O2', '/GL', '/utf-8', 'bcrypt.lib', 'winsqlite3.lib', 'ws2_32.lib']
+        if name != PREVIOUS:
+            flags.extend(['delayimp.lib', '/link', '/DELAYLOAD:WS2_32.dll'])
+        return flags
     return ['-pthread', '-std=c11', '-O2', '-lsqlite3', '-lm']
 
 
@@ -120,7 +123,7 @@ def prepare(folder, baseline):
             instrumented.write_text(metered(path.read_text('ascii')), 'ascii', newline='\n')
             for source in (path, instrumented):
                 binary = source.with_suffix('.exe')
-                cmd = ([cc, '/nologo', *flags, source, '/Fe:' + str(binary)] if os.name == 'nt' else
+                cmd = ([cc, '/nologo', source, '/Fe:' + str(binary), *flags] if os.name == 'nt' else
                        [cc, source, *flags, '-o', binary])
                 proc = subprocess.run(cmd, cwd=folder, env=env, capture_output=True, timeout=180)
                 if proc.returncode:
@@ -129,7 +132,7 @@ def prepare(folder, baseline):
             counters[name] = instrumented.with_suffix('.exe')
             build = dict(version=version, emitted_c_sha256=key, app_sha256=app_hash(app),
                          metered_c_sha256=digest(instrumented), metered_executable_sha256=digest(counters[name]))
-        preflight(exe, folder)
+        preflight(exe, folder, atomic_schema=name in REQUIRED)
         commands[name] = exe
         builds[name] = dict(**build, flags=flags, sqlite=sqlite, cache_kib=None if name in (COMPAT, PREVIOUS) else 256,
                             executable_sha256=digest(exe), executable_bytes=exe.stat().st_size)
@@ -166,19 +169,22 @@ def execute(exe, key, folder, info, per_chat, chats, source_hash, instrumented=F
         return result
 
 
-def verify(report, folder):
-    def positive(n):
-        return type(n) is int and n > 0
+def positive(n):
+    return type(n) is int and n > 0
 
-    def signature(value):
-        return isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value)
 
-    require(report['schema'] == 'inbox/1' and report['sources'] == sources(), 'schema or sources')
+def signature(value):
+    return isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value)
+
+
+def verify_run(report, folder, schema, fingerprints, programs):
+    """Check the native build and balanced run contract shared by both archive formats."""
+    require(report['schema'] == schema and report['sources'] == fingerprints, 'schema or sources')
     system, builds = report['system'], report['builds']
     require(system in ('win32', 'linux') and positive(report['logical_cpus']) and report['cpu']
             and report['python'] and report['platform'] and report['python_sqlite'], 'host')
     names = list(builds)
-    require(tuple(names) in (REQUIRED, REQUIRED + (COMPAT, PREVIOUS)), 'programs')
+    require(tuple(names) in programs, 'programs')
     require(report['baseline'] == (REVISION if PREVIOUS in names else None), 'baseline')
     require(positive(report['cycles']), 'cycles')
     runs = 2 * len(names) * report['cycles']
@@ -193,7 +199,7 @@ def verify(report, folder):
         require(positive(build['executable_bytes']) and signature(build['executable_sha256']) and build['version']
                 and build['flags'] == options(name, system) and build['sqlite'] == sqlite, (name, 'build'))
         require(build['cache_kib'] == (None if name in (COMPAT, PREVIOUS) else 256), (name, 'cache'))
-        if name == 'Rust release':
+        if name in ('Rust release', 'Rust slice'):
             require(build['profile'] == 'release' and build['lto'] == 'fat' and build['codegen_units'] == 1, 'Rust profile')
             continue
         reference = {'Sakust': current, COMPAT: COMPAT_C, PREVIOUS: PREVIOUS_C}[name]
@@ -205,11 +211,15 @@ def verify(report, folder):
             require(build['metered_c_sha256'] == expected, 'instrumentation')
     per_chat, chats = report['per_chat'], report['chats']
     require(positive(per_chat) and positive(chats) and per_chat * chats <= 1_000_000, 'row counts')
-    info = generate(folder / 'reference.jsonl', per_chat, chats)
     require(signature(report['source_db_sha256']) and positive(report['source_db_bytes']), 'physical database')
-    require(list(report['cases']) == list(CASES), 'operations')
+    return per_chat, chats
+
+
+def verify_samples(report, expected):
+    names, runs, system = list(report['builds']), report['runs'], report['system']
+    require(list(report['cases']) == list(expected), 'operations')
     for key, case in report['cases'].items():
-        want = metadata(info, key)
+        want = expected[key]
         require(case['input'] == want and list(case['results']) == names, (key, 'reference input or results'))
         for name, result in case['results'].items():
             samples = result['samples']
@@ -221,14 +231,20 @@ def verify(report, folder):
                 require(positive(row['wall_ns']) and type(row['cpu_ns']) is int and row['cpu_ns'] >= 0, 'time')
                 peak, commit = row['peak_rss_bytes'], row['peak_commit_bytes']
                 require(positive(peak) and (positive(commit) if system == 'win32' else commit is None), 'memory')
-            require(result['summary'] == summary(samples, info['rows']), (name, key, 'statistics'))
-            if name == 'Rust release':
+            require(result['summary'] == summary(samples, want['rows']), (name, key, 'statistics'))
+            if name in ('Rust release', 'Rust slice'):
                 require('heap' not in result, 'unexpected Sakust instrumentation')
                 continue
             heap = result['heap']
             require(all(positive(heap[k]) for k in ('calls', 'peak_bytes', 'requested_bytes'))
                     and type(heap['live_bytes']) is int and heap['live_bytes'] == 0
                     and max(heap['calls'], heap['peak_bytes']) <= heap['requested_bytes'], (key, name, 'heap'))
+
+
+def verify(report, folder):
+    per_chat, chats = verify_run(report, folder, 'inbox/1', sources(), (REQUIRED, REQUIRED + (COMPAT, PREVIOUS)))
+    info = generate(folder / 'reference.jsonl', per_chat, chats)
+    verify_samples(report, {key: metadata(info, key) for key in CASES})
     print('PASS Inbox sources, SQLite builds, reference archive, database rows, order, samples and statistics')
 
 

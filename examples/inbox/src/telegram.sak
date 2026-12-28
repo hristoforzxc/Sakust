@@ -1,17 +1,43 @@
 // Import Telegram Desktop JSON without opening media paths or fetching URLs.
-// Messages may precede their chat metadata or the export's account ID. Keep
-// pending rows in SQLite until the document and all its identifiers are known.
+// A seekable archive can put its account and chat IDs after the messages.
+// Read those names first on an empty database. Pipes, large catalogs and
+// merges retain the single-pass temporary-table path.
+import inbox.replay;
 import inbox.store;
 import std.fs;
 import std.json;
 import std.json_field;
+import std.json_record;
+import std.option;
 import std.json_stream;
 import std.result;
 import std.sqlite;
 
+struct Peer {
+    key: String;
+    title: String;
+}
+
+struct Catalog {
+    peers: Array<Peer>;
+    owner: String;
+}
+
+struct Writer {
+    catalog: Catalog;
+    messages: std.sqlite.Statement;
+}
+
+enum Destination {
+    Identify(Array<Peer>);
+    Insert(Writer);
+    Check(inbox.replay.Scan);
+    Stage(std.sqlite.Statement);
+}
+
 struct Input {
     db: std.sqlite.Database;
-    messages: std.sqlite.Statement;
+    destination: Destination;
     reader: std.json_stream.Reader;
 }
 
@@ -31,14 +57,25 @@ pub func account(value: String) -> String {
     return f"user{id.value}";
 }
 
-func number(v: std.json.Value, name: String) -> std.result.Result<Int, String> {
-    let kind = std.json.kind(v);
-    let raw = std.json.text(v);
+// Require the canonical decimal spelling, including for quoted integers.
+func decimal(raw: String, name: String) -> std.result.Result<Int, String> {
     let parsed = try_parse_int(raw);
-    if (kind != "number" && kind != "string") || !parsed.ok || raw != str(parsed.value) {
+    if !parsed.ok {
+        return ::Err("invalid integer in " + name);
+    }
+    let sign = byte_at(raw, 0);
+    if sign == 43 || sign == 48 && len(raw) > 1 || sign == 45 && byte_at(raw, 1) == 48 {
         return ::Err("invalid integer in " + name);
     }
     return ::Ok(parsed.value);
+}
+
+func number(v: std.json.Value, name: String) -> std.result.Result<Int, String> {
+    let kind = std.json.kind(v);
+    if kind != "number" && kind != "string" {
+        return ::Err("invalid integer in " + name);
+    }
+    return decimal(std.json.text(v), name);
 }
 
 func label(v: std.json.Value, name: String) -> std.result.Result<String, String> {
@@ -103,53 +140,160 @@ func queue(input: Input, slot: Int, value: std.json.Value) -> std.result.Result<
     if trim(who) == "" {
         who = label(std.json.get(value, "author").value, "author")?;
     }
+    return save(input, slot, id, seconds, sender, who, text);
+}
+
+func save(input: Input, slot: Int, id: Int, seconds: Int, sender: String, author: String, text: String) -> std.result.Result<Bool, String> {
+    var who = author;
     if trim(who) == "" {
         who = sender;
     }
     if trim(who) == "" {
         who = "Неизвестный отправитель";
     }
-    let written = std.sqlite.execute(input.messages, [std.sqlite.integer(slot), std.sqlite.integer(id),
-            std.sqlite.text(sender), std.sqlite.text(who), std.sqlite.text(text), std.sqlite.integer(seconds * 1000)]);
-    if !written.ok {
-        return ::Err(written.error);
+    match input.destination {
+        Identify(peers) {
+            return ::Err("unexpected message during catalog scan");
+        }
+        Insert(writer) {
+            if slot > len(writer.catalog.peers) {
+                return ::Err("Telegram export changed while reading");
+            }
+            let key = writer.catalog.peers[slot - 1].key;
+            let mine = if writer.catalog.owner != "" && sender == writer.catalog.owner { 1 } else { 0 };
+            let written = std.sqlite.execute(writer.messages, [std.sqlite.text(f"{key}_{id}"), std.sqlite.text(key),
+                    std.sqlite.text(who), std.sqlite.text(text), std.sqlite.integer(seconds * 1000), std.sqlite.integer(mine)]);
+            if written.code == 19 {
+                return ::Err("conflicting Telegram record");
+            }
+            if !written.ok {
+                return ::Err(written.error);
+            }
+        }
+        Check(scan) {
+            if !inbox.replay.message(scan, id, sender, who, text, seconds * 1000) {
+                return ::Err("message differs");
+            }
+        }
+        Stage(statement) {
+            let written = std.sqlite.execute(statement, [std.sqlite.integer(slot), std.sqlite.integer(id),
+                    std.sqlite.text(sender), std.sqlite.text(who), std.sqlite.text(text), std.sqlite.integer(seconds * 1000)]);
+            if !written.ok {
+                return ::Err(written.error);
+            }
+        }
     }
     return ::Ok(true);
 }
 
+// Telegram sends plain strings and rich fragments in the same array. Decode
+// that shape in one pass. A different valid representation still goes through
+// the general reader, including service rows. Prefer text regardless of key
+// order. Only an absent field permits text_entities as a substitute.
+struct Fragment {
+    text: String;
+}
+
+// A quoted integer and a JSON number have different types. Keep the
+// spelling until the application has checked the canonical decimal form.
+func integer(field: std.json_record.Either<std.json_record.Number, String>, name: String) -> std.result.Result<Int, String> {
+    match field {
+        First(n) {
+            return decimal(n.raw, name);
+        }
+        Second(s) {
+            return decimal(s, name);
+        }
+    }
+}
+
+struct Post {
+    id: std.json_record.Either<std.json_record.Number, String>;
+    type: String;
+    date_unixtime: std.json_record.Either<std.json_record.Number, String>;
+    from: std.option.Option<String>;
+    from_id: std.option.Option<String>;
+    author: std.option.Option<String>;
+    text: std.json_record.Joined<Fragment> json("text", "text_entities");
+}
+
+func enqueue(input: Input, slot: Int, post: Post) -> std.result.Result<Bool, String> {
+    if post.type == "service" || post.type == "unsupported" {
+        return ::Ok(false);
+    }
+    if post.type != "message" {
+        return ::Err("unexpected message type");
+    }
+    let text = post.text.value;
+    if trim(text) == "" {
+        return ::Ok(false);
+    }
+    if len(text) > 8192 {
+        return ::Err("message exceeds 8192 bytes");
+    }
+    let id = integer(post.id, "id")?;
+    let seconds = integer(post.date_unixtime, "date_unixtime")?;
+    if id == 0 || seconds < 0 || seconds > 253402300799 {
+        return ::Err("invalid message id or date_unixtime");
+    }
+    let sender = std.option.unwrap_or(post.from_id, "");
+    if len(sender) > 180 {
+        return ::Err("invalid or oversized from_id");
+    }
+    var who = std.option.unwrap_or(post.from, "");
+    if len(who) > 180 {
+        return ::Err("invalid or oversized from");
+    }
+    if trim(who) == "" {
+        who = std.option.unwrap_or(post.author, "");
+        if len(who) > 180 {
+            return ::Err("invalid or oversized author");
+        }
+    }
+    return save(input, slot, id, seconds, sender, who, text);
+}
+
 func messages(input: Input, previous: Report) -> std.result.Result<Report, String> {
+    match input.destination {
+        Identify(peers) {
+            let skipped = std.json_stream.skip_rest(input.reader)?;
+            return ::Ok(previous);
+        }
+        Insert(writer) {}
+        Stage(statement) {}
+        Check(scan) {}
+    }
     var report = previous;
     while true {
-        let item = std.json_stream.read(input.reader)?;
+        let item = std.json_stream.read_record<Post>(input.reader)?;
+        var accepted: std.result.Result<Bool, String> = ::Err("expected messages array");
         match item.part {
             EndArray {
                 return ::Ok(report);
             }
-            Value(v) {
-                match queue(input, report.chats + 1, v) {
-                    Err(reason) {
-                        return ::Err(f"JSON byte {item.offset}: {reason}");
-                    }
-                    Ok(kept) {
-                        if kept {
-                            report.messages = report.messages + 1;
-                        } else {
-                            report.skipped = report.skipped + 1;
-                        }
-                    }
-                }
+            Value(post) {
+                accepted = enqueue(input, report.chats + 1, post);
+            }
+            Other(other) {
+                accepted = queue(input, report.chats + 1, other.value);
             }
             Done {
                 break;
             }
-            StartObject {
-                break;
-            }
-            StartArray {
-                break;
-            }
             EndObject {
                 break;
+            }
+        }
+        match accepted {
+            Err(reason) {
+                return ::Err(f"JSON byte {item.offset}: {reason}");
+            }
+            Ok(kept) {
+                if kept {
+                    report.messages = report.messages + 1;
+                } else {
+                    report.skipped = report.skipped + 1;
+                }
             }
         }
     }
@@ -366,10 +510,36 @@ func dialog(input: Input, previous: Report, root: Bool) -> std.result.Result<Rep
         report.first = key;
     }
     report.chats = report.chats + 1;
-    let stored = std.sqlite.exec(input.db, "INSERT INTO tg_chats VALUES (?,?,?)", [std.sqlite.integer(report.chats),
-            std.sqlite.text(key), std.sqlite.text(title(name, kind, id))]);
-    if !stored.ok {
-        return ::Err(stored.error);
+    let heading = title(name, kind, id);
+    match input.destination {
+        Identify(peers) {
+            if len(peers) >= 1024 {
+                return ::Err("catalog limit");
+            }
+            var found = peers;
+            push(found, Peer { key: key, title: copy_text(heading) });
+        }
+        Insert(writer) {
+            if report.chats > len(writer.catalog.peers) {
+                return ::Err("Telegram export changed while reading");
+            }
+            let expected = writer.catalog.peers[report.chats - 1];
+            if expected.key != key || expected.title != heading {
+                return ::Err("Telegram export changed while reading");
+            }
+        }
+        Check(scan) {
+            if !inbox.replay.chat(scan, key, heading) {
+                return ::Err("chat differs");
+            }
+        }
+        Stage(statement) {
+            let stored = std.sqlite.exec(input.db, "INSERT INTO tg_chats VALUES (?,?,?)", [std.sqlite.integer(report.chats),
+                    std.sqlite.text(key), std.sqlite.text(heading)]);
+            if !stored.ok {
+                return ::Err(stored.error);
+            }
+        }
     }
     return ::Ok(report);
 }
@@ -452,6 +622,17 @@ pub func restore(db: std.sqlite.Database, path: String, owner: String) -> std.re
         return ::Err(file.error);
     }
     defer std.fs.close(file.value);
+    // On a new file, 8 KiB pages reduce the number of page writes during
+    // import. Existing databases retain their layout without a VACUUM.
+    let page = std.sqlite.exec(db, "PRAGMA page_size = 8192", []);
+    if !page.ok {
+        return ::Err(page.error);
+    }
+    // Limit only this one-shot CLI connection. Keep SQLite's journal and sync settings.
+    let cache = std.sqlite.exec(db, "PRAGMA cache_size = -256", []);
+    if !cache.ok {
+        return ::Err(cache.error);
+    }
     let begin = std.sqlite.begin(db);
     if !begin.ok {
         return ::Err(begin.error);
@@ -461,7 +642,7 @@ pub func restore(db: std.sqlite.Database, path: String, owner: String) -> std.re
     if invalid != "" {
         return ::Err(invalid);
     }
-    let report = load(db, std.json_stream.from_file(file.value, 1048576), owner)?;
+    let report = load_file(db, file.value, owner)?;
     let committed = std.sqlite.commit(db);
     if !committed.ok {
         return ::Err(committed.error);
@@ -469,8 +650,137 @@ pub func restore(db: std.sqlite.Database, path: String, owner: String) -> std.re
     return ::Ok(report);
 }
 
+// Validate every field, including late metadata and the tail, before
+// skipping a replay. Existing rows may have different local read markers.
+func identical(db: std.sqlite.Database, reader: std.json_stream.Reader, owner: String, scan: inbox.replay.Scan) -> std.option.Option<Report> {
+    defer inbox.replay.finish(scan);
+    let input = Input { db: db, destination: ::Check(scan), reader: reader };
+    match document(input, owner) {
+        Ok(report) {
+            if inbox.replay.account(scan, report.owner) {
+                return ::Some(report);
+            }
+        }
+        Err(reason) {}
+    }
+    return ::None;
+}
+
+// This first pass has no side effects. Failure leaves the general importer
+// in charge of full validation, including diagnostics for earlier rows.
+func identify(db: std.sqlite.Database, reader: std.json_stream.Reader, owner: String) -> std.option.Option<Catalog> {
+    if !inbox.store.empty_history(db) {
+        return ::None;
+    }
+    let probe = std.sqlite.query(db, "SELECT 1 FROM chats LIMIT 1", [], 1);
+    if !probe.ok || len(probe.rows) != 0 {
+        return ::None;
+    }
+    let peers: Array<Peer> = [];
+    let input = Input { db: db, destination: ::Identify(peers), reader: reader };
+    match document(input, owner) {
+        Ok(report) {
+            return ::Some(Catalog { peers: peers, owner: report.owner });
+        }
+        Err(reason) {
+            return ::None;
+        }
+    }
+}
+
+// The second pass validates and inserts every message. The outer transaction
+// rolls back all writes if any chat, account or end-of-file check fails.
+func insert(db: std.sqlite.Database, reader: std.json_stream.Reader, owner: String, catalog: Catalog) -> std.result.Result<Report, String> {
+    let chats = std.sqlite.prepare_exec(db, "INSERT INTO chats(key,title) VALUES (?,?)");
+    if !chats.ok {
+        return ::Err(chats.error);
+    }
+    defer std.sqlite.finalize(chats.value);
+    for peer in catalog.peers {
+        let stored = std.sqlite.execute(chats.value, [std.sqlite.text(peer.key), std.sqlite.text(peer.title)]);
+        if stored.code == 19 {
+            return ::Err("conflicting Telegram record");
+        }
+        if !stored.ok {
+            return ::Err(stored.error);
+        }
+    }
+    let rows = std.sqlite.prepare_exec(db, "INSERT INTO messages(key,chat,who,body,stamp,mine,unread) VALUES (?,?,?,?,?,?,0)");
+    if !rows.ok {
+        return ::Err(rows.error);
+    }
+    defer std.sqlite.finalize(rows.value);
+    let writer = Writer { catalog: catalog, messages: rows.value };
+    let input = Input { db: db, destination: ::Insert(writer), reader: reader };
+    let report = document(input, owner)?;
+    if report.owner != catalog.owner || report.chats != len(catalog.peers) {
+        return ::Err("Telegram export changed while reading");
+    }
+    return ::Ok(report);
+}
+
+func load_file(db: std.sqlite.Database, file: std.fs.Reader, owner: String) -> std.result.Result<Report, String> {
+    // Never try to rewind a pipe. A changed archive is read again from the
+    // same open handle, using the general conflict and rollback rules.
+    if std.fs.seek(file, 0).ok {
+        match inbox.replay.start(db) {
+            Some(scan) {
+                match identical(db, std.json_stream.from_file(file, 1048576), owner, scan) {
+                    Some(report) {
+                        return ::Ok(report);
+                    }
+                    None {}
+                }
+                let reset = std.fs.seek(file, 0);
+                if !reset.ok {
+                    return ::Err(reset.error);
+                }
+            }
+            None {
+                let survey = identify(db, std.json_stream.from_file(file, 1048576), owner);
+                let reset = std.fs.seek(file, 0);
+                if !reset.ok {
+                    return ::Err(reset.error);
+                }
+                match survey {
+                    Some(catalog) {
+                        return insert(db, std.json_stream.from_file(file, 1048576), owner, catalog);
+                    }
+                    None {}
+                }
+            }
+        }
+    }
+    return load(db, std.json_stream.from_file(file, 1048576), owner);
+}
+
+pub func load_bytes(db: std.sqlite.Database, bytes: Bytes, owner: String) -> std.result.Result<Report, String> {
+    if !std.sqlite.in_transaction(db) {
+        return ::Err("missing transaction");
+    }
+    match inbox.replay.start(db) {
+        Some(scan) {
+            match identical(db, std.json_stream.from_bytes(bytes, 1048576), owner, scan) {
+                Some(report) {
+                    return ::Ok(report);
+                }
+                None {}
+            }
+        }
+        None {
+            match identify(db, std.json_stream.from_bytes(bytes, 1048576), owner) {
+                Some(catalog) {
+                    return insert(db, std.json_stream.from_bytes(bytes, 1048576), owner, catalog);
+                }
+                None {}
+            }
+        }
+    }
+    return load(db, std.json_stream.from_bytes(bytes, 1048576), owner);
+}
+
 // The caller owns the transaction, including rollback on any late error.
-pub func load(db: std.sqlite.Database, reader: std.json_stream.Reader, owner: String) -> std.result.Result<Report, String> {
+func load(db: std.sqlite.Database, reader: std.json_stream.Reader, owner: String) -> std.result.Result<Report, String> {
     if !std.sqlite.in_transaction(db) {
         return ::Err("missing transaction");
     }
@@ -488,7 +798,7 @@ pub func load(db: std.sqlite.Database, reader: std.json_stream.Reader, owner: St
         return ::Err(insert.error);
     }
     defer std.sqlite.finalize(insert.value);
-    let input = Input { db: db, messages: insert.value, reader: reader };
+    let input = Input { db: db, destination: ::Stage(insert.value), reader: reader };
     let report = document(input, owner)?;
     let merged = merge(db, report.owner)?;
     return ::Ok(report);

@@ -140,7 +140,7 @@ static void sk_map_add_words(sk_map *map, sk_string text, int64_t fallback, int6
         const char *start = p;
         uint64_t hash = SK_HASH_START;
         do { hash = sk_hash_byte(hash, *p++); } while (p != end && !sk_space(*p));
-        sk_string key = {start, (size_t)(p - start), text.owner};
+        sk_string key = {start, (size_t)(p - start), {text.owner}};
         sk_map_add_hashed(map, &key, hash, fallback, amount);
         if (p != end) ++p;
     }

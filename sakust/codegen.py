@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from .library import Library
 
 from . import ast
-from .array_fusion import additive_range, join_bindings, pipeline
+from .array_fusion import additive_range, group_reduction, join_bindings, pipeline
 from .byte_fold import byte_fold, byte_loop, byte_test
 from .byte_map import BytePlans, byte_map, product_plan, translation
 from .checker import ARRAY_BUILTIN_NAMES, MAP_BUILTIN_NAMES, CheckedProgram, map_types
@@ -16,11 +16,46 @@ from .heap_effects import collecting_functions, effects
 from .integer_ranges import proven_operations
 from .integers import INTEGERS, NARROW, NARROW_C_TYPES
 from .stdlib import NATIVE_MODULES
+from .text_loops import concatenation, group_source, growth_index, is_join, text_fold, text_loop, text_mapper
 
 
 LOOP_UNROLL_FACTOR = 4
 RUNTIME = Path(__file__).with_name("runtime")
 SCALAR_TYPES = INTEGERS | {'Float', 'Bool'}
+
+
+@dataclass(frozen=True)
+class GroupView:
+    """Captured operands of an already validated immutable collection."""
+
+    kind: str
+    source: str
+    extra: str | None = None
+    records: str | None = None
+
+    def measure(self, field: str) -> str:
+        if self.records:
+            return self.records if field == 'count' else f'{self.source}.length'
+        return f'{self.sizes}.{field}'
+
+    @property
+    def sizes(self) -> str:
+        if self.kind == 'split':
+            return f'sk_measure_fields({self.source}, {self.extra})'
+        return f'sk_measure_groups({self.source}, {self.iterator})'
+
+    @property
+    def iterator(self) -> str:
+        return 'sk_next_line' if self.kind == 'lines' else 'sk_next_word'
+
+    def cursor(self, slot: str, item: str) -> tuple[str, str]:
+        if self.kind == 'split':
+            return (f'sk_field_cursor {slot} = {{0}};',
+                    f'sk_next_field({self.source}, {self.extra}, &{slot}, &{item})')
+        if self.kind == 'lines':
+            return (f'sk_line_cursor {slot} = sk_start_lines({self.source}, false);',
+                    f'sk_next_batch_line({self.source}, &{slot}, &{item})')
+        return f'size_t {slot} = 0;', f'sk_next_word({self.source}, &{slot}, &{item})'
 
 
 class CEmitter:
@@ -40,6 +75,7 @@ class CEmitter:
         self.deferred: list[tuple[ast.CallExpr, list[str]]] = []
         self.lambda_slots: dict[str, str] = {}
         self.loop_start = 0
+        self.loop_depth = 0
         self.unused_roots: dict[str, tuple[str, int]] = {}
         self.struct_traces: dict[str, str] = {}
         self.struct_symbols = {
@@ -86,6 +122,8 @@ class CEmitter:
         # Plan before computing the calling convention. Only allocations that
         # actually remain after fusion need parent roots and collection polls.
         self.intervals = {}
+        self.loop_guards = {}
+        self.fixed_arrays = {}
         self.proven = set()
         self.pipelines = {}
         self.elided = set()
@@ -98,7 +136,9 @@ class CEmitter:
             if function is not signature.declaration:
                 signatures[key] = replace(signature, declaration=function)
             calls = []
-            self.proven.update(proven_operations(function, intervals=self.intervals, array_calls=calls))
+            storage = self.fixed_arrays[key] = set()
+            self.proven.update(proven_operations(function, intervals=self.intervals, array_calls=calls,
+                                                 loop_guards=self.loop_guards, fixed_storage=storage))
             # Preorder ensures that only the outer consumer claims a producer.
             for call in calls:
                 if isinstance(call, ast.ForEachStmt):
@@ -114,6 +154,8 @@ class CEmitter:
                 while source is not plan.source:
                     self.elided.add(id(source))
                     source = source.arguments[0]
+                if group_source(source):
+                    self.elided.add(id(source))
         self.checked = replace(self.checked, signatures=signatures)
         self.byte_plans = BytePlans(signatures)
         self.collectors = collecting_functions(signatures, elided=self.elided)
@@ -123,9 +165,13 @@ class CEmitter:
         self.unused_roots.clear()
         self.temporary_count = 0
         self.needs_interpolation = False
+        self.needs_text_growth = False
+        self.needs_text_loop = False
+        self.needs_groups = False
         self.needs_byte_fold = False
         self.needs_byte_test = False
         self.needs_packed_map = False
+        self.needs_join_map = False
         self.needs_byte_map = False
         self.needs_byte_product = False
         self.byte_tables = {}
@@ -192,6 +238,9 @@ class CEmitter:
             *(["#define SK_LIBRARY 1"] if library else []),
             *(["#define SK_PARALLEL 1"] if self.checked.threaded else []),
             *(['static unsigned sk_task_count;'] if self.tasks else []),
+            *(['#define SK_FS_WINDOWS 1'] if ('std', 'fs') in self.sources else []),
+            *(['#define SK_JSON_STREAM 1'] if ('std', 'json_stream') in self.sources else []),
+            *(['#define SK_STDIN_REUSE 1'] if self.stdin_reuse else []),
             (RUNTIME / "heap.h").read_text(encoding="ascii"),
             *([(RUNTIME / 'output.h').read_text(encoding='ascii')] if self.buffer_output else []),
             '#ifndef SK_FILE_OUTPUT',
@@ -281,148 +330,9 @@ class CEmitter:
             '    printf("%s\\n", value ? "true" : "false");',
             "}",
             "",
-            "typedef struct sk_array {",
-            "    sk_header header;",
-            "    sk_trace trace;",
-            "    unsigned char *data;",
-            "    size_t length;",
-            "    size_t capacity;",
-            "    size_t element_size;",
-            "} sk_array;",
-            "",
-            "static sk_array *sk_array_allocate(size_t element_size, sk_trace trace, uint64_t count) {",
-            "    if (!element_size || count > (SIZE_MAX - sizeof(sk_array)) / element_size) {",
-            '        sk_runtime_error("Array is too large");',
-            "    }",
-            "    size_t length = (size_t)count;",
-            "    sk_array *array = (sk_array *)malloc(sizeof(*array));",
-            "    if (array == NULL) {",
-            '        sk_runtime_error("out of memory");',
-            "    }",
-            "    array->trace = trace;",
-            "    array->length = length;",
-            "    array->capacity = length;",
-            "    array->element_size = element_size;",
-            "    array->data = length == 0 ? NULL : (unsigned char *)malloc(length * element_size);",
-            "    if (length != 0 && array->data == NULL) {",
-            "        free(array);",
-            '        sk_runtime_error("out of memory");',
-            "    }",
-            "    sk_track(&array->header, SK_ARRAY, sizeof(*array) + length * element_size);",
-            "    return array;",
-            "}",
-            "",
-            "static sk_array *sk_array_filled(int64_t count, const void *value, size_t element_size, sk_trace trace) {",
-            '    if (count < 0) sk_runtime_error("Array length cannot be negative");',
-            "    sk_array *array = sk_array_allocate(element_size, trace, (uint64_t)count);",
-            "    size_t bytes = array->length * element_size;",
-            "    if (!bytes) return array;",
-            "    if (element_size == 1) {",
-            "        memset(array->data, *(const unsigned char *)value, bytes);",
-            "    } else {",
-            "        memcpy(array->data, value, element_size);",
-            "        // Double the initialized prefix, then copy only the remaining tail.",
-            "        for (size_t used = element_size; used < bytes;) {",
-            "            size_t block = used < bytes - used ? used : bytes - used;",
-            "            memcpy(array->data + used, array->data, block);",
-            "            used += block;",
-            "        }",
-            "    }",
-            "    return array;",
-            "}",
-            "",
-            "static sk_array *sk_array_make(size_t element_size, sk_trace trace, size_t length, ...) {",
-            "    sk_array *array = sk_array_allocate(element_size, trace, length);",
-            "    va_list values;",
-            "    va_start(values, length);",
-            "    for (size_t index = 0; index < length; ++index) {",
-            "        const void *value = va_arg(values, const void *);",
-            "        memcpy(array->data + index * element_size, value, element_size);",
-            "    }",
-            "    va_end(values);",
-            "    return array;",
-            "}",
-            "",
-            "static int64_t sk_array_len(const sk_array *array) {",
-            "    if (array->length > (size_t)INT64_MAX) {",
-            '        sk_runtime_error("Array is too long for Int length");',
-            "    }",
-            "    return (int64_t)array->length;",
-            "}",
-            "",
-            "SK_INLINE size_t sk_array_index(const sk_array *array, int64_t index) {",
-            "    if (index < 0 || (uint64_t)index >= array->length) {",
-            '        sk_runtime_error("Array index out of bounds");',
-            "    }",
-            "    return (size_t)index;",
-            "}",
-            "",
-            "SK_INLINE void sk_array_check_element_size(const sk_array *array, size_t element_size) {",
-            "    if (array->element_size != element_size) {",
-            '        sk_runtime_error("Array element type mismatch");',
-            "    }",
-            "}",
-            "",
-            "SK_INLINE void sk_array_get(const sk_array *array, int64_t index, void *result, size_t element_size) {",
-            "    sk_array_check_element_size(array, element_size);",
-            "    memcpy(result, array->data + sk_array_index(array, index) * element_size, element_size);",
-            "}",
-            "",
-            "SK_INLINE void sk_array_set(sk_array *array, int64_t index, const void *value, size_t element_size) {",
-            "    sk_array_check_element_size(array, element_size);",
-            "    memcpy(array->data + sk_array_index(array, index) * element_size, value, element_size);",
-            "}",
-            "",
-            "static void sk_array_push(sk_array *array, const void *value, size_t element_size) {",
-            "    sk_array_check_element_size(array, element_size);",
-            "    if (array->length == array->capacity) {",
-            "        size_t capacity = array->capacity == 0 ? 1 : array->capacity * 2;",
-            "        if (capacity < array->capacity || capacity > (SIZE_MAX - sizeof(*array)) / element_size) {",
-            '            sk_runtime_error("Array is too large");',
-            "        }",
-            "        unsigned char *data = (unsigned char *)realloc(array->data, capacity * element_size);",
-            "        if (data == NULL) {",
-            '            sk_runtime_error("out of memory");',
-            "        }",
-            "        sk_backing(&array->header, array->capacity * element_size, capacity * element_size);",
-            "        array->data = data;",
-            "        array->capacity = capacity;",
-            "    }",
-            "    memcpy(array->data + array->length * element_size, value, element_size);",
-            "    array->length += 1;",
-            "}",
-            "",
-            "static void sk_array_reserve(sk_array *array, int64_t requested) {",
-            "    if (requested < 0 || (uint64_t)requested > (SIZE_MAX - sizeof(*array)) / array->element_size) {",
-            '        sk_runtime_error("Array capacity is invalid");',
-            "    }",
-            "    size_t capacity = (size_t)requested;",
-            "    if (capacity <= array->capacity) {",
-            "        return;",
-            "    }",
-            "    unsigned char *data = (unsigned char *)realloc(array->data, capacity * array->element_size);",
-            "    if (data == NULL) {",
-            '        sk_runtime_error("out of memory");',
-            "    }",
-            "    sk_backing(&array->header, array->capacity * array->element_size, capacity * array->element_size);",
-            "    array->data = data;",
-            "    array->capacity = capacity;",
-            "}",
-            "",
-            "static void sk_array_pop(sk_array *array, void *result, size_t element_size) {",
-            "    sk_array_check_element_size(array, element_size);",
-            "    if (array->length == 0) {",
-            '        sk_runtime_error("cannot pop from an empty Array");',
-            "    }",
-            "    array->length -= 1;",
-            "    memcpy(result, array->data + array->length * element_size, element_size);",
-            "}",
-            "static void sk_array_clear(sk_array *array) { array->length = 0; }",
-            "",
+            (RUNTIME / "array.h").read_text(encoding="ascii"),
             (RUNTIME / "text.h").read_text(encoding="ascii"),
             (RUNTIME / "map.h").read_text(encoding="ascii"),
-            *(['#define SK_FS_WINDOWS 1'] if ('std', 'fs') in self.sources else []),
-            *(['#define SK_STDIN_REUSE 1'] if self.stdin_reuse else []),
             (RUNTIME / "collect.h").read_text(encoding="ascii"),
             "static sk_string *sk_program_argv = NULL;",
             "",
@@ -594,6 +504,8 @@ class CEmitter:
         for table, symbol in self.byte_tables.items():
             data = ','.join(map(str, table))
             lines.insert(runtime_end, f'static const uint8_t {symbol}[256] = {{{data}}};')
+        if self.needs_join_map:
+            lines.insert(runtime_end, (RUNTIME / 'join_map.h').read_text(encoding='ascii'))
         if self.needs_packed_map:
             lines.insert(runtime_end, (RUNTIME / 'packed_map.h').read_text(encoding='ascii'))
         if self.needs_byte_fold or self.needs_byte_map:
@@ -607,8 +519,16 @@ class CEmitter:
             if self.needs_byte_test:
                 headers.append('byte_test.h')
             lines[runtime_end:runtime_end] = [(RUNTIME / name).read_text(encoding='ascii') for name in headers]
+        if self.needs_text_loop:
+            lines.insert(runtime_end, (RUNTIME / 'text_loop.h').read_text(encoding='ascii'))
+        if self.needs_groups:
+            lines.insert(runtime_end, (RUNTIME / 'text_groups.h').read_text(encoding='ascii'))
+        if self.needs_text_growth:
+            lines.insert(runtime_end, (RUNTIME / 'text_growth.h').read_text(encoding='ascii'))
         if self.needs_interpolation:
             lines.insert(runtime_end, (RUNTIME / 'interpolate.h').read_text(encoding='ascii'))
+        if self.needs_text_growth:
+            lines.insert(0, '#define SK_TEXT_GROWTH 1')
         return "\n".join(lines) + "\n"
 
     def _emit_main(self, tests: tuple[ast.FunctionDecl, ...]) -> None:
@@ -735,6 +655,7 @@ class CEmitter:
 
     def _emit_function(self, function: ast.FunctionDecl) -> None:
         self.constant_ints = {}
+        self.fixed_storage = self.fixed_arrays.get((function.module_path, function.name), set())
         self.source = self.sources[function.module_path]
         # Runtime diagnostics must survive relocation without embedding the build host's
         # directories. Keep the logical module prefix to disambiguate equal basenames.
@@ -749,8 +670,14 @@ class CEmitter:
             # The caller's argument temporaries cover all immutable parameters.
             self.root = "sk_parent"
             self._line("sk_gc_poll(sk_parent);")
-        if function.module_path == ('std', 'json_record') and function.specialization_of:
+        if function.module_path == ('std', 'json_stream') and function.specialization_of == 'buffered':
+            for line in self.records.array_read(function):
+                self._line(line)
+        elif function.module_path == ('std', 'json_record') and function.specialization_of:
             for line in self.records.wrapper(function):
+                self._line(line)
+        elif function.module_path == ('std', 'json_stream') and function.specialization_of == 'window':
+            for line in self.records.window(function):
                 self._line(line)
         elif function.module_path == ('std', 'task') and function.specialization_of:
             name = function.specialization_of
@@ -804,10 +731,39 @@ class CEmitter:
             self.deferred.append((call, saved))
             return
         outer = self.root
-        self._emit_statement_body(statement)
+        if guards := self.loop_guards.get(id(statement)):
+            self._guarded_loop(statement, guards)
+        else:
+            self._emit_statement_body(statement)
         self.root = outer
         if isinstance(statement, ast.VarDeclStmt):
             self._root_slot(statement.resolved_type, f"sk_v_{statement.name}")
+
+    def _guarded_loop(self, statement, guards):
+        # A seed near either limit must take the original loop. Testing the
+        # seed has no effects. Each path evaluates the source exactly once,
+        # with its own roots, captured arguments and loop-local defers.
+        checks, operations = [], set()
+        for name, low, high, updates in guards:
+            if low is not None:
+                checks.append(f'sk_v_{name} >= {self._int_literal(low)}')
+            if high is not None:
+                checks.append(f'sk_v_{name} <= {self._int_literal(high)}')
+            operations.update(updates)
+        outer = self.root
+        self._line('if (' + ' && '.join(checks) + ') {')
+        self.indent += 1
+        extra = operations - self.proven
+        self.proven.update(extra)
+        self._emit_statement_body(statement)
+        self.proven.difference_update(extra)
+        self.root = outer
+        self.indent -= 1
+        self._line('} else {')
+        self.indent += 1
+        self._emit_statement_body(statement)
+        self.indent -= 1
+        self._line('}')
 
     def _cleanup(self, start: int) -> None:
         # The set of active calls is known at each exit. Do not pop on a jump:
@@ -823,12 +779,15 @@ class CEmitter:
         enclosing_loop = self.loop_start
         if loop:
             self.loop_start = start
+            self.loop_depth += 1
         for child in block.statements:
             self._emit_statement(child)
         if block.statements and not isinstance(block.statements[-1], (ast.BreakStmt, ast.ContinueStmt, ast.ReturnStmt)):
             self._cleanup(start)
         del self.deferred[start:]
         self.loop_start = enclosing_loop
+        if loop:
+            self.loop_depth -= 1
         self.root = outer
 
     def _poll_loop(self, *nodes) -> None:
@@ -846,6 +805,12 @@ class CEmitter:
             # The initializer still sees the outer binding when a name is shadowed.
             value = self._temporary(statement.resolved_type, self._emit_expression(statement.initializer))
             self._line(f"{self._c_type(statement.resolved_type)} sk_v_{statement.name} = {value};")
+            if statement.name in self.fixed_storage:
+                # Keep the array handle rooted normally. Only its backing
+                # pointer is invariant, never an element or a borrowed view.
+                item = self._c_type(statement.resolved_type[6:-1])
+                self._line(f'sk_array_check_element_size(sk_v_{statement.name}, sizeof({item}));')
+                self._line(f'unsigned char *const sk_storage_{statement.name} = sk_v_{statement.name}->data;')
             constant_value = self._constant_int_expression(statement.initializer)
             if constant_value is None:
                 self.constant_ints.pop(statement.name, None)
@@ -854,7 +819,15 @@ class CEmitter:
             return
 
         if isinstance(statement, ast.AssignStmt):
-            self._line(f"sk_v_{statement.name} = {self._emit_expression(statement.value)};")
+            keep = growth_index(statement) if self.loop_depth else None
+            if keep is not None:
+                self.needs_text_growth = self.needs_interpolation = True
+                parts, length = self._text_parts(statement.value)
+                array = self._part_array(parts)
+                value = f"sk_extend_parts({array}, {len(parts)}, {keep}, {length})"
+            else:
+                value = self._emit_expression(statement.value)
+            self._line(f"sk_v_{statement.name} = {value};")
             constant_value = self._constant_int_expression(statement.value)
             if constant_value is None:
                 self.constant_ints.pop(statement.name, None)
@@ -865,7 +838,7 @@ class CEmitter:
         if isinstance(statement, ast.AssignIndexStmt):
             if not (statement.is_map and self._emit_map_accumulation(statement)):
                 self._emit_store(f"sk_v_{statement.name}", statement.index, statement.value, statement.is_map,
-                                 in_bounds=id(statement) in self.proven)
+                                 in_bounds=id(statement) in self.proven, name=statement.name)
             self.constant_ints.clear()
             return
 
@@ -979,6 +952,7 @@ class CEmitter:
             start = self._temporary("Int", self._emit_expression(statement.start))
             end = self._temporary("Int", self._emit_expression(statement.end))
             self.root = outer
+            folded = self._begin_text_loop(statement, start, end)
             self._line(
                 f"for (int64_t sk_v_{statement.name} = {start}; "
                 f"sk_v_{statement.name} < {end}; "
@@ -990,6 +964,8 @@ class CEmitter:
             self._emit_block(statement.body, loop=True)
             self.indent -= 1
             self._line("}")
+            if folded:
+                self._line('#endif')
             self.constant_ints.clear()
             return
 
@@ -1032,10 +1008,14 @@ class CEmitter:
         return "sk_map_len" if map_types(type_name) else "sk_array_len"
 
     def _array_transfer(self, target: str, index: str, value: str | dict[str, str], type_name: str, *,
-                        store: bool, in_bounds: bool = False) -> None:
+                        store: bool, in_bounds: bool = False, name: str | None = None) -> None:
         """Use individual checked field copies for small, pointer-free records."""
         layout = self.structs.get(type_name)
         c_type = self._c_type(type_name)
+        cached = in_bounds and name in self.fixed_storage
+        data = f'sk_storage_{name}' if cached else f'{target}->data'
+        if in_bounds and not cached:
+            self._line(f"sk_array_check_element_size({target}, sizeof({c_type}));")
         # Load compact records in one copy. When the RHS is a literal, its
         # fields are already in separate locals. Packing them into a struct
         # first would force some C backends to re-read them from the stack.
@@ -1043,8 +1023,7 @@ class CEmitter:
                 or any(f.resolved_type not in SCALAR_TYPES for f in layout.fields)
                 or (isinstance(value, str) and all(f.resolved_type in NARROW for f in layout.fields))):
             if in_bounds:
-                self._line(f"sk_array_check_element_size({target}, sizeof({c_type}));")
-                slot = f"{target}->data + (size_t){index} * sizeof({c_type})"
+                slot = f"{data} + (size_t){index} * sizeof({c_type})"
                 dest, src = (slot, f"&{value}") if store else (f"&{value}", slot)
                 self._line(f"memcpy({dest}, {src}, sizeof({c_type}));")
             elif store:
@@ -1054,12 +1033,14 @@ class CEmitter:
             return
         # The index and the complete RHS have already been evaluated. They can
         # have effects, including resizing this very array. Take the address
-        # here, once, and never keep it across an expression or a GC point.
+        # here, once, after all effects. Only private fixed arrays qualify
+        # for the invariant base address above.
         addr = self._new_temp_name()
         qualifier = '' if store else 'const '
-        self._line(f"sk_array_check_element_size({target}, sizeof({c_type}));")
+        if not in_bounds:
+            self._line(f"sk_array_check_element_size({target}, sizeof({c_type}));")
         offset = f"(size_t){index}" if in_bounds else f"sk_array_index({target}, {index})"
-        self._line(f"{qualifier}unsigned char *{addr} = {target}->data + {offset} * sizeof({c_type});")
+        self._line(f"{qualifier}unsigned char *{addr} = {data} + {offset} * sizeof({c_type});")
         for field in layout.fields:
             member = f'sk_f_{field.name}'
             slot = f'{addr} + offsetof({c_type}, {member})'
@@ -1068,7 +1049,7 @@ class CEmitter:
             self._line(f"memcpy({dest}, {src}, sizeof({local}));")
 
     def _emit_store(self, target: str, index: ast.Expr, value: ast.Expr, is_map: bool, *,
-                    in_bounds: bool = False) -> None:
+                    in_bounds: bool = False, name: str | None = None) -> None:
         key = self._temporary(index.inferred_type, self._emit_expression(index))
         if (not is_map and isinstance(value, ast.StructExpr) and 2 <= len(value.fields) <= 4
                 and all(expr.inferred_type in SCALAR_TYPES for _, expr in value.fields)):
@@ -1076,13 +1057,13 @@ class CEmitter:
             # expression may read the old row, resize the array, or fail.
             parts = {name: self._temporary(expr.inferred_type, self._emit_expression(expr))
                      for name, expr in value.fields}
-            self._array_transfer(target, key, parts, value.inferred_type, store=True, in_bounds=in_bounds)
+            self._array_transfer(target, key, parts, value.inferred_type, store=True, in_bounds=in_bounds, name=name)
             return
         item = self._temporary(value.inferred_type, self._emit_expression(value))
         if is_map:
             self._line(f"sk_map_set({target}, &{key}, &{item}, sizeof({item}));")
         else:
-            self._array_transfer(target, key, item, value.inferred_type, store=True, in_bounds=in_bounds)
+            self._array_transfer(target, key, item, value.inferred_type, store=True, in_bounds=in_bounds, name=name)
 
     @staticmethod
     def _accumulation(statement: ast.Stmt) -> tuple[ast.Expr, ast.Expr] | None:
@@ -1130,9 +1111,59 @@ class CEmitter:
         self._line(f"sk_map_add_words(sk_v_{store.name}, {text}, {default}, {amount});")
         return True
 
+    def _capture_group(self, producer, kind: str) -> GroupView:
+        # Validate the full layout before the seed, join separator or any
+        # callback. The source and delimiter remain rooted across user calls.
+        text = self._capture(producer.arguments[0])
+        if kind == 'records':
+            width = self._capture(producer.arguments[1])
+            count = self._temporary('Int', f'sk_binary_count({text}, {width})')
+            return GroupView(kind, text, width, count)
+        self.needs_groups = True
+        if kind == 'split':
+            delimiter = self._capture(producer.arguments[1])
+            self._line(f'sk_check_separator({delimiter});')
+            return GroupView(kind, text, delimiter)
+        return GroupView(kind, text)
+
+    def _group_consumer(self, call: ast.CallExpr, *, measure_join=False) -> str | None:
+        if not call.arguments or not (kind := group_source(call.arguments[0])):
+            return None
+        length = not call.module_path and call.resolved_name is None and call.name == 'len'
+        if not length and not is_join(call):
+            return None
+        group = self._capture_group(call.arguments[0], kind)
+        if length:
+            return group.measure('count')
+        self.needs_groups = True
+        sep = self._capture(call.arguments[1])
+        if kind == 'records':
+            helper = 'sk_record_length' if measure_join else 'sk_join_records'
+            return f'{helper}({group.source}, {group.records}, {sep})'
+        if measure_join:
+            return f'sk_group_length({group.sizes}, {sep})'
+        if kind == 'split':
+            return f'sk_replace({group.source}, {group.extra}, {sep})'
+        return f'sk_join_groups({group.source}, {sep}, {group.iterator})'
+
+    def _measure_join(self, call: ast.CallExpr) -> str:
+        if grouped := self._group_consumer(call, measure_join=True):
+            return grouped
+        if mapped := self._mapped_join(call, measure=True):
+            return mapped
+        items = call.arguments[0]
+        if isinstance(items, ast.ArrayExpr) and len(items.elements) <= 16:
+            array = self._literal_argument(items)
+        else:
+            array = self._capture(items)
+        # A separator callback may change an existing array. Measure after it.
+        sep = self._capture(call.arguments[1])
+        return f'sk_join_length({array}, {sep})'
+
     def _emit_for_each(self, statement: ast.ForEachStmt) -> None:
         self.constant_ints.clear()
         collection = statement.collection
+        folded = False
         kind = collection.inferred_type
         pair = map_types(kind)
         indexed = pair is None and statement.value_name is not None
@@ -1146,26 +1177,42 @@ class CEmitter:
             # exactly len(source), so no product in the loop can overflow.
             data, width = (self._capture(arg) for arg in collection.arguments)
             count = self._temporary('Int', f'sk_binary_count({data}, {width})')
+            folded = self._begin_text_loop(statement, '0', count, data, width=width)
             # A validated record is never empty. Keep its width and owner
             # loop-invariant, and advance on continue as well. Captures of
             # the view copy all three fields before the cursor moves.
-            self._line(f'sk_string {name} = {{{data}.data, (size_t){width}, {data}.owner}};')
+            self._line(f'sk_string {name} = {{{data}.data, (size_t){width}, {{{data}.owner}}}};')
             self._line(f'for (int64_t sk_i = 0; sk_i < {count}; ++sk_i, {name}.data += (size_t){width}) {{')
             self.indent += 1
             if indexed:
                 self._line(f'int64_t sk_v_{statement.name} = sk_i;')
-        elif (isinstance(collection, ast.CallExpr) and not collection.module_path
-                and collection.name in ("words", "lines")):
-            # The fresh array cannot be aliased. Produce one view at a time.
-            iterator = "sk_next_word" if collection.name == "words" else "sk_next_line"
-            text = self._temporary("String", self._emit_expression(collection.arguments[0]))
-            if not indexed and collection.name == "words" and self._emit_word_updates(statement, text):
-                self.indent -= 1
-                self._line("}")
-                return
-            self._line("size_t sk_cursor = 0;")
+        elif (group := group_source(collection)) in ('lines', 'words', 'split'):
+            # A fresh collection of immutable views need not allocate an array.
+            self.needs_groups = True
+            text = self._capture(collection.arguments[0])
+            delimiter = None
+            if group == 'split':
+                delimiter = self._capture(collection.arguments[1])
+                self._line(f'sk_check_separator({delimiter});')
+                iterator = 'sk_next_field'
+            elif group == 'lines':
+                iterator = 'sk_next_line'
+            else:
+                if not indexed and self._emit_word_updates(statement, text):
+                    self.indent -= 1
+                    self._line("}")
+                    return
+                iterator = 'sk_next_word'
+            folded = self._begin_text_loop(statement, '0', 'sk_groups.count', text,
+                                           iterator=iterator, delimiter=delimiter)
+            if group == 'lines':
+                self._line(f'sk_line_cursor sk_cursor = sk_start_lines({text}, false);')
+                advance = f'sk_next_batch_line({text}, &sk_cursor, &{name})'
+            else:
+                self._group_cursor(delimiter)
+                args = f'{text}, {delimiter}' if delimiter else text
+                advance = f'{iterator}({args}, &sk_cursor, &{name})'
             self._line(f"sk_string {name};")
-            advance = f"{iterator}({text}, &sk_cursor, &{name})"
             if indexed:
                 # Count yielded views, not bytes. The for step also runs on continue.
                 index = f"sk_v_{statement.name}"
@@ -1181,6 +1228,7 @@ class CEmitter:
             source = self._temporary(kind, self._emit_expression(collection))
             end = self._temporary("Int", f"{self._length_helper(kind)}({source})")
             start = '0'
+            folded = self._begin_text_loop(statement, start, end, source)
             if reduction := byte_loop(statement, self.proven):
                 variable, vector, interval = reduction
                 result = f'sk_v_{variable}'
@@ -1201,7 +1249,8 @@ class CEmitter:
                 for variable, item_type, array in entries:
                     self._line(f"{self._c_type(item_type)} {variable};")
                     if id(statement) in self.proven:
-                        self._array_transfer(array, 'sk_i', variable, item_type, store=False, in_bounds=True)
+                        self._array_transfer(array, 'sk_i', variable, item_type, store=False, in_bounds=True,
+                                             name=collection.name)
                     else:
                         self._line(f"sk_array_get({array}, sk_i, &{variable}, sizeof({variable}));")
                     self._root_slot(item_type, variable)
@@ -1209,6 +1258,8 @@ class CEmitter:
         self._emit_block(statement.body, loop=True)
         self.indent -= 1
         self._line("}")
+        if folded:
+            self._line('#endif')
         self.indent -= 1
         self._line("}")
         self.constant_ints.clear()
@@ -1409,7 +1460,7 @@ class CEmitter:
     def _int_literal(value: int) -> str:
         if value == -(2**63):
             return "(-INT64_C(9223372036854775807) - INT64_C(1))"
-        return f"INT64_C({value})"
+        return f"(-INT64_C({-value}))" if value < 0 else f"INT64_C({value})"
 
     def _emit_loop_body(self, body: ast.BlockStmt, repetitions: int) -> None:
         for _ in range(repetitions):
@@ -1542,7 +1593,229 @@ class CEmitter:
             return f"(sk_compare_text({left}, {right}) {operator} 0)"
         return f"{'!' if operator == '!=' else ''}sk_equal({left}, {right})"
 
-    def _emit_parts(self, expression: ast.Expr, *, printing: bool) -> str:
+    _concatenation = staticmethod(concatenation)
+
+    @staticmethod
+    def _formatted_text(node: ast.Expr) -> bool:
+        return (isinstance(node, ast.InterpolatedExpr) or CEmitter._concatenation(node)
+                or isinstance(node, ast.CallExpr) and node.name == 'str' and not node.module_path
+                and node.resolved_name is None)
+
+    def _borrow_text(self, node: ast.Expr) -> str:
+        # The enclosing operation consumes the text before leaving this C
+        # scope. Never use this for a result, user call, capture or defer.
+        if self._formatted_text(node):
+            return self._emit_parts(node, printing=False, borrowed=True)
+        return self._emit_expression(node)
+
+    def _group_cursor(self, delimiter: str | None) -> None:
+        self._line('sk_field_cursor sk_cursor = {0};' if delimiter else 'size_t sk_cursor = 0;')
+
+    def _begin_text_loop(self, statement, start: str, end: str, source: str | None = None,
+                         *, iterator: str | None = None, width: str | None = None,
+                         delimiter: str | None = None) -> bool:
+        plan = text_loop(statement)
+        if not plan:
+            return False
+        self.needs_text_loop = True
+        # Keep the ordinary loop available as a differential test control.
+        self._line('#if !defined(SK_NO_TEXT_LOOPS) && !defined(SK_NO_TEXT_GROWTH)')
+        self._write_layout(plan, 'sk_v_' + plan.target, start, end, source, iterator=iterator,
+                           width=width, delimiter=delimiter, loop_body=statement.body)
+        self._line('#else')
+        return True
+
+    def _write_layout(self, plan, target, start, end, source, *, iterator=None, width=None, delimiter=None,
+                      captures=None, loop_body=None, sep=None, measure=False):
+        self.needs_text_loop = True
+        trimmed = any(isinstance(part, ast.CallExpr) for part in plan.right)
+        if trimmed:
+            # trim(item) is an immutable slice. Count the retained bytes and
+            # items together, then recalculate each slice while writing.
+            self._line('size_t sk_trim_bytes = 0;')
+            if iterator:
+                self._line('sk_group_sizes sk_groups = {0};')
+                self._line('{')
+                self.indent += 1
+                self._line('sk_string sk_part;')
+                kind = 'split' if delimiter else 'lines' if iterator == 'sk_next_line' else 'words'
+                init, step = GroupView(kind, source, delimiter).cursor('sk_iter', 'sk_part')
+                self._line(init)
+                self._line(f'while ({step}) {{')
+                self.indent += 1
+                self._line('sk_groups.bytes += sk_part.length;')
+                self._line('++sk_groups.count;')
+                self._line('sk_trim_bytes += sk_trim(sk_part).length;')
+                self.indent -= 1
+                self._line('}')
+                self.indent -= 1
+                self._line('}')
+            else:
+                self._line(f'for (int64_t sk_i = 0; sk_i < {end}; ++sk_i) {{')
+                self.indent += 1
+                self._line(f'sk_string sk_part = ((const sk_string *){source}->data)[sk_i];')
+                self._line('sk_trim_bytes = sk_concat_length(sk_trim_bytes, sk_trim(sk_part).length);')
+                self.indent -= 1
+                self._line('}')
+        elif delimiter:
+            self._line(f'sk_group_sizes sk_groups = sk_measure_fields({source}, {delimiter});')
+        elif iterator:
+            self._line(f'sk_group_sizes sk_groups = sk_measure_groups({source}, {iterator});')
+        self._line(f'if ({start} < {end}) {{')
+        self.indent += 1
+        if loop_body is not None:
+            self._poll_loop(loop_body)
+        self._line(f'uint64_t sk_count = (uint64_t){end} - (uint64_t){start};')
+        values = {}
+        for part in (*plan.left, *plan.right):
+            if isinstance(part, ast.NameExpr) and part.name == plan.index:
+                value = 'sk_digit'
+            elif isinstance(part, ast.NameExpr) and part.name == plan.item:
+                value = 'sk_item'
+            elif isinstance(part, ast.CallExpr):
+                value = 'sk_trimmed'
+            elif captures and isinstance(part, ast.NameExpr):
+                value = captures[part.name]
+            else:
+                value = self._emit_expression(part)
+            values[id(part)] = value
+        if 'sk_digit' in values.values():
+            self._line(f'size_t sk_digits = sk_decimal_range({start}, {end});')
+        if 'sk_item' in values.values():
+            size = 'sk_groups.bytes' if iterator else f'{source}.length' if width else f'sk_item_bytes({source})'
+            self._line(f'size_t sk_items = {size};')
+        fields_with_lengths = {'sk_digit': 'sk_digits', 'sk_item': 'sk_items', 'sk_trimmed': 'sk_trim_bytes'}
+        varying = {}
+        for side, pieces in (('left', plan.left), ('right', plan.right)):
+            fields = [values[id(part)] for part in pieces]
+            fixed = [f for f in fields if f not in fields_with_lengths]
+            stride = f'sk_{side}_width'
+            self._line(f'size_t {stride} = 0;')
+            for value in fixed:
+                self._line(f'{stride} = sk_concat_length({stride}, {value}.length);')
+            size = f'sk_{side}_size'
+            self._line(f'size_t {size} = sk_text_product(sk_count, {stride});')
+            for field, total in fields_with_lengths.items():
+                count = fields.count(field)
+                if count:
+                    self._line(f'{size} = sk_concat_length({size}, sk_text_product({count}, {total}));')
+            if len(fixed) < len(fields) or (side == 'right' and sep is not None):
+                varying[side] = fields
+        if sep is not None:
+            self._line(f'sk_right_size = sk_concat_length(sk_right_size, sk_text_product(sk_count - 1, {sep}.length));')
+        if measure:
+            self._line('sk_check_text_size(sk_right_size);')
+            self._line(f'{target} = (int64_t)sk_right_size;')
+            self.indent -= 1
+            self._line('}')
+            return
+        self._line('if (sk_left_size || sk_right_size) {')
+        self.indent += 1
+        self._line(f'size_t sk_total = sk_concat_length(sk_left_size, sk_concat_length({target}.length, sk_right_size));')
+        self._line('sk_string sk_built;')
+        self._line('char *sk_base = sk_text_destination(&sk_built, sk_total);')
+        self._line('char *sk_left = sk_base + sk_left_size;')
+        self._line(f'char *sk_right = sk_text_after(sk_left, {target});')
+        for side, pieces in (('left', plan.left), ('right', plan.right)):
+            if side in varying or not pieces:
+                continue
+            base = 'sk_base' if side == 'left' else 'sk_right'
+            cursor = f'sk_{side}_at'
+            self._line(f'char *{cursor} = {base};')
+            for part in pieces:
+                self._line(f'{cursor} = sk_text_after({cursor}, {values[id(part)]});')
+            self._line(f'sk_text_repeat({base}, sk_{side}_width, sk_{side}_size);')
+        if varying:
+            reads_item = 'sk_item' in values.values() or trimmed
+            lines = iterator == 'sk_next_line' and reads_item
+            backwards = lines and 'left' in varying and 'right' not in varying
+            if lines:
+                direction = 'true' if backwards else 'false'
+                self._line(f'sk_line_cursor sk_lines_at = sk_start_lines({source}, {direction});')
+                if backwards:
+                    self._line('sk_left = sk_base;')
+            elif iterator and reads_item:
+                self._group_cursor(delimiter)
+            self._line('for (size_t sk_pos = 0; sk_pos < sk_count; ++sk_pos) {')
+            self.indent += 1
+            if 'sk_digit' in values.values():
+                self._line('sk_number_buffer sk_number;')
+                index = f'{end} - 1 - (int64_t)sk_pos' if backwards else f'{start} + (int64_t)sk_pos'
+                self._line(f'sk_string sk_digit = sk_format_int(&sk_number, {index});')
+            if reads_item:
+                if lines:
+                    read = 'sk_take_previous_line' if backwards else 'sk_take_line'
+                    self._line(f'sk_string sk_item = {read}({source}, &sk_lines_at);')
+                elif iterator:
+                    self._line('sk_string sk_item;')
+                    args = f'{source}, {delimiter}' if delimiter else source
+                    self._line(f'if (!{iterator}({args}, &sk_cursor, &sk_item)) sk_runtime_error("invalid iterator");')
+                elif width:
+                    self._line(f'sk_string sk_item = sk_subview({source}, sk_pos * (size_t){width}, (size_t){width});')
+                else:
+                    self._line(f'sk_string sk_item = ((const sk_string *){source}->data)[sk_pos];')
+            if trimmed:
+                self._line('sk_string sk_trimmed = sk_trim(sk_item);')
+            if sep is not None:
+                self._line(f'if (sk_pos) sk_right = sk_text_after(sk_right, {sep});')
+            left = varying.get('left', ())
+            if backwards:
+                for field in left:
+                    self._line(f'sk_left = sk_text_after(sk_left, {field});')
+            else:
+                for field in reversed(left):
+                    self._line(f'sk_left = sk_text_before(sk_left, {field});')
+            for field in varying.get('right', ()):
+                self._line(f'sk_right = sk_text_after(sk_right, {field});')
+            self.indent -= 1
+            self._line('}')
+        self._line(f'{target} = sk_built;')
+        self.indent -= 1
+        self._line('}')
+        self.indent -= 1
+        self._line('}')
+    def _render_layout(self, plan, call, source, group, captures, *, initial=None, sep=None, measure=False):
+        # Captures use their saved C slots even under a nested shadowing lambda.
+        saved = {}
+        if fn := call.array_lambda:
+            saved = {p.name: v for p, v in zip(fn.captures, captures, strict=True)}
+        if measure:
+            target = self._temporary('Int', '0')
+        else:
+            target = self._temporary(call.inferred_type if initial else call.inferred_type[6:-1],
+                                     initial or 'SK_LITERAL("")')
+        self._line('{')
+        self.indent += 1
+        if group and not group.records:
+            iterator = 'sk_next_field' if group.kind == 'split' else group.iterator
+            self._write_layout(plan, target, '0', 'sk_groups.count', source, iterator=iterator,
+                               delimiter=group.extra, captures=saved, sep=sep, measure=measure)
+        else:
+            end = group.records if group else self._temporary('Int', f'sk_array_len({source})')
+            self._write_layout(plan, target, '0', end, source, width=group.extra if group else None,
+                               captures=saved, sep=sep, measure=measure)
+        self.indent -= 1
+        self._line('}')
+        return target
+
+    def _mapped_join(self, call, *, measure=False):
+        plan = text_mapper(call, self.checked.signatures)
+        if not plan:
+            return None
+        mapper, separator = call.arguments
+        pipeline = self.pipelines.get(id(mapper))
+        if pipeline and pipeline.producers:
+            return None
+        node = mapper.arguments[0]
+        group = self._capture_group(node, kind) if (kind := group_source(node)) else None
+        source = group.source if group else self._capture(node)
+        captures = [self._capture(x) for x in self._value_arguments(mapper)[1:]]
+        sep = self._capture(separator)
+        return self._render_layout(plan, mapper, source, group, captures, sep=sep, measure=measure)
+
+    def _text_parts(self, expression: ast.Expr) -> tuple[list[str], str]:
+        # Capture the values from left to right. Check each original subtree
+        # before evaluating its next sibling, including in a + (b + c).
         parts = []
 
         def combine(left: str, right: str) -> str:
@@ -1556,10 +1829,10 @@ class CEmitter:
                 for item in node.parts[1:]:
                     length = combine(length, collect(item))
                 return length
-            if isinstance(node, ast.BinaryExpr) and node.operator == "+" and node.inferred_type == 'String':
+            if self._concatenation(node):
                 return combine(collect(node.left), collect(node.right))
             if (isinstance(node, ast.CallExpr) and node.name == "str" and not node.module_path
-                    and self._format_kind(node.arguments[0].inferred_type) in ('int', 'float')):
+                    and node.resolved_name is None and self._format_kind(node.arguments[0].inferred_type) in ('int', 'float')):
                 node = node.arguments[0]
             kind = self._format_kind(node.inferred_type)
             if kind in ('int', 'float'):
@@ -1575,11 +1848,39 @@ class CEmitter:
             return f"{part}.length"
 
         length = collect(expression)
+        return parts, length
+
+    def _compare_parts(self, expression: ast.BinaryExpr) -> str:
+        left, a = self._text_parts(expression.left)
+        right, b = self._text_parts(expression.right)
+        op = expression.operator
+        if len(left) == len(right) == 1:
+            return self._string_comparison(op, left[0], right[0])
+        x = self._part_array(left)
+        y = self._part_array(right)
+        compare = f'sk_compare_parts({x}, {len(left)}, {y}, {len(right)})'
+        if op in ('==', '!='):
+            equal = f'({a} == {b} && {compare} == 0)'
+            return equal if op == '==' else '!' + equal
+        return f'({compare} {op} 0)'
+
+    def _part_array(self, parts: list[str]) -> str:
         array = self._new_temp_name()
         self._line(f"sk_string {array}[] = {{{', '.join(parts)}}};")
+        return array
+
+    def _emit_parts(self, expression: ast.Expr, *, printing: bool, borrowed: bool = False) -> str:
+        parts, length = self._text_parts(expression)
+        if borrowed and len(parts) == 1:
+            return parts[0]
+        array = self._part_array(parts)
         if printing:
             return f"sk_print_parts({array}, {len(parts)}, {length})"
         self.needs_interpolation = True
+        if borrowed:
+            scratch = self._new_temp_name()
+            self._line(f'sk_local_text {scratch};')
+            return f'sk_format_local(&{scratch}, {array}, {len(parts)}, {length})'
         return f"sk_interpolate({array}, {len(parts)}, {length})"
 
     def _emit_propagation(self, expression: ast.PropagateExpr) -> str:
@@ -1739,14 +2040,14 @@ class CEmitter:
                 self._line("}")
                 return result
 
-            left = self._temporary(
-                expression.left.inferred_type,
-                self._emit_expression(expression.left),
-            )
-            right = self._temporary(
-                expression.right.inferred_type,
-                self._emit_expression(expression.right),
-            )
+            if self._concatenation(expression) and (self._formatted_text(expression.left)
+                                                    or self._formatted_text(expression.right)):
+                return self._emit_parts(expression, printing=False)
+            if (expression.left.inferred_type in ('String', 'Bytes') and expression.inferred_type == 'Bool'
+                    and (self._formatted_text(expression.left) or self._formatted_text(expression.right))):
+                return self._compare_parts(expression)
+            left = self._temporary(expression.left.inferred_type, self._emit_expression(expression.left))
+            right = self._temporary(expression.right.inferred_type, self._emit_expression(expression.right))
             if id(expression) in self.proven:
                 # The proof concerns this operator only. Both checked operands
                 # above must still run, even for a multiplication by zero.
@@ -1792,7 +2093,8 @@ class CEmitter:
                 self._line(f"sk_map_get({target}, &{index}, &{value}, sizeof({c_type}));")
             else:
                 self._array_transfer(target, index, value, value_type, store=False,
-                                     in_bounds=id(expression) in self.proven)
+                                     in_bounds=id(expression) in self.proven,
+                                     name=expression.target.name if isinstance(expression.target, ast.NameExpr) else None)
             self._root_slot(value_type, value)
             return value
         if isinstance(expression, ast.FieldExpr):
@@ -1807,11 +2109,36 @@ class CEmitter:
                     if isinstance(arg, ast.CallExpr) and not arg.module_path and arg.name == "str":
                         arg = arg.arguments[0]
                 return f"sk_{expression.name}_{self._format_kind(arg.inferred_type)}({self._emit_expression(arg)})"
+            if (not expression.module_path and expression.resolved_name is None and expression.name == 'len'
+                    and is_join(expression.arguments[0])):
+                return self._measure_join(expression.arguments[0])
+            if grouped := self._group_consumer(expression):
+                return grouped
             if (expression.name == 'join' and not expression.module_path and expression.resolved_name is None
                     and isinstance(expression.arguments[0], ast.ArrayExpr)
                     and 2 <= len(items := expression.arguments[0].elements) <= 16
                     and any(self._json_quote(item) for item in items)):
                 return self._emit_json_join(items, expression.arguments[1])
+            if is_join(expression):
+                if mapped := self._mapped_join(expression):
+                    return mapped
+                producer = expression.arguments[0]
+                if (isinstance(producer, ast.CallExpr) and producer.name == 'array_map'
+                        and (producer.array_lambda or producer.array_callback)):
+                    plan = self.pipelines.get(id(producer))
+                    if plan is None or all(op.name != 'array_filter' for op in plan.producers):
+                        parts = self._emit_pipeline(producer, plan, joining=True)
+                        separator = self._capture(expression.arguments[1])
+                        return self._call_with_values(expression, [parts, separator])
+            if (not expression.module_path and expression.resolved_name is None
+                    and expression.name in ('len', 'byte_at') and self._formatted_text(expression.arguments[0])):
+                parts, length = self._text_parts(expression.arguments[0])
+                if expression.name == 'len':
+                    return f'((int64_t){length})'
+                index = self._capture(expression.arguments[1])
+                if len(parts) == 1:
+                    return f'sk_byte_at({parts[0]}, {index})'
+                return f'sk_parts_byte_at({self._part_array(parts)}, {len(parts)}, {length}, {index})'
             if expression.inferred_type == 'Bytes' and (transform := self.byte_plans.transform(expression)):
                 return self._emit_byte_transform(*transform)
             if (expression.name == 'bytes_from' and not expression.module_path
@@ -1825,6 +2152,11 @@ class CEmitter:
                         return self._emit_pipeline(producer, plan, packed=True)
             if plan := self.pipelines.get(id(expression)):
                 return self._emit_pipeline(expression, plan)
+            if (expression.resolved_module_path == ('std', 'sqlite')
+                    and expression.resolved_name in ('execute', 'compare_next')
+                    and isinstance(args := expression.arguments[1], ast.ArrayExpr) and len(args.elements) <= 16
+                    and any(self._sqlite_constructor(item) for item in args.elements)):
+                return self._sqlite_arguments(expression)
             values = []
             for i, arg in enumerate(self._value_arguments(expression)):
                 if (isinstance(arg, ast.ArrayExpr) and len(arg.elements) <= 16
@@ -1870,6 +2202,48 @@ class CEmitter:
         return f'sk_json_join({array}, {len(items)}, {sep})'
 
     @staticmethod
+    def _sqlite_constructor(item):
+        if isinstance(item, ast.CallExpr) and item.resolved_module_path == ('std', 'sqlite'):
+            if item.resolved_name in ('integer', 'real', 'text', 'blob', 'null'):
+                return item.resolved_name
+        return None
+
+    def _sqlite_arguments(self, call):
+        # Evaluate the handle first. Do not look it up in the registry until
+        # all arguments have run: an argument can close or restart the handle.
+        handle = self._capture(call.arguments[0])
+        items = call.arguments[1].elements
+        data = self._new_temp_name()
+        self._line(f'sk_sqlite_arg {data}[{len(items)}];')
+        for i, item in enumerate(items):
+            slot = f'{data}[{i}]'
+            kind = self._sqlite_constructor(item)
+            if kind is None:
+                # User-defined constructors may return arbitrary Value tags.
+                value = self._capture(item)
+                self._line(f'{slot} = sk_sqlite_pack(&{value});')
+                continue
+            tag = 'FLOAT' if kind == 'real' else kind.upper()
+            self._line(f'{slot}.type = SQLITE_{tag};')
+            if kind == 'null':
+                self._line(f'{slot}.value.i = 0;')
+                continue
+            node = item.arguments[0]
+            outer = self.root
+            value = self._borrow_text(node) if kind == 'text' else self._emit_expression(node)
+            field = {'integer': 'i', 'real': 'f'}.get(kind, 's')
+            self._line(f'{slot}.value.{field} = {value};')
+            self.root = outer
+            # A later parameter may collect the heap. Root the final view
+            # directly, including when it points into a larger input window.
+            self._root_slot(node.inferred_type, f'{slot}.value.{field}')
+        # The ordinary native wrapper polls after evaluating its arguments.
+        # Keep the same safe point even when bypassing the wrapper here.
+        if (call.resolved_module_path, call.resolved_name) in self.collectors:
+            self._line(f'sk_gc_poll({self._root_argument()});')
+        return f'sk_sqlite_{call.resolved_name}_args({handle}, sk_sqlite_literals({data}, {len(items)}))'
+
+    @staticmethod
     def _borrows_literal(call: ast.CallExpr, index: int) -> bool:
         # These immediate consumers never mutate the array, expose it in
         # their result or save its address. SQLite cursors copy bindings.
@@ -1891,7 +2265,19 @@ class CEmitter:
         # The view itself is stack storage and must never enter the GC roots.
         element = expr.inferred_type[6:-1]
         ctype = self._c_type(element)
-        values = [self._capture(item) for item in expr.elements]
+        values = []
+        for item in expr.elements:
+            if (isinstance(item, ast.CallExpr) and item.resolved_module_path == ('std', 'sqlite')
+                    and item.resolved_name == 'text' and self._formatted_text(item.arguments[0])):
+                # Only the allow-listed SQLite adapters take Array<Value>.
+                # Bindings that outlive the call are copied by SQLite.
+                outer = self.root
+                value = self._temporary('String', self._borrow_text(item.arguments[0]))
+                result = self._call_with_values(item, [value])
+                self.root = outer
+                values.append(self._temporary(item.inferred_type, result))
+            else:
+                values.append(self._capture(item))
         slot = self._new_temp_name()
         self._line(f'sk_array {slot} = {{0}};')
         self._line(f'{slot}.element_size = sizeof({ctype});')
@@ -1902,15 +2288,18 @@ class CEmitter:
             self._line(f'{slot}.length = {slot}.capacity = {len(values)};')
         return '&' + slot
 
-    def _emit_pipeline(self, call, plan, *, packed=False):
+    def _emit_pipeline(self, call, plan, *, packed=False, joining=False):
         # Evaluate the source once. Each lambda captures the lexical slots
         # at its own call, before the following stage's seed.
-        source = self._capture(plan.source if plan else call.arguments[0])
+        node = plan.source if plan else call.arguments[0]
+        kind = group_source(node) if plan else None
+        group = self._capture_group(node, kind) if kind else None
+        source = group.source if group else self._capture(node)
         stages = [(op, [self._capture(x) for x in op.array_lambda.captures])
                   for op in (plan.producers if plan else ())]
         values = [source, *(self._capture(x) for x in self._value_arguments(call)[1:])]
         return self._emit_array_operation(call, values, plan.source.inferred_type if plan else None,
-                                          stages, packed=packed)
+                                          stages, group=group, packed=packed, joining=joining)
 
     @staticmethod
     def _value_arguments(call: ast.CallExpr) -> list[ast.Expr]:
@@ -2011,15 +2400,31 @@ class CEmitter:
             self._line(f'sk_translate({dest}, {data}, {size}, {lo}, {hi - lo}, {value}, {xor});')
 
     def _emit_array_operation(self, call: ast.CallExpr, values: list[str], source_type: str | None = None,
-                              stages=(), *, packed=False) -> str:
+                              stages=(), *, group=None, packed=False, joining=False) -> str:
         expr = call.array_lambda
         fused = source_type is not None
         source_type = source_type or call.arguments[0].inferred_type
         source = values[0]
-        end = self._temporary('Int', f'{self._length_helper(source_type)}({source})')
         fold = call.name == 'array_fold'
         predicate = call.name in ('array_any', 'array_all')
         fixed = call.name == 'array_map' and not any(op.name == 'array_filter' for op, _ in stages)
+        if fold and not stages and (layout := text_fold(call, self.checked.signatures)):
+            return self._render_layout(layout, call, source, group, values[2:], initial=values[1])
+        if group:
+            if reduction := group_reduction(call, stages):
+                # Terms are nonnegative, disjoint lengths. Every prefix lies
+                # between seed and final value, so one checked op suffices.
+                op, field = reduction
+                return f'{op}({values[1]}, (int64_t){group.measure(field)})'
+            if call.name == 'len' and all(op.name == 'array_map' for op, _ in stages):
+                return group.measure('count')
+            # Only a fixed-size output needs a sizing pass. Predicates can
+            # finish on the first item even for arbitrarily long input.
+            end = group.records
+            if fixed and not end:
+                end = self._temporary('Int', group.measure('count'))
+        else:
+            end = self._temporary('Int', f'{self._length_helper(source_type)}({source})')
         check_bytes = None
         table = None
         if fixed and not packed and call.inferred_type == 'Array<U8>':
@@ -2046,6 +2451,13 @@ class CEmitter:
                 return (f'{invert}sk_byte_match({data}, (size_t){end}, {vector.low}, {vector.high}, '
                         f'{str(inside).lower()})')
             result = self._temporary('Bool', 'true' if call.name == 'array_all' else 'false')
+        elif joining:
+            assert fixed and call.inferred_type in ('Array<String>', 'Array<Bytes>')
+            self.needs_join_map = True
+            batch, result = self._new_temp_name(), self._new_temp_name()
+            self._line(f'sk_join_batch {batch};')
+            self._line(f'sk_array *{result} = sk_join_begin(&{batch}, {end});')
+            self._root_trace(batch, 'sk_trace_join_batch')
         elif packed:
             assert fixed and call.inferred_type in ('Array<Int>', 'Array<U8>')
             self.needs_packed_map = True
@@ -2063,7 +2475,7 @@ class CEmitter:
             if fixed:
                 self._line(f"sk_array_reserve({result}, {end});")
         start = '0'
-        interval = additive_range(call, self.proven, self.intervals)
+        interval = None if group else additive_range(call, self.proven, self.intervals)
         if interval is not None:
             stop = self._additive_prefix(result, end, interval)
             vector = byte_fold(call, source_type, stages, self.proven)
@@ -2081,7 +2493,7 @@ class CEmitter:
             self._translate_bytes(table, source, source_type, end, f'{result}->data')
         else:
             self._array_loop(call, values, source_type, stages, result, start, end, fused=fused,
-                             fixed=fixed, packed=packed, check_bytes=check_bytes)
+                             fixed=fixed, packed=packed, check_bytes=check_bytes, group=group)
         if packed:
             if check_bytes:
                 self._line(f'if ({check_bytes} > 255) sk_runtime_error("byte must be in 0..255");')
@@ -2091,7 +2503,7 @@ class CEmitter:
         return result
 
     def _array_loop(self, call, values, source_type, stages, result, start, end, *, fused,
-                    fixed=False, packed=False, check_bytes=None):
+                    fixed=False, packed=False, check_bytes=None, group=None):
         key = call.array_callback
         expr = call.array_lambda
         source = values[0]
@@ -2103,13 +2515,28 @@ class CEmitter:
         # the current item. Keep the copy live until the callback has returned.
         outer = self.root
         index = self._new_temp_name()
-        self._line(f"for (int64_t {index} = {start}; {index} < {end}; ++{index}) {{")
+        if group and not group.records:
+            item = self._new_temp_name()
+            init, step = group.cursor(self._new_temp_name(), item)
+            self._line(init)
+            self._line(f'sk_string {item};')
+        if group and end is None:
+            self._line(f'while ({step}) {{')
+        else:
+            self._line(f"for (int64_t {index} = {start}; {index} < {end}; ++{index}) {{")
         self.indent += 1
-        if expr and not fused:
+        if expr and (not fused or group):
             # Named callbacks poll on function entry. Inline bodies allocating
             # transient objects need the same safe point between iterations.
             self._poll_loop(expr.body)
-        if source_type == 'Bytes':
+        if group:
+            # The captured source pins the backing store of each yielded view.
+            if group.records:
+                width = f'(size_t){group.extra}'
+                item = self._temporary(element, f'sk_subview({source}, (size_t){index} * {width}, {width})')
+            elif end is not None:
+                self._line(f'if (!{step}) sk_runtime_error("invalid iterator");')
+        elif source_type == 'Bytes':
             item = self._temporary('U8', f'(uint8_t){source}.data[{index}]')
         else:
             item = self._temporary(element, '{0}')
@@ -2195,6 +2622,8 @@ class CEmitter:
                 values = [self._root_argument(), *values]
             return f"{self._function_symbol(*key)}({', '.join(values)})"
         name = call.name
+        if name in ('lines', 'words', 'split'):
+            self.needs_groups = True
         if name.startswith(('to_', 'try_to_')) and name.rsplit('_', 1)[-1].upper() in NARROW:
             if id(call) in self.proven:
                 return f'(({self._c_type(call.inferred_type)}){values[0]})'
@@ -2374,10 +2803,11 @@ class CEmitter:
         return lines
 
     def _root_slot(self, type_name: str, name: str) -> None:
-        if self.root is None:
-            return
-        trace = self._tracer(type_name)
-        if trace != "NULL":
+        if self.root is not None:
+            self._root_trace(name, self._tracer(type_name))
+
+    def _root_trace(self, name: str, trace: str) -> None:
+        if self.root is not None and trace != "NULL":
             link = self._new_temp_name()
             self.unused_roots[f"&{link}"] = self.root, len(self.lines)
             self._line(f"const sk_root {link} = {{{self.root}, &{name}, {trace}}};")

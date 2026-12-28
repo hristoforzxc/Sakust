@@ -28,7 +28,7 @@ def check(path, digest, system):
     suite = path.stem.split('-')[0]
     if suite in EXTRA and (data.get('schema') != 'buffers/1' or data.get('suite') != suite):
         raise ValueError(f'{path}: inconsistent buffer workload')
-    if suite in ('telemetry', 'transform', 'inbox') and data.get('schema') != f'{suite}/1':
+    if suite in ('telemetry', 'transform', 'inbox', 'views', 'telegram', 'compose') and data.get('schema') != f'{suite}/1':
         raise ValueError(f'{path}: inconsistent {suite} workload')
     builds = list(data['builds'])
     count = data['runs']
@@ -78,10 +78,12 @@ def main():
             raise ValueError(f'invalid run metadata for {folder}')
         suites = run.get('suites', list(DRIVERS))
         # The initial three workloads were extended first by sync and storage,
-        # then sessions, native hosts, byte reductions, maps and the Inbox app.
+        # then sessions, native hosts, byte reductions, maps, Inbox, retained slices,
+        # Telegram JSON and text/binary composition.
         expected = {**DRIVERS, **EXTRA, 'telemetry': 'telemetry.py', 'transform': 'transform.py',
-                    'inbox': 'inbox_measure.py'}
-        if len(suites) not in (3, 5, 6, 7, 8, 9, 10) or suites != list(expected)[:len(suites)]:
+                    'inbox': 'inbox_measure.py', 'views': 'views.py', 'telegram': 'telegram_measure.py',
+                    'compose': 'compose.py'}
+        if len(suites) not in (3, 5, 6, 7, 8, 9, 10, 11, 12, 13) or suites != list(expected)[:len(suites)]:
             raise ValueError(f'incomplete suites for {folder}')
         drivers = {name: expected[name] for name in suites}
         reports = {RESULTS / folder / f'{case}-{system}.json': driver

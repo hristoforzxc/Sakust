@@ -1,0 +1,81 @@
+// Read a mixed array without building a tree for the whole document.
+import std.json;
+import std.json_record;
+import std.json_stream;
+import std.result;
+
+struct Message {
+    id: Int;
+    text: std.json_record.Either<String, Array<String>>;
+}
+
+func read(input: std.json_stream.Reader) -> std.result.Result<Int, String> {
+    let start = std.json_stream.next(input)?;
+    match start.part {
+        StartArray {}
+        EndArray {
+            return ::Err("unexpected end of array");
+        }
+        StartObject {
+            return ::Err("expected an array");
+        }
+        EndObject {
+            return ::Err("unexpected end of object");
+        }
+        Value(v) {
+            return ::Err("expected an array");
+        }
+        Done {
+            return ::Err("empty input");
+        }
+    }
+    var count = 0;
+    while true {
+        let item = std.json_stream.read_record<Message>(input)?;
+        match item.part {
+            Value(message) {
+                match message.text {
+                    First(text) {
+                        print(f"{message.id} {text}");
+                    }
+                    Second(parts) {
+                        print(f"{message.id} " + join(parts, ""));
+                    }
+                }
+                count = count + 1;
+            }
+            Other(other) {
+                print(f"byte {item.offset} {std.json.stringify(other.value)}");
+            }
+            EndArray {
+                break;
+            }
+            EndObject {
+                return ::Err("unexpected end of object");
+            }
+            Done {
+                return ::Err("incomplete array");
+            }
+        }
+    }
+    // Check for trailing data after the closing bracket.
+    let eof = std.json_stream.next(input)?;
+    return ::Ok(count);
+}
+
+func main() -> Int {
+    let source = """
+        [{"id":1,"text":"hello"},{"event":"read"},{"id":2,"text":["🌍","!"]}]
+    """;
+    let input = std.json_stream.from_bytes(encode_utf8(source), 1024);
+    match read(input) {
+        Ok(n) {
+            print(f"{n} messages");
+            return 0;
+        }
+        Err(reason) {
+            eprint(reason);
+            return 1;
+        }
+    }
+}

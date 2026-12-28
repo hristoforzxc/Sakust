@@ -21,9 +21,31 @@ typedef char sk_fs_char;
 #define SK_FS_WRITE_BYTES 65536
 #endif
 
+#ifdef SK_JSON_STREAM
+// Private to one open file and one worker. A page can enter these slots
+// only after the collector has unlinked it and found no surviving views.
+#define SK_JSON_PREFIX_RESERVE ((size_t)1024)
+#define SK_JSON_PREFIX_MAX ((size_t)16384)
+#if !defined(SK_JSON_STREAM_NO_CACHE) && !defined(SK_JSON_RECORD_NO_PAGES)
+#define SK_JSON_PAGE_CACHE 1
+#define SK_JSON_SPARES 6
+#endif
+typedef struct {
+#ifdef SK_JSON_PAGE_CACHE
+    sk_header *pages[SK_JSON_SPARES];
+    size_t count;
+#endif
+    size_t capacity;
+    char prefix[];
+} sk_json_scratch;
+#endif
+
 typedef struct sk_fs_entry {
     int64_t id;
     sk_stream stream;
+#ifdef SK_JSON_STREAM
+    sk_json_scratch *json;
+#endif
     bool failed, started;
     char *write_buffer;
     sk_fs_char *target, *scratch;
@@ -50,10 +72,27 @@ SK_INLINE sk_fs_entry *sk_fs_reader(sk_fs_Reader reader) {
     int64_t id = reader.sk_f_token.sk_f_id;
     sk_fs_entry *e = sk_fs_all;
     if (e && e->id == id && !e->target) return e;
-    return *sk_fs_find(id, false);
+    // The most recently used reader gets first choice of released blocks.
+    // Promotion reuses its own scratch space even with another file open.
+    sk_fs_entry **slot = sk_fs_find(id, false);
+    e = *slot;
+    if (e) {
+        *slot = e->next;
+        e->next = sk_fs_all;
+        sk_fs_all = e;
+    }
+    return e;
 }
 
 static void sk_fs_free(sk_fs_entry *e) {
+#ifdef SK_JSON_STREAM
+    if (e->json) {
+#ifdef SK_JSON_PAGE_CACHE
+        while (e->json->count) free(e->json->pages[--e->json->count]);
+#endif
+        free(e->json);
+    }
+#endif
     free(e->stream.spare);
     free(e->write_buffer);
     free(e->target);
@@ -127,11 +166,37 @@ static int64_t sk_fs_register(sk_fs_entry *e) {
     return e->id;
 }
 
+#ifdef SK_JSON_PAGE_CACHE
+static sk_header *sk_fs_json_page(size_t bytes) {
+    sk_json_scratch *cache = sk_fs_all ? sk_fs_all->json : NULL;
+    // The most recent page may be too small for a longer string. Keep
+    // smaller pages for subsequent records and take any page that fits.
+    if (cache) for (size_t i = cache->count; i; --i) {
+        sk_header *page = cache->pages[i - 1];
+        if (page->bytes >= bytes) {
+            cache->pages[i - 1] = cache->pages[--cache->count];
+            return page;
+        }
+    }
+    return NULL;
+}
+#endif
+
 // Keep at most one previously collected allocation on the active reader.
 // It is private until sk_publish registers the next immutable view. A close
 // or worker shutdown frees the spare along with the reader, even on errors.
 static bool sk_fs_recycle(sk_header *h) {
     sk_fs_entry *e = sk_fs_all;
+#ifdef SK_JSON_PAGE_CACHE
+    if (h->kind == SK_STRING_PAGE) {
+        sk_json_scratch *cache = e ? e->json : NULL;
+        if (!cache || cache->count >= SK_JSON_SPARES ||
+                h->bytes < sizeof(sk_record_page) + 1024 ||
+                h->bytes > sizeof(sk_record_page) + SK_RECORD_PAGE_MAX) return false;
+        cache->pages[cache->count++] = h;
+        return true;
+    }
+#endif
     if (!e || !e->stream.regular || e->stream.spare || !e->stream.preferred ||
             h->bytes != sizeof(sk_buffer) + e->stream.preferred + 1) return false;
     e->stream.spare = (sk_buffer *)h;
@@ -173,14 +238,67 @@ SK_INLINE sk_line_result sk_fs_line(sk_fs_Reader reader, int64_t limit) {
     return result;
 }
 
-static sk_fs_Chunk sk_fs_read(sk_fs_Reader reader, int64_t size) {
+static sk_fs_Chunk sk_fs_read_chunk(sk_fs_Reader reader, int64_t size, bool poll_after) {
     sk_fs_Chunk result = {false, SK_LITERAL(""), SK_LITERAL(""), false};
     sk_fs_entry *entry = sk_fs_reader(reader);
-    result.sk_f_error = entry ? sk_stream_read(&entry->stream, size, &result.sk_f_value)
+    result.sk_f_error = entry ? sk_stream_read(&entry->stream, size, &result.sk_f_value, poll_after)
                               : SK_LITERAL("closed file handle");
     result.sk_f_ok = result.sk_f_error.length == 0;
     result.sk_f_done = result.sk_f_ok && !result.sk_f_value.length;
     return result;
+}
+
+static sk_fs_Chunk sk_fs_read(sk_fs_Reader reader, int64_t size) {
+    return sk_fs_read_chunk(reader, size, true);
+}
+
+// The logical offset excludes read-ahead. Resolve a deferred LF after a CR
+// only on regular files. A pipe must not block on a position query.
+static sk_fs_OffsetResult sk_fs_tell(sk_fs_Reader reader) {
+    sk_fs_OffsetResult result = {false, 0, SK_LITERAL("closed file handle")};
+    sk_fs_entry *entry = sk_fs_reader(reader);
+    if (!entry) return result;
+    sk_stream *input = &entry->stream;
+    result.sk_f_error = SK_LITERAL("file is not seekable");
+    if (!input->regular) return result;
+    sk_fs_finish_cr(input);
+    result.sk_f_error = SK_LITERAL("could not get file position");
+    if (ferror(input->file)) return result;
+#ifdef _WIN32
+    int64_t pos = _ftelli64(input->file);
+#elif defined(SK_POSIX_FILE_HINT) || defined(__wasi__)
+    int64_t pos = ftello(input->file);
+#else
+    int64_t pos = ftell(input->file);
+#endif
+    if (pos < 0 || (uint64_t)pos < input->window.length) return result;
+    result.sk_f_ok = true;
+    result.sk_f_value = pos - (int64_t)input->window.length;
+    result.sk_f_error = SK_LITERAL("");
+    return result;
+}
+
+// Seeking discards the reader's view, never the underlying immutable bytes.
+// Previously returned Strings and Bytes keep their ordinary managed owners.
+static sk_fs_Status sk_fs_seek(sk_fs_Reader reader, int64_t offset) {
+    sk_fs_entry *entry = sk_fs_reader(reader);
+    if (!entry) return sk_fs_status(SK_LITERAL("closed file handle"));
+    if (offset < 0) return sk_fs_status(SK_LITERAL("negative file offset"));
+    sk_stream *input = &entry->stream;
+    if (!input->regular) return sk_fs_status(SK_LITERAL("file is not seekable"));
+#ifdef _WIN32
+    int failed = _fseeki64(input->file, offset, SEEK_SET);
+#elif defined(SK_POSIX_FILE_HINT) || defined(__wasi__)
+    int failed = (int64_t)(off_t)offset != offset || fseeko(input->file, (off_t)offset, SEEK_SET);
+#else
+    int failed = offset > LONG_MAX || fseek(input->file, (long)offset, SEEK_SET);
+#endif
+    if (failed) return sk_fs_status(SK_LITERAL("could not seek file"));
+    clearerr(input->file);
+    input->window = SK_LITERAL("");
+    input->checked_lines = false;
+    input->after_cr = false;
+    return sk_fs_status(SK_LITERAL(""));
 }
 
 static sk_fs_Status sk_fs_close(sk_fs_Reader reader) {

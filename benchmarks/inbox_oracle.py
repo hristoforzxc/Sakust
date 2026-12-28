@@ -55,10 +55,11 @@ def encoded(value):
     return (json.dumps(value, ensure_ascii=False, separators=(',', ':')) + '\n').encode()
 
 
-def rows(per_chat, chats):
+def rows(per_chat, chats, *, unread=True, make_row=message_row):
     for c in range(chats):
         for i in range(1, per_chat + 1):
-            yield message_row(c, i, per_chat)
+            row = make_row(c, i, per_chat)
+            yield row if unread else (*row[:-1], 0)
 
 
 def generate(path, per_chat, chats):
@@ -77,17 +78,43 @@ def generate(path, per_chat, chats):
                 bytes=path.stat().st_size, sha256=digest(path), logical_db_sha256=db_hash.hexdigest())
 
 
-def database(path, per_chat, chats):
+def database(path, per_chat, chats, *, make_row=message_row):
     if path.exists():
         raise ValueError('database must be new')
     with closing(sqlite3.connect(path)) as db:
         db.executescript(SCHEMA)
         db.executemany('INSERT INTO chats VALUES(?,?,?)', (chat_row(c) for c in range(chats)))
-        db.executemany('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)', rows(per_chat, chats))
+        db.executemany('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)', rows(per_chat, chats, make_row=make_row))
         db.commit()
 
 
-def inspect_db(path, per_chat, chats):
+def inspect_indexes(db):
+    """Require the lookup paths used by history, read receipts and conflict checks."""
+    for table in ('chats', 'messages'):
+        indexes = {name: (unique, origin, partial) for _, name, unique, origin, partial in
+                   db.execute(f'PRAGMA index_list({table})')}
+        if table == 'messages':
+            message_indexes = indexes
+        keys = [name for name, flags in indexes.items() if flags == (1, 'u', 0)]
+        if not any([r[2] for r in db.execute('SELECT * FROM pragma_index_info(?)', (name,))] == ['key']
+                   for name in keys):
+            raise ValueError(f'missing unique {table} key')
+    links = [(r[2], r[3], r[4]) for r in db.execute('PRAGMA foreign_key_list(messages)')]
+    if links != [('chats', 'chat', 'key')]:
+        raise ValueError('missing message-to-chat foreign key')
+    for name, partial in [('history', 0), ('unread_messages', 1)]:
+        if message_indexes.get(name) != (0, 'c', partial):
+            raise ValueError(f'missing or invalid {name} index')
+        columns = [(col, desc, coll) for _, _, col, desc, coll, key in db.execute(f'PRAGMA index_xinfo({name})') if key]
+        if columns != [('chat', 0, 'BINARY'), ('seq', 0, 'BINARY')]:
+            raise ValueError(f'wrong columns in {name} index')
+        if partial:
+            sql, = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (name,)).fetchone()
+            if ''.join(sql.lower().split()) != 'createindexunread_messagesonmessages(chat,seq)whereunread=1':
+                raise ValueError('wrong unread_messages filter')
+
+
+def inspect_db(path, per_chat, chats, *, unread=True, make_row=message_row):
     # Never count this verification as part of the timed operation. Rows are
     # streamed, including the final row, with no sample or LIMIT clause.
     logical = sha256()
@@ -97,9 +124,11 @@ def inspect_db(path, per_chat, chats):
                 db.execute('PRAGMA integrity_check').fetchall() != [('ok',)] or
                 db.execute('PRAGMA foreign_key_check').fetchone() is not None):
             raise ValueError('database metadata, integrity or foreign keys')
+        inspect_indexes(db)
         tables = [
             ('SELECT id,key,title FROM chats ORDER BY id', (chat_row(c) for c in range(chats))),
-            ('SELECT seq,key,chat,who,body,stamp,mine,unread FROM messages ORDER BY seq', rows(per_chat, chats)),
+            ('SELECT seq,key,chat,who,body,stamp,mine,unread FROM messages ORDER BY seq',
+             rows(per_chat, chats, unread=unread, make_row=make_row)),
         ]
         for sql, records in tables:
             for observed, want in zip(db.execute(sql), records, strict=True):
@@ -109,7 +138,7 @@ def inspect_db(path, per_chat, chats):
     return logical.hexdigest()
 
 
-def preflight(exe, parent):
+def preflight(exe, parent, *, atomic_schema=True):
     """Exercise failure and recovery on scratch data before collecting samples."""
     with TemporaryDirectory(dir=parent) as tmp:
         folder = Path(tmp).resolve()
@@ -128,6 +157,18 @@ def preflight(exe, parent):
         def archive(records):
             path.write_bytes(b''.join(map(encoded, records)))
 
+        # A late failure on the first import must leave no application
+        # state. Older controls committed an empty schema separately.
+        archive([*docs, dict(b, text='conflicting duplicate')])
+        run('import')
+        with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as conn:
+            meta = tuple(conn.execute('PRAGMA ' + p).fetchone()[0] for p in ('application_id', 'user_version'))
+            if atomic_schema:
+                if meta != (0, 0) or conn.execute('SELECT * FROM sqlite_master').fetchone():
+                    raise ValueError('failed import left a new schema or application metadata')
+            elif (meta != (1396785737, 1) or conn.execute('SELECT * FROM chats').fetchone() or
+                  conn.execute('SELECT * FROM messages').fetchone()):
+                raise ValueError('historical control left application data or unexpected schema')
         archive([*docs, first, b])
         run('import', 5)
         inspect_db(db, 2, 1)

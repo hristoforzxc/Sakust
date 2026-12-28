@@ -44,6 +44,10 @@ pub func restore(db: std.sqlite.Database, path: String) -> std.result.Result<Int
         return ::Err(start.error);
     }
     defer inbox.store.rollback(db);
+    let error = inbox.store.ensure_schema(db);
+    if error != "" {
+        return ::Err(error);
+    }
     let batch = inbox.store.prepare(db)?;
     defer inbox.store.finish(batch);
     return load(db, file.value, batch);

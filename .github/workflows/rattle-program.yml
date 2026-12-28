@@ -11,6 +11,12 @@ on:
       - 'benchmarks/events/**'
       - 'benchmarks/chat_events.py'
       - 'benchmarks/byte_stream.py'
+      - 'benchmarks/views.py'
+      - 'benchmarks/views/**'
+      - 'examples/saved_views.sak'
+      - 'benchmarks/compose.py'
+      - 'benchmarks/compose/**'
+      - 'examples/compose.sak'
       - 'benchmarks/transform.py'
       - 'benchmarks/transform/**'
       - 'examples/byte_transform.sak'
@@ -25,6 +31,8 @@ on:
       - 'benchmarks/history_scan.py'
       - 'benchmarks/history_profile.py'
       - 'benchmarks/events_profile.py'
+      - 'benchmarks/telegram_measure.py'
+      - 'benchmarks/telegram_oracle.py'
       - 'benchmarks/inbox_measure.py'
       - 'benchmarks/inbox_import.py'
       - 'benchmarks/inbox_oracle.py'
@@ -84,10 +92,6 @@ jobs:
           ) 2>&1 | tee "$RUNNER_TEMP/compare.log"
       - name: Report times and memory
         run: python3 benchmarks/rattle/report.py history-linux.json
-      - name: Publish measurements in the public checks
-        run: python3 benchmarks/rattle/report.py history-linux.json 0
-      - name: Publish remaining samples from larger comparisons
-        run: python3 benchmarks/rattle/report.py history-linux.json 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: history-linux
@@ -106,7 +110,6 @@ jobs:
       - name: Report event times, memory and samples
         run: |
           python3 benchmarks/rattle/report.py events-linux.json
-          python3 benchmarks/rattle/report.py events-linux.json 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: events-linux
@@ -124,9 +127,6 @@ jobs:
           python -B -u benchmarks/telemetry.py --baseline pre-fusion --clang --rattle rattle-bin --rattle-sources upstream --output telemetry-linux.json
           python -B benchmarks/telemetry.py --verify telemetry-linux.json
           python benchmarks/rattle/report.py telemetry-linux.json
-          python benchmarks/rattle/report.py telemetry-linux.json 0
-      - name: Publish remaining telemetry samples
-        run: python benchmarks/rattle/report.py telemetry-linux.json 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: telemetry-linux
@@ -144,9 +144,6 @@ jobs:
           python -B -u benchmarks/transform.py --baseline pre-transform --clang --rattle rattle-bin --rattle-sources upstream --output transform-linux.json 2>&1 | tee "$RUNNER_TEMP/transform.log"
           python -B benchmarks/transform.py --verify transform-linux.json
           python benchmarks/rattle/report.py transform-linux.json
-          python benchmarks/rattle/report.py transform-linux.json 0
-      - name: Publish remaining byte transform samples
-        run: python benchmarks/rattle/report.py transform-linux.json 1
       - if: failure()
         name: Show byte transform diagnostics
         shell: bash
@@ -172,9 +169,6 @@ jobs:
           python -B -u benchmarks/inbox_measure.py --baseline pre-inbox --output inbox-linux.json 2>&1 | tee "$RUNNER_TEMP/inbox.log"
           python -B benchmarks/inbox_measure.py --verify inbox-linux.json
           python benchmarks/rattle/report.py inbox-linux.json
-          python benchmarks/rattle/report.py inbox-linux.json 0
-      - name: Publish remaining Inbox samples
-        run: python benchmarks/rattle/report.py inbox-linux.json 1
       - if: failure()
         name: Show Inbox diagnostics
         shell: bash
@@ -186,6 +180,63 @@ jobs:
         with:
           name: inbox-linux
           path: inbox-linux.json
+          if-no-files-found: error
+      - name: Import and replay a synthetic Telegram Desktop JSON export
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/telegram_measure.py --output telegram-linux.json 2>&1 | tee "$RUNNER_TEMP/telegram.log"
+          python -B benchmarks/telegram_measure.py --verify telegram-linux.json
+          python benchmarks/rattle/report.py telegram-linux.json
+      - if: failure()
+        name: Show Telegram diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/telegram.log"; then
+            tail -9 "$RUNNER_TEMP/telegram.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: telegram-linux
+          path: telegram-linux.json
+          if-no-files-found: error
+      - name: Retain file slices across buffer refills and write them in reverse order
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/views.py --clang --rattle rattle-bin --rattle-sources upstream --output views-linux.json 2>&1 | tee "$RUNNER_TEMP/views.log"
+          python -B benchmarks/views.py --verify views-linux.json
+          python benchmarks/rattle/report.py views-linux.json
+      - if: failure()
+        name: Show saved slice diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/views.log"; then
+            tail -9 "$RUNNER_TEMP/views.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: views-linux
+          path: views-linux.json
+          if-no-files-found: error
+      - name: Build numbered transcripts, reversed quotes and binary frames
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/compose.py --clang --rattle rattle-bin --rattle-sources upstream --output compose-linux.json 2>&1 | tee "$RUNNER_TEMP/compose.log"
+          python -B benchmarks/compose.py --verify compose-linux.json
+          python benchmarks/rattle/report.py compose-linux.json
+      - if: failure()
+        name: Show composition diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/compose.log"; then
+            tail -9 "$RUNNER_TEMP/compose.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: compose-linux
+          path: compose-linux.json
           if-no-files-found: error
       - name: Measure JSON Lines with one and four workers
         run: |
@@ -200,9 +251,6 @@ jobs:
       - name: Report JSON Lines time, memory and samples
         run: |
           python3 benchmarks/rattle/report.py jsonl-linux.json
-          python3 benchmarks/rattle/report.py jsonl-linux.json 0
-      - name: Publish remaining JSON Lines samples
-        run: python3 benchmarks/rattle/report.py jsonl-linux.json 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: jsonl-linux
@@ -220,7 +268,6 @@ jobs:
           python -B -u benchmarks/buffers.py --suite sync --output sync-linux.json
           python -B benchmarks/buffers.py --verify sync-linux.json
           python benchmarks/rattle/report.py sync-linux.json
-          python benchmarks/rattle/report.py sync-linux.json 0
       - name: Measure compact arrays
         shell: bash
         run: |
@@ -228,7 +275,6 @@ jobs:
           python -B -u benchmarks/buffers.py --suite storage --output storage-linux.json
           python -B benchmarks/buffers.py --verify storage-linux.json
           python benchmarks/rattle/report.py storage-linux.json
-          python benchmarks/rattle/report.py storage-linux.json 0
       - name: Measure incremental chat sessions against full snapshots
         shell: bash
         run: |
@@ -236,7 +282,6 @@ jobs:
           python -B -u benchmarks/buffers.py --suite session --output session-linux.json
           python -B benchmarks/buffers.py --verify session-linux.json
           python benchmarks/rattle/report.py session-linux.json
-          python benchmarks/rattle/report.py session-linux.json 0
       - name: Measure persistent library handles in a native host
         shell: bash
         run: |
@@ -244,7 +289,6 @@ jobs:
           python -B -u benchmarks/buffers.py --suite host --output host-linux.json
           python -B benchmarks/buffers.py --verify host-linux.json
           python benchmarks/rattle/report.py host-linux.json
-          python benchmarks/rattle/report.py host-linux.json 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: buffers-linux
@@ -254,6 +298,16 @@ jobs:
             session-linux.json
             host-linux.json
           if-no-files-found: error
+      - name: Publish verified Linux samples (1/5)
+        run: python benchmarks/rattle/report.py --bundle linux 0
+      - name: Publish verified Linux samples (2/5)
+        run: python benchmarks/rattle/report.py --bundle linux 1
+      - name: Publish verified Linux samples (3/5)
+        run: python benchmarks/rattle/report.py --bundle linux 2
+      - name: Publish verified Linux samples (4/5)
+        run: python benchmarks/rattle/report.py --bundle linux 3
+      - name: Publish verified Linux samples (5/5)
+        run: python benchmarks/rattle/report.py --bundle linux 4
       - name: Compare C compiler inlining and optimization policies
         run: |
           python3 -B -u benchmarks/events_profile.py --previous previous
@@ -301,9 +355,6 @@ jobs:
           python -B -u benchmarks/telemetry.py --baseline pre-fusion --output telemetry-windows.json
           python -B benchmarks/telemetry.py --verify telemetry-windows.json
           python benchmarks/rattle/report.py telemetry-windows.json
-          python benchmarks/rattle/report.py telemetry-windows.json 0
-      - name: Publish remaining telemetry samples
-        run: python benchmarks/rattle/report.py telemetry-windows.json 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: bcb2a81f3e25be7c8b0e3a657458b71f7282bb20
@@ -316,9 +367,6 @@ jobs:
           python -B -u benchmarks/transform.py --baseline pre-transform --output transform-windows.json 2>&1 | tee "$RUNNER_TEMP/transform.log"
           python -B benchmarks/transform.py --verify transform-windows.json
           python benchmarks/rattle/report.py transform-windows.json
-          python benchmarks/rattle/report.py transform-windows.json 0
-      - name: Publish remaining byte transform samples
-        run: python benchmarks/rattle/report.py transform-windows.json 1
       - if: failure()
         name: Show byte transform diagnostics
         shell: bash
@@ -339,9 +387,6 @@ jobs:
           python -B -u benchmarks/inbox_measure.py --baseline pre-inbox --output inbox-windows.json 2>&1 | tee "$RUNNER_TEMP/inbox.log"
           python -B benchmarks/inbox_measure.py --verify inbox-windows.json
           python benchmarks/rattle/report.py inbox-windows.json
-          python benchmarks/rattle/report.py inbox-windows.json 0
-      - name: Publish remaining Inbox samples
-        run: python benchmarks/rattle/report.py inbox-windows.json 1
       - if: failure()
         name: Show Inbox diagnostics
         shell: bash
@@ -349,20 +394,57 @@ jobs:
           if test -f "$RUNNER_TEMP/inbox.log"; then
             tail -9 "$RUNNER_TEMP/inbox.log" | cut -c1-800 | sed 's/^/::error::/'
           fi
+      - name: Import and replay a synthetic Telegram Desktop JSON export
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/telegram_measure.py --output telegram-windows.json 2>&1 | tee "$RUNNER_TEMP/telegram.log"
+          python -B benchmarks/telegram_measure.py --verify telegram-windows.json
+          python benchmarks/rattle/report.py telegram-windows.json
+      - if: failure()
+        name: Show Telegram diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/telegram.log"; then
+            tail -9 "$RUNNER_TEMP/telegram.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - name: Retain file slices across buffer refills and write them in reverse order
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/views.py --output views-windows.json 2>&1 | tee "$RUNNER_TEMP/views.log"
+          python -B benchmarks/views.py --verify views-windows.json
+          python benchmarks/rattle/report.py views-windows.json
+      - if: failure()
+        name: Show saved slice diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/views.log"; then
+            tail -9 "$RUNNER_TEMP/views.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - name: Build numbered transcripts, reversed quotes and binary frames
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/compose.py --output compose-windows.json 2>&1 | tee "$RUNNER_TEMP/compose.log"
+          python -B benchmarks/compose.py --verify compose-windows.json
+          python benchmarks/rattle/report.py compose-windows.json
+      - if: failure()
+        name: Show composition diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/compose.log"; then
+            tail -9 "$RUNNER_TEMP/compose.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
       - name: Report history
         run: |
           python benchmarks/rattle/report.py history-windows.json
-          python benchmarks/rattle/report.py history-windows.json 0
       - name: Report binary events
         run: |
           python benchmarks/rattle/report.py events-windows.json
-          python benchmarks/rattle/report.py events-windows.json 0
       - name: Report JSON Lines
         run: |
           python benchmarks/rattle/report.py jsonl-windows.json
-          python benchmarks/rattle/report.py jsonl-windows.json 0
-      - name: Publish remaining JSON Lines samples
-        run: python benchmarks/rattle/report.py jsonl-windows.json 1
       - name: Measure native snapshot transfers
         shell: bash
         run: |
@@ -370,7 +452,6 @@ jobs:
           python -B -u benchmarks/buffers.py --suite sync --output sync-windows.json
           python -B benchmarks/buffers.py --verify sync-windows.json
           python benchmarks/rattle/report.py sync-windows.json
-          python benchmarks/rattle/report.py sync-windows.json 0
       - name: Measure compact arrays
         shell: bash
         run: |
@@ -378,7 +459,6 @@ jobs:
           python -B -u benchmarks/buffers.py --suite storage --output storage-windows.json
           python -B benchmarks/buffers.py --verify storage-windows.json
           python benchmarks/rattle/report.py storage-windows.json
-          python benchmarks/rattle/report.py storage-windows.json 0
       - name: Measure incremental chat sessions against full snapshots
         shell: bash
         run: |
@@ -386,7 +466,6 @@ jobs:
           python -B -u benchmarks/buffers.py --suite session --output session-windows.json
           python -B benchmarks/buffers.py --verify session-windows.json
           python benchmarks/rattle/report.py session-windows.json
-          python benchmarks/rattle/report.py session-windows.json 0
       - name: Measure persistent library handles in a native host
         shell: bash
         run: |
@@ -394,12 +473,21 @@ jobs:
           python -B -u benchmarks/buffers.py --suite host --output host-windows.json
           python -B benchmarks/buffers.py --verify host-windows.json
           python benchmarks/rattle/report.py host-windows.json
-          python benchmarks/rattle/report.py host-windows.json 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: windows-reports
           path: '*-windows.json'
           if-no-files-found: error
+      - name: Publish verified Windows samples (1/5)
+        run: python benchmarks/rattle/report.py --bundle windows 0
+      - name: Publish verified Windows samples (2/5)
+        run: python benchmarks/rattle/report.py --bundle windows 1
+      - name: Publish verified Windows samples (3/5)
+        run: python benchmarks/rattle/report.py --bundle windows 2
+      - name: Publish verified Windows samples (4/5)
+        run: python benchmarks/rattle/report.py --bundle windows 3
+      - name: Publish verified Windows samples (5/5)
+        run: python benchmarks/rattle/report.py --bundle windows 4
       - if: failure()
         name: Show Windows diagnostics
         run: |

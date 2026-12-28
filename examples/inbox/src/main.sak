@@ -63,13 +63,6 @@ func process(db: std.sqlite.Database, action: String, path: String) -> Int {
         eprint(cache.error);
         return 1;
     }
-    if action == "import" {
-        let problem = inbox.store.initialize(db);
-        if problem != "" {
-            eprint(problem);
-            return 1;
-        }
-    }
     match archive(db, action, path) {
         Err(reason) {
             eprint(reason);

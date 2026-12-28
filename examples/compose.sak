@@ -1,0 +1,67 @@
+// Number a transcript, reverse it with a quote prefix or frame binary data.
+import std.binary;
+
+func numbered(text: String) -> String {
+    var result = "";
+    for i, line in lines(text) {
+        result = f"{result}{i}\t{line}\n";
+    }
+    return result;
+}
+
+func quoted(text: String) -> String {
+    var result = "";
+    for line in lines(text) {
+        result = "> " + line + "\n" + result;
+    }
+    return result;
+}
+
+func framed(data: Bytes) -> Bytes {
+    let n = len(data);
+    let stop = n - n % 32;
+    let header = bytes_from([32, 0]);
+    var result = encode_utf8("");
+    for record in std.binary.records(slice(data, 0, stop), 32) {
+        result = result + header + record;
+    }
+    if stop < n {
+        let tail = bytes_from([to_u8(n - stop), 0]);
+        return result + tail + slice(data, stop, n);
+    }
+    return result;
+}
+
+func main() -> Int {
+    if arg_count() != 3 {
+        eprint("usage: compose FILE numbered|reverse|frames SIZE");
+        return 2;
+    }
+    let mode = arg_at(1);
+    let size = try_parse_int(arg_at(2));
+    if !size.ok || size.value < 0 || size.value > 16777216 {
+        eprint("expected input size in 0..16777216");
+        return 2;
+    }
+    if mode != "numbered" && mode != "reverse" && mode != "frames" {
+        eprint("unknown format");
+        return 2;
+    }
+    let input = try_read_bytes(arg_at(0));
+    if !input.ok || len(input.value) != size.value {
+        eprint("could not read the expected number of bytes");
+        return 1;
+    }
+    if mode == "frames" {
+        write_stdout_bytes(framed(input.value));
+        return 0;
+    }
+    let decoded = try_decode_utf8(input.value);
+    if !decoded.ok {
+        eprint(decoded.error);
+        return 1;
+    }
+    let output = if mode == "numbered" { numbered(decoded.value) } else { quoted(decoded.value) };
+    write_stdout_bytes(encode_utf8(output));
+    return 0;
+}

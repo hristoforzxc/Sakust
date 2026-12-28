@@ -1,5 +1,7 @@
 //! End-to-end JSON Lines backup, restore and replay of an Inbox v1 database.
 //! Use the same system SQLite as the Sakust application on each host.
+mod telegram;
+
 use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -26,14 +28,19 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if args.len() != 3 {
-        return Err("expected DATABASE import|export ARCHIVE.jsonl".into());
+        return Err(
+            "expected DATABASE import|export|import-telegram|import-telegram-slice FILE".into(),
+        );
     }
     let db = Path::new(&args[0]);
     let target = Path::new(&args[2]);
     let operation = args[1].to_str().ok_or("invalid operation")?;
+    let telegram = matches!(operation, "import-telegram" | "import-telegram-slice");
     let flags = match operation {
         "export" => OpenFlags::SQLITE_OPEN_READ_ONLY,
-        "import" => OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        "import" | "import-telegram" | "import-telegram-slice" => {
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE
+        }
         _ => return Err("unknown operation".into()),
     };
     if db == target
@@ -41,19 +48,26 @@ fn main() -> Result<()> {
         || db == Path::new(":memory:")
         || db.to_string_lossy().starts_with("file:")
         || !matches!(
-            target.extension().and_then(|s| s.to_str()),
-            Some("jsonl" | "ndjson")
+            (telegram, target.extension().and_then(|s| s.to_str())),
+            (false, Some("jsonl" | "ndjson")) | (true, Some("json"))
         )
     {
         return Err("invalid archive path".into());
     }
     let mut conn = Connection::open_with_flags(db, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     conn.busy_timeout(Duration::from_millis(3000))?;
+    if telegram {
+        conn.execute_batch("PRAGMA page_size=8192")?;
+    }
     conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA cache_size = -256")?;
+    if telegram {
+        telegram::run(&mut conn, target, operation == "import-telegram-slice")?;
+        conn.close().map_err(|(_, e)| e)?;
+        return Ok(());
+    }
     let n = if operation == "export" {
         backup(&mut conn, target)?
     } else {
-        initialize(&mut conn)?;
         restore(&mut conn, target)?
     };
     conn.close().map_err(|(_, e)| e)?;
@@ -89,16 +103,14 @@ fn schema(db: &Connection, create: bool) -> Result<()> {
     Ok(())
 }
 
-fn initialize(db: &mut Connection) -> Result<()> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    schema(&tx, true)?;
+fn ensure_schema(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    schema(tx, true)?;
     tx.prepare(
         "SELECT c.id,c.key,c.title,m.seq,m.key,m.chat,m.who,m.body,m.stamp,m.mine,m.unread
                 FROM chats c, messages m LIMIT 0",
     )?
     .query([])?
     .next()?;
-    tx.commit()?;
     Ok(())
 }
 
@@ -145,6 +157,7 @@ fn field(s: &str, limit: usize) -> Result<&str> {
 fn restore(db: &mut Connection, path: &Path) -> Result<u64> {
     let mut input = BufReader::with_capacity(BLOCK, File::open(path)?);
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_schema(&tx)?;
     let mut count = 0;
     {
         let (fresh, ordered): (bool, bool) = tx.query_row(

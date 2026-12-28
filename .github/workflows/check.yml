@@ -25,7 +25,17 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_byte_ownership.py' -v
           python3 -m unittest discover -s tests -p 'test_array_*.py' -v
           python3 -m unittest discover -s tests -p 'test_integer_ranges.py' -v
+          python3 -m unittest discover -s tests -p 'test_loop_ranges.py' -v
           python3 -m unittest discover -s tests -p 'test_json_record.py' -v
+          python3 -m unittest discover -s tests -p 'test_json_joined.py' -v
+          python3 -m unittest discover -s tests -p 'test_json.py' -v -k 'string_boundaries'
+          python3 -m unittest discover -s tests -p 'test_json_pages.py' -v -k 'raw_bounds' -k 'compact_skip'
+          python3 -m unittest discover -s tests -p 'test_json_stream_record.py' -v
+          python3 -m unittest discover -s tests -p 'test_text_groups.py' -v
+          python3 -m unittest discover -s tests -p 'test_group_pipelines.py' -v
+          python3 -m unittest discover -s tests -p 'test_search.py' -v
+          python3 -m unittest discover -s tests -p 'test_text_growth.py' -v
+          python3 -m unittest discover -s tests -p 'test_fs.py' -v -k 'block_validation'
   test:
     outputs:
       publish_id: ${{ steps.publish.outputs.artifact-id }}
@@ -104,6 +114,12 @@ jobs:
           python -m sakust fmt --check examples/telemetry.sak
           python -m sakust fmt --check examples/byte_transform.sak
           python -m sakust fmt --check examples/json_record.sak
+          python -m sakust fmt --check examples/compose.sak
+          python -m sakust fmt --check examples/saved_views.sak
+          python -m sakust fmt --check examples/json_stream_record.sak
+          python -m sakust fmt --check sakust/std/json_stream.sak
+          python -m sakust fmt --check sakust/std/fs.sak
+          python -m sakust fmt --check tests/js_bridge.sak
           python -m sakust fmt --check sakust/std/json_record.sak
           python -m sakust fmt --check sakust/std/sqlite_json.sak
           python benchmarks/select_csv.py

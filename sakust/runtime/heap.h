@@ -10,10 +10,18 @@
 
 // All managed objects start with this header. Allocation never starts a
 // collection: roots are exact only at the compiler's explicit safe points.
-typedef enum { SK_TEXT, SK_ARRAY, SK_MAP, SK_STRING_PAGE } sk_kind;
+#if (defined(SK_FS_WINDOWS) || defined(SK_STDIN_REUSE)) && !defined(SK_KEEP_WINDOWS)
+#define SK_TRIM_VIEWS 1
+#endif
+typedef enum { SK_TEXT, SK_ARRAY, SK_SHORT_ARRAY, SK_MAP, SK_STRING_PAGE, SK_VIEW_PAGE, SK_TEXT_RUN } sk_kind;
 typedef struct sk_header {
     struct sk_header *next;
-    struct sk_header *pending;
+    // Leaf buffers have no outgoing edges. During marking only, they may
+    // use the work-list link to remember the slots holding short views.
+    union {
+        struct sk_header *pending;
+        struct sk_string *views;
+    };
     size_t bytes;
     sk_kind kind;
     bool marked;
@@ -21,6 +29,25 @@ typedef struct sk_header {
     bool worker_owned;
 #endif
 } sk_header;
+
+// An immutable range with private space for additions at either end.
+typedef struct { sk_header header; size_t begin, end; char data[]; } sk_text_run;
+
+#ifdef SK_TRIM_VIEWS
+SK_INLINE bool sk_can_trim(const sk_header *h) {
+    return h->kind == SK_TEXT || h->kind == SK_TEXT_RUN;
+}
+#endif
+
+// Both the record decoder and the file reader account for this allocation.
+#ifdef SK_JSON_STREAM
+#define SK_RECORD_PAGE_MAX ((size_t)8192)
+#define SK_RECORD_STRING_MAX SK_RECORD_PAGE_MAX
+#else
+#define SK_RECORD_PAGE_MAX ((size_t)4096)
+#define SK_RECORD_STRING_MAX ((size_t)1024)
+#endif
+typedef struct { sk_header header; size_t used; char data[]; } sk_record_page;
 
 typedef void (*sk_trace)(const void *);
 typedef struct sk_root {
@@ -33,10 +60,16 @@ typedef struct sk_root {
 typedef struct {
     sk_header *objects, *pending;
     size_t live, limit;
-    // Backing stores of pointer-free arrays seen at the last collection.
-    // They count toward live memory but require no traversal on a file refill.
+    // Pointer-free arrays, text runs and packed view pages, including allocations
+    // since the last collection. Their handles still count toward traversal.
     size_t untraced;
+    // Weak reference. Only this heap may append to its current string page.
+    sk_header *string_page;
+    // Traced bytes surviving the previous collection. A transient large
+    // token may cross the stream budget without enlarging the live graph.
+    size_t retained;
 } sk_heap;
+#define SK_HEAP_INIT {NULL, NULL, 0, SK_GC_MIN_BYTES, 0, NULL, 0}
 
 #if (!defined(SK_PARALLEL) && !defined(SK_LIBRARY)) || defined(__wasi__)
 #define SK_LOCAL
@@ -45,10 +78,36 @@ typedef struct {
 #else
 #define SK_LOCAL _Thread_local
 #endif
-static SK_LOCAL sk_heap sk_gc = {NULL, NULL, 0, SK_GC_MIN_BYTES, 0};
+static SK_LOCAL sk_heap sk_gc = SK_HEAP_INIT;
 #ifdef SK_PARALLEL
 static SK_LOCAL bool sk_in_worker;
+
+// Called once after joining a worker. No safe point may run until the
+// retained result is published in the caller. Borrowed inputs stay put.
+static void sk_adopt_heap(const sk_heap *worker) {
+    for (sk_header *h = worker->objects; h;) {
+        sk_header *next = h->next;
+        h->worker_owned = false;
+        h->next = sk_gc.objects;
+        sk_gc.objects = h;
+        h = next;
+    }
+    sk_gc.live += worker->live;
+    sk_gc.untraced += worker->untraced;
+    sk_gc.retained += worker->retained;
+}
 #endif
+
+// A large table can already be live at the very first read. Account for it
+// on ownership changes so the reader can recycle the first exhausted block.
+SK_INLINE void sk_leaf_resize(size_t old_size, size_t new_size) {
+#if defined(SK_FS_WINDOWS) || defined(SK_STDIN_REUSE)
+    sk_gc.untraced = sk_gc.untraced - old_size + new_size;
+#else
+    (void)old_size;
+    (void)new_size;
+#endif
+}
 
 static void sk_track(sk_header *h, sk_kind kind, size_t bytes) {
     h->kind = kind;
@@ -77,6 +136,12 @@ static void sk_mark(sk_header *h) {
 #endif
     if (h->marked) return;
     h->marked = true;
+#ifdef SK_TRIM_VIEWS
+    if (sk_can_trim(h)) {
+        h->views = NULL;  // A direct root always pins its original buffer.
+        return;
+    }
+#endif
     h->pending = sk_gc.pending;
     sk_gc.pending = h;
 }

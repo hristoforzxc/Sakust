@@ -27,6 +27,13 @@ SK_INLINE int64_t sk_search_byte(sk_string data, int64_t value, int64_t start) {
         start += 16;
         remain -= 16;
     }
+#elif defined(SK_TEXT_NEON) && !defined(SK_SEARCH_SCALAR)
+    if (remain >= 16) {
+        unsigned mask = sk_match_bits(data.data + (size_t)start, (char)value);
+        if (mask) return start + sk_text_first_bit(mask);
+        start += 16;
+        remain -= 16;
+    }
 #endif
     const char *found = memchr(data.data + (size_t)start, (int)value, remain);
     return found ? (int64_t)((uintptr_t)found - (uintptr_t)data.data) : -1;
@@ -46,7 +53,7 @@ SK_INLINE bool sk_search_equal(const char *a, const char *b, size_t size) {
     return !memcmp(a, b, size);
 }
 
-// Short literals have bounded verification cost. On x86-64 check both ends
+// Short literals have bounded verification cost. On x86-64 and ARM64 check both ends
 // of 16 candidates at once, without reading past either logical slice.
 SK_INLINE size_t sk_search_short(const char *data, size_t count, const char *needle, size_t size) {
     size_t i = 0;
@@ -119,69 +126,23 @@ SK_INLINE size_t sk_search_short(const char *data, size_t count, const char *nee
         if (count - i == 16) return count;
         i = count - i < 32 ? count - 16 : i + 16;
     }
+#elif defined(SK_TEXT_NEON) && !defined(SK_SEARCH_SCALAR)
+    uint8x16_t first = vdupq_n_u8((uint8_t)needle[0]), last = vdupq_n_u8((uint8_t)needle[size - 1]);
+    for (; count - i >= 16; i += 16) {
+        uint8x16_t a = vld1q_u8((const uint8_t *)data + i);
+        uint8x16_t b = vld1q_u8((const uint8_t *)data + i + size - 1);
+        unsigned mask = sk_text_bits(vandq_u8(vceqq_u8(a, first), vceqq_u8(b, last)));
+        while (mask) {
+            unsigned bit = sk_text_first_bit(mask);
+            if (sk_search_equal(data + i + bit, needle, size)) return i + bit;
+            mask &= mask - 1;
+        }
+    }
 #endif
     while (i < count) {
         if (data[i] == needle[0] && data[i + size - 1] == needle[size - 1] &&
                 sk_search_equal(data + i, needle, size)) return i;
         ++i;
-    }
-    return count;
-}
-
-// Critical factorization for Crochemore and Perrin's Two-Way algorithm.
-// 'cut' is the start of the maximal suffix, avoiding a -1 size_t sentinel.
-static size_t sk_search_suffix(const unsigned char *p, size_t n, bool reverse, size_t *period) {
-    size_t cut = 0, next = 1, equal = 0, step = 1;
-    while (equal < n - next) {
-        unsigned a = p[cut + equal], b = p[next + equal];
-        if (a == b) {
-            if (++equal == step) {
-                next += step;
-                equal = 0;
-            }
-        } else if ((b > a) != reverse) {
-            cut = next++;
-            step = 1;
-            equal = 0;
-        } else {
-            next += equal + 1;
-            step = next - cut;
-            equal = 0;
-        }
-    }
-    *period = step;
-    return cut;
-}
-
-static size_t sk_search_long(const char *data, size_t count, const char *needle, size_t size) {
-    size_t period, other_period;
-    const unsigned char *p = (const unsigned char *)needle;
-    size_t cut = sk_search_suffix(p, size, false, &period);
-    size_t other = sk_search_suffix(p, size, true, &other_period);
-    if (other > cut) {
-        cut = other;
-        period = other_period;
-    }
-    size_t overlap = 0;
-    if (period <= size - cut && !memcmp(needle, needle + period, cut)) {
-        overlap = size - period;
-    } else {
-        period = cut > size - cut ? cut : size - cut;
-    }
-    size_t pos = 0, known = 0;
-    while (pos < count) {
-        size_t j = cut > known ? cut : known;
-        while (j < size && data[pos + j] == needle[j]) ++j;
-        if (j < size) {
-            pos += j - cut + 1;
-            known = 0;
-            continue;
-        }
-        j = cut;
-        while (j > known && data[pos + j - 1] == needle[j - 1]) --j;
-        if (j <= known) return pos;
-        pos += period;
-        known = overlap;
     }
     return count;
 }

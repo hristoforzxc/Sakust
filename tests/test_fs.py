@@ -507,6 +507,7 @@ os.execv(sys.argv[1], sys.argv[1:])'''
                     size_t n = *p++;
                     if (n >= length) abort();
                     putchar(sk_fs_check_lines(sk_view((const char *)p, n)) ? 'y' : 'n');
+                    putchar(sk_valid_text((const char *)p, n) ? 'y' : 'n');
                     p += n;
                     length -= n + 1;
                 }
@@ -519,11 +520,12 @@ os.execv(sys.argv[1], sys.argv[1:])'''
             wire.append(len(data))
             wire.extend(data)
             complete = data[:max(data.rfind(b'\r'), data.rfind(b'\n')) + 1]
-            try:
-                valid = '\0' not in complete.decode('utf-8')
-            except UnicodeDecodeError:
-                valid = False
-            expected.extend(b'y' if valid else b'n')
+            for span in (complete, data):
+                try:
+                    valid = '\0' not in span.decode('utf-8')
+                except UnicodeDecodeError:
+                    valid = False
+                expected.extend(b'y' if valid else b'n')
 
         edges = ('\x01\x7f\x80\u07ff\u0800\ud7ff\ue000\uffff\U00010000\U0010ffff').encode()
         for offset in range(32):
@@ -543,7 +545,7 @@ os.execv(sys.argv[1], sys.argv[1:])'''
             start = rng.randrange(len(sample))
             sample[start:start + rng.randrange(4)] = rng.randbytes(rng.randrange(5))
             add(bytes(sample) + rng.choice([b'', b'\r', b'\n', b'\r\n\xff']))
-        self.assertEqual(len(expected), 79264)
+        self.assertEqual(len(expected), 2 * 79264)
         for flags in ('', '#define SK_FS_SCALAR 1\n'):
             c = self.root / 'validate.c'
             c.write_text(flags + program.emit_c() + helper, 'ascii')

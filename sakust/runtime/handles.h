@@ -42,7 +42,7 @@ static size_t sk_handle_slots = SK_HANDLE_SLOTS, sk_handle_count;
 static bool sk_handle_growing;
 static uint64_t sk_handle_serial;
 static SK_LOCAL sk_handle *sk_borrowed;
-static const sk_heap sk_empty_heap = {NULL, NULL, 0, SK_GC_MIN_BYTES, 0};
+static const sk_heap sk_empty_heap = SK_HEAP_INIT;
 
 // Ids are never pointers and are never reused in a loaded library. The
 // caller holds the lock when traversing or changing a bucket.

@@ -1,0 +1,96 @@
+// Read-only recognition of an ordered Telegram replay. The caller can always
+// start again on the same input, before any temporary tables or writes.
+import inbox.store;
+import std.option;
+import std.sqlite;
+
+pub struct Scan {
+    chats: std.sqlite.Cursor;
+    messages: std.sqlite.Cursor;
+    current: Array<String>;
+    senders: Map<String, Bool>;
+}
+
+pub func start(db: std.sqlite.Database) -> std.option.Option<Scan> {
+    if !inbox.store.ordered_history(db) {
+        return ::None;
+    }
+    let chats = std.sqlite.cursor(db, "SELECT key,title FROM chats ORDER BY id", []);
+    if !chats.ok {
+        return ::None;
+    }
+    let rows = std.sqlite.cursor(db, "SELECT key,chat,who,body,stamp,mine FROM messages ORDER BY seq", []);
+    if !rows.ok {
+        std.sqlite.finish(chats.value);
+        return ::None;
+    }
+    return ::Some(Scan { chats: chats.value, messages: rows.value, current: [], senders: {} });
+}
+
+pub func finish(scan: Scan) {
+    std.sqlite.finish(scan.messages);
+    std.sqlite.finish(scan.chats);
+}
+
+// The peer and account IDs can follow the entire message list. Read the
+// first stored row for a peer or an unseen sender. Its chat and mine flag
+// are provisional until the dialog and account checks below succeed.
+pub func message(scan: Scan, id: Int, sender: String, who: String, text: String, stamp: Int) -> Bool {
+    var peers = scan.current;
+    var known = scan.senders;
+    if len(peers) != 0 && has(known, sender) {
+        let peer = peers[0];
+        var mine = 0;
+        if known[sender] {
+            mine = 1;
+        }
+        let result = std.sqlite.compare_next(scan.messages, [std.sqlite.text(f"{peer}_{id}"), std.sqlite.text(peer),
+                std.sqlite.text(who), std.sqlite.text(text), std.sqlite.integer(stamp), std.sqlite.integer(mine)]);
+        return result.ok && result.equal;
+    }
+    // Keep the speculative state bounded even for very large public groups.
+    if len(known) >= 256 && !has(known, sender) {
+        return false;
+    }
+    let next = std.sqlite.next(scan.messages);
+    if !next.ok || next.done || len(next.values) != 6 {
+        return false;
+    }
+    let row = next.values;
+    let peer = row[1].text;
+    if row[0].kind != "text" || row[0].text != f"{peer}_{id}" || row[1].kind != "text" ||
+        row[2].kind != "text" || row[2].text != who || row[3].kind != "text" || row[3].text != text ||
+        row[4].kind != "integer" || row[4].i != stamp || row[5].kind != "integer" ||
+        row[5].i < 0 || row[5].i > 1 {
+        return false;
+    }
+    if len(peers) == 0 {
+        push(peers, copy_text(peer));
+    } else if peer != peers[0] {
+        return false;
+    }
+    let mine = row[5].i == 1;
+    if has(known, sender) {
+        return known[sender] == mine;
+    }
+    known[copy_text(sender)] = mine;
+    return true;
+}
+
+pub func chat(scan: Scan, key: String, title: String) -> Bool {
+    var peers = scan.current;
+    if len(peers) > 0 && pop(peers) != key {
+        return false;
+    }
+    let result = std.sqlite.compare_next(scan.chats, [std.sqlite.text(key), std.sqlite.text(title)]);
+    return result.ok && result.equal;
+}
+
+pub func account(scan: Scan, owner: String) -> Bool {
+    for sender, mine in scan.senders {
+        if mine != (owner != "" && sender == owner) {
+            return false;
+        }
+    }
+    return len(scan.current) == 0;
+}

@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 from . import ast
 from .integers import INTEGERS, NARROW
+from .text_loops import group_source, is_join
 
 
 class Pipeline(NamedTuple):
@@ -31,7 +32,7 @@ def _consume(statement, name, source):
     """Inline only into the very next operation's first evaluated argument."""
     if isinstance(statement, ast.ForEachStmt):
         value = statement.collection
-        if isinstance(value, ast.NameExpr) and value.name == name and source.name == 'byte_array':
+        if isinstance(value, ast.NameExpr) and value.name == name and (source.name == 'byte_array' or group_source(source)):
             return _updated(statement, collection=source)
         return None
     if isinstance(statement, ast.VarDeclStmt):
@@ -47,13 +48,23 @@ def _consume(statement, name, source):
     if (isinstance(call, ast.CallExpr) and not call.module_path and call.resolved_name is None
             and call.name in ('print', 'eprint')):
         outer, call = call, call.arguments[0]
-    if (not isinstance(call, ast.CallExpr) or call.module_path or call.resolved_name is not None
-            or call.name not in ('len', 'bytes_from', 'array_filter', 'array_map', 'array_fold', 'array_any', 'array_all')):
+    if not isinstance(call, ast.CallExpr):
+        return None
+    measure = None
+    length = not call.module_path and call.resolved_name is None and call.name == 'len'
+    if length and is_join(call.arguments[0]):
+        measure, call = call, call.arguments[0]
+    if is_join(source) and not length:
+        return None
+    if not is_join(call) and (call.module_path or call.resolved_name is not None or call.name not in (
+            'len', 'bytes_from', 'array_filter', 'array_map', 'array_fold', 'array_any', 'array_all')):
         return None
     arg = call.arguments[0]
     if not isinstance(arg, ast.NameExpr) or arg.name != name:
         return None
     call = _updated(call, arguments=[source, *call.arguments[1:]])
+    if measure is not None:
+        call = _updated(measure, arguments=[call])
     if outer is not None:
         call = _updated(outer, arguments=[call])
     return _updated(statement, **{field: call})
@@ -78,8 +89,8 @@ def join_bindings(function):
                 if out and depth < 12 and isinstance(out[-1], ast.VarDeclStmt) and not out[-1].mutable:
                     prev = out[-1]
                     init = prev.initializer
-                    if (isinstance(init, ast.CallExpr) and not init.module_path and init.resolved_name is None
-                            and init.name in ('byte_array', 'array_map', 'array_filter')):
+                    if (group_source(init) or is_join(init) or isinstance(init, ast.CallExpr) and not init.module_path
+                            and init.resolved_name is None and init.name in ('byte_array', 'array_map', 'array_filter')):
                         if uses is None:
                             uses = Counter(v.name for v in ast.walk(function.body)
                                            if isinstance(v, (ast.NameExpr, ast.AssignStmt, ast.AssignIndexStmt)))
@@ -131,6 +142,8 @@ def _simple(expr, proven, *, total):
             if node.inferred_type in NARROW and node.name == 'to_' + node.inferred_type.lower():
                 if not total or id(node) in proven:
                     continue
+            if node.name == 'len' and node.arguments[0].inferred_type in ('String', 'Bytes'):
+                continue
             if not total and node.name in ('len', 'byte_at', 'abs'):
                 continue
         if isinstance(node, ast.IndexExpr) and (not total or id(node) in proven):
@@ -147,6 +160,10 @@ def pipeline(call: ast.CallExpr, proven: set[int]) -> Pipeline | None:
     if call.name == 'len':
         if call.module_path or call.resolved_name is not None or not source.inferred_type.startswith('Array<'):
             return None
+    elif group_source(source) and (call.array_lambda or call.array_callback):
+        # No callback can observe or modify this private array. Yielding
+        # an immutable view has no effects after validating the layout.
+        return Pipeline(source, ())
     elif not call.array_lambda or not _simple(call.array_lambda.body, proven, total=False):
         return None
     if call.name == 'array_fold' and not _simple(call.arguments[1], proven, total=False):
@@ -164,6 +181,41 @@ def pipeline(call: ast.CallExpr, proven: set[int]) -> Pipeline | None:
     elif not producers:
         return None
     return Pipeline(source, tuple(reversed(producers)))
+
+
+def group_reduction(call, stages):
+    """Identify a monotone sum of lengths or a count of immutable views."""
+    fn = call.array_lambda
+    if not fn or call.name != 'array_fold' or call.inferred_type != 'Int':
+        return None
+    body = fn.body
+    if not isinstance(body, ast.BinaryExpr) or body.operator not in ('+', '-'):
+        return None
+    acc, item = fn.parameters
+
+    def refers(node, param):
+        return isinstance(node, ast.NameExpr) and node.name == param.name
+
+    def measures(node, param):
+        return (isinstance(node, ast.CallExpr) and node.name == 'len' and not node.module_path
+                and node.resolved_name is None and refers(node.arguments[0], param))
+
+    term = body.right
+    if not refers(body.left, acc):
+        if body.operator != '+' or not refers(body.right, acc):
+            return None
+        term = body.left
+    op = 'sk_add' if body.operator == '+' else 'sk_sub'
+    if not stages:
+        if measures(term, item):
+            return op, 'bytes'
+        if isinstance(term, ast.IntExpr) and term.value == 1:
+            return op, 'count'
+    if len(stages) == 1 and stages[0][0].name == 'array_map' and refers(term, item):
+        mapping = stages[0][0].array_lambda
+        if measures(mapping.body, mapping.parameters[0]):
+            return op, 'bytes'
+    return None
 
 
 def additive_range(call, proven, intervals):

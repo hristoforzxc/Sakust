@@ -26,6 +26,7 @@ class ArrayBounds:
         assigned = set()
         references = defaultdict(set)
         local_uses = set()
+        growing = set()
         lengths = {}
         may_shrink = False
         for node in ast.walk(function.body):
@@ -61,18 +62,33 @@ class ArrayBounds:
                     may_shrink = True
                 elif node.name in ('len', 'push', 'reserve', 'bytes_from', 'copy_into'):
                     local_uses.add(id(node.arguments[0]))
+                    if node.name in ('push', 'reserve'):
+                        growing.add(id(node.arguments[0]))
+                    elif node.name == 'copy_into':
+                        local_uses.add(id(node.arguments[2]))
 
         # Names are safe keys only for bindings with one declaration in the
         # entire function. Ignore shadowed array and length names completely.
+        self.declarations = declarations
         self.minimum = {}
+        self.fixed = set()
         self.sizes = defaultdict(set)
         for name, init in arrays.items():
             if declarations[name] != 1 or name in assigned:
                 continue
             literal = isinstance(init, ast.ArrayExpr)
             filled = _builtin(init, 'array_filled')
-            if may_shrink and (not (literal or filled) or not references[name] <= local_uses):
+            records = (isinstance(init, ast.CallExpr) and init.resolved_module_path == ('std', 'binary')
+                       and init.resolved_name == 'records')
+            fresh = literal or filled or records or _builtin(init, 'byte_array')
+            private = fresh and references[name] <= local_uses
+            if may_shrink and not private:
                 continue
+            # A non-escaping allocation with no resizing operations keeps
+            # both its length and its data address. copy_into and element
+            # assignments change contents only. The GC never moves arrays.
+            if private and references[name].isdisjoint(growing):
+                self.fixed.add(name)
             self.minimum[name] = len(init.elements) if literal else 0
             if filled:
                 size = init.arguments[0]

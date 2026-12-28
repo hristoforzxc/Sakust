@@ -3,6 +3,7 @@
 import std.binary;
 import std.fs;
 import std.json;
+import std.json_record;
 import std.result;
 
 pub enum Part {
@@ -18,6 +19,22 @@ pub struct Item {
     key: String;
     offset: Int;
     part: Part;
+}
+
+// Values of another shape remain available as an ordinary validated tree.
+// Malformed JSON is always an error, including inside unrequested fields.
+pub enum RecordPart<T> {
+    Value(T);
+    Other(std.json_record.Mismatch);
+    EndObject;
+    EndArray;
+    Done;
+}
+
+pub struct Record<T> {
+    key: String;
+    offset: Int;
+    part: RecordPart<T>;
 }
 
 struct Position {
@@ -79,15 +96,39 @@ func position(data: Bytes, base: Int, eof: Bool) -> Position {
     return Position { data: data, base: base, index: start, eof: eof };
 }
 
-func refill(state: State, base: Int) -> std.result.Result<Position, String> {
+extern func retire(file: std.fs.Reader, size: Int);
+
+extern func read_block(file: std.fs.Reader, size: Int, prefix: Int) -> std.fs.Chunk;
+
+extern func hold(file: std.fs.Reader, bytes: Bytes) -> Bool;
+
+func save_tail(source: Source, bytes: Bytes) -> Bool {
+    match source {
+        Memory {
+            return false;
+        }
+        File(file) {
+            return hold(file, bytes);
+        }
+    }
+}
+
+func refill(state: State, base: Int, prefix: Int) -> std.result.Result<Position, String> {
     match state.source {
         Memory {
             return ::Ok(position(encode_utf8(""), base, true));
         }
         File(file) {
-            let block = std.fs.read(file, 65536);
+            let capacity = 49152;
+            if base > 0 {
+                retire(file, capacity);
+            }
+            let block = read_block(file, capacity, prefix);
             if !block.ok {
                 return ::Err(f"JSON byte {base}: {block.error}");
+            }
+            if prefix > 0 {
+                return ::Ok(Position { data: block.value, base: base - prefix, index: prefix, eof: block.done });
             }
             return ::Ok(position(block.value, base, block.done));
         }
@@ -102,10 +143,9 @@ func peek(state: State) -> std.result.Result<Int, String> {
     var cursor = state.pos;
     var p = cursor[0];
     while !p.eof {
-        let data = p.data;
         var i = p.index;
-        while i < len(data) {
-            let c = byte_at(data, i);
+        while i < len(p.data) {
+            let c = byte_at(p.data, i);
             if !space(c) {
                 p.index = i;
                 cursor[0] = p;
@@ -113,7 +153,9 @@ func peek(state: State) -> std.result.Result<Int, String> {
             }
             i = i + 1;
         }
-        p = refill(state, p.base + i)?;
+        p.data = encode_utf8("");
+        cursor[0] = p;
+        p = refill(state, p.base + i, 0)?;
     }
     cursor[0] = p;
     return ::Ok(-1);
@@ -131,8 +173,8 @@ func advance(state: State) {
     cursor[0] = p;
 }
 
-// Keep only scalar state across input windows. No fragment is decoded or
-// copied until the complete token has been located.
+// Resume scanning past any saved bytes. Decode only a complete token or
+// the final fragment at EOF so errors retain their original byte offsets.
 struct Boundary {
     index: Int;
     depth: Int;
@@ -164,10 +206,26 @@ func raw(state: State, first: Int) -> std.result.Result<String, String> {
     let initial = Boundary { index: 0, depth: 0, quoted: false, escaped: false, complete: false };
     var end = locate(state, p, start, scalar, initial)?;
     var bytes = slice(p.data, p.index, end.index);
+    if !end.complete && !p.eof && save_tail(state.source, bytes) {
+        // Retire the old block before requesting the next one. Keep the
+        // scanner state and resume just beyond the already scanned prefix.
+        let prefix = len(bytes);
+        bytes = encode_utf8("");
+        p.data = encode_utf8("");
+        cursor[0] = p;
+        p = refill(state, p.base + end.index, prefix)?;
+        end = locate(state, p, start, scalar, end)?;
+        bytes = slice(p.data, 0, end.index);
+    }
     if !end.complete && !p.eof {
         var parts = [bytes];
+        bytes = encode_utf8("");
         while !end.complete && !p.eof {
-            p = refill(state, p.base + end.index)?;
+            // Only parts owns the required suffix. A collection at refill
+            // can compact that suffix and recycle the consumed window.
+            p.data = encode_utf8("");
+            cursor[0] = p;
+            p = refill(state, p.base + end.index, 0)?;
             end = locate(state, p, start, scalar, end)?;
             if end.index > p.index {
                 push(parts, slice(p.data, p.index, end.index));
@@ -175,6 +233,8 @@ func raw(state: State, first: Int) -> std.result.Result<String, String> {
         }
         if len(parts) > 1 {
             bytes = std.binary.join(parts, encode_utf8(""));
+        } else {
+            bytes = parts[0];
         }
     }
     p.index = end.index;
@@ -196,7 +256,15 @@ func parsed(state: State, first: Int) -> std.result.Result<std.json.Value, Strin
     return ::Ok(value.value);
 }
 
-func step(state: State, whole: Bool) -> std.result.Result<Item, String> {
+// Prefix processing is shared by event, subtree and typed readers. Only
+// end markers have been consumed when this function returns.
+struct Prefix {
+    key: String;
+    offset: Int;
+    first: Int;
+}
+
+func prefix(state: State) -> std.result.Result<Prefix, String> {
     if state.limit < 1 || state.limit > 16777216 {
         return ::Err("expected JSON byte limit in 1..16777216");
     }
@@ -209,15 +277,12 @@ func step(state: State, whole: Bool) -> std.result.Result<Item, String> {
         if c != -1 {
             return ::Err(f"JSON byte {pos}: trailing input");
         }
-        return ::Ok(Item { key: "", offset: pos, part: ::Done });
+        return ::Ok(Prefix { key: "", offset: pos, first: -1 });
     }
     if top > 0 && c == parent.close {
         advance(state);
         pop(stack);
-        if c == 93 {
-            return ::Ok(Item { key: "", offset: pos, part: ::EndArray });
-        }
-        return ::Ok(Item { key: "", offset: pos, part: ::EndObject });
+        return ::Ok(Prefix { key: "", offset: pos, first: c });
     }
     if parent.seen {
         if c != 44 {
@@ -257,8 +322,26 @@ func step(state: State, whole: Bool) -> std.result.Result<Item, String> {
     if c == -1 || c == 44 || c == 58 || c == 93 || c == 125 {
         return ::Err(f"JSON byte {start}: expected a JSON value");
     }
+    return ::Ok(Prefix { key: key, offset: start, first: c });
+}
+
+func step(state: State, whole: Bool) -> std.result.Result<Item, String> {
+    let token = prefix(state)?;
+    let c = token.first;
+    let start = token.offset;
+    let key = token.key;
+    if c == -1 {
+        return ::Ok(Item { key: key, offset: start, part: ::Done });
+    }
+    if c == 93 {
+        return ::Ok(Item { key: key, offset: start, part: ::EndArray });
+    }
+    if c == 125 {
+        return ::Ok(Item { key: key, offset: start, part: ::EndObject });
+    }
     if !whole && (c == 91 || c == 123) {
-        if top >= 64 {
+        var stack = state.frames;
+        if len(stack) > 64 {
             return ::Err(f"JSON byte {start}: maximum nesting depth is 64");
         }
         advance(state);
@@ -299,6 +382,122 @@ pub func read(input: Reader) -> std.result.Result<Item, String> {
     return guarded(input, true);
 }
 
+// If a complete self-delimiting value fits in this window, its typed
+// decoder already knows exactly where it ends. A failed attempt consumes
+// no bytes. Fragments, schema mismatches and errors go through raw().
+struct Window<T> {
+    next: Int;
+    value: T;
+}
+
+enum Attempt<T> {
+    Retry;
+    Read(Window<T>);
+}
+
+extern func window<T>(data: Bytes, start: Int, limit: Int, depth: Int) -> Attempt<T>;
+
+// A complete array prefix lets the decoder commit the whole element.
+// If the span was already tried, avoid decoding it again before refill.
+enum Buffered<T> {
+    Absent;
+    Incomplete;
+    Found(Record<T>);
+}
+
+extern func buffered<T>(state: State) -> Buffered<T>;
+
+func typed<T>(state: State, attempted: Bool) -> std.result.Result<Record<T>, String> {
+    let token = prefix(state)?;
+    let c = token.first;
+    let start = token.offset;
+    let key = token.key;
+    if c == -1 {
+        return ::Ok(Record<T> { key: key, offset: start, part: ::Done });
+    }
+    if c == 93 {
+        return ::Ok(Record<T> { key: key, offset: start, part: ::EndArray });
+    }
+    if c == 125 {
+        return ::Ok(Record<T> { key: key, offset: start, part: ::EndObject });
+    }
+    if !attempted && (c == 123 || c == 91 || c == 34) {
+        var cursor = state.pos;
+        var p = cursor[0];
+        match window<T>(p.data, p.index, state.limit, len(state.frames) - 1) {
+            Read(found) {
+                p.index = found.next;
+                cursor[0] = p;
+                return ::Ok(Record<T> { key: key, offset: start, part: ::Value(found.value) });
+            }
+            Retry {}
+        }
+    }
+    let data = raw(state, c)?;
+    match std.json_record.inspect<T>(data) {
+        Decoded(row) {
+            return ::Ok(Record<T> { key: key, offset: start, part: ::Value(row) });
+        }
+        Other(other) {
+            return ::Ok(Record<T> { key: key, offset: start, part: ::Other(other) });
+        }
+        Invalid(failure) {
+            return ::Err(f"JSON byte {start + failure.offset}: {failure.error}");
+        }
+    }
+}
+
+// Read one subtree directly into T. Other is valid JSON with a different
+// schema. Only actual reader errors poison this cursor and all its aliases.
+pub func read_record<T>(input: Reader) -> std.result.Result<Record<T>, String> {
+    var errors = input.state.errors;
+    if len(errors) > 0 {
+        return ::Err(errors[0]);
+    }
+    var attempted = false;
+    match buffered<T>(input.state) {
+        Found(record) {
+            return ::Ok(record);
+        }
+        Incomplete {
+            attempted = true;
+        }
+        Absent {}
+    }
+    let result = typed<T>(input.state, attempted);
+    match result {
+        Err(reason) {
+            push(errors, reason);
+        }
+        Ok(item) {}
+    }
+    return result;
+}
+
+// Return true when the next member spans the window and can be retried.
+extern func skip_buffered(state: State) -> Bool;
+
+// Save the entire unconsumed suffix, including any comma. Keep a single
+// source of truth for the absolute offset, depth, key and token limits.
+// Index zero also prevents retrying the same prefix after a short read.
+func carry(state: State) -> std.result.Result<Bool, String> {
+    var cursor = state.pos;
+    var p = cursor[0];
+    let prefix = len(p.data) - p.index;
+    if p.index == 0 || !save_tail(state.source, slice(p.data, p.index, len(p.data))) {
+        return ::Ok(false);
+    }
+    let base = p.base + len(p.data);
+    p.data = encode_utf8("");
+    cursor[0] = p;
+    p = refill(state, base, prefix)?;
+    p.index = 0;
+    // A read that reaches EOF can still have an unprocessed prefix.
+    p.eof = false;
+    cursor[0] = p;
+    return ::Ok(true);
+}
+
 // Consume and validate through the matching close of an open container.
 pub func skip_rest(input: Reader) -> std.result.Result<Bool, String> {
     let depth = len(input.state.frames);
@@ -306,6 +505,20 @@ pub func skip_rest(input: Reader) -> std.result.Result<Bool, String> {
         return ::Err("no open JSON container");
     }
     while len(input.state.frames) >= depth {
+        if skip_buffered(input.state) {
+            match carry(input.state) {
+                Err(reason) {
+                    var errors = input.state.errors;
+                    push(errors, reason);
+                    return ::Err(reason);
+                }
+                Ok(moved) {
+                    if moved {
+                        continue;
+                    }
+                }
+            }
+        }
         let item = next(input)?;
     }
     return ::Ok(true);

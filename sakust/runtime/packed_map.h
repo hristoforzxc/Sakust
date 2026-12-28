@@ -23,6 +23,6 @@ static sk_array *sk_packed_map(int64_t count) {
 
 static sk_string sk_packed_result(sk_array *array) {
     if (!array->length) return SK_LITERAL("");
-    sk_string view = {(const char *)array->data, array->length, &array->header};
+    sk_string view = {(const char *)array->data, array->length, {&array->header}};
     return view;
 }

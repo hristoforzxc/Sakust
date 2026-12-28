@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import threading
@@ -91,6 +92,42 @@ class ServerTests(unittest.TestCase):
         exe = self.root / 'test.exe'
         compilation.link(c, exe, 'native', ())
         return exe
+
+    @unittest.skipUnless(os.name == 'nt', 'MSVC executable')
+    def test_winsock_is_delay_loaded_and_first_connection_works(self):
+        # Read the x64 PE import directories with no external SDK utilities.
+        exe = self.build()
+        data = exe.read_bytes()
+        pe, = struct.unpack_from('<I', data, 0x3c)
+        self.assertEqual(data[pe:pe + 4], b'PE\0\0')
+        sections, = struct.unpack_from('<H', data, pe + 6)
+        size, = struct.unpack_from('<H', data, pe + 20)
+        header = pe + 24
+        self.assertEqual(struct.unpack_from('<H', data, header)[0], 0x20b)
+
+        def offset(rva):
+            for i in range(sections):
+                start, length, raw = struct.unpack_from('<III', data, header + size + 40 * i + 12)
+                if start <= rva < start + length:
+                    return raw + rva - start
+            self.fail(f'import outside section at {rva:#x}')
+
+        def imports(directory, stride, name_offset):
+            rva, length = struct.unpack_from('<II', data, header + 112 + 8 * directory)
+            if not rva:
+                return
+            start = offset(rva)
+            for entry in range(start, start + length, stride):
+                name, = struct.unpack_from('<I', data, entry + name_offset)
+                if not name:
+                    break
+                pos = offset(name)
+                yield data[pos:data.index(b'\0', pos)].lower()
+
+        self.assertNotIn(b'ws2_32.dll', imports(1, 20, 12))
+        self.assertIn(b'ws2_32.dll', imports(13, 32, 4))
+        with running(exe, '1', '4000') as url:
+            self.assertEqual(exchange(url, target='/ping')[:2], (200, b'GET /ping - '))
 
     def test_parallel_serve_finishes_another_request_during_a_partial_upload(self):
         exe = self.build('''

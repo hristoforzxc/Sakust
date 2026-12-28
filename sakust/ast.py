@@ -25,7 +25,12 @@ class StructField:
     name: str
     type_name: str | None  # Only a payload-free enum variant omits the type.
     span: Span
+    json_names: tuple[str, ...] = ()  # Canonical external name, then read aliases in priority order.
     resolved_type: str | None = field(default=None, init=False)
+
+    @property
+    def wire_names(self) -> tuple[str, ...]:
+        return self.json_names or (self.name,)
 
 
 @dataclass(slots=True)

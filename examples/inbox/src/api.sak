@@ -1,7 +1,6 @@
 import inbox.store;
 import inbox.telegram;
 import std.json;
-import std.json_stream;
 import std.result;
 import std.search;
 import std.server;
@@ -218,7 +217,7 @@ func upload(db: std.sqlite.Database, r: std.server.Request, path: String) -> std
                 return problem(400, "invalid account ID");
             }
         }
-        match inbox.telegram.load(db, std.json_stream.from_bytes(r.body, 1048576), owner) {
+        match inbox.telegram.load_bytes(db, r.body, owner) {
             Err(reason) {
                 if reason == "conflicting Telegram record" {
                     return problem(409, reason);

@@ -276,12 +276,17 @@ class TypeChecker:
             self.current_module_path = struct.module_path
             self.type_bindings = self._template_bindings(struct)
             field_names: set[str] = set()
+            wire_names: set[str] = set()
             for field in struct.fields:
                 if field.name in field_names:
                     if struct.is_enum:
                         self._fail(field.span, f"duplicate variant '{field.name}' in enum '{struct.name}'")
                     self._fail(field.span, f"field '{field.name}' is already declared in struct '{struct.name}'")
                 field_names.add(field.name)
+                for key in field.wire_names:
+                    if key in wire_names:
+                        self._fail(field.span, f"duplicate JSON field name {key!r} in struct '{struct.name}'")
+                    wire_names.add(key)
                 if field.type_name is None:
                     field.resolved_type = 'Unit'
                     continue
@@ -1147,7 +1152,12 @@ class TypeChecker:
         expression.resolved_name = expression.name
         if signature.declaration.type_parameters:
             self._ensure_type(return_type, expression.name_span)
-            if expression.resolved_module_path == ('std', 'json_record') and self.current_template is None:
+            stream_record = (expression.resolved_module_path == ('std', 'json_stream')
+                             and expression.name == 'read_record')
+            codec = expression.resolved_module_path == ('std', 'json_record')
+            # The stream performs its inspection inside the trusted module.
+            # Check visibility at its public boundary in the caller's scope.
+            if (stream_record or (codec and self.current_module_path != ('std', 'json_stream'))) and self.current_template is None:
                 # A codec cannot manufacture opaque handles or expose fields
                 # whose declared type is private to another module.
                 from .json_records import record_types
@@ -1353,7 +1363,7 @@ class TypeChecker:
                 local_db = operation == 'parallel_serve' and module == ('std', 'sqlite')
                 if operation == 'task_start' and key == (('std', 'task'), 'cancelled'):
                     continue
-                if module == ('std', 'fs') and name in ('open', 'read', 'line', 'close'):
+                if module == ('std', 'fs') and name in ('open', 'read', 'line', 'tell', 'seek', 'close'):
                     continue
                 if function.body is None and module not in WORKER_MODULES and not local_db:
                     callee = '.'.join((*module, name))

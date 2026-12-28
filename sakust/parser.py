@@ -163,10 +163,20 @@ class Parser:
             field_name = self._consume("IDENTIFIER", "expected a struct field name")
             self._consume("COLON", "expected ':' before the struct field type")
             field_type = self._parse_type()
+            names = []
+            # Contextual so existing fields, modules and locals named json
+            # keep working. Only literal names are part of a type's schema.
+            if self._check('IDENTIFIER') and self._peek().text == 'json':
+                self._advance()
+                self._consume('LEFT_PAREN', "expected '(' after json")
+                while True:
+                    names.append(self._consume('STRING', 'expected a JSON field name string').literal)
+                    if not self._match('COMMA'):
+                        break
+                self._consume('RIGHT_PAREN', "expected ')' after JSON field names")
             semicolon = self._consume("SEMICOLON", "expected ';' after the struct field")
-            fields.append(
-                ast.StructField(field_name.text, field_type, Span(field_name.span.start, semicolon.span.end))
-            )
+            fields.append(ast.StructField(field_name.text, field_type,
+                                          Span(field_name.span.start, semicolon.span.end), tuple(names)))
         closing = self._consume("RIGHT_BRACE", "expected '}' after the struct declaration")
         self._mark(closing, 'BLOCK_CLOSE')
         return ast.StructDecl(

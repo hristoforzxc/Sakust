@@ -183,6 +183,7 @@ class TakeBytesTests(unittest.TestCase):
 
     def test_native_results_are_independent_terminated_and_freed_on_errors(self):
         self.path.write_text('''
+            import std.fs;
             pub func convert(raw: Bytes, mode: Int) -> Bytes {
                 var a = byte_array(raw);
                 if mode == 1 { return slice(take_bytes(a), 1, len(raw)); }
@@ -226,7 +227,7 @@ int main(void) {
                 sakust_packet_buffer_free(&out);
                 sakust_packet_buffer_free(&out);
             }
-            if (meter_live != sizeof(raw) + 1 || sk_gc.live || sk_gc.objects) return 8;
+            if (meter_live != sizeof(raw) + 1 || sk_gc.live || sk_gc.untraced || sk_gc.objects) return 8;
         }
     }
     if (first.data[0] != 11 || first.data[2] != 255) return 9;
@@ -239,7 +240,7 @@ int main(void) {
     sakust_packet_buffer_free(&out);
     // The payload and two handles fit exactly. Growing for the terminator fails.
     if (sakust_packet_exact(HEAP_LIMIT - 2 * sizeof(sk_array), &out) != SAKUST_RUNTIME_ERROR) return 14;
-    if (out.data || out.length || meter_live || sk_gc.live) return 15;
+    if (out.data || out.length || meter_live || sk_gc.live || sk_gc.untraced) return 15;
     if (sakust_packet_convert(NULL, 0, 0, &out) || !out.data || *out.data || out.length) return 16;
     sakust_packet_buffer_free(&out);
     return meter_live ? 17 : 0;

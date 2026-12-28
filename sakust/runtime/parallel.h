@@ -22,7 +22,7 @@ static void sk_trace_range(const void *slot) {
 
 static void sk_run_range(sk_range *range) {
     sk_heap saved = sk_gc;
-    sk_heap empty = {NULL, NULL, 0, SK_GC_MIN_BYTES, 0};
+    sk_heap empty = SK_HEAP_INIT;
     sk_gc = empty;
     sk_in_worker = true;
 #ifdef SK_WORKER_FS
@@ -206,15 +206,7 @@ static sk_array *sk_parallel_map(const sk_array *input, int64_t workers, sk_tran
     // Re-home the complete traced graphs, including cycles and interior
     // views. No safe points until the array has been published to the caller.
     for (size_t i = 0; i < count; ++i) {
-        sk_header *h = parts[i].retained.objects;
-        while (h) {
-            sk_header *next = h->next;
-            h->worker_owned = false;
-            h->next = sk_gc.objects;
-            sk_gc.objects = h;
-            h = next;
-        }
-        sk_gc.live += parts[i].retained.live;
+        sk_adopt_heap(&parts[i].retained);
     }
     out->length = input->length;
     return out;

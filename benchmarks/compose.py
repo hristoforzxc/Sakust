@@ -1,0 +1,142 @@
+"""Build complete numbered transcripts, reversed quotes and binary frames."""
+
+from hashlib import sha256, shake_128
+from pathlib import Path
+import subprocess
+
+import byte_stream
+from history_scan import ROOT, emitted
+from process_sample import sample
+
+
+SAK = ROOT / 'examples/compose.sak'
+RUST = ROOT / 'benchmarks/compose/scan.rs'
+CPP = RUST.with_suffix('.cpp')
+PREVIOUS = 'Sakust a932530'
+PREVIOUS_C = '6608e38ac3064dc001571285a48409c318333869dc9520e877cbaa8329aebc33'
+PREVIOUS_METER = 'afa2eec6b3d4a4404952dbb4afb3abd37336569befbbfa76f414879394ea3e54'
+CASES = ('numbered', 'reverse', 'frames')
+REQUIRED = ('Sakust', 'Sakust incremental', 'Rust release', 'Rust checked', 'C++17')
+MAX = 8 * 1024 * 1024 + 13
+SMALL = 256 * 1024
+
+
+def generate(path, size):
+    # A variable-width, mixed-script chat transcript. Keep the requested byte
+    # length even if the last byte would cut an emoji or another UTF-8 scalar.
+    source = shake_128(b'Sakust transcript formatting v1').digest(size // 12 + 48)
+    labels = ('Inbox', '旅行', 'Семья', '📬', 'Équipe', 'Δοκιμή', 'Group chat', '開発')
+    stops = (b'\n', b'\r\n', b'\n', b'\r', b'\n', b'\n', b'\n', b'\r\n')
+    out = bytearray()
+    i = 0
+    while len(out) < size:
+        n = source[i]
+        if n:
+            out.extend(f'{i} {labels[n % len(labels)]}  '.encode())
+            out.extend(source[i:i + 8 + n % 55].hex().encode())
+        out.extend(stops[n % len(stops)])
+        i += 1
+    raw = bytes(out[:size]).decode('utf-8', 'ignore').encode().ljust(size, b'.')
+    path.write_bytes(raw)
+    return raw, sha256(raw).hexdigest()
+
+
+def oracle(raw, signature, key):
+    if key == 'frames':
+        data = bytearray()
+        for at in range(0, len(raw), 32):
+            piece = raw[at:at + 32]
+            data.extend(len(piece).to_bytes(2, 'little'))
+            data.extend(piece)
+        count, result = (len(raw) + 31) // 32, bytes(data)
+    else:
+        if b'\0' in raw:
+            raise ValueError('NUL in text')
+        raw.decode('utf-8')
+        items = raw.splitlines()
+        count = len(items)
+        if key == 'numbered':
+            result = b''.join(str(i).encode() + b'\t' + line + b'\n' for i, line in enumerate(items))
+        elif key == 'reverse':
+            result = b''.join(b'> ' + line + b'\n' for line in reversed(items))
+        else:
+            raise ValueError(key)
+    info = dict(rows=len(raw), bytes=len(raw), mode=key, records=count, output_bytes=len(result),
+                sha256=signature, output_sha256=sha256(result).hexdigest())
+    return info, result
+
+
+def check_inputs(commands, folder):
+    path = folder / 'edge.txt'
+    missing = folder / 'missing'
+    for raw in (b'', b'\r', b'\r\n\n\r\r\nx', 'hello 🌍\r\n東京\nпривет'.encode(),
+                b'x' * 31, b'y' * 32, b'z' * 33, b'\n' * 110, bytes(range(256)),
+                b'a\0b', b'\xed\xa0\x80', b'\xf4\x90\x80\x80', b'x\xc0\x80', b'\xdf'):
+        path.write_bytes(raw)
+        for key in CASES:
+            try:
+                _, expected = oracle(raw, sha256(raw).hexdigest(), key)
+            except ValueError:
+                expected = None
+            for name, cmd in commands.items():
+                args = [cmd, path, key, str(len(raw))]
+                if expected is not None:
+                    sample(args, expected)
+                else:
+                    p = subprocess.run(args, capture_output=True, timeout=15)
+                    if p.returncode != 1 or p.stdout:
+                        raise ValueError((name, key, raw[:32], 'bad text accepted'))
+                if path.read_bytes() != raw:
+                    raise ValueError((name, 'changed input'))
+    for args, status in (([], 2), ([path, 'bad', '1'], 2), ([path, 'frames'], 2),
+                         ([path, 'frames', '1', 'extra'], 2), ([path, 'frames', 'bad'], 2),
+                         ([path, 'frames', '16777217'], 2), ([path, 'frames', '0'], 1),
+                         ([path, 'frames', '2'], 1), ([missing, 'reverse', '0'], 1)):
+        for name, cmd in commands.items():
+            p = subprocess.run([cmd, *args], capture_output=True, timeout=15)
+            if p.returncode != status or p.stdout or path.read_bytes() != raw or missing.exists():
+                raise ValueError((name, 'error handling', args, p.returncode, p.stderr[:120]))
+
+
+def units(folder, baseline):
+    path = folder / 'generated.c'
+    emitted(ROOT, path, SAK)
+    current = path.read_text('ascii')
+    if current.count('sk_group_sizes sk_groups = sk_measure_groups(') != 2 or current.count('= sk_text_product(sk_count,') != 6:
+        raise ValueError('expected all three loops to reserve their final result')
+    code = {'Sakust': current, 'Sakust clang': current,
+            'Sakust incremental': '#define SK_NO_TEXT_LOOPS 1\n' + current}
+    if baseline:
+        if emitted(baseline.resolve(strict=True), path, SAK) != PREVIOUS_C:
+            raise ValueError('expected C generated by Sakust a932530 on the same source')
+        code[PREVIOUS] = path.read_text('ascii')
+    return code
+
+
+def check_heap(name, key, info, heap):
+    size, result = info['bytes'], info['output_bytes']
+    if heap['peak_bytes'] < size + result:
+        raise ValueError((name, key, 'missing source or result'))
+    if name == PREVIOUS:
+        if size > SMALL:
+            raise ValueError('the quadratic control uses a small transcript')
+        return
+    if name == 'Sakust incremental':
+        ceiling, requests = 9 * result, 100
+    else:
+        ceiling, requests = result, 24
+    if heap['requested_bytes'] > size + ceiling + 16384 or heap['calls'] > requests:
+        raise ValueError((name, key, 'excess allocation', heap))
+
+
+def suite():
+    return byte_stream.StreamSuite(
+        schema='compose/1', sources=(SAK, RUST, CPP, Path(__file__).resolve()),
+        required=REQUIRED, wide=(), previous=PREVIOUS, previous_c=PREVIOUS_C, previous_meter=PREVIOUS_METER,
+        cases=CASES, rust=RUST, cpp=CPP, units=units, generate=generate, oracle=oracle,
+        arguments=lambda key, info: (key, str(info['bytes'])), check_inputs=check_inputs, check_heap=check_heap,
+        max_bytes=MAX, max_baseline=SMALL, min_peak=1)
+
+
+if __name__ == '__main__':
+    byte_stream.main(suite(), __doc__)

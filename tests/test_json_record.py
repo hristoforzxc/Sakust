@@ -80,6 +80,151 @@ class JsonRecordTests(unittest.TestCase):
         self.assertEqual((r.returncode, r.stderr), (0, b''), r.stderr)
         return r.stdout.decode().split('\n')[:-1]
 
+    def test_json_names_priorities_nulls_and_escaped_unicode(self):
+        unit = self.unit('aliases', r'''
+            import std.json;
+            struct Wire<T> {
+                json: T json("display-name", "legacy", "older");
+                valid: Bool json("class");
+                comment: std.option.Option<String> json("\"Заметка\"\n", "note");
+                items: Array<Int> json("", "[]");
+            }
+            func main() {
+                var saved: Array<Wire<String>> = [];
+                while true {
+                    let line = try_read_line();
+                    if line.done { break; }
+                    match std.json_record.inspect<Wire<String>>(line.value) {
+                        Decoded(r) {
+                            push(saved, r);
+                            match std.json_record.encode(r) {
+                                Ok(s) { print(s); }
+                                Err(e) { assert(false, e); }
+                            }
+                        }
+                        Invalid(doc) { print("invalid"); }
+                        Other(other) { print("other"); }
+                    }
+                }
+                for row in saved { print(row.json); }
+            }
+        ''')
+        def doc(**fields):
+            return compact({'class': True, **fields})
+        extras = {'': [10, 11]}
+        primary = {'display-name': 'current'}
+        new = '"Заметка"\n'
+        rows = [
+            doc(**primary, legacy='old', older='oldest', **extras),
+            doc(older='oldest', legacy='old', **primary, **extras),
+            doc(older='oldest', legacy='old', note='yes', **extras),
+            doc(legacy='old', older='oldest', **{new: None, 'note': 'ignored'}, **extras),
+            doc(older='oldest', **{'[]': [1], '': [10, 11]}),
+            doc(legacy=None, **primary, **extras),
+            doc(**primary, legacy={'unused': [None, 'ok']}, **extras),
+            doc(legacy='old', **{'display-name': None}, **extras),
+            doc(json='local', **extras), doc(older='ok'),
+            doc(legacy='old', **extras)[:-1] + r',"leg\u0061cy":"again"}',
+            doc(**primary, **extras)[:-1] + ',"older":{"x":1,"x":2}}',
+            doc(**primary, **extras)[:-1] + ',"legacy":1,"legacy":2}',
+            doc(**primary, **extras) + '!'
+        ]
+        values = ['current', 'current', 'old', 'old', 'oldest', 'current', 'current']
+        expected = [compact({'display-name': value, 'class': True, new: 'yes' if i == 2 else None, **extras})
+                    for i, value in enumerate(values)] + ['other'] * 3 + ['invalid'] * 4 + values
+        for mode, flags in [('normal', ''), ('general', '#define SK_JSON_RECORD_NO_FAST 1\n')]:
+            with self.subTest(mode=mode):
+                exe = self.build(unit, 'aliases-' + mode, flags)
+                self.assertEqual(self.run_app([exe], rows), expected)
+
+    def test_aliased_records_keep_ordered_and_wide_readers_in_sync(self):
+        for n in (2, 63, 64):
+            names = ','.join(f'"key-{i}"' for i in range(n))
+            unit = self.unit(f'alias{n}', '''
+                struct Row { id: Int json(''' + names + '''); json: String json("return"); }
+                func main() {
+                    while true {
+                        let line = try_read_line();
+                        if line.done { break; }
+                        match std.json_record.decode<Row>(line.value) {
+                            Ok(r) { match std.json_record.encode(r) { Ok(s) { print(s); } Err(e) { print(e); } } }
+                            Err(e) { print("error"); }
+                        }
+                    }
+                }
+            ''')
+            docs = [compact({'key-0': 1, 'return': 'ok'}), compact({'return': 'ok', f'key-{n-1}': 1}),
+                    compact({f'key-{n-1}': 2, 'key-0': 1, 'return': 'ok'}), '{"return":"ok"}',
+                    '{"key-0":1,"key-0":2,"return":"ok"}']
+            self.assertEqual(self.run_app([self.build(unit, f'alias{n}')], docs), [docs[0]] * 3 + ['error'] * 2)
+
+    def test_json_mapping_is_contextual_and_rejects_ambiguous_names(self):
+        from sakust.formatter import format_source
+        from sakust.source import SourceFile
+        raw = 'struct Wire{json:Array<Int>json("id-num","number");}func main(){let json=1;print(json);}'
+        pretty = format_source(SourceFile('example.sak', raw))
+        self.assertIn('json: Array<Int> json("id-num", "number");', pretty)
+        self.assertEqual(format_source(SourceFile('example.sak', pretty)), pretty)
+        self.unit('contextual', pretty)
+        for spec, reason in [
+            ('a: Int json("b"); b: Int;', 'duplicate JSON field name'),
+            ('a: Int; b: Int json("bb", "a");', 'duplicate JSON field name'),
+            ('a: Int json("x", "x");', 'duplicate JSON field name'),
+            ('a: Int json();', 'expected a JSON field name string'),
+            ('a: Int json(1);', 'expected a JSON field name string'),
+            ('a: Int json(f"a");', 'expected a JSON field name string'),
+        ]:
+            with self.subTest(spec=spec), self.assertRaisesRegex(CompileError, reason):
+                self.unit('bad_wire', 'struct Wire<T> { ' + spec + ' } func main() {}')
+
+    def test_exact_number_roundtrip_and_constructor_validation(self):
+        unit = self.unit('numbers', '''
+            struct Sample {
+                amount: std.json_record.Number;
+                id: std.json_record.Either<String, std.json_record.Number>;
+                scale: std.option.Option<std.json_record.Number>;
+            }
+            func main() {
+                var saved: Array<Sample> = [];
+                while true {
+                    let line = try_read_line();
+                    if line.done { break; }
+                    assert(line.ok, line.error);
+                    match std.json_record.decode<Sample>(line.value) {
+                        Ok(s) { push(saved, s); }
+                        Err(e) { print(e); }
+                    }
+                }
+                for item in saved {
+                    match std.json_record.encode(item) { Ok(s) { print(s); } Err(e) { print(e); } }
+                    match std.json_record.decode<std.json_record.Number>(item.amount.raw) {
+                        Ok(n) { print(n.raw); }
+                        Err(e) { print(e); }
+                    }
+                }
+                for raw in ["", " 1", "1 ", "01", "-01", ".5", "3.", "2e", "+3", "1,2", "null", "1]", "NaN", "∞"] {
+                    let n = std.json_record.Number { raw: raw };
+                    match std.json_record.encode([n]) { Ok(s) { print(s); } Err(e) { print(e); } }
+                }
+            }
+        ''')
+        numbers = ['0', '-0', '42.00000', '1E-003', '-3.14e+20000', '9' * 6000]
+        docs = ['{"amount":' + n + ',"id":' + ('"0005"' if i % 2 else n) + ',"scale":-0.0}'
+                for i, n in enumerate(numbers)]
+        expected = ['field "amount": expected number, got string', 'field "amount": expected number, got object']
+        expected.extend(x for pair in zip(docs, numbers) for x in pair)
+        expected.extend(['index 0: invalid JSON number'] * 14)
+        docs += ['{"amount":"9","id":1}', '{"amount":{"raw":"2"},"id":1}']
+        for flags in ('', '#define SK_JSON_RECORD_NO_FAST 1\n'):
+            exe = self.build(unit, 'raw-numbers' + str(len(flags)), flags)
+            self.assertEqual(self.run_app([exe], docs), expected)
+        with self.assertRaisesRegex(CompileError, 'both accept number'):
+            self.unit('ambiguous', '''
+                func main() {
+                    let n = std.json_record.decode<std.json_record.Either<std.json_record.Number, Int>>("1");
+                }
+            ''')
+
     def test_numerics_unicode_escapes_and_views_retained_across_collections(self):
         rng = random.Random(2026)
         docs, values = [], []
@@ -353,7 +498,7 @@ class JsonRecordTests(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn(b'live=0', p.stderr)
             return int(p.stderr.split(b'calls=')[1].split()[0])
-        for mode, expected in [('plain', 0), ('reversed', 0), ('escaped', 1), ('encode', 1), ('arrays', 7)]:
+        for mode, expected in [('plain', 0), ('reversed', 0), ('escaped', 1), ('encode', 1), ('arrays', 3)]:
             with self.subTest(mode=mode):
                 self.assertEqual(calls(501, mode) - calls(1, mode), 500 * expected)
 

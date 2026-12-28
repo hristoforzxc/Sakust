@@ -119,14 +119,7 @@ static void sk_task_finish(sk_job *job, void *output) {
         // No safe point between removing the input root and publishing the
         // caller's typed result. Re-home the entire retained graph exactly once.
         memcpy(output, job->output, job->size);
-        for (sk_header *h = job->retained.objects; h;) {
-            sk_header *next = h->next;
-            h->worker_owned = false;
-            h->next = sk_gc.objects;
-            sk_gc.objects = h;
-            h = next;
-        }
-        sk_gc.live += job->retained.live;
+        sk_adopt_heap(&job->retained);
     } else {
         sk_heap saved = sk_gc;
         sk_gc = job->retained;

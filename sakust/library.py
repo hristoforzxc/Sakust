@@ -245,7 +245,7 @@ class Library:
                     ])
                     if t == 'String':
                         lines.extend([
-                            f'    if (memchr(p{i}, 0, len{i}) || !sk_valid_utf8(p{i}, len{i}))',
+                            f'    if (!sk_valid_text(p{i}, len{i}))',
                             f'        return sk_lib_invalid("expected UTF-8 without NUL at argument {i + 1}");',
                         ])
                     if persist:

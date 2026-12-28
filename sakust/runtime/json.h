@@ -4,27 +4,53 @@
 #if (defined(__SSE2__) || defined(_M_X64)) && !defined(SK_JSON_SCALAR)
 #include <emmintrin.h>
 #define SK_JSON_VECTOR 1
+typedef __m128i sk_json_block;
+SK_INLINE sk_json_block sk_json_load16(const char *s) {
+    return _mm_loadu_si128((const __m128i *)s);
+}
+SK_INLINE void sk_json_store16(char *s, sk_json_block v) {
+    _mm_storeu_si128((__m128i *)s, v);
+}
+SK_INLINE unsigned sk_json_stop_mask(sk_json_block v, bool escapes) {
+    __m128i stop = _mm_cmpeq_epi8(v, _mm_set1_epi8('"'));
+    if (escapes) stop = _mm_or_si128(stop, _mm_cmpeq_epi8(v, _mm_set1_epi8('\\')));
+    __m128i control = _mm_cmpeq_epi8(v, _mm_min_epu8(v, _mm_set1_epi8(31)));
+    return (unsigned)_mm_movemask_epi8(_mm_or_si128(stop, control));
+}
+#elif defined(SK_TEXT_NEON) && !defined(SK_JSON_SCALAR)
+#define SK_JSON_VECTOR 1
+typedef uint8x16_t sk_json_block;
+SK_INLINE sk_json_block sk_json_load16(const char *s) {
+    return vld1q_u8((const uint8_t *)s);
+}
+SK_INLINE void sk_json_store16(char *s, sk_json_block v) {
+    vst1q_u8((uint8_t *)s, v);
+}
+SK_INLINE unsigned sk_json_stop_mask(sk_json_block v, bool escapes) {
+    uint8x16_t stop = vorrq_u8(vceqq_u8(v, vdupq_n_u8('"')), vcltq_u8(v, vdupq_n_u8(32)));
+    if (escapes) stop = vorrq_u8(stop, vceqq_u8(v, vdupq_n_u8('\\')));
+    return sk_text_bits(stop);
+}
+#endif
+
+#ifdef SK_JSON_VECTOR
+SK_INLINE unsigned sk_json_ctz(unsigned m) {
+#ifdef _MSC_VER
+    unsigned long bit;
+    _BitScanForward(&bit, m);
+    return (unsigned)bit;
+#else
+    return (unsigned)__builtin_ctz(m);
+#endif
+}
 #endif
 
 // First quote, backslash, unescaped control or end of input.
 SK_INLINE size_t sk_json_run(sk_string s, size_t i) {
 #ifdef SK_JSON_VECTOR
-    const __m128i quote = _mm_set1_epi8('"'), slash = _mm_set1_epi8('\\');
-    const __m128i last_control = _mm_set1_epi8(31);
     while (s.length - i >= 16) {
-        __m128i v = _mm_loadu_si128((const __m128i *)(s.data + i));
-        __m128i punctuation = _mm_or_si128(_mm_cmpeq_epi8(v, quote), _mm_cmpeq_epi8(v, slash));
-        __m128i control = _mm_cmpeq_epi8(v, _mm_min_epu8(v, last_control));
-        unsigned mask = (unsigned)_mm_movemask_epi8(_mm_or_si128(punctuation, control));
-        if (mask) {
-#ifdef _MSC_VER
-            unsigned long bit;
-            _BitScanForward(&bit, mask);
-            return i + bit;
-#else
-            return i + (unsigned)__builtin_ctz(mask);
-#endif
-        }
+        unsigned mask = sk_json_stop_mask(sk_json_load16(s.data + i), true);
+        if (mask) return i + sk_json_ctz(mask);
         i += 16;
     }
 #endif
@@ -36,16 +62,20 @@ SK_INLINE size_t sk_json_run(sk_string s, size_t i) {
     return i;
 }
 
-static int sk_json_hex4(sk_string s, size_t at) {
+// ASCII hex digits plus one. Every other byte maps to zero.
+static const unsigned char sk_json_hex[256] = {
+    ['0']=1, ['1']=2, ['2']=3, ['3']=4, ['4']=5, ['5']=6, ['6']=7, ['7']=8, ['8']=9, ['9']=10,
+    ['a']=11, ['b']=12, ['c']=13, ['d']=14, ['e']=15, ['f']=16,
+    ['A']=11, ['B']=12, ['C']=13, ['D']=14, ['E']=15, ['F']=16
+};
+
+SK_INLINE int sk_json_hex4(sk_string s, size_t at) {
     if (s.length - at < 4) return -1;
-    int n = 0;
-    for (size_t i = 0; i < 4; ++i) {
-        unsigned c = (unsigned char)s.data[at + i];
-        if (c - '0' <= 9) n = 16 * n + (int)(c - '0');
-        else if ((c | 32u) - 'a' <= 5) n = 16 * n + (int)((c | 32u) - 'a') + 10;
-        else return -1;
-    }
-    return n;
+    const unsigned char *p = (const unsigned char *)s.data + at;
+    unsigned a = sk_json_hex[p[0]] - 1u, b = sk_json_hex[p[1]] - 1u;
+    unsigned c = sk_json_hex[p[2]] - 1u, d = sk_json_hex[p[3]] - 1u;
+    if ((a | b | c | d) > 15) return -1;
+    return (int)((a << 12) | (b << 8) | (c << 4) | d);
 }
 
 static sk_json_Token sk_json_bad(size_t at, sk_string error) {
@@ -53,24 +83,24 @@ static sk_json_Token sk_json_bad(size_t at, sk_string error) {
     return token;
 }
 
+// Index by the unsigned byte after a backslash. A zero requires the
+// complete Unicode and error path, shared by all JSON consumers.
+static const unsigned char sk_json_short_escape[256] = {
+    ['"'] = '"', ['/'] = '/', ['\\'] = '\\', ['b'] = '\b',
+    ['f'] = '\f', ['n'] = '\n', ['r'] = '\r', ['t'] = '\t'
+};
+
+SK_INLINE unsigned char sk_json_escape_byte(sk_string s, size_t i) {
+    return s.length - i > 1 ? sk_json_short_escape[(unsigned char)s.data[i + 1]] : 0;
+}
+
 // The input cursor points at a backslash. Zero signals an error because a
 // Sakust string cannot contain NUL. Both reading modes report the same byte.
-static uint32_t sk_json_decode(sk_string s, size_t *cursor, sk_json_Token *error) {
+static uint32_t sk_json_decode_long(sk_string s, size_t *cursor, sk_json_Token *error) {
     size_t slash = *cursor, i = slash + 1;
 #define SK_JSON_FAIL(at, message) do { *error = sk_json_bad(at, SK_LITERAL(message)); return 0; } while (0)
     if (i == s.length) SK_JSON_FAIL(slash, "invalid escape sequence");
-    char c = s.data[i++];
-    *cursor = i;
-    switch (c) {
-    case '"': case '\\': case '/': return (unsigned)c;
-    case 'b': return '\b';
-    case 'f': return '\f';
-    case 'n': return '\n';
-    case 'r': return '\r';
-    case 't': return '\t';
-    case 'u': break;
-    default: SK_JSON_FAIL(slash, "invalid escape sequence");
-    }
+    if (s.data[i++] != 'u') SK_JSON_FAIL(slash, "invalid escape sequence");
     int high = sk_json_hex4(s, i);
     if (high < 0) SK_JSON_FAIL(slash, "invalid Unicode escape");
     if (!high) SK_JSON_FAIL(slash, "NUL cannot be represented in a Sakust string");
@@ -89,19 +119,47 @@ static uint32_t sk_json_decode(sk_string s, size_t *cursor, sk_json_Token *error
     return cp;
 }
 
+// The next escape can overwrite speculative bytes in the unused suffix.
+// Neither the vector load nor the store may cross its own region's end.
+SK_INLINE size_t sk_json_copy_run(sk_string s, size_t i, char *dst, size_t room) {
+#ifdef SK_JSON_VECTOR
+    while (s.length - i >= 16 && room >= 16) {
+        sk_json_block v = sk_json_load16(s.data + i);
+        sk_json_store16(dst, v);
+        unsigned mask = sk_json_stop_mask(v, true);
+        if (mask) return i + sk_json_ctz(mask);
+        i += 16;
+        dst += 16;
+        room -= 16;
+    }
+#else
+    (void)room;
+#endif
+    size_t end = sk_json_run(s, i);
+    if (end > i) memcpy(dst, s.data + i, end - i);
+    return end;
+}
+
 // Unescaping never expands the input. The caller owns the destination until
 // it has checked the closing quote and can publish the complete string.
-static sk_json_Token sk_json_unescape_into(sk_string s, size_t begin, size_t first, char *dst) {
+static sk_json_Token sk_json_unescape_into(sk_string s, size_t begin, size_t first,
+                                             char *dst, size_t capacity) {
     size_t n = first - begin;
     if (n) memcpy(dst, s.data + begin, n);
     size_t i = first;
     while (i < s.length && s.data[i] == '\\') {
-        sk_json_Token error;
-        uint32_t cp = sk_json_decode(s, &i, &error);
-        if (!cp) return error;
-        n += sk_encode_scalar(dst + n, cp);
-        size_t next = sk_json_run(s, i);
-        if (next > i) memcpy(dst + n, s.data + i, next - i);
+        unsigned char byte = sk_json_escape_byte(s, i);
+        if (byte) {
+            dst[n++] = (char)byte;
+            i += 2;
+        } else {
+            sk_json_Token error;
+            uint32_t cp = sk_json_decode_long(s, &i, &error);
+            if (!cp) return error;
+            n += sk_encode_scalar(dst + n, cp);
+        }
+        if (i < s.length && s.data[i] == '\\') continue;
+        size_t next = sk_json_copy_run(s, i, dst + n, capacity - n);
         n += next - i;
         i = next;
     }
@@ -113,22 +171,58 @@ static sk_json_Token sk_json_unescape_into(sk_string s, size_t begin, size_t fir
     return token;
 }
 
-// Only strings with escapes need storage. Find the closing delimiter first,
-// bounding the allocation by the raw token rather than the rest of the file.
+#ifdef SK_JSON_VECTOR
+// Locate a delimiter from any position inside a string, with no pending
+// escape. At a block boundary the caller resumes with the slash parity.
+static size_t sk_json_string_stop(sk_string s, size_t first) {
+    // A quote closes the token exactly when the preceding backslash run
+    // has even length. The decoder still validates the escape spellings.
+    size_t at = first;
+    while (s.length - at >= 16) {
+        unsigned mask = sk_json_stop_mask(sk_json_load16(s.data + at), false);
+        while (mask) {
+            size_t pos = at + sk_json_ctz(mask), cursor = pos;
+            while (cursor > first && s.data[cursor - 1] == '\\') --cursor;
+            if (!((pos - cursor) & 1)) return pos;
+            mask &= mask - 1;
+        }
+        at += 16;
+    }
+    while (at < s.length) {
+        if (s.data[at] == '"' || (unsigned char)s.data[at] < 32) {
+            size_t cursor = at;
+            while (cursor > first && s.data[cursor - 1] == '\\') --cursor;
+            if (!((at - cursor) & 1)) break;
+        }
+        ++at;
+    }
+    return at;
+}
+#endif
+
+// Only strings with escapes need storage. Bound the allocation by the
+// raw token, even when there are many more strings in this document.
 static size_t sk_json_escape_bound(sk_string s, size_t begin, size_t first) {
+#ifdef SK_JSON_VECTOR
+    return sk_json_string_stop(s, first) - begin;
+#else
     size_t end = first;
     while (end < s.length && s.data[end] == '\\' && s.length - end >= 2)
         end = sk_json_run(s, end + 2);
     return end - begin;
+#endif
 }
 
-static sk_json_Token sk_json_unescape(sk_string s, size_t begin, size_t first) {
-    size_t capacity = sk_json_escape_bound(s, begin, first);
+static sk_json_Token sk_json_unescape_bounded(sk_string s, size_t begin, size_t first, size_t capacity) {
     sk_buffer *b = sk_text_buffer(capacity);
-    sk_json_Token token = sk_json_unescape_into(s, begin, first, b->data);
+    sk_json_Token token = sk_json_unescape_into(s, begin, first, b->data, capacity);
     if (token.sk_f_error.length) free(b);
     else token.sk_f_data = sk_publish(b, token.sk_f_data.length, capacity);
     return token;
+}
+
+static sk_json_Token sk_json_unescape(sk_string s, size_t begin, size_t first) {
+    return sk_json_unescape_bounded(s, begin, first, sk_json_escape_bound(s, begin, first));
 }
 
 SK_INLINE sk_json_Token sk_json_quoted(sk_string s, int64_t start) {
@@ -438,7 +532,10 @@ SK_INLINE void sk_json_drop_temps(sk_header *head) {
     while (sk_gc.objects != head) {
         sk_header *h = sk_gc.objects;
         sk_gc.objects = h->next;
-        sk_release_object(h, false);
+        // Record rollback also comes through here. Pages allocated since
+        // its checkpoint have no published slots. Return only these pages
+        // to the reader, never a temporary text buffer as a file window.
+        sk_release_object(h, h->kind == SK_STRING_PAGE);
     }
 }
 
@@ -467,19 +564,46 @@ SK_INLINE bool sk_json_unique(sk_json_keys *keys, size_t count, sk_string name) 
     return true;
 }
 
-// A string value that is not a key never needs a decoded copy. Check every
-// escape now, keeping only the source span. Only escaped slashes and Unicode
-// escapes can have a different spelling in the compact output.
+SK_INLINE bool sk_json_skip_escape(sk_json_cursor *p, sk_string s, size_t *i) {
+    unsigned char byte = sk_json_escape_byte(s, *i);
+    if (byte) {
+        if (byte == '/') p->rewrite = true;
+        *i += 2;
+    } else {
+        sk_json_Token error;
+        if (!sk_json_decode_long(s, i, &error))
+            return sk_json_reject(p, (size_t)error.sk_f_next, error.sk_f_error, false);
+        p->rewrite = true;
+    }
+    return true;
+}
+
+// An unselected string needs validation but no copy. Process all stops
+// in a vector before loading the next one. An escape consumes at most 12
+// bytes, so even an escape at byte 15 shifts the 32-bit mask by at most 27.
 static bool sk_json_string_tail(sk_json_cursor *p, size_t i) {
     sk_string s = p->source;
-    while (i < s.length && s.data[i] == '\\') {
-        sk_json_Token error;
+#ifdef SK_JSON_VECTOR
+    while (s.length - i >= 16) {
         size_t start = i;
-        if (!sk_json_decode(s, &i, &error))
-            return sk_json_reject(p, (size_t)error.sk_f_next, error.sk_f_error, false);
-        if (s.data[start + 1] == '/' || s.data[start + 1] == 'u') p->rewrite = true;
+        unsigned mask = sk_json_stop_mask(sk_json_load16(s.data + start), true);
+        while (mask) {
+            i = start + sk_json_ctz(mask);
+            if (s.data[i] != '\\') goto stop;
+            if (!sk_json_skip_escape(p, s, &i)) return false;
+            mask &= ~0u << (i - start);
+        }
+        if (i < start + 16) i = start + 16;
+    }
+    i = sk_json_run(s, i);
+#endif
+    while (i < s.length && s.data[i] == '\\') {
+        if (!sk_json_skip_escape(p, s, &i)) return false;
         i = sk_json_run(s, i);
     }
+#ifdef SK_JSON_VECTOR
+stop:
+#endif
     if (i == s.length) return sk_json_reject(p, i, SK_LITERAL("unterminated string"), false);
     if (s.data[i] != '"') return sk_json_reject(p, i, SK_LITERAL("unescaped control character"), false);
     p->at = i + 1;
@@ -696,7 +820,9 @@ static sk_string sk_json_compact_span(sk_string s) {
             i = end;
             if (s.data[i] == '"') { *out++ = '"'; ++i; break; }
             sk_json_Token error;
-            uint32_t cp = sk_json_decode(s, &i, &error);
+            uint32_t cp = sk_json_escape_byte(s, i);
+            if (cp) i += 2;
+            else cp = sk_json_decode_long(s, &i, &error);
             if (cp < 32 || cp == '"' || cp == '\\') out = sk_json_encode_escape(out, (char)cp);
             else out += sk_encode_scalar(out, cp);
         }
