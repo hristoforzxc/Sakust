@@ -287,6 +287,26 @@ mark { background: var(--accent); color: var(--bg); border-radius: .15rem }
 .measure-track span { display: block; background: var(--muted); height: 100%; border-radius: inherit }
 #measure-rows li.minimum { font-weight: 650; color: var(--mint) }
 #measure-rows li.minimum .measure-track span { background: currentColor }
+#measure-pair { margin: 1rem 0; border-block: 1px solid var(--line) }
+#measure-pair summary { padding: .85rem 0; font-weight: 600 }
+#measure-pair table { margin-top: .8rem; font-variant-numeric: tabular-nums; font-size: .875rem }
+#measure-pair :is(th, td) { min-width: 0; text-align: right; padding: .47rem .3rem; white-space: nowrap }
+#measure-pair th:first-child { text-align: left; padding-left: 0; white-space: normal }
+#measure-pair tbody th { font-weight: 400; border-top: 1px solid var(--line) }
+#measure-pair td:last-child { padding-right: 0; font-weight: 600 }
+#measure-pair td[data-change="lower"] { color: var(--mint) }
+#measure-pair td[data-change="higher"] { color: var(--accent) }
+#measure-pair #measure-difference { margin: .48rem 0 .95rem }
+@container (max-width: 34rem) {
+    #measure-pair :is(thead, tbody) { display: block }
+    #measure-pair tr { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: .35rem }
+    #measure-pair tr > :first-child { grid-column: 1/-1 }
+    #measure-pair thead th:first-child { position: absolute; clip-path: inset(50%) }
+    #measure-pair :is(th, td) { padding-inline: 0; white-space: normal; overflow-wrap: anywhere }
+    #measure-pair tbody th { padding-bottom: 0; font-weight: 600; color: var(--muted) }
+    #measure-pair td { border: 0; padding-top: .2rem }
+    #measure-pair tr > :nth-child(2) { text-align: left }
+}
 @container (max-width: 34rem) {
     #measure-rows li { grid-template-columns: 1fr auto; gap: .3rem .5rem; margin-block: .9rem }
     .measure-track { order: 3; grid-column: 1/-1 }

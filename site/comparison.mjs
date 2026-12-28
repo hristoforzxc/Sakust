@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
-import { esc, repository } from './views.mjs';
+import { esc, icon, repository } from './views.mjs';
 
 const batches = {
     one: '64 чата, 65 536 × 1', large: '32 768 чатов, 1 024 × 1',
@@ -12,6 +12,15 @@ const batches = {
 const suites = {
     events: ['События', {notifications: 'Уведомления', reconnect: 'Переподключение', 'many chats': '32 768 чатов'}],
     inbox: ['Архив сообщений', {backup: 'Экспорт в JSON Lines', restore: 'Восстановление в новую базу', replay: 'Повторный импорт'}],
+    telegram: ['Импорт Telegram Desktop', {
+        import: 'Смешанные · первый импорт', replay: 'Смешанные · повторный импорт',
+        'short-import': 'Короткие · первый импорт', 'short-replay': 'Короткие · повторный импорт',
+        'long-import': 'Длинные · первый импорт', 'long-replay': 'Длинные · повторный импорт',
+    }],
+    compose: ['Сборка результата', {numbered: 'Нумерация строк', reverse: 'Строки в обратном порядке', frames: 'Бинарные блоки'}],
+    views: ['Сохранение срезов', {
+        none: 'Только чтение', sparse: 'До 24 байт из блока', page: 'До 4 КиБ из блока', dense: 'До 60 КиБ из блока',
+    }],
     history: ['Поиск', {short: 'Короткие сообщения', international: 'Unicode', long: 'Длинные сообщения', absent: 'Нет совпадений'}],
     transform: ['Преобразование байтов', {
         lower: 'Строчные буквы ASCII', square: 'Квадрат с делением на 255',
@@ -33,6 +42,7 @@ export function comparison(markdown, downloads) {
     const reports = {}, compressed = {};
     let options = '';
     for (const [suite, [title, cases]] of Object.entries(suites)) {
+        if (manifest.suites && !manifest.suites.includes(suite)) continue;
         options += `<option value="${suite}">${esc(title)}</option>`;
         for (const os of ['linux', 'windows']) {
             const id = suite + '-' + os;
@@ -58,11 +68,15 @@ export function comparison(markdown, downloads) {
                     if (metrics.some(n => n !== null && (!Number.isFinite(n) || n < 0))) throw Error('Invalid measurement ' + file);
                     return [name, ...metrics];
                 });
-                series[key] = {label: cases[key], count: input.rows, rows};
+                series[key] = {label: cases[key], count: input.rows, rows,
+                    saved: input.saved_bytes, records: input.records, fileBytes: input.bytes};
             }
-            const sqlite = suite === 'inbox' ? data.builds.Sakust.sqlite.split(' ')[0] : undefined;
+            const sqlite = ['inbox', 'telegram'].includes(suite) ? data.builds.Sakust.sqlite.split(' ')[0] : undefined;
             reports[id] = {cpu: data.cpu, runs: data.runs, sqlite, series};
         }
+    }
+    if (Object.keys(compressed).length !== Object.keys(manifest.sha256).length) {
+        throw Error('The chart must cover every report in the cited series');
     }
     return `<section id="measure" hidden data-reports="${esc(JSON.stringify(reports))}" aria-labelledby="measure-title">
         <header><h2 id="measure-title">Сравнить программы</h2><a href="${repository}/actions/runs/${manifest.run}">Серия ${revision}</a></header>
@@ -81,6 +95,18 @@ export function comparison(markdown, downloads) {
         <p id="measure-info" role="status"></p>
         <ol id="measure-rows" aria-label="Результаты по возрастанию"></ol>
         <p id="measure-note"></p>
+        <details id="measure-pair">
+            <summary>Сравнить две программы по всем общим метрикам ${icon('more')}</summary>
+            <div class="measure-options">
+                <label>Программа А<select id="measure-first"></select></label>
+                <label>Программа Б<select id="measure-second"></select></label>
+            </div>
+            <table aria-label="Результаты двух программ" aria-describedby="measure-difference">
+                <thead><tr><th scope="col">Метрика</th><th scope="col">А</th><th scope="col">Б</th><th scope="col">Разница</th></tr></thead>
+                <tbody id="measure-values"></tbody>
+            </table>
+            <p id="measure-difference">Разница показывает, на сколько процентов показатель А выше или ниже Б. При нулевом значении Б процент не определён.</p>
+        </details>
         <div class="measure-links">
             <a id="measure-file" download>Скачать замеры (JSON)</a>
             <a id="measure-json" data-base="${repository}/blob/main/benchmarks/results/${revision}/">Открыть на GitHub</a>

@@ -174,6 +174,105 @@ def comparison(page, url):
         return result;
     }''')
     assert actual == expected and len(expected) > 100, sorted(set(actual) ^ set(expected))
+    # The optional comparison keeps its pair in the shared URL. Derive all
+    # common values from the reports, including zero counts and absent peaks.
+    page.goto(url + 'comparison.html?suite=history&input=short&os=linux&metric=1&a=Sakust&b=Rust+memchr#measure')
+    pair = page.locator('#measure-pair')
+    expect(pair).to_have_attribute('open', '')
+    expect(page.locator('#measure-first')).to_have_value('Sakust')
+    expect(page.locator('#measure-second')).to_have_value('Rust memchr')
+    pairs = chart.evaluate(r'''root => {
+        const [family, task, os, metric, a, b] = root.querySelectorAll('select');
+        function choose(select, name) {
+            select.value = name;
+            select.dispatchEvent(new Event('change', {bubbles: true}));
+        }
+        const values = {};
+        for (const suite of family.options) {
+            choose(family, suite.value);
+            for (const item of task.options) for (const host of os.options) {
+                choose(task, item.value);
+                choose(os, host.value);
+                const names = Array.from(a.options, o => o.value);
+                if (names.length < 2) throw Error('No pair');
+                choose(a, names[0]);
+                for (const name of names.slice(1)) {
+                    choose(b, name);
+                    const id = [family.value, task.value, os.value].join('/');
+                    const params = new URL(root.querySelector('#measure-link').href).searchParams;
+                    if (params.get('a') !== names[0] || params.get('b') !== name || a.value !== names[0]) throw Error(id);
+                    const fields = {};
+                    for (const row of root.querySelectorAll('#measure-values tr')) {
+                        const [, left, right, change] = row.cells;
+                        const x = +left.dataset.value, y = +right.dataset.value;
+                        fields[row.dataset.metric] = [x, y];
+                        if (change.dataset.change !== (x < y ? 'lower' : x > y ? 'higher' : 'same')) throw Error(id);
+                        if (!y) {
+                            if (change.textContent !== '—') throw Error('Zero denominator ' + id);
+                        } else {
+                            const percent = (x - y) * 100 / y;
+                            const raw = change.textContent.replace(/[\s%]/g, '').replace(',', '.').replace('−', '-');
+                            if (raw.includes('<')) {
+                                if (Math.abs(percent) >= .005 || (percent < 0) !== raw.startsWith('-')) throw Error(raw);
+                            } else if (!Number.isFinite(+raw) || Math.abs(+raw - percent) > .00501) throw Error(raw);
+                        }
+                    }
+                    values[id + '/' + name] = [names[0], fields];
+                }
+            }
+        }
+        return values;
+    }''')
+    for entry, (a, fields) in pairs.items():
+        key, b = entry.rsplit('/', 1)
+        common = {}
+        for metric in range(1, 9):
+            values = dict(expected.get(f'{key}/{metric}', []))
+            if a in values and b in values:
+                common[str(metric)] = [values[a], values[b]]
+        assert fields == common and '1' in fields, entry
+    a, b = (page.locator('#measure-' + side) for side in ('first', 'second'))
+    left, right = a.input_value(), b.input_value()
+    a.select_option(right)
+    expect(b).to_have_value(left)
+    page.locator('#measure-link').click()
+    expect(page.locator('#measure-first')).to_have_value(right)
+    expect(page.locator('#measure-second')).to_have_value(left)
+    expect(pair).to_have_attribute('open', '')
+    for width in (320, 768, 1366):
+        fit(page, width)
+        assert pair.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    pair.locator('summary').click()
+    expect(page.locator('#measure-link')).not_to_have_attribute('href', re.compile(r'.*&a='))
+    print(f'PASS {len(pairs)} program pairs, common metrics, relative differences and shared URLs')
+    if 'telegram-windows.json' in embedded:
+        page.goto(url + 'comparison.html?suite=telegram&input=long-replay&os=windows&metric=3&a=Sakust&b=Rust+slice#measure')
+        expect(page.locator('#measure-suite')).to_have_value('telegram')
+        expect(page.locator('#measure-case')).to_have_value('long-replay')
+        expect(page.locator('#measure-info')).to_contain_text('Сообщений')
+        expect(page.locator('#measure-info')).to_contain_text('Размер JSON')
+        expect(page.locator('#measure-info')).to_contain_text('SQLite')
+        expect(page.locator('#measure-note')).to_contain_text('Синтетический экспорт')
+        expect(page.locator('#measure-second')).to_have_value('Rust slice')
+        expect(chart.locator('li')).to_have_count(3)
+        page.select_option('#measure-metric', '4')
+        expect(chart.locator('li')).to_have_count(1)
+        expect(page.locator('#measure-note')).to_contain_text('Внутренние выделения SQLite')
+        page.select_option('#measure-suite', 'views')
+        page.select_option('#measure-case', 'dense')
+        expect(page.locator('#measure-info')).to_contain_text('Сохранено')
+        expect(page.locator('#measure-note')).to_contain_text('Sakust keep')
+        page.select_option('#measure-suite', 'compose')
+        page.select_option('#measure-case', 'frames')
+        page.select_option('#measure-os', 'linux')
+        page.select_option('#measure-metric', '1')
+        expect(page.locator('#measure-note')).to_contain_text('Sakust incremental')
+        expect(page.locator('#measure-info')).to_contain_text('Записей')
+        expect(chart.locator('li[data-program="Rattle"]')).to_have_count(1)
+        expect(page.locator('#measure-file')).to_have_attribute('href', 'reports/compose-linux.json')
+        for width in (320, 768):
+            fit(page, width)
+            assert chart.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
     page.goto(url + 'comparison.html?suite=inbox&input=replay&os=windows&metric=7#measure')
     expect(page.locator('#measure-suite')).to_have_value('inbox')
     expect(page.locator('#measure-case')).to_have_value('replay')

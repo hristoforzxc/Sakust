@@ -44,7 +44,73 @@
         function setOption(select, value) {
             if ([...select.options].some(item => item.value === value)) select.value = value;
         }
-        function updateChart() {
+        const pair = $('#measure-pair'), first = $('#measure-first'), second = $('#measure-second');
+        const pairBody = $('#measure-values');
+        const pct = new Intl.NumberFormat('ru-RU', {style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero'});
+        const labels = {1: 'Время, мс', 2: 'Время p95, мс', 3: 'Пик памяти, КиБ', 7: 'Время CPU, мс',
+            8: 'Пик commit, КиБ', 4: 'Пик кучи, Б', 5: 'Сумма запросов, Б', 6: 'Число запросов'};
+        function programLabel(name) {
+            return name === 'Sakust' ? (platform.value === 'windows' ? 'Sakust MSVC' : 'Sakust GCC') : names[name] || name;
+        }
+        function formatMetric(column, value) {
+            if (column < 3 || column === 7) return ms.format(value);
+            return int.format(column === 3 || column === 8 ? value / 1024 : value);
+        }
+        function updatePair(rows, changed) {
+            const keys = rows.map(row => row[0]);
+            const oldA = pair.dataset.first, oldB = pair.dataset.second;
+            let a = first.value, b = second.value;
+            if (a === b && changed === first) b = oldA;
+            if (a === b && changed === second) a = oldB;
+            if (pair.dataset.report !== task.value + '/' + platform.value) {
+                pair.dataset.report = task.value + '/' + platform.value;
+                for (const select of [first, second]) {
+                    select.replaceChildren(...keys.map(name => new Option(programLabel(name), name)));
+                }
+            }
+            if (!keys.includes(a)) a = keys[0];
+            if (!keys.includes(b) || a === b) {
+                b = ['Rust release', ...keys].find(name => name !== a && keys.includes(name));
+            }
+            pair.hidden = !b;
+            if (!b) return;
+            pair.dataset.first = first.value = a;
+            pair.dataset.second = second.value = b;
+            const left = rows[keys.indexOf(a)], right = rows[keys.indexOf(b)];
+            const body = [];
+            for (const i of [1, 2, 7, 3, 8, 4, 5, 6]) {
+                const x = left[i], y = right[i];
+                if (x === null || y === null) continue;
+                const row = document.createElement('tr');
+                row.dataset.metric = i;
+                const label = document.createElement('th');
+                label.scope = 'row';
+                label.textContent = labels[i];
+                row.append(label);
+                for (const value of [x, y]) {
+                    const cell = row.insertCell();
+                    cell.textContent = formatMetric(i, value);
+                    cell.dataset.value = value;
+                }
+                const diff = row.insertCell();
+                const change = y ? (x - y) / y : null;
+                diff.dataset.change = x === y ? 'same' : x < y ? 'lower' : 'higher';
+                diff.textContent = change === null ? '—' : Math.abs(change) < .00005 && change !== 0 ?
+                    (change < 0 ? '−' : '+') + '<0,01 %' : pct.format(change);
+                body.push(row);
+            }
+            pairBody.replaceChildren(...body);
+        }
+        function updateLink() {
+            const params = new URLSearchParams({suite: task.value, input: scenario.value, os: platform.value, metric: metric.value});
+            if (pair.open && !pair.hidden) {
+                params.set('a', first.value);
+                params.set('b', second.value);
+            }
+            $('#measure-link').href = 'comparison.html?' + params + '#measure';
+        }
+        pair.addEventListener('toggle', updateLink);
+        function updateChart(event) {
             const suite = task.value, os = platform.value, id = suite + '-' + os;
             const {cpu, runs, sqlite, series} = reports[id];
             if (scenario.dataset.task !== suite) {
@@ -53,7 +119,8 @@
                 scenario.dataset.task = suite;
                 setOption(scenario, last);
             }
-            const {rows, count} = series[scenario.value];
+            const {rows, count, fileBytes, saved, records} = series[scenario.value];
+            updatePair(rows, event?.target);
             for (const option of metric.options) {
                 option.disabled = !rows.some(row => row[+option.value] != null);
             }
@@ -69,7 +136,7 @@
                 const name = row[0], value = row[column];
                 const el = document.createElement('li');
                 const label = document.createElement('span');
-                label.textContent = name === 'Sakust' ? (os === 'windows' ? 'Sakust MSVC' : 'Sakust GCC') : names[name] || name;
+                label.textContent = programLabel(name);
                 const track = document.createElement('span');
                 track.className = 'measure-track';
                 track.setAttribute('aria-hidden', 'true');
@@ -77,7 +144,7 @@
                 bar.style.width = 100 * value / maximum + '%';
                 track.append(bar);
                 const amount = document.createElement('span');
-                amount.textContent = (time ? ms.format(value) : int.format(memory ? value / 1024 : value)) + ' ' + unit;
+                amount.textContent = formatMetric(column, value) + ' ' + unit;
                 el.dataset.program = name;
                 el.dataset.value = value;
                 el.classList.toggle('minimum', value === ordered[0][column]);
@@ -85,9 +152,12 @@
                 return el;
             });
             list.replaceChildren(...elements);
-            const total = suite === 'inbox' ? 'Сообщений' : suite === 'storage' ? 'Элементов' :
-                ['telemetry', 'transform'].includes(suite) ? 'Байт' : 'Записей';
-            $('#measure-info').textContent = `${total} — ${int.format(count)} · Запусков на вариант — ${runs} · ${cpu}` +
+            const total = ['inbox', 'telegram'].includes(suite) ? 'Сообщений' : suite === 'storage' ? 'Элементов' :
+                ['telemetry', 'transform', 'views', 'compose'].includes(suite) ? 'Байт' : 'Записей';
+            const input = suite === 'telegram' ? ' · Размер JSON — ' + int.format(fileBytes) + ' Б' :
+                suite === 'views' ? ' · Сохранено — ' + int.format(saved) + ' Б' :
+                suite === 'compose' ? ' · Записей — ' + int.format(records) : '';
+            $('#measure-info').textContent = `${total} — ${int.format(count)}${input} · Запусков на вариант — ${runs} · ${cpu}` +
                 (sqlite ? ' · SQLite ' + sqlite : '');
             const notes = ['', 'Медиана времени от запуска до завершения программы.',
                 '95-й процентиль времени запуска и работы программы. Редкие задержки влияют на эту оценку.',
@@ -104,13 +174,15 @@
                 suite === 'jsonl' ? ' Число после названия обозначает количество потоков.' :
                 ordered.some(row => row[0] === 'Rattle') ? ' Для Rattle использован режим --unproved -O3.' : '';
             const counter = heap && ordered.length !== rows.length ? ' Счётчики кучи доступны только у Sakust.' : '';
-            const detail = suite !== 'inbox' ? '' : heap ? ' Внутренние выделения SQLite не учитываются.' :
-                ' Sakust compat и Sakust 9748bcf запускают старый код приложения с новым и старым компилятором соответственно.';
+            const detail = heap && sqlite ? ' Внутренние выделения SQLite не учитываются.' :
+                suite === 'inbox' ? ' Sakust compat и Sakust 9748bcf запускают старый код приложения с новым и старым компилятором соответственно.' :
+                suite === 'telegram' ? ' Синтетический экспорт Telegram Desktop. Sakust и Rust release читают данные по частям. Rust slice загружает файл целиком.' :
+                suite === 'views' ? ' Sakust keep удерживает блоки целиком. Sakust copy сразу копирует срезы. Размер блока — 64 КиБ.' :
+                suite === 'compose' ? ' Sakust incremental собирает результат без предварительного расчёта длины.' : '';
             $('#measure-note').textContent = notes[column] + ' Меньше — лучше.' + scope + counter + detail;
             $('#measure-file').href = 'reports/' + id + '.json';
             source.href = source.dataset.base + id + '.json';
-            const params = new URLSearchParams({suite, input: scenario.value, os, metric: metric.value});
-            $('#measure-link').href = 'comparison.html?' + params + '#measure';
+            updateLink();
         }
         if (location.protocol === 'file:' && typeof DecompressionStream === 'function') {
             const downloads = JSON.parse($('#measure-downloads').textContent);
@@ -140,6 +212,13 @@
         updateChart();
         setOption(scenario, params.get('input'));
         setOption(metric, params.get('metric'));
+        const a = params.get('a'), b = params.get('b');
+        const options = [...first.options].map(item => item.value);
+        if (a !== b && options.includes(a) && options.includes(b)) {
+            first.value = a;
+            second.value = b;
+            pair.open = true;
+        }
         updateChart();
         measure.hidden = false;
     }
