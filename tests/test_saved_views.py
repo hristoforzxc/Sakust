@@ -186,7 +186,8 @@ class SavedViewTests(unittest.TestCase):
             size_t all = 0, plain = 0;
             for (sk_header *h = sk_gc.objects; h; h = h->next) {
                 all += h->bytes;
-                if ((h->kind == SK_ARRAY || h->kind == SK_SHORT_ARRAY) && !((sk_array *)h)->trace)
+                if ((h->kind == SK_ARRAY || h->kind == SK_SHORT_ARRAY || h->kind == SK_BYTE_STORE) &&
+                        !((sk_array *)h)->trace)
                     plain += h->bytes - sizeof(sk_array);
                 if (h->kind == SK_VIEW_PAGE) plain += h->bytes - sizeof(sk_view_page);
                 if (h->kind == SK_TEXT_RUN) plain += h->bytes - sizeof(sk_text_run);

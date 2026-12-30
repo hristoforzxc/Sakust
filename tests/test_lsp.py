@@ -821,6 +821,29 @@ class LanguageServerTests(unittest.TestCase):
                 self.assertIn(label, [v['label'] for v in replies[i]['result']])
         self.assertEqual([v['label'] for v in replies[9]['result']], ['with_size'])
 
+    def test_parallel_accept_suggests_connection_callbacks_and_optional_context(self):
+        p = self.path
+        prefix = ('import std.tcp; struct Config { size:Int; } '
+                  'func handle(c:Connection)->Int{return 1;} '
+                  'func with_size(c:Connection, n:Int)->Int{return n;} '
+                  'func wrong(c:Connection, n:Int)->String{return "no";} '
+                  'func start(l:Listener){let cfg=Config {size:4};parallel_accept(l, 2, 5000, 4, ')
+        packet = START
+        for i, suffix in enumerate(['ha', 'cfg.', 'cfg.size, wi', 'cfg.size, '], 1):
+            source = prefix + suffix
+            method = 'signatureHelp' if i == 4 else 'completion'
+            packet += (opened(p, source) if i == 1 else changed(p, source, i)) + query(method, i, p, 0, len(source))
+        replies, _ = self.exchange(packet + STOP)
+        for i, label in enumerate(['handle', 'size', 'with_size'], 1):
+            items = [item['label'] for item in replies[i]['result']]
+            self.assertIn(label, items)
+        # The fifth argument can still be any context expression. Only the
+        # sixth argument unambiguously requires a callback returning Int.
+        self.assertEqual([item['label'] for item in replies[3]['result']], ['with_size'])
+        result = replies[4]['result']
+        self.assertEqual((result['activeSignature'], result['activeParameter']), (1, 5))
+        self.assertIn('std.tcp.Connection, T', result['signatures'][1]['label'])
+
     def test_qualified_builtin_export_is_visible_only_through_its_module(self):
         module = self.root / 'stats.sak'
         lib = ('pub func len(n: Int) -> Int { return n + len("abc"); }\n'

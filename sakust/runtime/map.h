@@ -154,6 +154,12 @@ static bool sk_map_lookup(const sk_map *map, const void *key, void *result, size
     return true;
 }
 
+static size_t sk_map_index(const sk_map *map, const void *key) {
+    size_t entry = map->buckets[sk_map_slot(map, key, sk_key_hash(map->kind, key))];
+    if (!entry) sk_runtime_error("Map key not found");
+    return entry - 1;
+}
+
 static void sk_map_get(const sk_map *map, const void *key, void *result, size_t size) {
-    if (!sk_map_lookup(map, key, result, size)) sk_runtime_error("Map key not found");
+    sk_array_get(map->values, (int64_t)sk_map_index(map, key), result, size);
 }

@@ -41,7 +41,7 @@ class TelemetryBenchmarkTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             folder = Path(tmp).resolve()
             args = Namespace(rows=4 * 65536 + 29, cycles=1, output=folder / 'out.json', baseline=None,
-                             clang=False, rattle=None)
+                             clang=False, rattle=None, static=False)
             telemetry.measure(folder, args)
             report = json.loads(args.output.read_bytes())
             code = telemetry.units(folder, None)

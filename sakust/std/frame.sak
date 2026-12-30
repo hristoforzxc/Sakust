@@ -1,0 +1,220 @@
+// Length-prefixed messages. A complete message is a view of the caller's
+// bytes. Only a payload split across feeds needs a private growing buffer.
+import std.binary;
+
+struct Partial {
+    header: Int;
+    size: Int;
+    used: Int;
+    bytes: Array<U8>;
+    error: String;
+}
+
+struct State {
+    limit: Int;
+    little: Bool;
+    partial: Array<Partial>;
+}
+
+pub struct Decoder {
+    state: State;
+}
+
+pub struct Step {
+    ok: Bool;
+    ready: Bool;
+    value: Bytes;
+    next: Int;
+    error: String;
+}
+
+pub struct Status {
+    ok: Bool;
+    error: String;
+}
+
+func empty() -> Partial {
+    return Partial { header: 0, size: 0, used: 0, bytes: [], error: "" };
+}
+
+func decoder(limit: Int, little: Bool) -> Decoder {
+    assert(limit >= 0 && limit <= 2147483647, "expected a frame limit in 0..2147483647");
+    return Decoder { state: State { limit: limit, little: little, partial: [empty()] } };
+}
+
+// The four-byte unsigned size counts the payload only.
+pub func start(max_bytes: Int) -> Decoder {
+    return decoder(max_bytes, false);
+}
+
+pub func start_le(max_bytes: Int) -> Decoder {
+    return decoder(max_bytes, true);
+}
+
+pub func encode(payload: Bytes) -> Bytes {
+    return std.binary.pack_u32be(len(payload)) + payload;
+}
+
+pub func encode_le(payload: Bytes) -> Bytes {
+    return std.binary.pack_u32le(len(payload)) + payload;
+}
+
+pub func reset(input: Decoder) {
+    var slot = input.state.partial;
+    slot[0] = empty();
+}
+
+pub func buffered(input: Decoder) -> Int {
+    let p = input.state.partial[0];
+    return p.header + p.used;
+}
+
+func step(pos: Int, ready: Bool, data: Bytes, error: String) -> Step {
+    return Step { ok: error == "", ready: ready, value: data, next: pos, error: error };
+}
+
+// Inspect a contiguous buffer without saving its prefix in a decoder.
+// An incomplete frame leaves the offset unchanged, ready for read_more.
+pub func peek(data: Bytes, offset: Int, max_bytes: Int) -> Step {
+    let none = encode_utf8("");
+    if offset < 0 || offset > len(data) {
+        return step(offset, false, none, "invalid frame offset");
+    }
+    if max_bytes < 0 || max_bytes > 2147483647 {
+        return step(offset, false, none, "invalid frame limit");
+    }
+    if len(data) - offset < 4 {
+        return step(offset, false, none, "");
+    }
+    let size = std.binary.u32be(data, offset);
+    if size > max_bytes {
+        return step(offset, false, none, "frame exceeds the configured limit");
+    }
+    let start = offset + 4;
+    if size > len(data) - start {
+        return step(offset, false, none, "");
+    }
+    let end = start + size;
+    return step(end, true, slice(data, start, end), "");
+}
+
+// Consume up to one complete message, starting at offset in this chunk.
+// The next offset is relative to this chunk, even after a split header.
+pub func next(input: Decoder, data: Bytes, offset: Int) -> Step {
+    let state = input.state;
+    var slot = state.partial;
+    let current = slot[0];
+    let none = encode_utf8("");
+    if offset < 0 || offset > len(data) {
+        return step(offset, false, none, "invalid frame offset");
+    }
+    if current.error != "" {
+        return step(offset, false, none, current.error);
+    }
+    if offset == len(data) {
+        return step(offset, false, none, "");
+    }
+    var pos = offset;
+    var header = current.header;
+    var size = current.size;
+    if header == 0 && len(data) - pos >= 4 {
+        if state.little {
+            size = std.binary.u32le(data, pos);
+        } else {
+            size = std.binary.u32be(data, pos);
+        }
+        header = 4;
+        pos = pos + 4;
+    } else {
+        while header < 4 && pos < len(data) {
+            let part = byte_at(data, pos);
+            if state.little {
+                if header == 0 {
+                    size = part;
+                } else if header == 1 {
+                    size = size + 256 * part;
+                } else if header == 2 {
+                    size = size + 65536 * part;
+                } else {
+                    size = size + 16777216 * part;
+                }
+            } else {
+                size = 256 * size + part;
+            }
+            header = header + 1;
+            pos = pos + 1;
+        }
+    }
+    var bytes = current.bytes;
+    if header < 4 {
+        slot[0] = Partial { header: header, size: size, used: 0, bytes: bytes, error: "" };
+        return step(pos, false, none, "");
+    }
+    if size > state.limit {
+        let reason = "frame exceeds the configured limit";
+        slot[0] = Partial { header: 0, size: 0, used: 0, bytes: bytes, error: reason };
+        return step(pos, false, none, reason);
+    }
+    let used = current.used;
+    let take = min(len(data) - pos, size - used);
+    let end = pos + take;
+    if used == 0 && take == size {
+        if current.header != 0 {
+            slot[0] = Partial { header: 0, size: 0, used: 0, bytes: bytes, error: "" };
+        }
+        return step(end, true, slice(data, pos, end), "");
+    }
+    // A header alone allocates no payload. Grow geometrically with bytes
+    // actually received. The final array has the exact declared length.
+    let total = used + take;
+    if total > len(bytes) {
+        let capacity = min(size, max(total, max(64, 2 * len(bytes))));
+        var larger: Array<U8> = array_filled(capacity, 0);
+        copy_into(larger, 0, bytes, 0, used);
+        bytes = larger;
+    }
+    if take > 0 {
+        copy_into(bytes, used, data, pos, take);
+    }
+    if total == size {
+        let value = take_bytes(bytes);
+        slot[0] = Partial { header: 0, size: 0, used: 0, bytes: bytes, error: "" };
+        return step(end, true, value, "");
+    }
+    slot[0] = Partial { header: 4, size: size, used: total, bytes: bytes, error: "" };
+    return step(end, false, none, "");
+}
+
+// Append complete frames. On a malformed length earlier complete messages
+// remain available. Reset at a known frame boundary before decoding again.
+pub func feed(input: Decoder, data: Bytes, output: Array<Bytes>) -> Status {
+    var frames = output;
+    var pos = 0;
+    while pos < len(data) {
+        let item = next(input, data, pos);
+        if !item.ok {
+            return Status { ok: false, error: item.error };
+        }
+        if item.ready {
+            push(frames, item.value);
+        }
+        pos = item.next;
+    }
+    let reason = input.state.partial[0].error;
+    return Status { ok: reason == "", error: reason };
+}
+
+// Check for a partial message at EOF without consuming or resetting it.
+pub func finish(input: Decoder) -> Status {
+    let p = input.state.partial[0];
+    if p.error != "" {
+        return Status { ok: false, error: p.error };
+    }
+    if p.header == 0 {
+        return Status { ok: true, error: "" };
+    }
+    if p.header < 4 {
+        return Status { ok: false, error: "incomplete frame header" };
+    }
+    return Status { ok: false, error: "incomplete frame payload" };
+}

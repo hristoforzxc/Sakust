@@ -1,0 +1,332 @@
+// A transaction publishes complete message bodies together with sync's
+// counter snapshot. Only locally trusted clients should use this protocol.
+import sync;
+import std.binary;
+import std.result;
+import std.sqlite;
+
+struct Batch {
+    headers: Bytes;
+    entries: Array<Bytes>;
+}
+
+func rollback(db: std.sqlite.Database) {
+    if std.sqlite.in_transaction(db) {
+        std.sqlite.rollback(db);
+    }
+}
+
+func schema(db: std.sqlite.Database, chats: U16, create: Bool) -> String {
+    let tag = std.sqlite.query(db, "PRAGMA application_id", [], 1);
+    let version = std.sqlite.query(db, "PRAGMA user_version", [], 1);
+    if !tag.ok || !version.ok || len(tag.rows) != 1 || len(version.rows) != 1 {
+        return "missing database metadata";
+    }
+    let id = tag.rows[0][0].i;
+    let v = version.rows[0][0].i;
+    if id == 1396785746 && v == 1 {
+        let probe = std.sqlite.query(db, "SELECT chat,seq,packet FROM events LIMIT 0", [], 0);
+        return probe.error;
+    }
+    if !create || id != 0 || v != 0 {
+        return "expected a Sakust relay v1 database";
+    }
+    let count = std.sqlite.query(db, "SELECT count(*) FROM sqlite_master", [], 1);
+    if !count.ok || len(count.rows) != 1 || count.rows[0][0].i != 0 {
+        return "refusing to initialize an unrelated database";
+    }
+    for sql in [
+        "CREATE TABLE state(id INTEGER PRIMARY KEY CHECK(id=1), snapshot BLOB NOT NULL)",
+        """CREATE TABLE events(
+            chat INTEGER NOT NULL CHECK(chat>=0 AND chat<32768),
+            seq INTEGER NOT NULL CHECK(seq>0 AND seq<=4294967295),
+            packet BLOB NOT NULL CHECK(length(packet) BETWEEN 16 AND 1048575),
+            PRIMARY KEY(chat,seq)
+        ) WITHOUT ROWID""",
+        "PRAGMA application_id=1396785746",
+        "PRAGMA user_version=1"
+    ] {
+        let command = std.sqlite.exec(db, sql, []);
+        if !command.ok {
+            return command.error;
+        }
+    }
+    return std.sqlite.exec(db, "INSERT INTO state VALUES(1,zeroblob(?))", [std.sqlite.integer(8 * to_int(chats))]).error;
+}
+
+func snapshot(db: std.sqlite.Database, chats: U16) -> std.result.Result<Bytes, String> {
+    let data = std.sqlite.query(db, "SELECT snapshot FROM state WHERE id=1 AND length(snapshot)=?", [std.sqlite.integer(8 * to_int(chats))], 1);
+    if !data.ok {
+        return ::Err(data.error);
+    }
+    if len(data.rows) != 1 || data.rows[0][0].kind != "blob" {
+        return ::Err("invalid state or chat count");
+    }
+    return ::Ok(data.rows[0][0].bytes);
+}
+
+pub func initialize(db: std.sqlite.Database, chats: U16) -> std.result.Result<Int, String> {
+    let begin = std.sqlite.begin(db);
+    if !begin.ok {
+        return ::Err(begin.error);
+    }
+    defer rollback(db);
+    let error = schema(db, chats, true);
+    if error != "" {
+        return ::Err(error);
+    }
+    let saved = snapshot(db, chats)?;
+    let live = sync.restore(saved, chats)?;
+    let commit = std.sqlite.commit(db);
+    if !commit.ok {
+        return ::Err(commit.error);
+    }
+    return ::Ok(to_int(chats));
+}
+
+// A message body is a little-endian UTF-8 byte count, the text and the
+// remaining bytes as an opaque attachment. A read receipt has no body.
+func validate(entry: Bytes) -> String {
+    if len(entry) < 16 || len(entry) > 1048575 {
+        return "invalid event length";
+    }
+    let kind = std.binary.u32le(entry, 8);
+    let size = std.binary.u32le(entry, 12);
+    if size != len(entry) - 16 {
+        return "invalid event length";
+    }
+    if kind == 2 && size == 0 {
+        return "";
+    }
+    if kind > 1 || size <= 4 {
+        return "expected text or an attachment";
+    }
+    let length = std.binary.u32le(entry, 16);
+    if length > size - 4 {
+        return "truncated message text";
+    }
+    if !try_decode_utf8(slice(entry, 20, 20 + length)).ok {
+        return "invalid message text";
+    }
+    return "";
+}
+
+func parse(data: Bytes) -> std.result.Result<Batch, String> {
+    if len(data) == 0 || len(data) > 1048575 {
+        return ::Err("expected 1..1048575 batch bytes");
+    }
+    var heads: Array<Bytes> = [];
+    var entries: Array<Bytes> = [];
+    var pos = 0;
+    while pos < len(data) {
+        if len(entries) >= 256 {
+            return ::Err("batch exceeds 256 events");
+        }
+        if len(data) - pos < 16 {
+            return ::Err("truncated event header");
+        }
+        let end = pos + 16 + std.binary.u32le(data, pos + 12);
+        if end > len(data) {
+            return ::Err("truncated event body");
+        }
+        let packet = slice(data, pos, end);
+        let error = validate(packet);
+        if error != "" {
+            return ::Err(error);
+        }
+        push(entries, packet);
+        push(heads, slice(packet, 0, 16));
+        pos = end;
+    }
+    return ::Ok(Batch { headers: std.binary.join(heads, encode_utf8("")), entries: entries });
+}
+
+// sync.apply has validated every chat, sequence and event type. A duplicate
+// is idempotent only when its complete stored packet also matches.
+func store(db: std.sqlite.Database, old: Bytes, items: Array<Bytes>) -> String {
+    let insert = std.sqlite.prepare_exec(db, "INSERT INTO events(chat,seq,packet) VALUES(?,?,?)");
+    if !insert.ok {
+        return insert.error;
+    }
+    defer std.sqlite.finalize(insert.value);
+    var latest: Map<Int, Int> = {};
+    for packet in items {
+        let chat = std.binary.u32le(packet, 0);
+        let seq = std.binary.u32le(packet, 4);
+        let previous = get_or(latest, chat, std.binary.u32le(old, chat * 8));
+        let id = std.sqlite.integer(chat);
+        let number = std.sqlite.integer(seq);
+        if seq <= previous {
+            let row = std.sqlite.cursor(db, "SELECT packet FROM events WHERE chat=? AND seq=?", [id, number]);
+            if !row.ok {
+                return row.error;
+            }
+            let match_row = std.sqlite.compare_next(row.value, [std.sqlite.blob(packet)]);
+            let end = std.sqlite.finish(row.value);
+            if !match_row.ok {
+                return match_row.error;
+            }
+            if !end.ok {
+                return end.error;
+            }
+            if !match_row.equal {
+                return f"conflicting replay for chat {chat}, sequence {seq}";
+            }
+        } else {
+            let wrote = std.sqlite.execute(insert.value, [id, number, std.sqlite.blob(packet)]);
+            if !wrote.ok {
+                return wrote.error;
+            }
+            latest[chat] = seq;
+        }
+    }
+    return "";
+}
+
+func append(db: std.sqlite.Database, chats: U16, data: Bytes) -> std.result.Result<Bytes, String> {
+    let batch = parse(data)?;
+    let begin = std.sqlite.begin(db);
+    if !begin.ok {
+        return ::Err(begin.error);
+    }
+    defer rollback(db);
+    let old = snapshot(db, chats)?;
+    let live = sync.restore(old, chats)?;
+    let accepted = sync.apply(live, batch.headers, true)?;
+    let error = store(db, old, batch.entries);
+    if error != "" {
+        return ::Err(error);
+    }
+    if accepted > 0 {
+        let changed = std.sqlite.exec(db, "UPDATE state SET snapshot=? WHERE id=1", [std.sqlite.blob(sync.snapshot(live))]);
+        if !changed.ok {
+            return ::Err(changed.error);
+        }
+    }
+    let commit = std.sqlite.commit(db);
+    if !commit.ok {
+        return ::Err(commit.error);
+    }
+    return ::Ok(std.binary.pack_u32le(accepted));
+}
+
+func check_row(row: Array<std.sqlite.Value>) -> String {
+    if row[0].kind != "integer" || row[1].kind != "integer" || row[2].kind != "blob" {
+        return "invalid stored event types";
+    }
+    let packet = row[2].bytes;
+    let error = validate(packet);
+    if error != "" {
+        return error;
+    }
+    if std.binary.u32le(packet, 0) != row[0].i || std.binary.u32le(packet, 4) != row[1].i {
+        return "event key mismatch";
+    }
+    return "";
+}
+
+func pull(db: std.sqlite.Database, chats: U16, data: Bytes) -> std.result.Result<Bytes, String> {
+    if len(data) != 12 {
+        return ::Err("expected chat, after and limit");
+    }
+    let chat = std.binary.u32le(data, 0);
+    let after = std.binary.u32le(data, 4);
+    let limit = std.binary.u32le(data, 8);
+    if chat >= to_int(chats) || limit < 1 || limit > 256 {
+        return ::Err("invalid chat or page size");
+    }
+    let rows = std.sqlite.cursor(db, "SELECT chat,seq,packet FROM events WHERE chat=? AND seq>? ORDER BY seq LIMIT ?", [std.sqlite.integer(chat), std.sqlite.integer(after), std.sqlite.integer(limit)]);
+    if !rows.ok {
+        return ::Err(rows.error);
+    }
+    defer std.sqlite.finish(rows.value);
+    var parts: Array<Bytes> = [];
+    var total = 0;
+    while true {
+        let row = std.sqlite.next(rows.value);
+        if !row.ok {
+            return ::Err(row.error);
+        }
+        if row.done {
+            break;
+        }
+        let error = check_row(row.values);
+        if error != "" {
+            return ::Err(error);
+        }
+        if row.values[1].i != after + len(parts) + 1 {
+            return ::Err("gap in stored events");
+        }
+        let packet = row.values[2].bytes;
+        if len(packet) > 1048575 - total {
+            break;
+        }
+        push(parts, packet);
+        total = total + len(packet);
+    }
+    return ::Ok(std.binary.join(parts, encode_utf8("")));
+}
+
+pub func request(db: std.sqlite.Database, chats: U16, message: Bytes) -> std.result.Result<Bytes, String> {
+    if len(message) == 0 {
+        return ::Err("expected a command");
+    }
+    let op = byte_at(message, 0);
+    let data = slice(message, 1, len(message));
+    if op == 1 {
+        return append(db, chats, data);
+    }
+    if op == 2 {
+        return pull(db, chats, data);
+    }
+    if op == 3 && len(data) == 0 {
+        let saved = snapshot(db, chats)?;
+        let live = sync.restore(saved, chats)?;
+        return ::Ok(saved);
+    }
+    return ::Err("unknown command or invalid command size");
+}
+
+// Rebuild all counters in a read-only transaction. Validate the actual
+// bytes and keys of each stored message, not just SQLite's page layout.
+pub func verify(db: std.sqlite.Database, chats: U16) -> std.result.Result<Int, String> {
+    let begin = std.sqlite.begin_read(db);
+    if !begin.ok {
+        return ::Err(begin.error);
+    }
+    defer rollback(db);
+    let error = schema(db, chats, false);
+    if error != "" {
+        return ::Err(error);
+    }
+    let saved = snapshot(db, chats)?;
+    let state = sync.start(chats)?;
+    let rows = std.sqlite.cursor(db, "SELECT chat,seq,packet FROM events ORDER BY chat,seq", []);
+    if !rows.ok {
+        return ::Err(rows.error);
+    }
+    defer std.sqlite.finish(rows.value);
+    var count = 0;
+    while true {
+        let row = std.sqlite.next(rows.value);
+        if !row.ok {
+            return ::Err(row.error);
+        }
+        if row.done {
+            break;
+        }
+        let reason = check_row(row.values);
+        if reason != "" {
+            return ::Err(reason);
+        }
+        let accepted = sync.apply(state, slice(row.values[2].bytes, 0, 16), true)?;
+        if accepted != 1 {
+            return ::Err("unexpected duplicate");
+        }
+        count = count + 1;
+    }
+    if saved != sync.snapshot(state) {
+        return ::Err("snapshot does not match event log");
+    }
+    return ::Ok(count);
+}

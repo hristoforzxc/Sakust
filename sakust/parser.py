@@ -289,10 +289,6 @@ class Parser:
             return ast.DeferStmt(Span(keyword.span.start, end.span.end), call)
         if self._check("IDENTIFIER") and self._check_next("EQUAL"):
             return self._assignment()
-        if self._looks_like_index_assignment():
-            return self._index_assignment()
-        if self._looks_like_field_assignment():
-            return self._field_assignment()
         return self._expression_statement()
 
     def _starts_match(self) -> bool:
@@ -368,66 +364,29 @@ class Parser:
         semicolon = self._consume("SEMICOLON", "expected ';' after the assignment")
         return ast.AssignStmt(Span(name.span.start, semicolon.span.end), name.text, value, name.span)
 
-    def _index_assignment(self) -> ast.AssignIndexStmt:
-        name = self._advance()
-        self._mark(self._consume("LEFT_BRACKET", "expected '[' after the array name"), 'INDEX_OPEN')
-        index = self._expression()
-        self._consume("RIGHT_BRACKET", "expected ']' after the array index")
-        self._consume("EQUAL", "expected '=' after the array index")
-        value = self._expression()
-        semicolon = self._consume("SEMICOLON", "expected ';' after the array assignment")
-        return ast.AssignIndexStmt(
-            Span(name.span.start, semicolon.span.end), name.text, index, value, name.span
-        )
-
-    def _field_assignment(self) -> ast.AssignFieldStmt:
-        name = self._advance()
-        target: ast.Expr = ast.NameExpr(name.span, name.text)
-        while self._match("DOT"):
-            field = self._consume("IDENTIFIER", "expected a struct field name")
-            target = ast.FieldExpr(
-                Span(target.span.start, field.span.end), target, field.text, field.span
-            )
-        self._consume("EQUAL", "expected '=' after the struct field")
-        value = self._expression()
-        semicolon = self._consume("SEMICOLON", "expected ';' after the field assignment")
-        return ast.AssignFieldStmt(
-            Span(name.span.start, semicolon.span.end), target, value
-        )
-
-    def _looks_like_index_assignment(self) -> bool:
-        if not self._check("IDENTIFIER") or not self._check_next("LEFT_BRACKET"):
-            return False
-        cursor = self.current + 1
-        depth = 0
-        while cursor < len(self.tokens):
-            kind = self.tokens[cursor].kind
-            if kind == "LEFT_BRACKET":
-                depth += 1
-            elif kind == "RIGHT_BRACKET":
-                depth -= 1
-                if depth == 0:
-                    return cursor + 1 < len(self.tokens) and self.tokens[cursor + 1].kind == "EQUAL"
-            cursor += 1
-        return False
-
-    def _looks_like_field_assignment(self) -> bool:
-        if not self._check("IDENTIFIER") or not self._check_next("DOT"):
-            return False
-        cursor = self.current + 1
-        while cursor + 1 < len(self.tokens) and self.tokens[cursor].kind == "DOT":
-            if self.tokens[cursor + 1].kind != "IDENTIFIER":
-                return False
-            cursor += 2
-        return cursor < len(self.tokens) and self.tokens[cursor].kind == "EQUAL"
-
     def _return_statement(self, keyword: Token) -> ast.ReturnStmt:
         value = None if self._check("SEMICOLON") else self._expression()
         semicolon = self._consume("SEMICOLON", "expected ';' after the return statement")
         return ast.ReturnStmt(Span(keyword.span.start, semicolon.span.end), value)
 
-    def _expression_statement(self) -> ast.ExprStmt:
+    def _expression_statement(self) -> ast.Stmt:
         expression = self._expression()
+        if self._match("EQUAL"):
+            # Parse all postfix paths once, using the same index/field grammar
+            # and formatter roles as reads. Keep the simple indexed store node
+            # for existing range proofs and map accumulation optimizations.
+            if not isinstance(expression, (ast.FieldExpr, ast.IndexExpr)):
+                raise CompileError(self.source, expression.span, "expected a field or index assignment target")
+            value = self._expression()
+            kind = 'field' if isinstance(expression, ast.FieldExpr) else 'array'
+            end = self._consume("SEMICOLON", f"expected ';' after the {kind} assignment")
+            span = Span(expression.span.start, end.span.end)
+            if isinstance(expression, ast.FieldExpr):
+                return ast.AssignFieldStmt(span, expression, value)
+            if isinstance(expression.target, ast.NameExpr):
+                root = expression.target
+                return ast.AssignIndexStmt(span, root.name, expression.index, value, root.name_span)
+            return ast.AssignNestedIndexStmt(span, expression, value)
         semicolon = self._consume("SEMICOLON", "expected ';' after the expression")
         return ast.ExprStmt(Span(expression.span.start, semicolon.span.end), expression)
 

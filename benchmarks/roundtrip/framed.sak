@@ -1,0 +1,55 @@
+// A bounded local round trip. Replace the request opcode with a success
+// status, preserving the request ID and all remaining binary bytes.
+import std.tcp;
+import std.framed;
+
+func main() -> Int {
+    if arg_count() != 1 {
+        return 2;
+    }
+    let n = try_parse_int(arg_at(0));
+    if !n.ok || n.value < 1 || n.value > 64 {
+        return 2;
+    }
+    let listener = std.tcp.listen("127.0.0.1", 0);
+    if !listener.ok {
+        return 1;
+    }
+    let limits = std.framed.Limits {
+        clients: n.value, request_bytes: 1048576, reply_bytes: 1048576,
+        queued_bytes: 2097160, queued_parts: 512, idle_ms: 30000
+    };
+    let server = std.framed.start(listener.value, limits);
+    defer std.framed.close(server);
+    let success = bytes_from([0]);
+    var ready: Array<std.framed.Peer> = [];
+    print(listener.port);
+    flush_stdout();
+    var closed = 0;
+    var requests = 0;
+    while closed < n.value {
+        let poll = std.framed.poll_into(server, ready, 30000);
+        if !poll.ok || poll.expired > 0 || poll.failed > 0 {
+            return 1;
+        }
+        closed = closed + poll.closed;
+        for peer in ready {
+            for i in 0..256 {
+                let item = std.framed.next(peer);
+                if !item.ready {
+                    break;
+                }
+                let data = item.value;
+                if len(data) < 9 || byte_at(data, 0) != 1 {
+                    return 1;
+                }
+                if !std.framed.send_prefixed(peer, success, slice(data, 1, len(data))) {
+                    return 1;
+                }
+                requests = requests + 1;
+            }
+        }
+    }
+    print(requests);
+    return 0;
+}

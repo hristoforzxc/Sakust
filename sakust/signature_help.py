@@ -65,6 +65,11 @@ def _builtin(name, *, combined=False):
                 yield kind, 'value: ' + kind, 'start: Int', 'end: Int'
             else:
                 yield 'Int', 'value: ' + kind, 'index: Int'
+    elif name == 'parallel_accept':
+        common = ('std.tcp.AcceptResult', 'listener: std.tcp.Listener', 'workers: Int', 'timeout_ms: Int',
+                  'connections: Int')
+        yield *common, 'handler: (std.tcp.Connection) => Int'
+        yield *common, 'context: T', 'handler: (std.tcp.Connection, T) => Int'
     elif name == 'parallel_serve':
         common = ('std.server.ServeResult', 'listener: std.server.Listener', 'workers: Int', 'max_bytes: Int',
                   'timeout_ms: Int', 'connections: Int')
@@ -314,8 +319,9 @@ def signature_help(path: Path, source: SourceFile, offset: int, buffers: dict[Pa
     selected = 0
     if not call.module_path and call.name in BUILTIN_NAMES:
         combined = False
-        if call.name == 'parallel_serve':
-            selected = int(active >= 6 or (checked is not None and len(checked.arguments) == 7))
+        if call.name in ('parallel_accept', 'parallel_serve'):
+            minimum = 5 if call.name == 'parallel_accept' else 6
+            selected = int(active >= minimum or (checked is not None and len(checked.arguments) > minimum))
         elif call.name in ('slice', 'byte_at', 'copy_into'):
             position = 2 if call.name == 'copy_into' else 0
             kind = _argument_type(checked or call, position)

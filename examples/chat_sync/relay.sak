@@ -1,0 +1,124 @@
+// A local binary relay with a single ordered SQLite writer. Keep this
+// example on loopback. Its wire format assumes a trusted local client.
+import relay_log;
+import std.framed;
+import std.sqlite;
+import std.tcp;
+import std.time;
+import std.result;
+
+func run(db: std.sqlite.Database, chats: U16, port: Int, idle_ms: Int) -> std.result.Result<Int, String> {
+    let bound = std.tcp.listen("127.0.0.1", port);
+    if !bound.ok {
+        return ::Err(bound.error);
+    }
+    let limits = std.framed.Limits {
+        clients: 64, request_bytes: 1048576, reply_bytes: 1048576,
+        queued_bytes: 2097160, queued_parts: 64, idle_ms: 30000
+    };
+    let server = std.framed.start(bound.value, limits);
+    defer std.framed.close(server);
+    let initialized = relay_log.initialize(db, chats)?;
+    let ok = bytes_from([0]);
+    let error = bytes_from([1]);
+    var ready: Array<std.framed.Peer> = [];
+    print(bound.port);
+    flush_stdout();
+    var last = std.time.monotonic_ms();
+    while true {
+        var timeout = 1000;
+        if idle_ms > 0 && std.framed.count(server) == 0 {
+            timeout = idle_ms - (std.time.monotonic_ms() - last);
+            if timeout <= 0 {
+                break;
+            }
+        }
+        let poll = std.framed.poll_into(server, ready, timeout);
+        if !poll.ok {
+            return ::Err(poll.error);
+        }
+        if poll.accepted > 0 || poll.closed > 0 {
+            last = std.time.monotonic_ms();
+        }
+        for peer in ready {
+            // Bound the work of a client that pipelined many small requests.
+            for i in 0..8 {
+                let item = std.framed.next(peer);
+                if !item.ready {
+                    break;
+                }
+                var queued = false;
+                match relay_log.request(db, chats, item.value) {
+                    Ok(value) {
+                        queued = std.framed.send_prefixed(peer, ok, value);
+                    }
+                    Err(message) {
+                        if std.sqlite.in_transaction(db) {
+                            return ::Err("could not roll back a request");
+                        }
+                        queued = std.framed.send_prefixed(peer, error, encode_utf8(message));
+                    }
+                }
+                if !queued {
+                    return ::Err("reply exceeds the reserved budget");
+                }
+            }
+        }
+    }
+    return ::Ok(0);
+}
+
+func command() -> std.result.Result<Int, String> {
+    if arg_count() < 3 || arg_count() > 5 {
+        return ::Err("usage: relay serve FILE CHATS [PORT [IDLE_MS]] | relay verify FILE CHATS");
+    }
+    let action = arg_at(0);
+    let path = arg_at(1);
+    let count = std.result.integer(arg_at(2))?;
+    if count < 1 || count > 32768 || path == "" {
+        return ::Err("expected a database path and 1..32768 chats");
+    }
+    let chats = to_u16(count);
+    if action == "verify" && arg_count() == 3 {
+        let db = std.sqlite.open_readonly(path, 2000);
+        if !db.ok {
+            return ::Err(db.error);
+        }
+        defer std.sqlite.close(db.value);
+        let rows = relay_log.verify(db.value, chats)?;
+        print(f"verified {rows} events in {count} chats");
+        return ::Ok(0);
+    }
+    if action != "serve" {
+        return ::Err("expected serve or verify");
+    }
+    var port = 0;
+    var idle_ms = 0;
+    if arg_count() >= 4 {
+        port = std.result.integer(arg_at(3))?;
+    }
+    if arg_count() == 5 {
+        idle_ms = std.result.integer(arg_at(4))?;
+    }
+    if port < 0 || port > 65535 || idle_ms < 0 || idle_ms > 2147483647 {
+        return ::Err("invalid port or idle timeout");
+    }
+    let db = std.sqlite.open_timeout(path, 50);
+    if !db.ok {
+        return ::Err(db.error);
+    }
+    defer std.sqlite.close(db.value);
+    return run(db.value, chats, port, idle_ms);
+}
+
+func main() -> Int {
+    match command() {
+        Ok(code) {
+            return code;
+        }
+        Err(message) {
+            eprint(message);
+            return 1;
+        }
+    }
+}

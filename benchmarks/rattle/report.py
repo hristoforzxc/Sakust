@@ -23,6 +23,27 @@ def rows(data):
             peak = s['median_peak_rss_bytes']
             rss = 'n/a' if peak is None else f'{peak/1024:g}'
             yield f"| {key} | {program} | {s['median_ms']} | {s['p95_ms']} | {s['median_cpu_ms']} | {rss} |"
+    if data['schema'] == 'roundtrip/1':
+        yield ''
+        yield 'Loopback TCP, from the client barrier to completion. Handshakes and startup are outside the timer.'
+        yield 'The first warmup captures both directions. The client compares every reply in every run.'
+        yield 'Active time and batch percentiles exclude the delayed reader. Process counters cover only the server.'
+        yield ''
+        yield '| Case | Server | Active ms | Batch p50 us | Batch p95 us | Batch p99 us | Frames/s |'
+        yield '| --- | --- | ---: | ---: | ---: | ---: | ---: |'
+        for key, case in data['cases'].items():
+            for program, result in case['results'].items():
+                metrics = result['latency']
+                speed = result['summary']['rows_per_second']
+                yield (f"| {key} | {program} | {metrics['active_ms']} | {metrics['p50_us']} | "
+                       f"{metrics['p95_us']} | {metrics['p99_us']} | {speed} |")
+    if data['schema'] in ('filter/1', 'query/1'):
+        yield ''
+        if data['schema'] == 'query/1':
+            yield 'Each run queries 64 KiB blocks. A Python reference checks the block count, total and weighted sum.'
+        else:
+            yield 'Each run compacts 64 KiB blocks. The driver compares every output byte with a Python reference.'
+        yield 'The +avx2 builds enable compiler vectorization. The AVX2 builds use explicit intrinsics.'
     if data['schema'] == 'compose/1':
         yield ''
         yield 'Each process builds a complete result, including the last partial binary record.'
@@ -41,7 +62,7 @@ def rows(data):
         else:
             yield 'Current Sakust and Rust request 256 KiB of page cache. Both old-app builds use the SQLite default.'
         yield 'Heap counters cover Sakust allocation requests in a separate run. SQLite and system memory are excluded.'
-    if data['schema'] in ('buffers/1', 'telemetry/1', 'transform/1', 'inbox/1', 'views/1', 'telegram/1', 'compose/1'):
+    if data['schema'] in ('buffers/1', 'telemetry/1', 'transform/1', 'inbox/1', 'views/1', 'telegram/1', 'compose/1', 'filter/1', 'query/1'):
         yield ''
         yield '| Input | Program | Requests | Total requested bytes | Peak heap bytes |'
         yield '| --- | --- | ---: | ---: | ---: |'
@@ -54,9 +75,9 @@ def rows(data):
 
 
 SUITES = ('history', 'events', 'jsonl', 'sync', 'storage', 'session', 'host', 'telemetry', 'transform',
-          'inbox', 'views', 'telegram', 'compose')
+          'inbox', 'views', 'telegram', 'compose', 'roundtrip', 'filter', 'query')
 CHUNK = 4000
-PER_STEP = 9
+PER_STEP = 10
 STEPS = 5
 
 
@@ -65,7 +86,8 @@ def label(data):
         return data['suite']
     return {'telemetry/1': 'telemetry', 'transform/1': 'transform', 'events/1': 'events',
             'jsonl/1': 'jsonl', 'jsonl/2': 'jsonl', 'inbox/1': 'inbox', 'telegram/1': 'telegram',
-            'views/1': 'views', 'compose/1': 'compose', 2: 'history'}[data['schema']]
+            'views/1': 'views', 'compose/1': 'compose', 'roundtrip/1': 'roundtrip',
+            'filter/1': 'filter', 'query/1': 'query', 2: 'history'}[data['schema']]
 
 
 def bundle(folder, host):
@@ -82,19 +104,91 @@ def bundle(folder, host):
     return json.dumps(files, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
 
 
+# The public check has 49 data slots. Consecutive values of a given counter
+# compress better than thousands of interleaved row dictionaries. Keep all
+# values and key orders. The SHA-256 always covers the original bundle.
+COLUMNS = b'sakust-samples/1\n'
+LIMIT = 32 << 20
+
+
+def _results(data):
+    for case in data['cases'].values():
+        yield from case['results'].values()
+
+
+def _pretty(data):
+    return json.dumps(data, indent=2, ensure_ascii=False) + '\n'
+
+
+def _pack(raw):
+    if len(raw) < 65536:
+        return raw
+    files = json.loads(raw)
+    columns = {}
+    for name, contents in files.items():
+        data = json.loads(contents)
+        # Non-standard formatting, including CRLF, is preserved verbatim.
+        if 'cases' not in data or _pretty(data) != contents:
+            continue
+        for result in _results(data):
+            rows = result['samples']
+            if not rows or not rows[0] or any(list(row) != list(rows[0]) for row in rows):
+                raise ValueError('inconsistent sample columns')
+            keys = list(rows[0])
+            for key in keys:
+                columns.setdefault(key, []).extend(row[key] for row in rows)
+            result['samples'] = [len(rows), keys]
+        files[name] = data
+    if not columns:
+        return raw
+    return COLUMNS + json.dumps([files, columns], separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+
+
+def _unpack(packed):
+    if not packed.startswith(COLUMNS):
+        return packed
+    files, columns = json.loads(packed[len(COLUMNS):])
+    position = dict.fromkeys(columns, 0)
+    for name, data in files.items():
+        if isinstance(data, str):
+            continue
+        for result in _results(data):
+            count, keys = result['samples']
+            if type(count) is not int or count < 1 or not keys or len(set(keys)) != len(keys):
+                raise ValueError('invalid sample layout')
+            values = []
+            for key in keys:
+                start = position.get(key)
+                if start is None or start + count > len(columns[key]):
+                    raise ValueError('missing sample column values')
+                values.append(columns[key][start:start + count])
+                position[key] += count
+            result['samples'] = [dict(zip(keys, row)) for row in zip(*values)]
+        files[name] = _pretty(data)
+    if any(position[k] != len(col) for k, col in columns.items()):
+        raise ValueError('unused sample column values')
+    return json.dumps(files, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+
+
 def notices(raw, section):
     # Keep at most ten notices per step, including the hash in section zero.
     # Compress all reports together so field names, sources and host metadata
     # can be shared. The individual JSON artifacts are still downloadable.
     if not 0 <= section < STEPS:
         raise ValueError('invalid report section')
-    packed = b64encode(lzma.compress(raw)).decode('ascii')
-    size = CHUNK * PER_STEP
-    if len(packed) > size * STEPS:
+    payload = _pack(raw)
+    if len(raw) > LIMIT or len(payload) > LIMIT or _unpack(payload) != raw:
+        raise ValueError('oversized or non-reversible report bundle')
+    packed = b64encode(lzma.compress(payload, preset=6 | lzma.PRESET_EXTREME)).decode('ascii')
+    # One of the first step's ten annotations carries the overall SHA-256.
+    # All subsequent steps have ten slots for fragments.
+    if len(packed) > CHUNK * (PER_STEP * STEPS - 1):
         raise ValueError('compressed reports exceed the public annotation budget')
     if section == 0:
         yield f'::notice title=Reports::reports.json sha256={sha256(raw).hexdigest()}'
-    for i in range(section * size, min(len(packed), (section + 1) * size), CHUNK):
+    start = max(0, section * PER_STEP - 1) * CHUNK
+    stop = ((section + 1) * PER_STEP - 1) * CHUNK
+    for i in range(start, min(len(packed), stop), CHUNK):
         yield f'::notice title=Sample data::reports.json xz/base64 {i:06d} {packed[i:i+CHUNK]}'
 
 
@@ -111,7 +205,7 @@ def recover(annotations, host):
             hashes.append(digest[1])
             continue
         part = re.fullmatch(r'reports\.json xz/base64 (\d{6}) (\S+)', message)
-        if not part or len(part[2]) > CHUNK or len(chunks) >= STEPS * PER_STEP:
+        if not part or len(part[2]) > CHUNK or len(chunks) >= STEPS * PER_STEP - 1:
             raise ValueError('invalid report fragment')
         chunks.append((int(part[1]), part[2]))
     if len(hashes) != 1 or not chunks:
@@ -122,8 +216,11 @@ def recover(annotations, host):
             raise ValueError('missing or repeated report fragment')
         payload += part
     stream = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=64 << 20)
-    raw = stream.decompress(b64decode(payload, validate=True), max_length=32 << 20)
-    if not stream.eof or stream.unused_data or sha256(raw).hexdigest() != hashes[0]:
+    packed = stream.decompress(b64decode(payload, validate=True), max_length=LIMIT + 1)
+    if not stream.eof or stream.unused_data or len(packed) > LIMIT:
+        raise ValueError('invalid compressed reports')
+    raw = _unpack(packed)
+    if len(raw) > LIMIT or sha256(raw).hexdigest() != hashes[0]:
         raise ValueError('invalid report bundle or SHA-256 mismatch')
     files = json.loads(raw)
     if list(files) != [f'{suite}-{host}.json' for suite in SUITES]:

@@ -11,6 +11,9 @@ static void sk_trace_map(const void *slot) {
     if (m) sk_mark(&m->header);
 }
 
+#ifdef SK_TCP_WINDOWS
+static bool sk_tcp_recycle(sk_header *h);
+#endif
 #ifdef SK_STDIN_REUSE
 static bool sk_stdin_recycle(sk_header *h);
 #endif
@@ -24,15 +27,18 @@ static void sk_release_object(sk_header *h, bool recycle) {
     sk_gc.live -= h->bytes;
     if (h == sk_gc.string_page) sk_gc.string_page = NULL;
     if (h->kind == SK_TEXT_RUN) sk_leaf_resize(h->bytes - sizeof(sk_text_run), 0);
-    if (h->kind == SK_ARRAY || h->kind == SK_SHORT_ARRAY) {
+    if (h->kind == SK_ARRAY || h->kind == SK_SHORT_ARRAY || h->kind == SK_BYTE_STORE) {
         sk_array *a = (sk_array *)h;
         if (!a->trace) sk_leaf_resize(h->bytes - sizeof(*a), 0);
-        if (h->kind == SK_ARRAY) free(a->data);
+        if (h->kind != SK_SHORT_ARRAY) free(a->data);
     }
 #ifdef SK_TRIM_VIEWS
     if (h->kind == SK_VIEW_PAGE) sk_leaf_resize(h->bytes - sizeof(sk_view_page), 0);
 #endif
     if (h->kind == SK_MAP) free(((sk_map *)h)->buckets);
+#ifdef SK_TCP_WINDOWS
+    if (recycle && h->kind == SK_TCP_RUN && sk_tcp_recycle(h)) return;
+#endif
 #if defined(SK_FS_WINDOWS) || defined(SK_STDIN_REUSE)
 #ifdef SK_JSON_STREAM
     if (recycle && h->kind == SK_STRING_PAGE && sk_fs_recycle(h)) return;

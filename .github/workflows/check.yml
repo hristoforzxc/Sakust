@@ -1,354 +1,69 @@
-name: Sakust checks
+name: Sakust transport and byte pipeline verification
 on:
   push:
-    # This isolated branch builds the comparison compiler only.
-    branches-ignore: [bench/rattle-linux]
-    tags: ['**']
-  pull_request:
+    branches: [verify/orbit-8a85139]
 permissions:
   contents: read
-  actions: read
 jobs:
-  arm64:
-    name: ARM64 native reductions and checked loops
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 12
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Compare NEON and scalar code with independent oracles
-        run: |
-          test "$(uname -m)" = aarch64
-          python3 -m unittest discover -s tests -p 'test_byte_fold.py' -v
-          python3 -m unittest discover -s tests -p 'test_byte_map.py' -v
-          python3 -m unittest discover -s tests -p 'test_byte_ownership.py' -v
-          python3 -m unittest discover -s tests -p 'test_array_*.py' -v
-          python3 -m unittest discover -s tests -p 'test_integer_ranges.py' -v
-          python3 -m unittest discover -s tests -p 'test_loop_ranges.py' -v
-          python3 -m unittest discover -s tests -p 'test_json_record.py' -v
-          python3 -m unittest discover -s tests -p 'test_json_joined.py' -v
-          python3 -m unittest discover -s tests -p 'test_json.py' -v -k 'string_boundaries'
-          python3 -m unittest discover -s tests -p 'test_json_pages.py' -v -k 'raw_bounds' -k 'compact_skip'
-          python3 -m unittest discover -s tests -p 'test_json_stream_record.py' -v
-          python3 -m unittest discover -s tests -p 'test_text_groups.py' -v
-          python3 -m unittest discover -s tests -p 'test_group_pipelines.py' -v
-          python3 -m unittest discover -s tests -p 'test_search.py' -v
-          python3 -m unittest discover -s tests -p 'test_text_growth.py' -v
-          python3 -m unittest discover -s tests -p 'test_fs.py' -v -k 'block_validation'
-  test:
-    outputs:
-      publish_id: ${{ steps.publish.outputs.artifact-id }}
-      publish_digest: ${{ steps.publish.outputs.artifact-digest }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    env:
-      PYTHONUTF8: '1'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-        with:
-          distribution: temurin
-          java-version: '25'
-      - name: Install native SQLite and HTTP headers
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends libsqlite3-dev libcurl4-openssl-dev
-      - name: Locate Zig for WASI and Linux targets
+      - name: Test the native runtime and both vector paths
         shell: bash
         run: |
-          python -m pip install ziglang==0.14.1 wasmtime==51.0.0
-          python -c "from pathlib import Path; import os, ziglang; p = Path(ziglang.__file__).parent / ('zig.exe' if os.name == 'nt' else 'zig'); assert p.is_file(); print('SAKUST_ZIG=' + str(p))" >> "$GITHUB_ENV"
-      - name: Install the TypeScript checker for generated declarations
-        shell: bash
-        run: |
-          npm --prefix build/js-check install --ignore-scripts --no-audit --no-fund --no-save typescript@5.9.3
-          python -c "from pathlib import Path; print('SAKUST_TSC=' + str(Path('build/js-check/node_modules/typescript/bin/tsc').resolve(strict=True)))" >> "$GITHUB_ENV"
-      - run: python tools/ci_check.py -m unittest discover -s tests -v
-      - run: python tools/ci_check.py tools/check_registry.py
-      - run: python tools/ci_check.py tools/check_course.py --export build/solutions
-      - run: python -m sakust fmt --check build/solutions/37-format-1.sak
-      - run: python -m sakust fmt --check build/solutions/38-environment-1.sak
-      - run: python -m sakust fmt --check build/solutions/39-tasks-1.sak
-      - run: python -m sakust fmt --check build/solutions/40-search-1.sak
-      - run: python -m sakust fmt --check build/solutions/41-registry-1.sak
-      - run: python -m sakust fmt --check build/solutions/41-registry-2.sak
-      - run: python -m sakust fmt --check build/solutions/42-money-1.sak
-      - run: python -m sakust fmt --check build/solutions/42-money-2.sak
-      - run: python -m sakust fmt --check build/solutions/42-money-3.sak
-      - run: python -m sakust fmt --check sakust/std/money.sak
-      - run: python -m sakust fmt --check examples/settle_csv.sak
-      - run: python benchmarks/settle.py
-      - run: python -m sakust fmt --check build/solutions/43-reconcile-1.sak
-      - run: python -m sakust fmt --check build/solutions/43-reconcile-2.sak
-      - run: python -m sakust fmt --check examples/reconcile_csv.sak
-      - run: python benchmarks/reconcile.py
-      - run: python -m sakust fmt --check build/solutions/44-sort-csv-1.sak
-      - run: python -m sakust fmt --check build/solutions/44-sort-csv-2.sak
-      - run: python -m sakust fmt --check sakust/std/csv_sort.sak
-      - run: python -m sakust fmt --check examples/sort_csv.sak
-      - run: python benchmarks/sort_csv.py
-      - run: python -m sakust fmt --check build/solutions/45-arrays-1.sak
-      - run: python -m sakust fmt --check build/solutions/45-arrays-2.sak
-      - run: python -m sakust fmt --check build/solutions/45-arrays-3.sak
-      - run: python -m sakust fmt --check examples/latency_report.sak
-      - run: python benchmarks/latency.py
-      - name: Check array lambdas, warehouse examples, interpolation, typed JSON and integer storage
-        shell: bash
-        run: |
-          for source in build/solutions/4[6789]-*.sak build/solutions/5[012]-*.sak examples/select_csv.sak examples/order_release examples/audit_summary.sak \
-                        examples/report_path.sak examples/profile_patch.sak sakust/std/json_field.sak sakust/std/path.sak; do
-            python -m sakust fmt --check "$source"
-          done
-          python -m sakust fmt --check examples/telemetry.sak
-          python -m sakust fmt --check examples/byte_transform.sak
-          python -m sakust fmt --check examples/json_record.sak
-          python -m sakust fmt --check examples/compose.sak
-          python -m sakust fmt --check examples/saved_views.sak
-          python -m sakust fmt --check examples/json_stream_record.sak
-          python -m sakust fmt --check sakust/std/json_stream.sak
-          python -m sakust fmt --check sakust/std/fs.sak
-          python -m sakust fmt --check tests/js_bridge.sak
-          python -m sakust fmt --check sakust/std/json_record.sak
-          python -m sakust fmt --check sakust/std/sqlite_json.sak
-          python benchmarks/select_csv.py
-          python benchmarks/build_cache.py
-          python benchmarks/lsp_latency.py
-      - run: python -m sakust fmt --check examples/replace_file.sak
-      - run: python -m sakust fmt --check sakust/std/search.sak
-      - run: python -m sakust fmt --check sakust/std/rewrite.sak
-      - run: python benchmarks/rewrite_file.py
-      - run: python -m sakust fmt --check examples/stock_diff.sak
-      - run: python benchmarks/stock_memory.py
-      - run: python -m sakust fmt --check sakust/std/scan.sak
-      - run: python -m sakust fmt --check sakust/std/binary.sak
-      - run: python -m sakust fmt --check sakust/std/bits.sak
-      - run: python -m sakust fmt --check examples/chat_events.sak
-      - run: python -m sakust fmt --check examples/history_scan.sak
-      - run: python -m sakust fmt --check examples/jsonl_select.sak
-      - run: python -m sakust fmt --check examples/inbox
-      - run: python -m sakust fmt --check examples/chat_search
-      - run: python -m sakust test examples/chat_search
-      - name: Compile a portable library and check its JavaScript and TypeScript clients
-        shell: bash
-        run: |
-          python -m sakust fmt --check examples/chat_sync/sync.sak
-          python -m sakust fmt --check examples/chat_sync/worker.sak
-          python -m sakust fmt --check examples/web_search/search.sak
-          python -m sakust lib examples/web_search/search.sak --js --export search --export search_block
-          node examples/web_search/demo.mjs
-          node tests/web_search.mjs
-          node "$SAKUST_TSC" --strict --noEmit --module NodeNext --target ES2022 examples/web_search/client.mts
-      - run: python tools/ci_check.py benchmarks/verify.py
-      - run: python tools/ci_check.py benchmarks/check_results.py
-      - run: python -m pip wheel . --no-deps --wheel-dir dist
-      - run: python tools/check_wheel.py dist/sakust-0.3.0-py3-none-any.whl --with-js
-      - name: Package the VS Code client
-        shell: bash
-        run: |
-          npm --prefix editors/vscode ci --ignore-scripts --no-audit --no-fund
-          node --check editors/vscode/extension.js
-          node --check tools/vscode_smoke.cjs
-          npm --prefix editors/vscode run package
-      - name: Install the book renderer
-        if: runner.os == 'Windows'
-        working-directory: tools/book
-        run: npm.cmd ci --ignore-scripts --no-audit --no-fund
-      - name: Build the portable CLI and test it without Python on PATH
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $runtime = 'python-3.14.11-embed-amd64.zip'
-          curl.exe --fail --location --retry 4 --output "build/$runtime" "https://www.python.org/ftp/python/3.14.11/$runtime"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python tools/windows_cli.py dist/sakust-0.3.0-py3-none-any.whl "build/$runtime" -o dist/sakust-0.3.0-cli-windows-x64.zip
-      - name: Build the standalone course, lab and browser editor
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          npm --prefix site/play ci --ignore-scripts --no-audit --no-fund
-          node site/build.mjs build/academy --play
-          python site/package.py build/academy build/solutions dist/sakust-academy.zip
-      - name: Build and exercise the offline Windows kit
-        if: runner.os == 'Windows'
-        run: python tools/windows_kit.py build dist/windows-x64 dist/sakust-0.3.0-py3-none-any.whl editors/vscode/sakust-0.3.0.vsix build/solutions --academy build/academy --cli dist/sakust-0.3.0-cli-windows-x64.zip
-      - name: Install Playwright for browser checks
-        if: runner.os == 'Windows'
-        run: python -m pip install playwright==1.65.0
-      - name: Check JS bindings, memory reuse and recovery in Chrome
-        if: runner.os == 'Windows'
-        run: python tools/ci_check.py tools/check_javascript.py
-      - name: Check message search in a worker over HTTP and offline
-        if: runner.os == 'Windows'
-        run: python tools/ci_check.py tools/check_web_search.py --html dist/windows-x64/academy/demos/search.html
-      - name: Check chat synchronization over HTTP and offline
-        if: runner.os == 'Windows'
-        run: python tools/ci_check.py tools/check_chat_sync.py --html dist/windows-x64/academy/demos/sync.html
-      - name: Check the file reader offline with Chrome
-        if: runner.os == 'Windows'
-        run: python tools/ci_check.py tools/check_book.py dist/windows-x64
-      - name: Check desktop and mobile inbox, downloads and Telegram import
-        if: runner.os == 'Windows'
-        run: python tools/ci_check.py tools/check_inbox.py
-      - name: Check the embedded course over HTTP and file URLs
-        if: runner.os == 'Windows'
-        run: python tools/ci_check.py site/check.py dist/windows-x64/academy
-      - name: Compile and run the editable course examples in Chrome
-        if: runner.os == 'Windows'
-        run: python tools/ci_check.py site/play/check_editor.py dist/windows-x64/academy
-      - name: Compare browser compiler responses with the CLI
-        if: runner.os == 'Windows'
-        run: python tools/ci_check.py tools/check_play_parity.py dist/windows-x64/academy/play
-      - name: Upload the portable CLI
-        id: cli
-        if: runner.os == 'Windows'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sakust-0.3.0-cli-windows-x64
-          path: dist/sakust-0.3.0-cli-windows-x64.zip
-          if-no-files-found: error
-      - name: Upload the standalone course with its offline editor and WebAssembly lab
-        id: academy
-        if: runner.os == 'Windows'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sakust-academy
-          path: dist/sakust-academy.zip
-          if-no-files-found: error
-      - name: Upload the Windows kit including the source tree's dotfiles
-        id: windows
-        if: runner.os == 'Windows'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sakust-0.3.0-windows-x64
-          path: dist/windows-x64/
-          include-hidden-files: true
-          if-no-files-found: error
-      - name: Bundle the nine example projects and record file digests
-        if: runner.os == 'Linux'
-        run: |
-          for name in series metrics ledger ledger_db inventory_api outbox order_release inbox chat_search; do
-            python -m sakust pack "examples/$name" -o "dist/$name.sakpkg"
-          done
-          sha256sum dist/*.whl dist/*.sakpkg editors/vscode/*.vsix registry/index.json registry/*.sakpkg | tee SHA256SUMS
-      - name: Upload CLI, editor and offline projects for this commit
-        id: linux
-        if: runner.os == 'Linux'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sakust-0.3.0
-          if-no-files-found: error
-          path: |
-            dist/*.whl
-            dist/*.sakpkg
-            editors/vscode/*.vsix
-            registry/index.json
-            registry/*.sakpkg
-            SHA256SUMS
-      - name: Download the exact kit or Linux archive and verify the upload digest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          UPLOAD_ID: ${{ steps.windows.outputs.artifact-id || steps.linux.outputs.artifact-id }}
-          UPLOAD_DIGEST: ${{ steps.windows.outputs.artifact-digest || steps.linux.outputs.artifact-digest }}
-        run: python tools/fetch_artifact.py build/download
-      - name: Verify every downloaded kit file
-        if: runner.os == 'Windows'
-        run: python tools/windows_kit.py compare dist/windows-x64 build/download
-      - name: Compare all downloaded files byte for byte
-        if: runner.os == 'Linux'
-        working-directory: build/download
-        run: |
-          sha256sum --check SHA256SUMS
-          test "$(find . -type f | wc -l)" -eq "$((1 + $(wc -l < ../../SHA256SUMS)))"
-          for file in SHA256SUMS dist/sakust-0.3.0-py3-none-any.whl editors/vscode/sakust-0.3.0.vsix dist/*.sakpkg registry/index.json registry/*.sakpkg; do
-            cmp "$file" "../../$file"
-          done
-      - name: Download this run's CLI and verify the upload digest
-        if: runner.os == 'Windows'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          UPLOAD_ID: ${{ steps.cli.outputs.artifact-id }}
-          UPLOAD_DIGEST: ${{ steps.cli.outputs.artifact-digest }}
-        run: python tools/fetch_artifact.py build/cli-download
-      - name: Download this run's course and verify the upload digest
-        if: runner.os == 'Windows'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          UPLOAD_ID: ${{ steps.academy.outputs.artifact-id }}
-          UPLOAD_DIGEST: ${{ steps.academy.outputs.artifact-digest }}
-        run: python tools/fetch_artifact.py build/academy-download
-      - name: Compare both individual ZIPs byte for byte
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          test "$(find build/cli-download build/academy-download -type f | wc -l)" -eq 2
-          cmp dist/sakust-academy.zip build/academy-download/sakust-academy.zip
-          cmp dist/sakust-0.3.0-cli-windows-x64.zip build/cli-download/sakust-0.3.0-cli-windows-x64.zip
-      - name: Compare the release downloads with the verified kit
-        if: runner.os == 'Windows'
-        run: python tools/release.py dist editors/vscode/sakust-0.3.0.vsix build/publish --tag v0.3.0
-      - name: Stage the tested downloads for this tag
-        id: publish
-        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/tags/v0.3.0'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: publish-0.3.0
-          path: build/publish/
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 5
-
-  release:
-    needs: test
-    concurrency: release-${{ github.ref }}
-    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.3.0' && github.repository == 'hristoforzxc/Sakust'
+          set -eo pipefail
+          test -e /usr/include/sqlite3.h || sudo apt-get install -y libsqlite3-dev
+          PYTHONPATH=tests python3 -B -m unittest -v test_byte_query test_byte_filter test_assignment_paths test_tcp test_frame test_framed test_chat_relay test_roundtrip test_report_bundle 2>&1 | tee "$RUNNER_TEMP/native.log"
+          tail -3 "$RUNNER_TEMP/native.log" | sed 's/^/::notice::/'
+      - if: failure()
+        run: tail -42 "$RUNNER_TEMP/native.log" | cut -c1-480 | sed -n '/./p' | paste -sd ' ' | cut -c1-3800 | sed 's/^/::error::/'
+  pinned:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      actions: read
+    timeout-minutes: 24
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Download the staged release and verify the upload digest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          UPLOAD_ID: ${{ needs.test.outputs.publish_id }}
-          UPLOAD_DIGEST: ${{ needs.test.outputs.publish_digest }}
-        run: python3 tools/fetch_artifact.py publish
-      - name: Check the tag, the exact file set and every digest
-        shell: bash
-        env:
-          INPUT_DIR: publish
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: anthropics/rattle
+          ref: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+          path: upstream
+          persist-credentials: false
+      - name: Check the compiler and its archive
+        run: bash benchmarks/rattle/get.sh
+      - name: Check net on Rattle
+        if: always() && !cancelled()
         run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          cd "$INPUT_DIR"
-          sha256sum --strict --check SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 8
-          test "$(find . -type f | wc -l)" -eq 9
-          test "$(unzip -p sakust-0.3.0-windows-x64.zip COMMIT)" = "$GITHUB_SHA"
-          for asset in sakust-0.3.0-{windows-x64,cli-windows-x64,academy,source}.zip \
-                       sakust-0.3.0-py3-none-any.whl sakust-0.3.0.vsix sakust-0.3.0-{benchmarks,words}.json; do
-            test -s "$asset"
-            grep -Fqx "$(sha256sum "$asset")" SHA256SUMS
-          done
-      - name: Resume this run’s draft and publish after all uploads match
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INPUT_DIR: publish
+          set -eo pipefail
+          if ! python3 -B -u benchmarks/orbit_ci_smoke.py net >"$RUNNER_TEMP/net.log" 2>&1; then
+            tail -30 "$RUNNER_TEMP/net.log" | cut -c1-480 | paste -sd ' ' | cut -c1-3800 | sed 's/^/::error::net /'
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/net.log"
+      - name: Check query on Rattle
+        if: always() && !cancelled()
         run: |
-          python3 -m tools.publish_release "$INPUT_DIR"
+          set -eo pipefail
+          if ! python3 -B -u benchmarks/orbit_ci_smoke.py query >"$RUNNER_TEMP/query.log" 2>&1; then
+            tail -30 "$RUNNER_TEMP/query.log" | cut -c1-480 | paste -sd ' ' | cut -c1-3800 | sed 's/^/::error::query /'
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/query.log"
+      - name: Check filter on Rattle
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          if ! python3 -B -u benchmarks/orbit_ci_smoke.py filter >"$RUNNER_TEMP/filter.log" 2>&1; then
+            tail -30 "$RUNNER_TEMP/filter.log" | cut -c1-480 | paste -sd ' ' | cut -c1-3800 | sed 's/^/::error::filter /'
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/filter.log"

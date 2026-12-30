@@ -1,0 +1,99 @@
+// Same receive-buffer algorithm as serve.rs and serve.cpp. The peer owns
+// a single mutable byte array. Process each full prefix before refilling.
+import std.tcp;
+import std.binary;
+
+func serve(peer: std.tcp.Connection) -> Int {
+    let stream = peer.value;
+    if !std.tcp.no_delay(stream, true).ok {
+        return -1;
+    }
+    // Match blocking Read and Write in the other servers. The external
+    // benchmark driver enforces the per-process deadline on every language.
+    let wait = std.tcp.forever();
+    var buffer: Array<U8> = array_filled(65536, 0);
+    var used = 0;
+    var count = 0;
+    while true {
+        let got = std.tcp.read_into(stream, buffer, used, len(buffer) - used, wait);
+        if !got.ok {
+            return -1;
+        }
+        if got.done {
+            if used != 0 {
+                return -1;
+            }
+            return count;
+        }
+        used = used + got.count;
+        var at = 0;
+        var needed = 4;
+        while used - at >= 4 {
+            let size = std.binary.get_u32be(buffer, at);
+            if size < 9 || size > 1048576 {
+                return -1;
+            }
+            needed = size + 4;
+            if used - at < needed {
+                break;
+            }
+            if buffer[at + 4] != 1 {
+                return -1;
+            }
+            buffer[at + 4] = 0;
+            at = at + needed;
+            count = count + 1;
+        }
+        if at > 0 {
+            if !std.tcp.write_from(stream, buffer, 0, at, wait).ok {
+                return -1;
+            }
+            if used > at {
+                copy_into(buffer, 0, buffer, at, used - at);
+            }
+            used = used - at;
+        }
+        if needed > len(buffer) {
+            var grown: Array<U8> = array_filled(needed, 0);
+            copy_into(grown, 0, buffer, 0, used);
+            buffer = grown;
+        }
+    }
+    return -1;
+}
+
+func main() -> Int {
+    if arg_count() != 1 {
+        return 2;
+    }
+    let n = try_parse_int(arg_at(0));
+    if !n.ok || n.value < 1 || n.value > 64 {
+        return 2;
+    }
+    let listener = std.tcp.listen("127.0.0.1", 0);
+    if !listener.ok {
+        return 1;
+    }
+    defer std.tcp.stop(listener.value);
+    print(listener.port);
+    flush_stdout();
+    if n.value == 1 {
+        let peer = std.tcp.accept(listener.value, 30000);
+        if !peer.ok {
+            return 1;
+        }
+        defer std.tcp.close(peer.value);
+        let count = serve(peer);
+        if count < 0 {
+            return 1;
+        }
+        print(count);
+    } else {
+        let report = parallel_accept(listener.value, n.value, 30000, n.value, serve);
+        if !report.ok || report.failed != 0 || report.accepted != n.value {
+            return 1;
+        }
+        print(report.total);
+    }
+    return 0;
+}

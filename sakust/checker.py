@@ -81,7 +81,7 @@ BUILTIN_SIGNATURES = {
 ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear", "take_bytes", "copy_into"))
 ARRAY_OPERATIONS = frozenset(("array_map", "array_filter", "array_fold", "array_any", "array_all"))
 MAP_BUILTIN_NAMES = frozenset(("has", "get_or"))
-BUILTIN_NAMES = frozenset(("print", "str", "array_filled", "parallel_map", "parallel_serve", "task_start", *BUILTIN_SIGNATURES,
+BUILTIN_NAMES = frozenset(("print", "str", "array_filled", "parallel_map", "parallel_serve", "parallel_accept", "task_start", *BUILTIN_SIGNATURES,
                            *ARRAY_BUILTIN_NAMES, *ARRAY_OPERATIONS, *MAP_BUILTIN_NAMES))
 
 # Stdin has a shared cursor. Workers return values to the caller for ordered
@@ -495,18 +495,18 @@ class TypeChecker:
             statement.element_type = element_type
             return _Flow.NEXT
 
-        if isinstance(statement, ast.AssignFieldStmt):
+        if isinstance(statement, (ast.AssignFieldStmt, ast.AssignNestedIndexStmt)):
             root = statement.target
-            while isinstance(root, ast.FieldExpr):
+            while isinstance(root, (ast.FieldExpr, ast.IndexExpr)):
                 root = root.target
             if not isinstance(root, ast.NameExpr):
-                self._fail(statement.target.span, "field assignment requires a struct variable")
-            variable = self._find_variable(root.name, root.span)
-            if not variable.mutable:
-                self._fail(
-                    root.span,
-                    f"cannot assign to fields of immutable value '{root.name}'",
-                )
+                self._fail(statement.target.span, "assignment path must start with a variable")
+            variable = self._find_variable(root.name, root.name_span)
+            # Collection parameters allow element writes, including a field
+            # inside an element. A struct parameter is still a read-only copy.
+            if not (variable.mutable or variable.elements_mutable):
+                kind = 'fields' if isinstance(statement, ast.AssignFieldStmt) else 'elements'
+                self._fail(root.name_span, f"cannot assign to {kind} of immutable value '{root.name}'")
             target_type = self._check_expression(statement.target)
             value_type = self._check_expression(statement.value, target_type)
             self._require_same_type(statement.value.span, target_type, value_type)
@@ -943,7 +943,7 @@ class TypeChecker:
                 return self._check_task_start(expression)
             if not expression.module_path and expression.name == 'parallel_map':
                 return self._check_parallel_map(expression)
-            if not expression.module_path and expression.name == 'parallel_serve':
+            if not expression.module_path and expression.name in ('parallel_serve', 'parallel_accept'):
                 return self._check_parallel_serve(expression)
             signature = self._call_signature(expression)
             hints = signature.parameters if signature else ()
@@ -972,10 +972,14 @@ class TypeChecker:
                 # Both Array<Int> and Array<U8> are valid. Inferring a map's
                 # element type from its callback avoids forcing an explicit U8
                 # result to Int. Keep the default hint for empty literals.
-                if (i == 0 and not expression.module_path and expression.name == 'bytes_from'
-                        and isinstance(argument, ast.CallExpr) and not argument.module_path
-                        and argument.name == 'array_map'):
-                    hint = None
+                if i == 0 and not expression.module_path and expression.name == 'bytes_from':
+                    # A chain of filters preserves its producer's element type.
+                    producer = argument
+                    while (isinstance(producer, ast.CallExpr) and not producer.module_path
+                           and producer.name == 'array_filter' and len(producer.arguments) == 2):
+                        producer = producer.arguments[0]
+                    if isinstance(producer, ast.CallExpr) and not producer.module_path and producer.name == 'array_map':
+                        hint = None
                 elif i == 1 and not expression.module_path and expression.name == "array_filled":
                     hint = self._array_element_type(expected)
                 elif i == 1 and not expression.module_path and expression.name == "push":
@@ -1084,6 +1088,8 @@ class TypeChecker:
                 yield 'copy_into'
             elif arity in (6, 7) and ('std', 'server') in self.imports[target]:
                 yield 'parallel_serve'
+            if arity in (5, 6) and ('std', 'tcp') in self.imports[target]:
+                yield 'parallel_accept'
         # Walk source declarations, excluding generated generic specializations.
         for function in self.modules[target].functions:
             if not expression.module_path and function.name in BUILTIN_NAMES:
@@ -1209,26 +1215,31 @@ class TypeChecker:
         return call.inferred_type
 
     def _check_parallel_serve(self, call: ast.CallExpr) -> str:
-        if ('std', 'server') not in self.imports[self.current_module_path]:
-            self._fail(call.name_span, 'parallel_serve requires import std.server;')
-        if call.type_arguments or len(call.arguments) not in (6, 7):
-            self._fail(call.name_span, 'parallel_serve expects listener, workers, max_bytes, timeout_ms, '
+        tcp = call.name == 'parallel_accept'
+        module = 'tcp' if tcp else 'server'
+        if ('std', module) not in self.imports[self.current_module_path]:
+            self._fail(call.name_span, f'{call.name} requires import std.{module};')
+        fixed = 4 if tcp else 5
+        if call.type_arguments or len(call.arguments) not in (fixed + 1, fixed + 2):
+            options = '' if tcp else 'max_bytes, '
+            self._fail(call.name_span, f'{call.name} expects listener, workers, {options}timeout_ms, '
                        'connections, optional context and a function name')
-        for arg, expected in zip(call.arguments[:5], ('std.server.Listener', 'Int', 'Int', 'Int', 'Int')):
-            self._require_same_type(arg.span, expected, self._check_expression(arg, expected))
+        expected = [f'std.{module}.Listener', *(['Int'] * (fixed - 1))]
+        for arg, kind in zip(call.arguments[:fixed], expected, strict=True):
+            self._require_same_type(arg.span, kind, self._check_expression(arg, kind))
         # The runtime constructs the first argument. Point a signature error
         # at the handler, and any context mismatch at the actual argument.
         args = [call.arguments[-1]]
-        types = ['std.server.Request']
-        if len(call.arguments) == 7:
-            context = call.arguments[5]
+        types = ['std.tcp.Connection' if tcp else 'std.server.Request']
+        if len(call.arguments) == fixed + 2:
+            context = call.arguments[fixed]
             actual = self._check_expression(context)
             self._check_transfer(call.name, context, actual)
             args.append(context)
             types.append(actual)
         result = self._resolve_worker(call, args, types)
-        self._require_same_type(call.arguments[-1].span, 'std.server.Reply', result)
-        call.inferred_type = 'std.server.ServeResult'
+        self._require_same_type(call.arguments[-1].span, 'Int' if tcp else 'std.server.Reply', result)
+        call.inferred_type = 'std.tcp.AcceptResult' if tcp else 'std.server.ServeResult'
         return call.inferred_type
 
     def _check_transfer(self, operation: str, value: ast.Expr, element: str, *, returning=False) -> None:
@@ -1343,7 +1354,8 @@ class TypeChecker:
         call.parallel_worker = key
         self.worker_checks.setdefault((call.name, key), (self.current_source, reference.span))
         if self.current_template is None:
-            registry = self.server_handlers if call.name == 'parallel_serve' else self.parallel_workers
+            service = call.name in ('parallel_serve', 'parallel_accept')
+            registry = self.server_handlers if service else self.parallel_workers
             registry[key] = None
         return result
 
@@ -1360,7 +1372,7 @@ class TypeChecker:
                 visited.add((operation, key))
                 module, name = key
                 function = self.signatures[key].declaration
-                local_db = operation == 'parallel_serve' and module == ('std', 'sqlite')
+                local_db = operation in ('parallel_serve', 'parallel_accept') and module == ('std', 'sqlite')
                 if operation == 'task_start' and key == (('std', 'task'), 'cancelled'):
                     continue
                 if module == ('std', 'fs') and name in ('open', 'read', 'line', 'tell', 'seek', 'close'):
