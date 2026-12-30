@@ -146,7 +146,7 @@ class RoundtripTests(unittest.TestCase):
         path = self.folder / 'report.json'
         self.enterContext(patch.object(net, 'CASES', {'small': (1, 2, 1, 16, 0)}))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
-        units = {name: self.folder / (name + '.c') for name in net.REQUIRED[:2]}
+        units = {name: self.folder / (name + '.c') for name in net.PROGRAMS}
         for name, dest in units.items():
             dest.write_text(name, 'ascii')
         self.enterContext(patch.object(net, 'code_units', return_value=units))
@@ -165,7 +165,7 @@ class RoundtripTests(unittest.TestCase):
               patch.object(net.platform, 'machine', return_value='AMD64'),
               patch.object(net.platform, 'platform', return_value='Windows')):
             net.measure(self.folder, args)
-        self.assertEqual(set(self.runs.values()), {10})
+        self.assertEqual(set(self.runs.values()), {2 + 2 * len(net.REQUIRED)})
         return json.loads(path.read_bytes())
 
     def test_report_rejects_tampered_measurements_and_launch_order(self):
@@ -177,6 +177,8 @@ class RoundtripTests(unittest.TestCase):
                    ('sources', {}), ('builds', 'Sakust', 'flags', []), ('client', 'version', 'mixed'),
                    ('single_peer_cpus', {'server': [0, 0, 0], 'client': [1, 0, 1]}),
                    ('builds', 'Sakust framed', 'emitted_c_sha256', 'a' * 64), ('cases', 'small', 'input', 'rows', 0),
+                   ('builds', 'Sakust channel', 'emitted_c_sha256', 'f' * 64),
+                   ('builds', 'Sakust channel', 'version', 'other'),
                    (*prefix, 'summary', 'median_ms', 17), (*prefix, 'latency', 'p95_us', 1),
                    (*prefix, 'audit', 'input_sha256', '3' * 64), (*prefix, 'audit', 'output_sha256', '0' * 64)]
         for field, bad in [('round', True), ('slot', 100), ('wall_ns', 0), ('cpu_ns', -7), ('batches', 1),
@@ -191,6 +193,13 @@ class RoundtripTests(unittest.TestCase):
             node[keys[-1]] = bad
             with self.subTest(keys=keys), self.assertRaises(ValueError):
                 net.verify(changed, self.folder)
+
+    def test_every_sakust_program_has_a_distinct_source_and_emitted_unit(self):
+        self.assertEqual(list(net.PROGRAMS), ['Sakust', 'Sakust framed', 'Sakust channel'])
+        units = net.code_units(self.folder)
+        self.assertEqual(len({net.digest(units[name]) for name in net.PROGRAMS}), len(net.PROGRAMS))
+        for name in net.PROGRAMS.values():
+            self.assertIn('benchmarks/roundtrip/' + name + '.sak', net.sources())
 
     def test_timing_file_integrity_and_recomputation(self):
         report = self.fixture()

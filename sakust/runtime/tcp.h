@@ -56,7 +56,7 @@ typedef struct {
     int64_t id;
     size_t next;
     uint64_t watch;
-    bool listener, shut, blocking;
+    bool listener, shut, blocking, wide;
 } sk_tcp_entry;
 
 typedef struct {
@@ -143,7 +143,7 @@ static bool sk_tcp_keep(sk_tcp_fd fd, bool listener, sk_tcp_Token *token) {
         }
         slot = r->used++;
     }
-    sk_tcp_entry entry = {fd, ++r->serial, 0, 0, listener, false, false};
+    sk_tcp_entry entry = {fd, ++r->serial, 0, 0, listener, false, false, false};
     r->entries[slot] = entry;
     token->sk_f_slot = (int64_t)slot;
     token->sk_f_id = entry.id;
@@ -515,6 +515,9 @@ static sk_tcp_Chunk sk_tcp_read_more(sk_tcp_Stream stream, sk_string prefix, int
     if (!e) return result;
     if (!sk_tcp_io_mode(e, ms)) { result.sk_f_error = SK_LITERAL("cannot set TCP mode"); return result; }
     int64_t deadline = sk_tcp_deadline(ms);
+    // A short stream starts with a quarter window. Large packets promote
+    // the connection once. A partial payload can always grow immediately.
+    size_t window = !e->wide && !prefix.length ? SK_TCP_WINDOW / 4 : SK_TCP_WINDOW;
     sk_text_run *p = NULL;
     if (prefix.owner && prefix.owner->kind == SK_TCP_RUN) {
         sk_text_run *old = (sk_text_run *)prefix.owner;
@@ -533,12 +536,12 @@ static sk_tcp_Chunk sk_tcp_read_more(sk_tcp_Stream stream, sk_string prefix, int
     if (!p && !prefix.length && sk_gc.tcp_page) {
         sk_text_run *page = (sk_text_run *)sk_gc.tcp_page;
         size_t available = page->header.bytes - sizeof(*page) - page->end;
-        if (available >= SK_TCP_WINDOW / 4) p = page;
+        if (available >= window / 4) p = page;
     }
     bool fresh = !p;
     if (fresh) {
         size_t total = prefix.length + (size_t)limit;
-        size_t want = SK_TCP_WINDOW;
+        size_t want = window;
         if (prefix.length > SK_TCP_WINDOW / 4) {
             // Keep at most a bounded multiple of already received data.
             want = prefix.length <= (SIZE_MAX - 4) / 4 ? 4 * prefix.length + 4 : total;
@@ -568,6 +571,7 @@ static sk_tcp_Chunk sk_tcp_read_more(sk_tcp_Stream stream, sk_string prefix, int
         int n = (int)recv(e->fd, p->data + p->end, count, 0);
         if (n > 0) {
             size_t total = prefix.length + (size_t)n;
+            if (total >= window * 3 / 4) e->wide = true;
             result.sk_f_ok = true;
             result.sk_f_error = SK_LITERAL("");
             if (fresh && prefix.length) memcpy(p->data, prefix.data, prefix.length);
@@ -581,13 +585,13 @@ static sk_tcp_Chunk sk_tcp_read_more(sk_tcp_Stream stream, sk_string prefix, int
                 sk_track(&p->header, SK_TCP_RUN, p->header.bytes);
                 // Reuse the previous window on the next turn of a small
                 // streaming heap. Leave large live graphs on the GC schedule.
-                if (p->header.bytes == sizeof(*p) + SK_TCP_WINDOW && !prefix.length &&
-                        p->end <= SK_TCP_WINDOW / 4) {
+                if (p->header.bytes == sizeof(*p) + window && !prefix.length &&
+                        p->end <= window / 2) {
                     sk_gc.tcp_page = &p->header;
-                } else if (p->header.bytes >= SK_TCP_WINDOW && sk_gc.live / 3 < p->header.bytes &&
+                } else if (p->header.bytes >= window && sk_gc.live / 3 < p->header.bytes &&
                            sk_gc.limit > p->header.bytes) sk_gc.limit = p->header.bytes;
             }
-            if (sk_gc.tcp_page == &p->header && p->end > SK_TCP_WINDOW * 3 / 4) {
+            if (sk_gc.tcp_page == &p->header && p->end > (p->header.bytes - sizeof(*p)) * 3 / 4) {
                 // A full page in a short-lived stream can be recycled as
                 // soon as its last slice dies. Do not rescan large heaps.
                 sk_gc.tcp_page = NULL;

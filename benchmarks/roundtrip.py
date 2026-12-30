@@ -29,10 +29,12 @@ from run_benchmarks import _find_rustc
 
 HERE = ROOT / 'benchmarks'
 NET = HERE / 'roundtrip'
+PROGRAMS = {'Sakust': 'serve', 'Sakust framed': 'framed', 'Sakust channel': 'channel'}
 SOURCES = (Path(__file__).resolve(), DRIVER, HERE / 'history_scan.py', HERE / 'run_benchmarks.py',
            HERE / 'process_sample.c', HERE / 'process_sample.py',
-           *(NET / name for name in ('serve.sak', 'framed.sak', 'serve.rs', 'serve.cpp', 'net.hpp', 'client.cpp')))
-REQUIRED = ('Sakust', 'Sakust framed', 'Rust release', 'C++17')
+           *(NET / (name + '.sak') for name in PROGRAMS.values()),
+           *(NET / name for name in ('serve.rs', 'serve.cpp', 'net.hpp', 'client.cpp')))
+REQUIRED = (*PROGRAMS, 'Rust release', 'C++17')
 # Peers, rounds per peer, frames per round, payload size, deliberate pause.
 # The slow connection has 32 separate 256 KiB frames and no timed requests.
 CASES = {'single': (1, 4096, 1, 64, 0), 'pipeline': (1, 1024, 128, 96, 0),
@@ -306,7 +308,7 @@ def options(name, system):
 
 def code_units(folder):
     units = {}
-    for key, source in [('Sakust', 'serve'), ('Sakust framed', 'framed')]:
+    for key, source in PROGRAMS.items():
         path = folder / (source + '.c')
         emitted(ROOT, path, NET / (source + '.sak'))
         units[key] = path
@@ -437,7 +439,7 @@ def verify(report, folder, raw=None):
                     and build['mode'] == 'Rust dialect, unproved', 'Rattle')
         if name == 'Sakust clang':
             require('clang' in build['version'].lower(), 'Clang')
-    require(report['builds']['Sakust']['version'] == report['builds']['Sakust framed']['version'] and
+    require(len({report['builds'][name]['version'] for name in PROGRAMS}) == 1 and
             report['client']['version'] == report['builds']['C++17']['version'], 'mixed compiler versions')
     print('PASS roundtrip/1 transcripts, builds, order, process counters, latencies and summaries' +
           (' including individual batches' if raw is not None else ''))

@@ -1,0 +1,136 @@
+"""Immediate calls may borrow stack owners, never replace their snapshot semantics."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from sakust.compiler import compile_source_file
+
+
+ZIG = shutil.which(os.environ.get('SAKUST_ZIG', 'zig'))
+NODE = shutil.which('node')
+PROGRAM = '''
+    struct Payload { text: String; }
+    struct Row { id: Int; value: Payload; }
+    enum Envelope { Text(String); Empty; }
+    func large(code: U8) -> String {
+        var data: Array<U8> = array_filled(65536, code);
+        return decode_utf8(take_bytes(data));
+    }
+    func refill(rows: Array<Row>) -> Int {
+        clear(rows);
+        for n in 0..5 { push(rows, Row { id: n, value: Payload { text: large(88) } }); }
+        return 5;
+    }
+    func expect(bytes: Bytes, count: Int, expected: Int) {
+        let scratch = large(90);
+        assert(len(scratch) == 65536 && count == 5 && len(bytes) == 3, "shape");
+        for b in bytes { assert(b == expected, "stale bytes"); }
+    }
+    func relay(s: String, items: Array<Row>, code: Int) {
+        expect(slice(encode_utf8(slice(s, 1, 6)), 1, 4), refill(items), code);
+    }
+    func make() -> Row { return Row { id: 1, value: Payload { text: large(65) } }; }
+    func identity<T>(value: T) -> T { return value; }
+    func main() {
+        var rows = [make()];
+        let alias = rows;
+        expect(slice(encode_utf8(alias[0].value.text), 200, 203), refill(rows), 65);
+        rows[0] = make();
+        let row = rows[0];
+        expect(encode_utf8(slice(row.value.text, 30, 33)), refill(rows), 65);
+        relay(identity(row.value.text), rows, 65);
+        var table: Map<Int, Row> = {1: make()};
+        let fallback = Row { id: 99, value: Payload { text: "fallback" } };
+        let hit = get_or(table, 1, fallback);
+        assert(hit.id == 1 && fallback.id == 99, "fallback was overwritten");
+        var data = large(66);
+        {
+            defer relay(data, rows, 66);
+            data = large(67);
+            { let data = large(68); relay(data, rows, 68); }
+            relay(data, rows, 67);
+        }
+        let retained = Envelope::Text(large(69));
+        match retained { Text(s) { relay(s, rows, 69); } Empty { assert(false, "tag"); } }
+        let suffix = copy_text("!");
+        let joined = array_map(["a", "b"], s => identity(copy_text(s + suffix)));
+        assert(joined[0] == "a!" && joined[1] == "b!", "capture");
+        print("ok");
+    }
+'''
+
+
+class CallRootTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='sakust call roots ')
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def compile(self, text):
+        source = self.root / 'calls.sak'
+        source.write_text(text, 'utf-8')
+        return compile_source_file(source)
+
+    def run_program(self, text, *, wasm=False):
+        app = self.compile(text)
+        unit = self.root / 'calls.c'
+        unit.write_text('#define SK_GC_STRESS 1\n' + app.emit_c(), 'ascii')
+        exe = self.root / ('calls.wasm' if wasm else 'calls.exe')
+        app.link(unit, exe, 'wasm32-wasi' if wasm else 'native', ())
+        cmd = [NODE, '--no-warnings', Path(__file__).with_name('wasi.cjs'), exe] if wasm else [exe]
+        run = subprocess.run(cmd, timeout=20, capture_output=True)
+        return run.returncode, run.stdout, run.stderr
+
+    def test_nested_argument_aliases_deferred_snapshots_and_lambda_slots(self):
+        self.assertEqual(self.run_program(PROGRAM), (0, b'ok\n', b''))
+
+    @unittest.skipUnless(ZIG and NODE, 'need Zig and Node for WASI')
+    def test_arguments_under_collection_wasm32(self):
+        self.assertEqual(self.run_program(PROGRAM, wasm=True), (0, b'ok\n', b''))
+
+    def test_failing_borrow_is_evaluated_before_the_next_argument(self):
+        code, out, err = self.run_program('''
+            func log(n: Int) -> Int { print(n); return n; }
+            func take(a: String, b: Int) { print(a); print(b); }
+            func main() {
+                let s = copy_text("abc");
+                take(slice(s, log(1), log(9)), log(3));
+            }
+        ''')
+        self.assertEqual((code, out), (70, b'1\n9\n'))
+        self.assertIn(b'String slice out of bounds', err)
+
+    def test_only_stable_direct_arguments_reuse_their_roots(self):
+        code = self.compile('''
+            func hold(a: Bytes, b: String) -> Int { return len(copy_bytes(a)) + len(b); }
+            func views(s: String) -> Int { return hold(slice(encode_utf8(s), 0, 1), s); }
+            func element(ss: Array<String>) -> Int { return hold(encode_utf8(ss[0]), ss[1]); }
+            func main() { print(views("xy") + element(["x", "yz"])); }
+        ''').emit_c()
+        for name, count in [('views', 0), ('element', 2)]:
+            body = code.split(f'sk_fn_{len(name)}_{name}(')[2].split('\n}')[0]
+            self.assertEqual(body.count('const sk_root sk_tmp_'), count, body)
+
+    def test_guard_in_loop_delegates_to_one_polling_target(self):
+        source = '''
+            func slow(x: Int) -> Int { return len(copy_text(str(x))); }
+            func guard(x: Int) -> Int { if x < 2 { return 0; } return slow(x); }
+            func local(x: Int) -> Int { let s = str(x); return slow(len(s)); }
+            func cycle(x: Int) -> Int { if x == 0 { return 0; } return again(x - 1); }
+            func again(x: Int) -> Int { let n = str(x); return cycle(x); }
+            func main() {
+                for i in 0..4 { print(guard(i) + local(i) + cycle(i)); }
+            }
+        '''
+        code = self.compile(source).emit_c()
+        for name in ('slow', 'guard', 'local', 'cycle', 'again', 'main'):
+            symbol = f'sk_fn_{len(name)}_{name}('
+            decl = next(line for line in code.splitlines() if symbol in line)
+            self.assertEqual(decl.startswith('SK_INLINE '), name == 'guard', decl)
+            body = next(part for part in code.split(symbol)[1:] if part.split('\n')[0].endswith(' {'))
+            self.assertEqual('sk_gc_poll(' in body.split('\n}')[0], name != 'guard')
+        self.assertEqual(self.run_program(source), (0, b'1\n1\n2\n2\n', b''))

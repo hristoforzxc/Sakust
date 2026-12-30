@@ -56,6 +56,7 @@ class Lexer:
         "->": "ARROW",
         "=>": "FAT_ARROW",
         "..": "RANGE",
+        **{op + "=": "COMPOUND" for op in "+-*/%"},
         "==": "EQUAL_EQUAL",
         "!=": "BANG_EQUAL",
         "<=": "LESS_EQUAL",

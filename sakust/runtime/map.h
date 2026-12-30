@@ -12,8 +12,8 @@ typedef struct {
     sk_header header;
     sk_key_kind kind;
     unsigned shift; // Select log2(capacity) high bits of a 32-bit product.
-    uint32_t fold, factor;
-    bool direct;
+    uint32_t fold, upper; // A common high word makes folded Int tags exact.
+    bool direct, common;
     size_t sample; // Next row count at which to try collision-free indexing.
     size_t ready;  // Upper bound on rows for the allocation-free append path.
     sk_array *keys;
@@ -93,20 +93,27 @@ SK_INLINE bool sk_map_tagged(const sk_map *map) {
     return sizeof(size_t) == 8 && sk_map_uses_product(map);
 }
 
-SK_INLINE size_t sk_map_entry(const sk_map *map, size_t row, uint64_t hash) {
-    size_t tag = sk_map_tagged(map) ? (size_t)(hash << 32) : 0;
+SK_INLINE size_t sk_map_position(const sk_map *map, size_t row) {
 #ifdef SK_MAP_EDITS
-    return (((row + map->offset) & (map->capacity - 1)) + 1) | tag;
+    return ((row + map->offset) & (map->capacity - 1)) + 1;
 #else
-    return (row + 1) | tag;
+    return row + 1;
 #endif
 }
 
-// Start with the high bits of a multiplicative hash. In direct mode,
-// multiplying by 2^shift selects the low bits instead, after an optional
-// XOR fold. In both modes compare the complete tag, including key zero.
+SK_INLINE size_t sk_map_tag(const sk_map *map, size_t row, uint64_t hash) {
+    return sk_map_position(map, row) | (size_t)(hash << 32);
+}
+
+SK_INLINE size_t sk_map_entry(const sk_map *map, size_t row, uint64_t hash) {
+    return sk_map_tagged(map) ? sk_map_tag(map, row, hash) : sk_map_position(map, row);
+}
+
+// Direct mode selects low bits after an optional XOR fold. Probing
+// uses high bits of a 32-bit product to spread keys with a common suffix.
 SK_INLINE size_t sk_map_home32(const sk_map *map, uint32_t hash) {
-    return ((hash ^ ((hash >> 16) & map->fold)) * map->factor) >> map->shift;
+    if (map->direct) return (hash ^ ((hash >> 16) & map->fold)) & (map->capacity - 1);
+    return (hash * SK_MAP_FACTOR) >> map->shift;
 }
 
 SK_INLINE size_t sk_map_home(const sk_map *map, uint64_t hash) {
@@ -117,10 +124,12 @@ SK_INLINE size_t sk_map_home(const sk_map *map, uint64_t hash) {
 
 SK_INLINE size_t sk_map_slot32(const sk_map *map, uint32_t hash) {
     size_t mask = map->capacity - 1, slot = sk_map_home32(map, hash);
+    if (map->direct) {
+        // A different tag proves absence until the next insertion.
+        size_t e = map->buckets[slot];
+        return !e || ((uint64_t)e >> 32) == hash ? slot : SIZE_MAX;
+    }
     while (map->buckets[slot] && ((uint64_t)map->buckets[slot] >> 32) != hash) {
-        // A different tag in a direct slot proves absence. No probing
-        // or table mutation is necessary until an insertion actually occurs.
-        if (map->direct) return SIZE_MAX;
         slot = (slot + 1) & mask;
     }
     return slot;
@@ -135,14 +144,22 @@ SK_INLINE size_t sk_map_resident(const sk_map *map, size_t slot) {
 // insertion of the second always rebuilds with full mixing. In mixed
 // mode they can coexist, so continue probing until the entire key matches.
 SK_INLINE size_t sk_map_slot64(const sk_map *map, int64_t key, uint32_t hash) {
+    if (map->common) {
+        if ((uint32_t)((uint64_t)key >> 32) != map->upper) return SIZE_MAX;
+        return sk_map_slot32(map, hash);
+    }
+    if (map->kind == SK_KEY_FOLDED) {
+        size_t pos = sk_map_slot32(map, hash);
+        size_t entry = sk_map_resident(map, pos);
+        if (!entry || ((const int64_t *)map->keys->data)[sk_map_row(map, entry)] == key) return pos;
+        return SIZE_MAX;
+    }
     size_t slot = sk_map_home32(map, hash), mask = map->capacity - 1;
     while (map->buckets[slot]) {
         size_t entry = map->buckets[slot];
         if ((uint32_t)((uint64_t)entry >> 32) == hash) {
             if (((const int64_t *)map->keys->data)[sk_map_row(map, entry)] == key) return slot;
-            if (map->kind == SK_KEY_FOLDED) return SIZE_MAX;
         }
-        if (map->direct) return SIZE_MAX;
         slot = (slot + 1) & mask;
     }
     return slot;
@@ -261,7 +278,7 @@ SK_INLINE void sk_map_relocate(sk_map *map, size_t to, size_t from, bool narrow)
         unsigned char *values = map->values->data;
         uint32_t hash = keys[from];
         size_t slot = sk_map_slot32(map, hash);
-        map->buckets[slot] = sk_map_entry(map, to, hash);
+        map->buckets[slot] = sk_map_tag(map, to, hash);
         keys[to] = keys[from];
         memcpy(values + to * 8, values + from * 8, 8);
     } else {
@@ -446,7 +463,6 @@ static void sk_map_reindex(sk_map *map) {
 
 static void sk_map_fallback(sk_map *map) {
     map->direct = false;
-    map->factor = SK_MAP_FACTOR;
     map->fold = 0;
     memset(map->buckets, 0, map->capacity * sizeof(*map->buckets));
     sk_map_reindex(map);
@@ -476,7 +492,6 @@ static bool sk_map_place(sk_map *map, uint32_t fold) {
 static void sk_map_choose(sk_map *map) {
     map->sample = SIZE_MAX;
     map->direct = true;
-    map->factor = UINT32_C(1) << map->shift;
     if (!sk_map_place(map, 0) && !sk_map_place(map, UINT32_MAX)) sk_map_fallback(map);
 }
 
@@ -485,7 +500,10 @@ static void sk_map_resize(sk_map *map, size_t capacity) {
     size_t initial = map->header.bytes - old_capacity * sizeof(*map->buckets);
     if (!capacity || capacity > (SIZE_MAX - initial) / sizeof(*map->buckets)) sk_runtime_error("Map is too large");
     map->capacity = capacity;
-    if (map->kind == SK_KEY_FOLDED && capacity > UINT32_MAX) map->kind = SK_KEY_INT;
+    if (map->kind == SK_KEY_FOLDED && capacity > UINT32_MAX) {
+        map->common = false;
+        map->kind = SK_KEY_INT;
+    }
     if (sk_map_uses_product(map)) {
         map->shift = 32;
         for (size_t n = capacity; n > 1 && map->shift; n >>= 1) --map->shift;
@@ -499,7 +517,6 @@ static void sk_map_resize(sk_map *map, size_t capacity) {
     sk_backing(&map->header, old_capacity * sizeof(*map->buckets), capacity * sizeof(*map->buckets));
     sk_leaf_resize(old_capacity * sizeof(*map->buckets), capacity * sizeof(*map->buckets));
     map->direct = false;
-    map->factor = SK_MAP_FACTOR;
     map->fold = 0;
     map->sample = SIZE_MAX;
     if (map->kind != SK_KEY_INT && sk_map_tagged(map) && capacity >= 2048)
@@ -545,7 +562,10 @@ static sk_map *sk_map_make(sk_key_kind kind, size_t value_size, sk_trace trace) 
     if (!map) sk_runtime_error("out of memory");
     sk_track(&map->header, SK_MAP, sizeof(*map));
     map->kind = kind;
-    if (sizeof(size_t) == 8 && kind == SK_KEY_INT) map->kind = SK_KEY_FOLDED;
+    if (sizeof(size_t) == 8 && kind == SK_KEY_INT) {
+        map->kind = SK_KEY_FOLDED;
+        map->common = true;
+    }
     size_t key_size = kind == SK_KEY_STRING ? sizeof(sk_string) :
                       kind == SK_KEY_BOOL ? sizeof(bool) : (size_t)kind;
     map->keys = sk_array_make(key_size, kind == SK_KEY_STRING ? sk_trace_string : NULL, 0);
@@ -565,6 +585,14 @@ static int64_t sk_map_len(const sk_map *map) {
 
 static void sk_map_insert(sk_map *map, const void *key, uint64_t hash, size_t slot,
                           const void *value, size_t size) {
+    // A high-word mismatch is a cheap miss on reads. At insertion only,
+    // record the first range or permanently enable full key comparisons.
+    if (map->common && slot == SIZE_MAX) {
+        uint32_t upper = (uint32_t)((uint64_t)*(const int64_t *)key >> 32);
+        if (!map->keys->length) map->upper = upper;
+        else if (map->upper != upper) map->common = false;
+        slot = sk_map_slot(map, key, hash);
+    }
     if (map->keys->length >= map->capacity - map->capacity / 4) {
 #ifdef SK_MAP_EDITS
         if (map->removed >= map->capacity / 8) sk_map_compact(map);
@@ -582,9 +610,11 @@ static void sk_map_insert(sk_map *map, const void *key, uint64_t hash, size_t sl
         slot = sk_map_slot(map, key, hash);
     }
     if (slot == SIZE_MAX) {
-        // Invalidate direct placement or a duplicate folded tag once,
-        // before publishing the new row. Iterators still see the same keys.
-        if (map->kind == SK_KEY_FOLDED) {
+        // Two different tags in a direct slot need probing. Only an
+        // actual tag collision needs full mixing and a new hash for key.
+        if (map->kind == SK_KEY_FOLDED && (!map->direct ||
+            (uint32_t)((uint64_t)map->buckets[sk_map_home32(map, (uint32_t)hash)] >> 32) == (uint32_t)hash)) {
+            map->common = false;
             map->kind = SK_KEY_INT;
             map->sample = SIZE_MAX;
             hash = sk_key_hash(map->kind, key);
@@ -668,7 +698,7 @@ SK_INLINE void sk_map_accumulate(sk_map *map, const void *key, int64_t fallback,
     memcpy(map->keys->data + n * width, key, width);
     memcpy(map->values->data + n * sizeof(total), &total, sizeof(total));
     map->keys->length = map->values->length = n + 1;
-    map->buckets[slot] = sk_map_entry(map, n, hash);
+    map->buckets[slot] = sk_map_tag(map, n, hash);
 }
 
 SK_INLINE void sk_map_add32(sk_map *map, const void *key, int64_t fallback, int64_t amount) {

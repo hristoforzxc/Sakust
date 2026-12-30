@@ -592,6 +592,23 @@ class LanguageServerTests(unittest.TestCase):
         edits = replies[4]['result']['changes'][p.as_uri()]
         self.assertEqual([e['range'] for e in edits], [region(2, i, i + 4) for i in (line.index('item'), line.rindex('item'))])
 
+    def test_compound_assignment_records_each_source_reference_once(self):
+        p = self.path
+        line = '    n += 2; a[n] *= n;'
+        text = 'func main() {\n    var n = 0; var a = [1, 2, 3];\n' + line + '\n}'
+        replies, reports = self.exchange(START + opened(p, text) +
+            query('definition', 1, p, 2, line.index('n')) + query('hover', 2, p, 2, line.index('a')) +
+            query('rename', 3, p, 2, line.rindex('n'), newName='pos') +
+            query('references', 4, p, 2, line.index('a'), context={'includeDeclaration': False}) + STOP)
+        self.assertFalse(any(r['diagnostics'] for r in reports), reports)
+        self.assertEqual(replies[1]['result']['range'], region(1, 8, 9))
+        self.assertIn('a: Array<Int>', replies[2]['result']['contents']['value'])
+        edits = replies[3]['result']['changes'][p.as_uri()]
+        self.assertEqual([e['range'] for e in edits], [region(1, 8, 9)] +
+                         [region(2, i, i + 1) for i, ch in enumerate(line) if ch == 'n'])
+        a = line.index('a')
+        self.assertEqual([v['range'] for v in replies[4]['result']], [region(2, a, a + 1)])
+
     def test_shadowed_names_assignment_for_loop_and_references(self):
         p = self.path
         text = ('func main() {\n    var n = 12;\n    { let n = str(n); print(n); }\n'

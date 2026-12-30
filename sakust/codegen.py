@@ -171,18 +171,20 @@ class CEmitter:
                 self.elided.add(id(source))
                 source = source.arguments[0]
         self.collectors = collecting_functions(signatures, elided=self.elided)
-        self.inline_records = self._record_helpers(signatures)
+        self.inline_helpers, self.forwarders = self._inline_helpers(signatures)
 
-    def _record_helpers(self, signatures):
-        # A single use in a looping caller is a good place to eliminate the
-        # ABI's hidden struct return slot. Require a loop-free callee: two
-        # forced expansions can never nest, even on a recursive call graph.
-        candidates, looping, callers = set(), set(), {}
+    def _inline_helpers(self, signatures):
+        # Keep expansions bounded. A single record result in a loop can avoid
+        # a hidden ABI return slot. A scalar guard can often answer without
+        # even entering the allocating function on its final return path.
+        records, guards, looping, indirect = set(), set(), set(), set()
+        callers, calls = {}, {}
         for key, sig in signatures.items():
             fn = sig.declaration
             if fn.type_parameters or fn.body is None:
                 continue
             size = 0
+            targets = calls[key] = set()
             for node in ast.walk(fn.body):
                 size += 1
                 if isinstance(node, (ast.ForStmt, ast.ForEachStmt, ast.WhileStmt)):
@@ -190,15 +192,46 @@ class CEmitter:
                 elif isinstance(node, ast.CallExpr):
                     if node.resolved_name is not None:
                         target = node.resolved_module_path, node.resolved_name
-                        callers[target] = key if target not in callers else None
-                    if node.array_callback:
-                        callers[node.array_callback] = None
-                    if node.parallel_worker:
-                        callers[node.parallel_worker] = None
-            if (fn.resolved_return_type in self.structs and size <= 192
-                    and key not in looping and key not in self.collectors):
-                candidates.add(key)
-        return {key for key in candidates if callers.get(key) in looping}
+                        callers.setdefault(target, []).append(key)
+                        targets.add(target)
+                    for callback in (node.array_callback, node.parallel_worker):
+                        if callback:
+                            indirect.add(callback)
+                            targets.add(callback)
+            if key in looping or size > 192:
+                continue
+            if fn.resolved_return_type in self.structs and key not in self.collectors:
+                records.add(key)
+            elif (key in self.collectors and size <= 128 and fn.resolved_return_type in SCALAR_TYPES
+                  and fn.body.statements and isinstance(last := fn.body.statements[-1], ast.ReturnStmt)
+                  and isinstance(tail := last.value, ast.CallExpr) and tail.resolved_name is not None):
+                # The only possible allocation must be in the final call. Its
+                # own entry poll sees the parent's roots plus the arguments.
+                target = tail.resolved_module_path, tail.resolved_name
+                allocating = [t for t in effects(fn.body, elided=self.elided) if t is None or t in self.collectors]
+                if allocating == [target]:
+                    guards.add(key)
+        records = {key for key in records - indirect if len(callers.get(key, ())) == 1
+                   and callers[key][0] in looping}
+        guards = {key for key in guards - indirect if len(callers.get(key, ())) <= 3
+                  and any(parent in looping for parent in callers.get(key, ()))}
+        forwarders = set()
+        for key in guards:
+            # No nested forced expansions or recursive edges, including calls
+            # through named callbacks and mutually recursive specializations.
+            if not calls[key].isdisjoint(records | guards):
+                continue
+            seen, pending = set(), list(calls[key])
+            while pending:
+                target = pending.pop()
+                if target == key:
+                    break
+                if target not in seen:
+                    seen.add(target)
+                    pending.extend(calls.get(target, ()))
+            else:
+                forwarders.add(key)
+        return records | forwarders, forwarders
 
     def emit(self, *, tests: tuple[ast.FunctionDecl, ...] = (), library: Library | None = None) -> str:
         self._plan_arrays()
@@ -729,7 +762,7 @@ class CEmitter:
             parts.insert(0, "const sk_root *sk_parent")
         parameters = ", ".join(parts) or "void"
         native = function.body is None and function.module_path in NATIVE_MODULES
-        inline = native or (function.module_path, function.name) in self.inline_records
+        inline = native or (function.module_path, function.name) in self.inline_helpers
         storage = 'SK_INLINE' if inline else 'static'
         return (
             f"{storage} {self._c_type(function.resolved_return_type)} "
@@ -761,9 +794,10 @@ class CEmitter:
         self.indent += 1
         self.root = None
         if (function.module_path, function.name) in self.collectors:
-            # The caller's argument temporaries cover all immutable parameters.
+            # The caller pins the owners of all immutable parameters.
             self.root = "sk_parent"
-            self._line("sk_gc_poll(sk_parent);")
+            if (function.module_path, function.name) not in self.forwarders:
+                self._line("sk_gc_poll(sk_parent);")
         if function.module_path == ('std', 'json_stream') and function.specialization_of == 'buffered':
             for line in self.records.array_read(function):
                 self._line(line)
@@ -808,13 +842,32 @@ class CEmitter:
         self.indent -= 1
         self._line("}")
 
-    def _capture(self, expression: ast.Expr) -> str:
+    @staticmethod
+    def _pinned_argument(arg: ast.Expr) -> bool:
+        # By-value locals and parameters keep their owners pinned across the
+        # entire call, including evaluation of later arguments. A view of a
+        # view has the same owner. Stop at any indexed load: an alias could
+        # overwrite that element, or the GC could move a retained short view.
+        while True:
+            if isinstance(arg, ast.FieldExpr):
+                arg = arg.target
+            elif (isinstance(arg, ast.CallExpr) and arg.resolved_name is None and not arg.module_path
+                  and arg.name in ('slice', 'encode_utf8') and arg.inferred_type in ('String', 'Bytes')):
+                arg = arg.arguments[0]
+            else:
+                return isinstance(arg, (ast.NameExpr, ast.StringExpr))
+
+    def _capture(self, expression: ast.Expr, *, argument: bool = False) -> str:
         # Keep the producer's arguments alive during evaluation. Only the
         # result is needed across later safe points, possibly in another block.
         outer = self.root
         value = self._emit_expression(expression)
         self.root = outer
-        return self._temporary(expression.inferred_type, value)
+        # A direct call takes arguments by value. Materialize even borrowed
+        # views in order, so errors and effects precede the next argument.
+        # Defers and lambda slots can outlive or replace the original binding.
+        pinned = argument and not self.lambda_slots and self._pinned_argument(expression)
+        return self._temporary(expression.inferred_type, value, root=not pinned)
 
     def _emit_statement(self, statement: ast.Stmt) -> None:
         if isinstance(statement, ast.DeferStmt):
@@ -933,6 +986,11 @@ class CEmitter:
             if not (statement.is_map and self._emit_map_accumulation(statement)):
                 self._emit_store(f"sk_v_{statement.name}", statement.index, statement.value, statement.is_map,
                                  in_bounds=id(statement) in self.proven, name=statement.name)
+            self.constant_ints.clear()
+            return
+
+        if isinstance(statement, ast.UpdateStmt):
+            self._emit_update(statement.value)
             self.constant_ints.clear()
             return
 
@@ -1153,24 +1211,25 @@ class CEmitter:
             row = row.target
         return row, '.'.join(reversed(members))
 
-    def _field_address(self, row: ast.IndexExpr, path: str, owner: str, key: str, *, read: bool) -> str:
+    def _element_address(self, row: ast.IndexExpr, path: str, owner: str, key: str, *, read: bool) -> str:
         # Resolve the physical address only after every operand has run.
         # A key or RHS can reallocate the table or replace its entire row.
         # The returned expression is consumed immediately, without a call
         # into user code, an allocation, or a collection in between.
         c_type = self._c_type(row.inferred_type)
+        member = f" + offsetof({c_type}, {path})" if path else ""
         if map_types(row.target.inferred_type):
             index = f'sk_map_index({owner}, &{key})'
             owner += '->values'
         elif read and id(row) in self.proven:
             index = f'(size_t){key}'
             if isinstance(row.target, ast.NameExpr) and row.target.name in self.fixed_storage:
-                return f'sk_storage_{row.target.name} + {index} * sizeof({c_type}) + offsetof({c_type}, {path})'
+                return f'sk_storage_{row.target.name} + {index} * sizeof({c_type}){member}'
         else:
             index = f'sk_array_index({owner}, {key})'
         offset = self._new_temp_name()
         self._line(f'sk_array_check_element_size({owner}, sizeof({c_type}));')
-        self._line(f'size_t {offset} = {index} * sizeof({c_type}) + offsetof({c_type}, {path});')
+        self._line(f'size_t {offset} = {index} * sizeof({c_type}){member};')
         return f'{owner}->data + {offset}'
 
     def _emit_field_load(self, target: ast.FieldExpr) -> str:
@@ -1182,13 +1241,39 @@ class CEmitter:
             if len(layout.fields) > 2 or any(f.resolved_type not in NARROW for f in layout.fields):
                 owner = self._temporary(row.target.inferred_type, self._emit_expression(row.target))
                 key = self._temporary(row.index.inferred_type, self._emit_expression(row.index))
-                source = self._field_address(row, path, owner, key, read=True)
+                source = self._element_address(row, path, owner, key, read=True)
                 item = self._new_temp_name()
                 self._line(f'{self._c_type(target.inferred_type)} {item};')
                 self._line(f'memcpy(&{item}, {source}, sizeof({item}));')
                 self._root_slot(target.inferred_type, item)
                 return item
         return f'({self._emit_expression(row)}).{path}'
+
+    def _emit_update(self, operation: ast.BinaryExpr) -> None:
+        """Snapshot the value once, but never retain a row pointer across a call."""
+        target = operation.left
+        row, path = self._field_path(target) if isinstance(target, ast.FieldExpr) else (target, '')
+        kind = target.inferred_type
+        if isinstance(row, ast.NameExpr):
+            dest = f'{self._emit_expression(row)}.{path}'
+            old = self._temporary(kind, dest)
+            self._line(f'{dest} = {self._binary_with_left(operation, old)};')
+            return
+        assert isinstance(row, ast.IndexExpr)
+        owner = self._temporary(row.target.inferred_type, self._emit_expression(row.target))
+        key = self._temporary(row.index.inferred_type, self._emit_expression(row.index))
+        source = self._element_address(row, path, owner, key, read=True)
+        old = self._new_temp_name()
+        self._line(f'{self._c_type(kind)} {old};')
+        self._line(f'memcpy(&{old}, {source}, sizeof({old}));')
+        self._root_slot(kind, old)
+        item = self._temporary(kind, self._binary_with_left(operation, old))
+        # Scalar increments need just one map probe. A call, including one
+        # in an index or a lambda, can remove a key, detach a collection or
+        # resize either backing array. Revalidate against the saved owner.
+        if any(isinstance(node, ast.CallExpr) for node in ast.walk(operation.right)):
+            source = self._element_address(row, path, owner, key, read=False)
+        self._line(f'memcpy({source}, &{item}, sizeof({item}));')
 
     def _emit_field_store(self, target: ast.FieldExpr, value: ast.Expr) -> None:
         """Capture the last collection and key, never an address across RHS effects."""
@@ -1201,7 +1286,7 @@ class CEmitter:
         owner = self._temporary(row.target.inferred_type, self._emit_expression(row.target))
         key = self._temporary(row.index.inferred_type, self._emit_expression(row.index))
         item = self._temporary(value.inferred_type, self._emit_expression(value))
-        dest = self._field_address(row, path, owner, key, read=False)
+        dest = self._element_address(row, path, owner, key, read=False)
         self._line(f'memcpy({dest}, &{item}, sizeof({item}));')
 
     def _emit_store(self, target: str, index: ast.Expr, value: ast.Expr, is_map: bool, *,
@@ -2101,6 +2186,37 @@ class CEmitter:
         self._line('}')
         return result
 
+    def _binary_with_left(self, expression: ast.BinaryExpr, left: str) -> str:
+        right = self._temporary(expression.right.inferred_type, self._emit_expression(expression.right))
+        if id(expression) in self.proven:
+            # The proof concerns this operator only. Both checked operands
+            # above must still run, even for a multiplication by zero.
+            if expression.inferred_type == 'Int':
+                return f'({left} {expression.operator} {right})'
+            result = f'(int64_t){left} {expression.operator} (int64_t){right}'
+            return f'(({self._c_type(expression.inferred_type)})({result}))'
+        if expression.inferred_type in NARROW:
+            # Widen before the operator, including U16 * U16, which C may
+            # promote to signed int. Narrow only after the range check.
+            kind = expression.inferred_type
+            op = expression.operator
+            if op == '*' and kind == 'U32':
+                return self._integer_call('mul_u32', f'{left}, {right}')
+            if op in ('/', '%'):
+                helper = 'sk_div' if op == '/' else 'sk_rem'
+                value = f'{helper}({left}, {right})'
+            else:
+                value = f'(int64_t){left} {op} (int64_t){right}'
+            return self._integer_call('to_' + kind.lower(), value)
+        if expression.inferred_type == "Int" and expression.operator in ("+", "-", "*", "/", "%"):
+            helper = {"+": "sk_add", "-": "sk_sub", "*": "sk_mul", "/": "sk_div", "%": "sk_rem"}
+            return f"{helper[expression.operator]}({left}, {right})"
+        if expression.left.inferred_type in ("String", "Bytes"):
+            if expression.operator == "+":
+                return f"sk_concat({left}, {right})"
+            return self._string_comparison(expression.operator, left, right)
+        return f"({left} {expression.operator} {right})"
+
     def _emit_expression(self, expression: ast.Expr, *, transient_bytes=False) -> str:
         if isinstance(expression, ast.IfExpr):
             return self._emit_if_expression(expression)
@@ -2211,35 +2327,7 @@ class CEmitter:
                     and (self._formatted_text(expression.left) or self._formatted_text(expression.right))):
                 return self._compare_parts(expression)
             left = self._temporary(expression.left.inferred_type, self._emit_expression(expression.left))
-            right = self._temporary(expression.right.inferred_type, self._emit_expression(expression.right))
-            if id(expression) in self.proven:
-                # The proof concerns this operator only. Both checked operands
-                # above must still run, even for a multiplication by zero.
-                if expression.inferred_type == 'Int':
-                    return f'({left} {expression.operator} {right})'
-                result = f'(int64_t){left} {expression.operator} (int64_t){right}'
-                return f'(({self._c_type(expression.inferred_type)})({result}))'
-            if expression.inferred_type in NARROW:
-                # Widen before the operator, including U16 * U16, which C may
-                # promote to signed int. Narrow only after the range check.
-                kind = expression.inferred_type
-                op = expression.operator
-                if op == '*' and kind == 'U32':
-                    return self._integer_call('mul_u32', f'{left}, {right}')
-                if op in ('/', '%'):
-                    helper = 'sk_div' if op == '/' else 'sk_rem'
-                    value = f'{helper}({left}, {right})'
-                else:
-                    value = f'(int64_t){left} {op} (int64_t){right}'
-                return self._integer_call('to_' + kind.lower(), value)
-            if expression.inferred_type == "Int" and expression.operator in ("+", "-", "*", "/", "%"):
-                helper = {"+": "sk_add", "-": "sk_sub", "*": "sk_mul", "/": "sk_div", "%": "sk_rem"}
-                return f"{helper[expression.operator]}({left}, {right})"
-            if expression.left.inferred_type in ("String", "Bytes"):
-                if expression.operator == "+":
-                    return f"sk_concat({left}, {right})"
-                return self._string_comparison(expression.operator, left, right)
-            return f"({left} {expression.operator} {right})"
+            return self._binary_with_left(expression, left)
         if isinstance(expression, ast.IndexExpr):
             target = self._temporary(
                 expression.target.inferred_type, self._emit_expression(expression.target)
@@ -2335,6 +2423,9 @@ class CEmitter:
                 if (isinstance(arg, ast.ArrayExpr) and len(arg.elements) <= 16
                         and self._borrows_literal(expression, i)):
                     values.append(self._literal_argument(arg))
+                    continue
+                if expression.resolved_name is not None:
+                    values.append(self._capture(arg, argument=True))
                     continue
                 immediate = (not expression.module_path and expression.resolved_name is None
                              and expression.name in ('write_stdout_bytes', 'len'))
@@ -3144,8 +3235,9 @@ class CEmitter:
         self.temporary_count += 1
         return name
 
-    def _temporary(self, type_name: str | None, value: str) -> str:
+    def _temporary(self, type_name: str | None, value: str, *, root: bool = True) -> str:
         name = self._new_temp_name()
         self._line(f"{self._c_type(type_name)} {name} = {value};")
-        self._root_slot(type_name, name)
+        if root:
+            self._root_slot(type_name, name)
         return name

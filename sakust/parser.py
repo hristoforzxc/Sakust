@@ -287,7 +287,7 @@ class Parser:
                 raise CompileError(self.source, call.span, "expected a function call after 'defer'")
             end = self._consume('SEMICOLON', "expected ';' after the deferred call")
             return ast.DeferStmt(Span(keyword.span.start, end.span.end), call)
-        if self._check("IDENTIFIER") and self._check_next("EQUAL"):
+        if self._check("IDENTIFIER") and (self._check_next("EQUAL") or self._check_next("COMPOUND")):
             return self._assignment()
         return self._expression_statement()
 
@@ -359,8 +359,12 @@ class Parser:
 
     def _assignment(self) -> ast.AssignStmt:
         name = self._advance()
-        self._consume("EQUAL", "expected '=' after the variable name")
+        operator = self._advance()
         value = self._expression()
+        if operator.kind == "COMPOUND":
+            # Reuse the ordinary loop, range and string-growth optimizations.
+            left = ast.NameExpr(name.span, name.text)
+            value = ast.BinaryExpr(Span(name.span.start, value.span.end), left, operator.text[0], value)
         semicolon = self._consume("SEMICOLON", "expected ';' after the assignment")
         return ast.AssignStmt(Span(name.span.start, semicolon.span.end), name.text, value, name.span)
 
@@ -371,7 +375,8 @@ class Parser:
 
     def _expression_statement(self) -> ast.Stmt:
         expression = self._expression()
-        if self._match("EQUAL"):
+        if self._match("EQUAL", "COMPOUND"):
+            operator = self._previous()
             # Parse all postfix paths once, using the same index/field grammar
             # and formatter roles as reads. Keep the simple indexed store node
             # for existing range proofs and map accumulation optimizations.
@@ -381,6 +386,9 @@ class Parser:
             kind = 'field' if isinstance(expression, ast.FieldExpr) else 'array'
             end = self._consume("SEMICOLON", f"expected ';' after the {kind} assignment")
             span = Span(expression.span.start, end.span.end)
+            if operator.kind == "COMPOUND":
+                operation = ast.BinaryExpr(Span(expression.span.start, value.span.end), expression, operator.text[0], value)
+                return ast.UpdateStmt(span, operation)
             if isinstance(expression, ast.FieldExpr):
                 return ast.AssignFieldStmt(span, expression, value)
             if isinstance(expression.target, ast.NameExpr):

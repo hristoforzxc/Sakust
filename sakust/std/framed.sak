@@ -1,5 +1,5 @@
-// A single-threaded, length-prefixed TCP service. Each poll accepts at most
-// 16 clients, reads one chunk per ready socket and batches pending writes.
+// Length-prefixed TCP. Use poll_into to multiplex peers on one thread or a
+// dedicated channel for each connection handled by parallel_accept.
 import std.binary;
 import std.outbox;
 import std.tcp;
@@ -257,12 +257,12 @@ pub func next(peer: Peer) -> Message {
     return Message { ready: false, value: encode_utf8(""), error: "" };
 }
 
-func flush(peer: Peer, scratch: Array<Bytes>, now: Int) {
+func flush(peer: Peer, scratch: Array<Bytes>, now: Int, timeout_ms: Int) {
     var state = peer.progress;
     let p = state[0].packed;
     var sent = std.tcp.WriteResult { ok: true, written: 0, timeout: false, error: "" };
     if p.begin < p.end {
-        sent = std.tcp.write_from(state[0].stream, p.small, p.begin, p.end - p.begin, 0);
+        sent = std.tcp.write_from(state[0].stream, p.small, p.begin, p.end - p.begin, timeout_ms);
         let next_pos = p.begin + sent.written;
         if next_pos == p.end {
             state[0].packed = Packed {
@@ -275,7 +275,7 @@ func flush(peer: Peer, scratch: Array<Bytes>, now: Int) {
     } else {
         var parts = scratch;
         let size = std.outbox.batch_into(state[0].queue, parts, 512, 1048576);
-        sent = std.tcp.writev(state[0].stream, parts, 0, 0);
+        sent = std.tcp.writev(state[0].stream, parts, 0, timeout_ms);
         clear(parts);
         assert(sent.written <= size && std.outbox.consume(state[0].queue, sent.written), "invalid write progress");
         state[0].packed.parts = std.outbox.count(state[0].queue);
@@ -285,22 +285,22 @@ func flush(peer: Peer, scratch: Array<Bytes>, now: Int) {
         state[0].last_io = now;
     }
     state[0].blocked = pending(peer) > 0;
-    if !sent.ok && !sent.timeout {
+    if !sent.ok && (!sent.timeout || timeout_ms > 0) {
         end_input(peer, sent.error);
         disconnect(peer);
     }
 }
 
-func receive(peer: Peer, now: Int) {
+func receive(peer: Peer, now: Int, timeout_ms: Int) {
     var state = peer.progress;
     let prefix = state[0].data;
     var limit = min(1048580, max(65536, state[0].max_request + 4));
     if len(prefix) >= 4 {
         limit = min(limit, std.binary.u32be(prefix, 0) + 4 - len(prefix));
     }
-    let chunk = std.tcp.read_more(state[0].stream, prefix, limit, 0);
+    let chunk = std.tcp.read_more(state[0].stream, prefix, limit, timeout_ms);
     if !chunk.ok {
-        if !chunk.timeout {
+        if !chunk.timeout || timeout_ms > 0 {
             end_input(peer, chunk.error);
             disconnect(peer);
         }
@@ -362,7 +362,7 @@ pub func poll_into(server: Server, output: Array<Peer>, timeout_ms: Int) -> Poll
         let state = peer.progress;
         let expired = now - state[0].last_io >= pool.limits.idle_ms;
         if !expired && !state[0].blocked && pending(peer) > 0 {
-            flush(peer, pool.batch, now);
+            flush(peer, pool.batch, now, 0);
         }
         let p = state[0];
         let writing = p.packed.end > p.packed.begin || p.packed.queued > 0;
@@ -427,7 +427,7 @@ pub func poll_into(server: Server, output: Array<Peer>, timeout_ms: Int) -> Poll
                 }
                 let queued = pending(peer);
                 if e.writable || (e.hangup && queued > 0) {
-                    flush(peer, pool.batch, when);
+                    flush(peer, pool.batch, when, 0);
                 }
                 // Some poll implementations repeat HUP after the read half
                 // closes even when the send buffer is full. Keep the reply,
@@ -437,7 +437,7 @@ pub func poll_into(server: Server, output: Array<Peer>, timeout_ms: Int) -> Poll
                     state[0].retry_at = when + 8;
                 }
                 if (e.readable || e.hangup) && watches[e.index].readable && !peer.progress[0].draining {
-                    receive(peer, when);
+                    receive(peer, when, 0);
                 }
             }
         }
@@ -463,4 +463,117 @@ pub func poll_into(server: Server, output: Array<Peer>, timeout_ms: Int) -> Poll
     result.ok = true;
     result.error = "";
     return result;
+}
+
+// One connection per worker. Copies of a Channel share the same bounded
+// reader and output queue. The channel owns its stream until close_channel.
+struct Transfer {
+    peer: Peer;
+    scratch: Array<Bytes>;
+    timeout_ms: Int;
+}
+
+pub struct Channel {
+    transfer: Transfer;
+}
+
+// The deadline applies to an entire read or drain, including partial I/O.
+// A timeout is terminal, so no caller can accidentally replay a partial send.
+pub func channel(socket: std.tcp.Stream, request_bytes: Int, reply_bytes: Int, timeout_ms: Int) -> Channel {
+    assert(request_bytes >= 0 && request_bytes <= 2147483647, "invalid request limit");
+    assert(reply_bytes >= 0 && reply_bytes <= 2147483647, "invalid reply limit");
+    assert((timeout_ms > 0 && timeout_ms <= 2147483647) || timeout_ms == std.tcp.forever(), "invalid channel timeout");
+    let limits = Limits {
+        clients: 1, request_bytes: request_bytes, reply_bytes: reply_bytes,
+        queued_bytes: max(65536, 2 * (reply_bytes + 4)), queued_parts: 512, idle_ms: timeout_ms
+    };
+    let transfer = Transfer { peer: attach(socket, limits, 0), scratch: [], timeout_ms: timeout_ms };
+    return Channel { transfer: transfer };
+}
+
+// Use send, send_prefixed, pending and finish with this handle.
+pub func writer(input: Channel) -> Peer {
+    return input.transfer.peer;
+}
+
+// Immediate abort. Call drain first when the final replies must be sent.
+pub func close_channel(input: Channel) {
+    let peer = input.transfer.peer;
+    if peer.progress[0].error == "" {
+        end_input(peer, "closed channel");
+    }
+    disconnect(peer);
+}
+
+func deadline(ms: Int) -> Int {
+    if ms == std.tcp.forever() {
+        return ms;
+    }
+    return std.time.monotonic_ms() + ms;
+}
+
+func remaining(peer: Peer, end: Int) -> Int {
+    if end == std.tcp.forever() {
+        return end;
+    }
+    let ms = end - std.time.monotonic_ms();
+    if ms <= 0 {
+        end_input(peer, "channel timeout");
+        disconnect(peer);
+        return 0;
+    }
+    return ms;
+}
+
+func drain_until(io: Transfer, end: Int) {
+    while pending(io.peer) > 0 {
+        let ms = remaining(io.peer, end);
+        if ms == 0 {
+            break;
+        }
+        flush(io.peer, io.scratch, 0, ms);
+    }
+}
+
+pub func drain(input: Channel) -> std.tcp.Status {
+    let io = input.transfer;
+    drain_until(io, deadline(io.timeout_ms));
+    let error = io.peer.progress[0].error;
+    return std.tcp.Status { ok: error == "", error: error };
+}
+
+// A whole batch can already be local. Flush before blocking for more input,
+// yielding for space, or reporting the end of the stream. Never restart the
+// deadline after a partial header, payload or write.
+func refill(io: Transfer) -> Message {
+    let end = deadline(io.timeout_ms);
+    let peer = io.peer;
+    let state = peer.progress;
+    while true {
+        drain_until(io, end);
+        if state[0].draining {
+            break;
+        }
+        if state[0].partial || len(state[0].data) == 0 {
+            let ms = remaining(peer, end);
+            if ms == 0 {
+                break;
+            }
+            receive(peer, 0, ms);
+        }
+        let item = next(peer);
+        if item.ready {
+            return item;
+        }
+    }
+    return Message { ready: false, value: encode_utf8(""), error: state[0].error };
+}
+
+// ready=false with no error denotes a clean EOF or an explicit finish.
+pub func read(input: Channel) -> Message {
+    let item = next(input.transfer.peer);
+    if item.ready {
+        return item;
+    }
+    return refill(input.transfer);
 }

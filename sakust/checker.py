@@ -495,20 +495,25 @@ class TypeChecker:
             statement.element_type = element_type
             return _Flow.NEXT
 
-        if isinstance(statement, (ast.AssignFieldStmt, ast.AssignNestedIndexStmt)):
-            root = statement.target
+        if isinstance(statement, (ast.AssignFieldStmt, ast.AssignNestedIndexStmt, ast.UpdateStmt)):
+            target = statement.value.left if isinstance(statement, ast.UpdateStmt) else statement.target
+            root = target
             while isinstance(root, (ast.FieldExpr, ast.IndexExpr)):
                 root = root.target
             if not isinstance(root, ast.NameExpr):
-                self._fail(statement.target.span, "assignment path must start with a variable")
+                self._fail(target.span, "assignment path must start with a variable")
             variable = self._find_variable(root.name, root.name_span)
             # Collection parameters allow element writes, including a field
             # inside an element. A struct parameter is still a read-only copy.
             if not (variable.mutable or variable.elements_mutable):
-                kind = 'fields' if isinstance(statement, ast.AssignFieldStmt) else 'elements'
+                kind = 'fields' if isinstance(target, ast.FieldExpr) else 'elements'
                 self._fail(root.name_span, f"cannot assign to {kind} of immutable value '{root.name}'")
-            target_type = self._check_expression(statement.target)
-            value_type = self._check_expression(statement.value, target_type)
+            if isinstance(statement, ast.UpdateStmt):
+                value_type = self._check_expression(statement.value)
+                target_type = target.inferred_type
+            else:
+                target_type = self._check_expression(target)
+                value_type = self._check_expression(statement.value, target_type)
             self._require_same_type(statement.value.span, target_type, value_type)
             return _Flow.NEXT
 

@@ -331,6 +331,47 @@ class MapMutationTests(unittest.TestCase):
         send('dump')
         self.check([exe], ''.join(f'{v}\n'.lower() for v in result).encode(), ''.join(commands).encode())
 
+    def test_nonzero_common_upper_direct_collision_clear_and_fallback(self):
+        # Same low bits, different tags, then an actual folded-tag collision.
+        # Neither read misses nor changing ranges may lose or insert a row.
+        source = '''
+            func main() {
+                var m: Map<Int, Int> = {};
+                var second = m;
+                for base in [4294967296, -4294967296, 0] {
+                    clear(m);
+                    reserve(m, 1024);
+                    for i in 0..700 {
+                        let id = base + i;
+                        m[id] = get_or(m, id, 2) + i;
+                    }
+                    assert(!has(m, base - 4294967296) && !has(m, base + 2048), "false positive");
+                    assert(!map_remove(m, base + 4294967296) && len(m) == 700, "read miss");
+                    var count = 0;
+                    for k, v in second {
+                        assert(k == base + count && v == count + 2, "iteration changed");
+                        if count == 0 {
+                            m[base + 2048] = 80;
+                            m[base + 2048] += 4;
+                            m[base + 4294967296] = 99;
+                            assert(m[k] == 2 && m[base + 2048] == 84, "direct fallback");
+                        }
+                        count += 1;
+                    }
+                    assert(count == 700 && len(m) == 702 && m[base + 4294967296] == 99, "new range");
+                }
+                m[6949403057] = 9;
+                m[6949403057] += 1;
+                assert(m[0] == 2 && m[6949403057] == 10, "tag collision");
+                for i in 0..700 { assert(m[i] == i + 2, "unrelated key"); }
+                print(len(m));
+            }
+        '''
+        self.check([self.build(source, stress=True)], b'703\n')
+        if ZIG and NODE:
+            app = build_executable(self.compile(source), self.root / 'ranges.wasm', 'wasm32-wasi')
+            self.check([NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', app], b'703\n')
+
     def test_int_projection_collisions_before_and_during_live_iteration(self):
         # Each pair shares a fingerprint under the folded Int index. Exercise
         # both a tiny probing table and a direct one after the FIFO origin wraps.
