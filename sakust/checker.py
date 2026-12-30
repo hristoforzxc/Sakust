@@ -599,6 +599,14 @@ class TypeChecker:
             self._fail(span, f'{operation} requires an enum, found {self._display_type(type_name)}')
         return {v.name: (index, v) for index, v in enumerate(layout.fields)}
 
+    def _check_field_visibility(self, owner: str, name: str, span: Span) -> None:
+        # Only check the declared type. A generic field can hold an opaque
+        # type supplied by the caller. Contextual values such as [] and {}
+        # can otherwise construct a private field without naming its type.
+        declaration = self.structs[_type_parts(owner)[0]]
+        original = next(item for item in declaration.fields if item.name == name)
+        self._check_visible_leaves(original.resolved_type, span)
+
     def _member_names(self, owner: str, span: Span, exclude=()):
         # Check the declared type, just as for a real access. A type argument
         # provided by the caller may be opaque to the generic function.
@@ -868,6 +876,7 @@ class TypeChecker:
                     choices = self._member_names(resolved_type, span, {key for key, _ in expression.fields})
                     self._fail(span, f"unknown field '{field_name}' on struct '{struct.name}'",
                                hint=_name_hint(field_name, choices))
+                self._check_field_visibility(resolved_type, field_name, expression.field_spans[index])
                 value_type = self._check_expression(value, field.resolved_type)
                 self._require_same_type(value.span, field.resolved_type, value_type)
                 supplied[field_name] = value
@@ -928,11 +937,7 @@ class TypeChecker:
                 choices = self._member_names(target_type, expression.name_span)
                 self._fail(expression.name_span, f"unknown field '{expression.name}' on struct '{struct.name}'",
                            hint=_name_hint(expression.name, choices))
-            # A type argument supplied by the caller may be opaque to the
-            # generic function. Check only names exposed by the declaration.
-            declaration = self.structs[_type_parts(target_type)[0]]
-            original = next(item for item in declaration.fields if item.name == field.name)
-            self._check_visible_leaves(original.resolved_type, expression.name_span)
+            self._check_field_visibility(target_type, field.name, expression.name_span)
             expression.inferred_type = field.resolved_type
             return field.resolved_type
 

@@ -13,6 +13,7 @@ import threading
 import unittest
 
 from sakust.compiler import compile_source_file
+from sakust.errors import CompileError
 from test_tcp import line, process, recv_exact
 
 
@@ -156,6 +157,17 @@ class FramedTests(unittest.TestCase):
             yield port
             stats = tuple(map(int, line(child).split()))
             self.assertEqual(stats, (total, total, failed, expired, messages))
+
+    def test_peer_progress_cannot_be_read_or_replaced_by_applications(self):
+        with tempfile.TemporaryDirectory(prefix='sakust peer ') as tmp:
+            source = Path(tmp) / 'app.sak'
+            for body in ('let state = p.progress;', 'let item = p.progress[0];',
+                         'var a = p; a.progress[0].draining = false;',
+                         'let q = std.framed.Peer { progress: [] };'):
+                with self.subTest(body=body), self.assertRaisesRegex(CompileError, 'private'):
+                    source.write_text('import std.framed; func probe(p: std.framed.Peer) { ' + body +
+                                      ' } func main() {}', 'utf-8')
+                    compile_source_file(source)
 
     def test_fragmented_coalesced_and_malformed_frames_from_many_clients(self):
         count = 36

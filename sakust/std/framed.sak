@@ -18,10 +18,17 @@ struct Packed {
     small: Array<U8>;
     begin: Int;
     end: Int;
+    // Count two slots per packed frame until the run drains, plus the
+    // actual segments in the outbox. queued counts only outbox bytes.
     parts: Int;
+    queued: Int;
 }
 
 struct Progress {
+    stream: std.tcp.Stream;
+    max_request: Int;
+    queue: std.outbox.Outbox;
+    max_reply: Int;
     data: Bytes;
     offset: Int;
     partial: Bool;
@@ -34,16 +41,10 @@ struct Progress {
     error: String;
 }
 
-struct Link {
-    stream: std.tcp.Stream;
-    max_request: Int;
-    queue: std.outbox.Outbox;
-    max_reply: Int;
-    progress: Array<Progress>;
-}
-
+// Copies of a peer share the same private progress record. Polling,
+// queueing and disconnecting always refer to the same connection.
 pub struct Peer {
-    link: Link;
+    progress: Array<Progress>;
 }
 
 struct Pool {
@@ -90,9 +91,13 @@ pub func start(listener: std.tcp.Listener, limits: Limits) -> Server {
 
 func attach(socket: std.tcp.Stream, limits: Limits, now: Int) -> Peer {
     let q = std.outbox.start(limits.queued_parts, limits.queued_bytes);
-    let p = Progress { data: encode_utf8(""), offset: 0, partial: false, last_io: now, draining: false, closed: false, blocked: false, retry_at: 0, packed: Packed { small: [], begin: 0, end: 0, parts: 0 }, error: "" };
-    let link = Link { stream: socket, max_request: limits.request_bytes, queue: q, max_reply: limits.reply_bytes, progress: [p] };
-    return Peer { link: link };
+    let p = Progress {
+        stream: socket, max_request: limits.request_bytes, queue: q, max_reply: limits.reply_bytes,
+        data: encode_utf8(""), offset: 0, partial: false, last_io: now, draining: false,
+        closed: false, blocked: false, retry_at: 0,
+        packed: Packed { small: [], begin: 0, end: 0, parts: 0, queued: 0 }, error: ""
+    };
+    return Peer { progress: [p] };
 }
 
 pub func count(server: Server) -> Int {
@@ -100,50 +105,68 @@ pub func count(server: Server) -> Int {
 }
 
 pub func pending(peer: Peer) -> Int {
-    let p = peer.link.progress[0].packed;
-    return (p.end - p.begin) + std.outbox.pending(peer.link.queue);
+    let p = peer.progress[0].packed;
+    return (p.end - p.begin) + p.queued;
 }
 
 func capacity(q: std.outbox.Outbox, p: Packed, size: Int) -> Bool {
-    return p.parts + std.outbox.count(q) <= q.max_items - 2 && size + 4 <= q.max_bytes - (p.end - p.begin) - std.outbox.pending(q);
+    return p.parts <= q.max_items - 2 && size + 4 <= q.max_bytes - (p.end - p.begin) - p.queued;
 }
 
 // A small run of replies can share one write. Keep the part budget even
 // when packing. Large bodies remain immutable views in the outbox. Once
 // that queue has data, append to its tail until the whole run drains.
 pub func send_prefixed(peer: Peer, prefix: Bytes, body: Bytes) -> Bool {
-    let link = peer.link;
-    var state = link.progress;
-    if state[0].draining || len(prefix) > link.max_reply || len(body) > link.max_reply - len(prefix) {
+    var state = peer.progress;
+    let limit = state[0].max_reply;
+    if state[0].draining || len(prefix) > limit || len(body) > limit - len(prefix) {
         return false;
     }
     let size = len(prefix) + len(body);
-    let p = state[0].packed;
-    if !capacity(link.queue, p, size) {
+    if state[0].packed.parts > state[0].queue.max_items - 2 {
         return false;
     }
+    // small is never larger than the byte budget. A successful append to
+    // its physical tail therefore fits, even after a partial write.
+    if state[0].packed.queued == 0 && size <= 4096 {
+        let stop = std.binary.try_put_frame_be(state[0].packed.small, state[0].packed.end, prefix, body);
+        if stop >= 0 {
+            state[0].packed.end = stop;
+            state[0].packed.parts = state[0].packed.parts + 2;
+            return true;
+        }
+    }
+    return enqueue(peer, prefix, body, size);
+}
+
+func enqueue(peer: Peer, prefix: Bytes, body: Bytes, size: Int) -> Bool {
+    var state = peer.progress;
+    let q = state[0].queue;
+    let p = state[0].packed;
     let stop = p.end + size + 4;
+    if !capacity(q, p, size) {
+        return false;
+    }
     // Do not overtake a segmented reply. A partial first write may leave
     // room on the wire, but no physical tail in the packed buffer.
-    if std.outbox.count(link.queue) != 0 || size > 4096 || stop > 65536 || stop > link.queue.max_bytes {
+    if p.queued != 0 || size > 4096 || stop > 65536 || stop > q.max_bytes {
         let head = std.binary.pack_u32be(size) + prefix;
-        return std.outbox.offer(link.queue, head) && std.outbox.offer(link.queue, body);
+        let offered = std.outbox.offer(q, head) && std.outbox.offer(q, body);
+        assert(offered, "invalid reply budget");
+        state[0].packed.queued = p.queued + size + 4;
+        state[0].packed.parts = p.parts + if len(body) > 0 { 2 } else { 1 };
+        return true;
     }
     var data = p.small;
     if len(data) < stop {
-        let n = min(link.queue.max_bytes, min(65536, max(stop, max(512, len(data) * 2))));
+        let n = min(q.max_bytes, min(65536, max(stop, max(512, len(data) * 2))));
         var larger: Array<U8> = array_filled(n, 0);
         copy_into(larger, 0, data, 0, p.end);
         data = larger;
     }
-    std.binary.put_u32be(data, p.end, size);
-    if len(prefix) > 0 {
-        copy_into(data, p.end + 4, prefix, 0, len(prefix));
-    }
-    if len(body) > 0 {
-        copy_into(data, stop - len(body), body, 0, len(body));
-    }
-    state[0].packed = Packed { small: data, begin: p.begin, end: stop, parts: p.parts + 2 };
+    let next_pos = std.binary.try_put_frame_be(data, p.end, prefix, body);
+    assert(next_pos == stop, "invalid frame size");
+    state[0].packed = Packed { small: data, begin: p.begin, end: stop, parts: p.parts + 2, queued: 0 };
     return true;
 }
 
@@ -154,7 +177,7 @@ pub func send(peer: Peer, body: Bytes) -> Bool {
 }
 
 func end_input(peer: Peer, reason: String) {
-    var state = peer.link.progress;
+    var state = peer.progress;
     state[0].draining = true;
     state[0].error = reason;
     state[0].data = encode_utf8("");
@@ -163,19 +186,19 @@ func end_input(peer: Peer, reason: String) {
 
 // Finish already queued replies without accepting more requests.
 pub func finish(peer: Peer) {
-    if !peer.link.progress[0].draining {
+    if !peer.progress[0].draining {
         end_input(peer, "");
     }
 }
 
 func disconnect(peer: Peer) {
-    var state = peer.link.progress;
+    var state = peer.progress;
     if !state[0].closed {
         finish(peer);
-        std.tcp.close(peer.link.stream);
-        std.outbox.clear_all(peer.link.queue);
+        std.tcp.close(state[0].stream);
+        std.outbox.clear_all(state[0].queue);
         state[0].closed = true;
-        state[0].packed = Packed { small: [], begin: 0, end: 0, parts: 0 };
+        state[0].packed = Packed { small: [], begin: 0, end: 0, parts: 0, queued: 0 };
     }
 }
 
@@ -200,59 +223,63 @@ pub func close(server: Server) {
 // Consume only local input. A false ready with an empty error asks the
 // caller to yield to poll_into. Dispatch a bounded number per peer per turn.
 pub func next(peer: Peer) -> Message {
-    let link = peer.link;
-    var state = link.progress;
-    let p = state[0];
-    if p.draining || p.partial || p.offset == len(p.data) || !capacity(link.queue, p.packed, link.max_reply) {
-        return Message { ready: false, value: encode_utf8(""), error: p.error };
+    var state = peer.progress;
+    let data = state[0].data;
+    let offset = state[0].offset;
+    if state[0].draining || state[0].partial || offset == len(data) || !capacity(state[0].queue, state[0].packed, state[0].max_reply) {
+        return Message { ready: false, value: encode_utf8(""), error: state[0].error };
     }
     // No cursor or limit can be supplied by a caller here. Keep a partial
     // header and payload together for the next append by read_more.
-    let available = len(p.data) - p.offset;
+    let available = len(data) - offset;
     if available >= 4 {
-        let size = std.binary.u32be(p.data, p.offset);
-        if size > link.max_request {
+        let size = std.binary.u32be(data, offset);
+        if size > state[0].max_request {
             let error = "frame exceeds the configured limit";
             end_input(peer, error);
             return Message { ready: false, value: encode_utf8(""), error: error };
         }
         if size <= available - 4 {
-            let start = p.offset + 4;
+            let start = offset + 4;
             let stop = start + size;
-            if stop < len(p.data) {
+            if stop < len(data) {
                 state[0].offset = stop;
             } else {
                 state[0].data = encode_utf8("");
                 state[0].offset = 0;
             }
-            return Message { ready: true, value: slice(p.data, start, stop), error: "" };
+            return Message { ready: true, value: slice(data, start, stop), error: "" };
         }
     }
-    state[0].data = slice(p.data, p.offset, len(p.data));
+    state[0].data = slice(data, offset, len(data));
     state[0].offset = 0;
     state[0].partial = true;
     return Message { ready: false, value: encode_utf8(""), error: "" };
 }
 
 func flush(peer: Peer, scratch: Array<Bytes>, now: Int) {
-    let link = peer.link;
-    var state = link.progress;
+    var state = peer.progress;
     let p = state[0].packed;
     var sent = std.tcp.WriteResult { ok: true, written: 0, timeout: false, error: "" };
     if p.begin < p.end {
-        sent = std.tcp.write_from(link.stream, p.small, p.begin, p.end - p.begin, 0);
+        sent = std.tcp.write_from(state[0].stream, p.small, p.begin, p.end - p.begin, 0);
         let next_pos = p.begin + sent.written;
         if next_pos == p.end {
-            state[0].packed = Packed { small: p.small, begin: 0, end: 0, parts: 0 };
+            state[0].packed = Packed {
+                small: p.small, begin: 0, end: 0,
+                parts: std.outbox.count(state[0].queue), queued: p.queued
+            };
         } else {
             state[0].packed.begin = next_pos;
         }
     } else {
         var parts = scratch;
-        let size = std.outbox.batch_into(link.queue, parts, 512, 1048576);
-        sent = std.tcp.writev(link.stream, parts, 0, 0);
+        let size = std.outbox.batch_into(state[0].queue, parts, 512, 1048576);
+        sent = std.tcp.writev(state[0].stream, parts, 0, 0);
         clear(parts);
-        assert(sent.written <= size && std.outbox.consume(link.queue, sent.written), "invalid write progress");
+        assert(sent.written <= size && std.outbox.consume(state[0].queue, sent.written), "invalid write progress");
+        state[0].packed.parts = std.outbox.count(state[0].queue);
+        state[0].packed.queued = std.outbox.pending(state[0].queue);
     }
     if sent.written > 0 {
         state[0].last_io = now;
@@ -265,13 +292,13 @@ func flush(peer: Peer, scratch: Array<Bytes>, now: Int) {
 }
 
 func receive(peer: Peer, now: Int) {
-    let link = peer.link;
-    let prefix = link.progress[0].data;
-    var limit = min(1048580, max(65536, link.max_request + 4));
+    var state = peer.progress;
+    let prefix = state[0].data;
+    var limit = min(1048580, max(65536, state[0].max_request + 4));
     if len(prefix) >= 4 {
         limit = min(limit, std.binary.u32be(prefix, 0) + 4 - len(prefix));
     }
-    let chunk = std.tcp.read_more(link.stream, prefix, limit, 0);
+    let chunk = std.tcp.read_more(state[0].stream, prefix, limit, 0);
     if !chunk.ok {
         if !chunk.timeout {
             end_input(peer, chunk.error);
@@ -286,7 +313,6 @@ func receive(peer: Peer, now: Int) {
             end_input(peer, "incomplete frame payload");
         }
     } else {
-        var state = link.progress;
         state[0].data = chunk.value;
         state[0].partial = false;
         state[0].last_io = now;
@@ -297,7 +323,7 @@ func retire(peers: Array<Peer>, index: Int, expired: Bool, stats: Poll) -> Poll 
     var result = stats;
     var items = peers;
     let peer = items[index];
-    if peer.link.progress[0].error != "" {
+    if peer.progress[0].error != "" {
         result.failed = result.failed + 1;
     } else if expired {
         result.expired = result.expired + 1;
@@ -333,20 +359,20 @@ pub func poll_into(server: Server, output: Array<Peer>, timeout_ms: Int) -> Poll
     var i = 0;
     while i < len(peers) {
         let peer = peers[i];
-        let link = peer.link;
-        let expired = now - link.progress[0].last_io >= pool.limits.idle_ms;
-        if !expired && !link.progress[0].blocked && pending(peer) > 0 {
+        let state = peer.progress;
+        let expired = now - state[0].last_io >= pool.limits.idle_ms;
+        if !expired && !state[0].blocked && pending(peer) > 0 {
             flush(peer, pool.batch, now);
         }
-        let p = link.progress[0];
-        let writing = p.packed.end > p.packed.begin || std.outbox.count(link.queue) > 0;
+        let p = state[0];
+        let writing = p.packed.end > p.packed.begin || p.packed.queued > 0;
         if expired || p.closed || (p.draining && !writing) {
             result = retire(peers, i, expired, result);
             delay = 0;
             continue;
         }
         delay = min(delay, pool.limits.idle_ms - (now - p.last_io));
-        let room = !p.draining && capacity(link.queue, p.packed, link.max_reply);
+        let room = !p.draining && capacity(p.queue, p.packed, p.max_reply);
         let reading = room && (p.partial || len(p.data) == 0);
         if room && !reading {
             delay = 0;
@@ -354,7 +380,7 @@ pub func poll_into(server: Server, output: Array<Peer>, timeout_ms: Int) -> Poll
         if p.retry_at > now {
             delay = min(delay, p.retry_at - now);
         } else if reading || writing {
-            push(watches, std.tcp.watch(link.stream, reading, writing));
+            push(watches, std.tcp.watch(p.stream, reading, writing));
             push(watched, peer);
         }
         i = i + 1;
@@ -407,10 +433,10 @@ pub func poll_into(server: Server, output: Array<Peer>, timeout_ms: Int) -> Poll
                 // closes even when the send buffer is full. Keep the reply,
                 // but stop watching this socket briefly if no bytes moved.
                 if e.hangup && queued > 0 && pending(peer) == queued {
-                    var state = peer.link.progress;
+                    var state = peer.progress;
                     state[0].retry_at = when + 8;
                 }
-                if (e.readable || e.hangup) && watches[e.index].readable && !peer.link.progress[0].draining {
+                if (e.readable || e.hangup) && watches[e.index].readable && !peer.progress[0].draining {
                     receive(peer, when);
                 }
             }
@@ -424,12 +450,12 @@ pub func poll_into(server: Server, output: Array<Peer>, timeout_ms: Int) -> Poll
     i = 0;
     while i < len(peers) {
         let peer = peers[i];
-        let progress = peer.link.progress[0];
+        let progress = peer.progress[0];
         if progress.closed || (progress.draining && pending(peer) == 0) {
             result = retire(peers, i, false, result);
             continue;
         }
-        if !progress.draining && !progress.partial && progress.offset < len(progress.data) && capacity(peer.link.queue, progress.packed, peer.link.max_reply) {
+        if !progress.draining && !progress.partial && progress.offset < len(progress.data) && capacity(progress.queue, progress.packed, progress.max_reply) {
             push(available, peer);
         }
         i = i + 1;

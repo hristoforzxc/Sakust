@@ -313,8 +313,118 @@ class MapMutationTests(unittest.TestCase):
                 send('reserve', rng.randrange(1000))
             if i % 2081 == 2080:
                 send('clear')
+        # Mix ordinary counters, high-only variations and the full signed
+        # domain, including multiple distinct keys with the same folded tag.
+        keys = [-(1 << 63), (1 << 63) - 1, -1, 0, 1, 6949403057, 6949403056]
+        keys.extend(i * (1 << 32) for i in range(-384, 385))
+        keys.extend(rng.randrange(-(1 << 63), 1 << 63) for _ in range(1024))
+        send('clear')
+        send('reserve', 4096)
+        for key in keys:
+            send('set', key, 7)
+        for i in range(9000):
+            k = rng.choice(keys)
+            send(rng.choice(('set', 'add', 'del', 'del', 'get')), k, rng.randrange(-900, 900))
+            if i in (400, 5000):
+                send('dump')
+                send('reserve', 8192)
         send('dump')
         self.check([exe], ''.join(f'{v}\n'.lower() for v in result).encode(), ''.join(commands).encode())
+
+    def test_int_projection_collisions_before_and_during_live_iteration(self):
+        # Each pair shares a fingerprint under the folded Int index. Exercise
+        # both a tiny probing table and a direct one after the FIFO origin wraps.
+        source = '''
+            struct Row { count: Int; text: String; }
+            func main() {
+                for first in [0, 4608] {
+                    let other = if first == 0 { 6949403057 } else { OTHER };
+                    var m: Map<Int, Int> = {};
+                    var alias = m;
+                    let n = if first == 0 { 4 } else { 768 };
+                    reserve(m, n);
+                    for i in 0..n { m[i] = get_or(m, i, 10) + i; }
+                    for i in 0..first {
+                        assert(map_remove(alias, i), "fifo erase");
+                        let k = i + n;
+                        m[k] = get_or(m, k, 10) + k;
+                    }
+                    assert(!has(m, other) && !map_remove(alias, other), "same tag, different key");
+                    assert(get_or(m, other, 17) == 17 && m[first] == first + 10, "lookup");
+                    var seen = 0;
+                    for k, value in m {
+                        assert(k == first + seen && value == k + 10, "order after collision");
+                        if seen == 0 {
+                            alias[other] = get_or(alias, other, 3) + 8;
+                            m[other] = get_or(m, other, 0) + 1;
+                            assert(m[first] == first + 10 && m[other] == 12, "separate counters");
+                            assert(map_remove(m, first), "remove inside loop");
+                            alias[first] = 91;
+                            reserve(m, 8192);
+                        }
+                        seen = seen + 1;
+                    }
+                    assert(seen == n && len(alias) == n + 1 && m[first] == 91, "fence");
+                    var index = 0;
+                    for k, value in m {
+                        if index == n - 1 { assert(k == other && value == 12, "first append"); }
+                        if index == n { assert(k == first && value == 91, "last append"); }
+                        index = index + 1;
+                    }
+                    assert(index == n + 1 && map_remove(m, other) && !has(m, other), "erase");
+                }
+                var rows: Map<Int, Row> = {};
+                for k in [0, 6949403057, -9223372036854775808, 9223372036854775807, -1, 4294967296] {
+                    rows[k] = Row { count: 0, text: str(k) };
+                    rows[k].count = k;
+                }
+                for k, v in rows {
+                    assert(v.text == str(k) && rows[k].count == k, "complete key");
+                    print(v.text);
+                }
+            }
+        '''.replace('OTHER', str((1 << 32) + (4608 ^ 0x9e3779b1)))
+        code = self.compile(source).emit_c()
+        self.assertIn('sk_map_add64(sk_v_m,', code)
+        self.assertIn('sk_map_remove64(sk_tmp_', code)
+        want = b'0\n6949403057\n-9223372036854775808\n9223372036854775807\n-1\n4294967296\n'
+        self.check([self.build(source, stress=True)], want)
+        if ZIG and NODE:
+            app = build_executable(self.compile(source), self.root / 'wide.wasm', 'wasm32-wasi')
+            self.check([NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', app], want)
+
+    def test_int_mixed_index_checks_whole_key_even_when_all_tags_match(self):
+        # Force identical mixed tags to exercise deletion repair across a
+        # wrap, pack live rows, then resize and look them up again.
+        app = self.compile('''
+            func main() {
+                var m: Map<Int, Int> = {};
+                m[0] = 3;
+                m[6949403057] = 5;
+                for i in 1..200 {
+                    let key = i * 4294967296;
+                    m[key] = get_or(m, key, 0) + i;
+                }
+                for i in 1..200 {
+                    if i % 3 != 0 { assert(map_remove(m, i * 4294967296), "remove"); }
+                }
+                reserve(m, 4096);
+                for i in 1..200 {
+                    let key = i * 4294967296;
+                    assert(get_or(m, key, -1) == if i % 3 == 0 { i } else { -1 }, "exact equality");
+                }
+                assert(m[0] == 3 && m[6949403057] == 5 && len(m) == 68, "survivors");
+                for k, v in m { assert(m[k] == v, "stable lookup"); }
+            }
+        ''')
+        code = app.emit_c()
+        marker = 'return sk_map_mix(x);'
+        self.assertEqual(code.count(marker), 1)
+        c = self.root / 'equal.c'
+        c.write_text(code.replace(marker, 'return UINT32_C(1640531535);'), 'ascii')
+        exe = self.root / 'equal.exe'
+        app.link(c, exe, 'native', ())
+        self.check([exe], b'')
 
     def test_u32_churn_before_first_traversal_matches_python_insertion_order(self):
         # Start with an unobserved map each time. Traversing even once during

@@ -1249,7 +1249,9 @@ class CEmitter:
         # hand, may modify or grow the table *after* lookup, so use normal lowering.
         default = self._temporary("Int", self._emit_expression(fallback))
         amount = self._emit_expression(delta)
-        helper = 'sk_map_add32' if statement.index.inferred_type in ('U32', 'I32') else 'sk_map_add_int'
+        key_type = statement.index.inferred_type
+        helper = 'sk_map_add64' if key_type == 'Int' else (
+            'sk_map_add32' if key_type in ('U32', 'I32') else 'sk_map_add_int')
         self._line(f"{helper}(sk_v_{statement.name}, &sk_v_{statement.index.name}, {default}, {amount});")
         return True
 
@@ -2948,8 +2950,9 @@ class CEmitter:
         if name in MAP_BUILTIN_NAMES:
             table, key, *fallback = values
             if name == 'map_remove':
-                narrow = call.arguments[1].inferred_type in ('U32', 'I32')
-                helper = 'sk_map_remove32' if narrow else 'sk_map_remove'
+                key_type = call.arguments[1].inferred_type
+                helper = 'sk_map_remove64' if key_type == 'Int' else (
+                    'sk_map_remove32' if key_type in ('U32', 'I32') else 'sk_map_remove')
                 return f'{helper}({table}, &{key})'
             if not fallback:
                 return f'sk_map_lookup({table}, &{key}, NULL, 0)'

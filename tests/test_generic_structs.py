@@ -157,6 +157,31 @@ class GenericStructTests(unittest.TestCase):
         with self.assertRaisesRegex(CompileError, 'expected a.Box<T>, found b.Box<Int>'):
             self.compile('import a; import b; func main() { a.unpack(b.Box<Int> { count: 0, items: [] }); }')
 
+    def test_struct_literals_cannot_infer_private_types_from_empty_containers(self):
+        (self.root / 'peers.sak').write_text('''
+            struct State { id: Int; }
+            pub struct Peer { slots: Array<State>; }
+            pub struct Table<T> { value: T; rows: Map<Int, Array<State>>; }
+            pub func create() -> Peer { return Peer { slots: [State { id: 8 }] }; }
+            pub func id(p: Peer) -> Int { return p.slots[0].id; }
+        ''', encoding='utf-8')
+        for expr in ('peers.Peer { slots: [] }', 'peers.Table<Int> { value: 9, rows: {} }',
+                     'peers.Table<Int> { rows: {0: []}, value: 9 }'):
+            with self.subTest(expr=expr), self.assertRaisesRegex(CompileError, "struct 'State' is private"):
+                self.compile('import peers; func main() { let p = ' + expr + '; }')
+        (self.root / 'wrap.sak').write_text('''
+            pub struct Box<T> { items: Array<T>; }
+            pub func wrap<T>(v: T) -> Box<T> { return Box<T> { items: [v] }; }
+        ''', encoding='utf-8')
+        self.assertEqual(self.run_program('''
+            import wrap; import peers;
+            struct Local { n: Int; }
+            func main() {
+                print(peers.id(wrap.wrap(peers.create()).items[0]));
+                print(wrap.wrap(Local { n: 5 }).items[0].n);
+            }
+        '''), b'8\n5\n')
+
     def test_hidden_argument_of_public_wrapper_cannot_leak(self):
         (self.root / 'secret.sak').write_text('''
             struct Hidden { id: Int; }
