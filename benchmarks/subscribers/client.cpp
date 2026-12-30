@@ -55,6 +55,7 @@ int main(int argc, char **argv) {
     std::vector<Packet> wire(width);
     std::vector<unsigned> ids(width);
     Audit audit(argc == 9);
+    auto setup = Clock::now();
     for (unsigned i = 0; i < peers; ++i) {
         fd_t fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (fd == invalid_fd) fail("socket");
@@ -66,7 +67,12 @@ int main(int argc, char **argv) {
 #else
             int error = errno;
 #endif
-            std::fprintf(stderr, "connect peer %u/%u on port %u, OS error %d\n", i + 1, peers, port, error);
+            sockaddr_in local{};
+            addrlen_t length = sizeof(local);
+            int source = getsockname(fd, reinterpret_cast<sockaddr *>(&local), &length)
+                ? -1 : static_cast<int>(ntohs(local.sin_port));
+            std::fprintf(stderr, "connect peer %u/%u on port %u from %d, OS error %d, setup %lld ms\n",
+                         i + 1, peers, port, source, error, elapsed(setup) / 1000000);
             return 1;
         }
         auto data = packet(i, 0);

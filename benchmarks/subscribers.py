@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
+from time import monotonic
 
 from byte_stream import STATIC, check_static
 from history_scan import (DRIVER, ROOT, RATTLE, RATTLE_SHA, compiler, cpu_name, digest,
@@ -131,6 +132,28 @@ def room_for(peers):
         resource.setrlimit(resource.RLIMIT_NOFILE, old)
 
 
+def connection_error(child, port, started, proc):
+    """Capture the status before the sampler terminates an unfinished server."""
+    state = child.poll()
+    details = [f'client status={proc.returncode} {proc.stderr[:300]!r}', f'server status={state}',
+               f'port={port}', f'elapsed={monotonic() - started:.3f}s']
+    if sys.platform == 'linux':
+        import resource
+        details.append(f'nofile={resource.getrlimit(resource.RLIMIT_NOFILE)}')
+        # Aggregate counters only. Do not include other processes or endpoints.
+        try:
+            stats = Path('/proc/net/sockstat').read_text().splitlines()
+            details.extend(s for s in stats if s.startswith('TCP:'))
+            target = f'0100007F:{port:04X}'
+            with open('/proc/net/tcp') as table:
+                listening = any(row[1] == target and row[3] == '0A' for row in map(str.split, table)
+                                if len(row) >= 4)
+            details.append(f'listening={listening}')
+        except OSError:
+            pass
+    return ', '.join(details)
+
+
 def trial(server, client, case, *, capture=False, reverse=False, pair=None):
     result = []
     info = oracle(case)
@@ -138,12 +161,14 @@ def trial(server, client, case, *, capture=False, reverse=False, pair=None):
 
     def interact(child):
         port = port_line(reader, child)
+        started = monotonic()
         command = [client, str(port), *map(str, case), '2' if reverse else '1']
         if capture:
             command.append('--capture')
         with inherit_cpu(pair, 'client'):
             proc = subprocess.run(command, cwd=folder, capture_output=True, timeout=90)
-        require(proc.returncode == 0 and not proc.stderr, ('client', server.name, proc.stderr[:300]))
+        if proc.returncode or proc.stderr:
+            raise ValueError(connection_error(child, port, started, proc))
         result.append(proc.stdout)
 
     with TemporaryDirectory(prefix='subscribers-') as tmp, TemporaryFile() as err, room_for(case[0]):
@@ -154,10 +179,9 @@ def trial(server, client, case, *, capture=False, reverse=False, pair=None):
                 with inherit_cpu(pair, 'server'):
                     counters, status = process_sample.run([server, str(case[0])], writer, err,
                                                           20, subprocess.DEVNULL, interact=interact)
-            except BaseException:
+            except Exception as exc:
                 err.seek(0)
-                print('failed server', server.name, err.read(512), file=sys.stderr)
-                raise
+                raise RuntimeError(f'{exc}, server stderr={err.read(384)!r}') from exc
             data, = result
             output = reader.read(128)
             err.seek(0)

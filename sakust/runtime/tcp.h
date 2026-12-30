@@ -51,20 +51,29 @@ static bool sk_tcp_again(void) { return errno == EINTR || errno == EAGAIN || err
 static bool sk_tcp_connecting(void) { return errno == EINPROGRESS || errno == EINTR; }
 #endif
 
+// Only slot links use 32 bits. Public keys and handle generations keep
+// their full width, even when a descriptor is closed and reused often.
 typedef struct {
-    sk_tcp_fd fd;
     int64_t id;
-    size_t next;
-    uint64_t watch;
-    bool listener, shut, blocking, wide;
 #ifdef SK_TCP_SELECTOR
     struct sk_selector_set *selector;
-    size_t prev_watch, next_watch;
     int64_t key;
-    short interests;
-#ifdef _WIN32
-    bool reported;
 #endif
+    sk_tcp_fd fd;
+    uint32_t watch;
+    union {
+#ifdef SK_TCP_SELECTOR
+        uint32_t prev_watch;
+#endif
+        uint32_t next;  // Only while vacant. A closed entry is never linked in a selector.
+    };
+#ifdef SK_TCP_SELECTOR
+    uint32_t next_watch;
+    short interests;
+#endif
+    unsigned char listener : 1, shut : 1, blocking : 1, wide : 1;
+#if defined(SK_TCP_SELECTOR) && defined(_WIN32)
+    unsigned char reported : 1;
 #endif
 } sk_tcp_entry;
 
@@ -77,9 +86,9 @@ typedef struct {
     sk_tcp_pollfd *poll_table;
     size_t poll_capacity;
     size_t spare_capacity;
-    size_t used, capacity, vacant;
+    size_t used, capacity;
     int64_t serial;
-    uint64_t round;
+    uint32_t vacant, round;
 #ifdef SK_TCP_SELECTOR
     struct sk_selector_set *selectors;
 #endif
@@ -155,8 +164,10 @@ static bool sk_tcp_keep(sk_tcp_fd fd, bool listener, sk_tcp_Token *token) {
         r->vacant = r->entries[slot].next;
     } else {
         if (r->used == r->capacity) {
-            if (r->capacity > SIZE_MAX / sizeof(sk_tcp_entry) / 2) return false;
-            size_t n = r->capacity ? r->capacity * 2 : 8;
+            // Grow by half. One-based links reserve zero for the end of a list.
+            size_t n = r->capacity ? r->capacity + r->capacity / 2 : 8;
+            if (n > UINT32_MAX) n = UINT32_MAX;
+            if (n <= r->capacity || n > SIZE_MAX / sizeof(sk_tcp_entry)) return false;
             sk_tcp_entry *p = realloc(r->entries, n * sizeof(*p));
             if (!p) return false;
             r->entries = p;
@@ -193,7 +204,7 @@ static sk_tcp_Status sk_tcp_remove(sk_tcp_Token token, bool listener) {
 #endif
     e->id = 0;
     e->next = sk_tcp_state.vacant;
-    sk_tcp_state.vacant = (size_t)token.sk_f_slot + 1;
+    sk_tcp_state.vacant = (uint32_t)token.sk_f_slot + 1;
     return sk_tcp_status(sk_tcp_drop(e->fd) ? SK_LITERAL("cannot close socket") : SK_LITERAL(""));
 }
 static sk_tcp_Status sk_tcp_stop(sk_tcp_Listener server) { return sk_tcp_remove(server.sk_f_token, true); }
@@ -330,7 +341,9 @@ static sk_string sk_tcp_format(const struct sockaddr *addr) {
         int len = snprintf(text + n, sizeof(text) - n, "%%%lu", (unsigned long)scope);
         if (len < 0 || (size_t)len >= sizeof(text) - n) return SK_LITERAL("");
     }
-    return sk_copy_text(sk_view(text, strlen(text)));
+    // Many accepts produce short immutable addresses in quick succession.
+    // The current heap owns the page, so no socket retains a managed pointer.
+    return sk_small_copy(sk_view(text, strlen(text)), 256);
 }
 
 static sk_tcp_Addresses sk_tcp_resolve(sk_string host) {
@@ -958,6 +971,8 @@ static sk_tcp_Events sk_tcp_wait_for(const sk_array *watches, int64_t ms, sk_arr
         } else fds = malloc(count * sizeof(*fds));
         if (!fds) { out.sk_f_error = SK_LITERAL("cannot allocate poll table"); goto finish; }
     }
+    // The per-poll stamp is unrelated to the public socket generation. On
+    // wrap, clear every stamp before reusing one, including inactive slots.
     if (!++sk_tcp_state.round) {
         for (size_t i = 0; i < sk_tcp_state.used; ++i) sk_tcp_state.entries[i].watch = 0;
         ++sk_tcp_state.round;

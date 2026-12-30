@@ -62,6 +62,17 @@ class SubscriberTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 sub.parse_times(bad, case, False)
 
+    def test_reports_server_state_before_sampler_cleanup(self):
+        proc = SimpleNamespace(returncode=1, stderr=b'connect peer 1489/2048, OS error 111')
+        for state in (None, 0, 1, 137):
+            with self.subTest(state=state):
+                child = SimpleNamespace(poll=lambda: state)
+                msg = sub.connection_error(child, 35001, sub.monotonic(), proc)
+                self.assertIn('peer 1489/2048', msg)
+                self.assertIn(f'server status={state}', msg)
+                self.assertIn('port=35001', msg)
+                self.assertIn('elapsed=', msg)
+
     def test_same_rust_loop_and_only_the_matching_native_adapter(self):
         core = (sub.SUB / 'serve.rs').read_bytes().replace(b'\r\n', b'\n')
         for system, rattle, key in [('linux', True, b'linux::epoll_wait'),

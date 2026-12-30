@@ -16,12 +16,14 @@
 typedef struct sk_selector_set {
     struct sk_selector_set *next;
     int64_t id;
-    size_t heads[SK_SELECTOR_GROUPS], count;
+    size_t count;
+    uint32_t heads[SK_SELECTOR_GROUPS];
 #ifdef SK_SELECTOR_EPOLL
     int fd;
 #else
     sk_tcp_pollfd *polls;
-    size_t *slots, capacity;
+    uint32_t *slots;
+    size_t capacity;
 #ifdef _WIN32
     unsigned batches;
 #endif
@@ -195,8 +197,8 @@ static sk_tcp_Status sk_selector_update(sk_selector_Selector token, sk_tcp_Watch
     if (!e->selector) {
         e->selector = set;
         e->next_watch = set->heads[group];
-        if (e->next_watch) sk_tcp_state.entries[e->next_watch - 1].prev_watch = slot + 1;
-        set->heads[group] = slot + 1;
+        if (e->next_watch) sk_tcp_state.entries[e->next_watch - 1].prev_watch = (uint32_t)slot + 1;
+        set->heads[group] = (uint32_t)slot + 1;
         ++set->count;
     }
     e->key = key;
@@ -235,12 +237,12 @@ static bool sk_selector_ready(sk_selector_set *set, sk_array *dest, int64_t dead
 static bool sk_selector_room(sk_selector_set *set) {
     if (set->capacity >= set->count) return true;
     size_t cap = set->capacity ? set->capacity : 16;
-    while (cap < set->count) cap *= 2;
+    while (cap < set->count) cap += cap / 2;
     if (cap > SIZE_MAX / sizeof(*set->polls) || cap > SIZE_MAX / sizeof(*set->slots)) return false;
     sk_tcp_pollfd *polls = realloc(set->polls, cap * sizeof(*polls));
     if (!polls) return false;
     set->polls = polls;
-    size_t *slots = realloc(set->slots, cap * sizeof(*slots));
+    uint32_t *slots = realloc(set->slots, cap * sizeof(*slots));
     if (!slots) return false;
     set->slots = slots;
     set->capacity = cap;
@@ -329,7 +331,7 @@ static size_t sk_selector_collect(sk_selector_set *set, uint64_t mask, bool unse
             set->polls[count].fd = e->fd;
             set->polls[count].events = e->interests;
             set->polls[count].revents = 0;
-            set->slots[count++] = slot;
+            set->slots[count++] = (uint32_t)slot;
         }
     }
     return count;

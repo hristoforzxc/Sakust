@@ -42,7 +42,7 @@ func main() -> Int {
     // Fixed-size records occupy disjoint regions of one contiguous array.
     var data: Array<U8> = array_filled(68 * limit.value, 0);
     var ready: Array<std.tcp.Event> = [];
-    reserve(ready, 256);
+    reserve(ready, min(limit.value + 1, 256));
     var closed = 0;
     var total = 0;
     while closed < limit.value {

@@ -269,6 +269,44 @@ class SelectorTests(unittest.TestCase):
             with self.subTest(flags=flags):
                 self.check(MANY, flags)
 
+    def test_poll_stamp_wrap_keeps_full_width_keys_and_free_slots(self):
+        self.check('''
+            func main() {
+                let host = std.tcp.listen("127.0.0.1", 0);
+                let sel = std.selector.create();
+                assert(host.ok && sel.ok, "open");
+                let watch = std.tcp.watch_listener(host.value);
+                let key = 9223372036854775807;
+                assert(std.selector.update(sel.value, watch, key).ok, "high key");
+                let c = std.tcp.connect("127.0.0.1", host.port, 5000);
+                let p = std.tcp.accept(host.value, 5000);
+                assert(c.ok && p.ok, "connected");
+                assert(std.tcp.close(c.value).ok && std.tcp.close(p.value).ok, "free both");
+                var ready: Array<Event> = [];
+                assert(std.tcp.wait_into([watch], ready, 0).ok && len(ready) == 0, "wrap");
+                assert(!std.tcp.wait_into([watch, watch], ready, 0).ok, "duplicate");
+                let c2 = std.tcp.connect("127.0.0.1", host.port, 5000);
+                assert(c2.ok && std.selector.wait_into(sel.value, ready, 5000).ok, "ready");
+                assert(len(ready) == 1 && ready[0].index == key, "truncated");
+                let p2 = std.tcp.accept(host.value, 5000);
+                assert(p2.ok && !std.tcp.close(p.value).ok && !std.tcp.close(c.value).ok, "stale");
+                assert(std.tcp.wait_into([watch], ready, 0).ok, "both slots reused");
+            }
+        ''', hooks=r'''
+static sk_tcp_Status wrap_poll(const sk_array *w, sk_array *a, int64_t ms) {
+    static unsigned calls;
+    if (!calls++) {
+        if (sk_tcp_state.used != 3 || !sk_tcp_state.vacant) abort();
+        sk_tcp_state.round = UINT32_MAX;
+        sk_tcp_state.entries[0].watch = 1;
+    }
+    sk_tcp_Status result = sk_tcp_wait_into(w, a, ms);
+    if (sk_tcp_state.round != calls || sk_tcp_state.used != 3) abort();
+    return result;
+}
+#define sk_tcp_wait_into wrap_poll
+''')
+
     def test_persistent_watch_example(self):
         source = Path(__file__).resolve().parents[1] / 'examples/watches.sak'
         exe = build_executable(compile_source_file(source), self.root / 'watches.exe', 'native')
