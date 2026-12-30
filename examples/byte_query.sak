@@ -1,0 +1,72 @@
+// Inspect each 64 KiB block of an ASCII log, including the final short block.
+// Each query returns a byte count or one Boolean encoded as 0 or 1.
+import std.fs;
+
+func separator(x: U8) -> Bool {
+    return x == 9 || x == 10 || x == 13 || x == 44 || x == 58 || x == 59 || x == 124;
+}
+
+func lowercase(x: U8) -> U8 {
+    return if x >= 65 && x <= 90 { to_u8(to_int(x) + 32) } else { x };
+}
+
+func unreserved(x: U8) -> Bool {
+    return (x >= 97 && x <= 122) || (x >= 48 && x <= 57) || x == 45 || x == 46 || x == 95 || x == 126;
+}
+
+func whitespace(x: U8) -> Bool {
+    return x == 9 || x == 10 || x == 13;
+}
+
+func inspect(data: Bytes, mode: String) -> Int {
+    if mode == "separators" {
+        return len(array_filter(byte_array(data), separator));
+    }
+    if mode == "unreserved" {
+        let tokens = array_filter(byte_array(data), x => x > 32 && x < 127);
+        let folded = array_map(tokens, lowercase);
+        let safe = array_filter(folded, x => unreserved(x));
+        return len(bytes_from(safe));
+    }
+    if mode == "any" {
+        return if array_any(byte_array(data), x => x == 0) { 1 } else { 0 };
+    }
+    return if array_all(array_filter(byte_array(data), x => !whitespace(x)), x => x >= 32 && x <= 126) { 1 } else { 0 };
+}
+
+func main() -> Int {
+    if arg_count() != 2 {
+        eprint("usage: byte_query FILE separators|unreserved|any|all");
+        return 2;
+    }
+    let mode = arg_at(1);
+    if mode != "separators" && mode != "unreserved" && mode != "any" && mode != "all" {
+        eprint("unknown query");
+        return 2;
+    }
+    let input = std.fs.open(arg_at(0));
+    if !input.ok {
+        eprint(input.error);
+        return 1;
+    }
+    defer std.fs.close(input.value);
+    var blocks = 0;
+    var total = 0;
+    var weighted = 0;
+    while true {
+        let part = std.fs.read(input.value, 65536);
+        if !part.ok {
+            eprint(part.error);
+            return 1;
+        }
+        if part.done {
+            break;
+        }
+        let value = inspect(part.value, mode);
+        blocks = blocks + 1;
+        total = total + value;
+        weighted = weighted + value * blocks;
+    }
+    print(f"{blocks}\t{total}\t{weighted}");
+    return 0;
+}

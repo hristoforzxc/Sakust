@@ -80,6 +80,85 @@ class StreamOutputTests(unittest.TestCase):
                 r = subprocess.run([exe], input=wire, capture_output=True, timeout=20)
                 self.assertEqual((r.returncode, r.stdout, r.stderr), (3, want, b''))
 
+    def test_binary_batches_cross_blocks_and_do_not_hold_managed_views(self):
+        src = self.root / 'bytes.sak'
+        src.write_text('''
+            import std.fs;
+            func main() {
+                let file = std.fs.open(arg_at(0));
+                assert(file.ok, file.error);
+                defer std.fs.close(file.value);
+                write_stdout_bytes(bytes_from([0, 255]));
+                print("Q");
+                while true {
+                    let chunk = std.fs.read(file.value, 17);
+                    assert(chunk.ok, chunk.error);
+                    if chunk.done { break; }
+                    write_stdout_bytes(chunk.value);
+                    write_stdout_bytes(encode_utf8(""));
+                }
+                write_stdout("!");
+                write_stdout_bytes(bytes_from([13, 10, 127]));
+                eprint("end");
+            }
+        ''', 'ascii')
+        code = compile_source_file(src).emit_c()
+        self.assertIn('#define SK_BYTE_OUTPUT 1', code)
+        path = self.root / 'input.bin'
+        raw = bytes(range(256)) * 271 + b'\x01'
+        path.write_bytes(raw)
+        want = b'\x00\xffQ\n' + raw + b'!\r\n\x7f'
+        for name, flags in [('default', ''), ('tiny', '#define SK_OUTPUT_BYTES 31\n'),
+                            ('whole', '#define SK_OUTPUT_BYTES 17\n'), ('one', '#define SK_OUTPUT_BYTES 1\n'),
+                            ('normal', '#define SK_NO_OUTPUT_BUFFER 1\n')]:
+            exe = self.variant('binary_' + name, '#define SK_GC_STRESS 1\n' + flags + code)
+            with self.subTest(name=name), self.dest.open('wb') as out:
+                r = subprocess.run([exe, path], stdout=out, stderr=subprocess.STDOUT, timeout=20)
+                self.assertEqual(r.returncode, 0)
+                self.assertEqual(self.dest.read_bytes(), want + b'end\n')
+            r = subprocess.run([exe, path], capture_output=True, timeout=20)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (0, want, b'end\n'))
+        self.assertEqual(path.read_bytes(), raw)
+
+    def test_binary_short_write_and_failed_flush_do_not_resubmit(self):
+        src = self.root / 'chunk.sak'
+        src.write_text('''
+            func main() {
+                let data = try_read_chunk(64);
+                assert(data.ok, data.error);
+                write_stdout_bytes(data.value);
+                write_stdout_bytes(data.value);
+                if len(data.value) == 2 { flush_stdout(); }
+            }
+        ''', 'ascii')
+        code = '#define SK_OUTPUT_BYTES 7\n' + compile_source_file(src).emit_c()
+        self.assertIn('#define SK_BYTE_OUTPUT 1', code)
+        call = 'fwrite(sk_output_block, 1, n, stdout)'
+        self.assertEqual(code.count(call), 1)
+        short = self.variant('binary_short', code.replace(call, 'fwrite(sk_output_block, 1, n - 1, stdout)'))
+        for data, expected, action in [(b'a', b'a', b'flush'), (b'abcd', b'abcdab', b'write')]:
+            status, out, err = self.run_file(short, data)
+            self.assertEqual((status, out), (70, expected))
+            self.assertEqual(err.count(b'could not ' + action + b' standard output'), 1)
+        call = 'fflush(stdout) || ferror(stdout)'
+        self.assertIn(call, code)
+        broken = self.variant('binary_flush', code.replace(call, '(fputs("attempt\\n", stderr), 1)'))
+        for data in (b'a', b'ab'):
+            status, out, err = self.run_file(broken, data)
+            self.assertEqual((status, out), (70, data * 2))
+            self.assertEqual(err.count(b'attempt'), 1)
+            self.assertEqual(err.count(b'could not flush standard output'), 1)
+
+    def test_byte_buffer_is_limited_to_owned_serial_streams(self):
+        src = self.root / 'conditions.sak'
+        body = 'let b = try_read_chunk(4); write_stdout_bytes(b.value);'
+        for code in ['func main() { write_stdout_bytes(encode_utf8("simple")); }',
+                     'extern func f(); func main() { ' + body + ' }',
+                     'func plus(x: Int) -> Int { return x + 1; } func main() { ' + body +
+                     ' let a = parallel_map([1, 2], 2, plus); print(len(a)); }']:
+            src.write_text(code, 'ascii')
+            self.assertNotIn('#define SK_BYTE_OUTPUT 1', compile_source_file(src).emit_c())
+
     def test_explicit_flush_precedes_next_blocking_input(self):
         with ThreadPoolExecutor(max_workers=1) as pool, self.dest.open('wb') as out, subprocess.Popen(
                 [self.exe], stdin=subprocess.PIPE, stdout=out, stderr=subprocess.PIPE) as child:

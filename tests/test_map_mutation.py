@@ -1,0 +1,652 @@
+"""Ordered Map updates through aliases, including while one or more loops are active."""
+
+import os
+from pathlib import Path
+import random
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from sakust.compiler import build_executable, compile_source_file
+from sakust.errors import CompileError
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ZIG = shutil.which(os.environ.get('SAKUST_ZIG', 'zig'))
+NODE = shutil.which('node')
+COLLISIONS = (9, 19, 33, 44, 49, 52)
+METER = Path(__file__).with_name('heap_meter.h').read_text('ascii')
+
+EDIT = '''
+    func drop<K, V>(m: Map<K, V>, key: K) -> Bool { return map_remove(m, key); }
+    func fill(m: Map<Int, String>, end: Int) {
+        reserve(m, end);
+        for i in 0..end { m[i] = str(i); }
+    }
+    func main() {
+        var table: Map<Int, String> = {};
+        var alias = table;
+        var outer: Array<Int> = [];
+        var inner: Array<Int> = [];
+        fill(table, 128);
+        for k, v in table {
+            push(outer, k);
+            if k == 0 {
+                for j, w in alias {
+                    push(inner, j);
+                    assert(w == str(j), "snapshot");
+                    if j == 3 {
+                        for z in 0..90 { assert(drop(alias, z), "drop past, current and future"); }
+                        reserve(alias, 4096);
+                        for z in 0..90 { alias[z] = "replaced"; }
+                        assert(w == "3" && v == "0", "live loop values");
+                    }
+                }
+                table[91] = "updated";
+                assert(map_remove(alias, 92), "remove ahead");
+                alias[92] = "new";
+                continue;
+            }
+            if k == 91 { assert(v == "updated", "update visible"); }
+            assert(map_remove(alias, k), "remove current");
+            assert(!map_remove(alias, k), "remove twice");
+            table[k] = "another";
+        }
+        assert(len(outer) == 38 && len(inner) == 42 && len(table) == 128, "loop sizes");
+        for i, n in inner { assert(n == if i < 4 { i } else { i + 86 }, "inner order"); }
+        for i, n in outer {
+            let expected = if i == 0 { 0 } else { if i < 3 { i + 89 } else { i + 90 } };
+            assert(n == expected, "outer order");
+        }
+        var visited = 0;
+        for k in alias {
+            assert(k == 0, "clear ended loop");
+            clear(table);
+            fill(table, 600);
+            visited = visited + 1;
+        }
+        assert(visited == 1 && len(alias) == 600, "clear and refill");
+        for k in table { assert(drop(alias, k), "remove while iterating"); }
+        assert(len(table) == 0, "remove all");
+        clear(table);
+        var fresh: Map<Bool, String> = {false: "no", true: "yes"};
+        for b, text in fresh {
+            assert(!b && text == "no", "implicit order");
+            clear(fresh); fresh[true] = "reinserted"; fresh[false] = "last";
+        }
+        assert(drop(fresh, true) && !drop(fresh, true), "Bool keys");
+        for b, text in fresh { assert(!b && text == "last", "Bool order"); }
+        var words: Map<String, Int> = {"ёж": 1, "🙂": 2, "": 3};
+        assert(drop(words, join(["ё", "ж"], "")), "equal contents");
+        assert(!has(words, "ёж") && get_or(words, "ёж", 55) == 55, "erased");
+        for w in split("ёж ёж 🙂", " ") { words[w] = get_or(words, w, 0) + 1; }
+        assert(words["ёж"] == 2 && words["🙂"] == 3 && drop(words, ""), "rehash");
+        for w, n in words { print(w); print(n); }
+    }
+'''
+EXPECTED = '🙂\n3\nёж\n2\n'.encode()
+
+# Leave a non-zero circular origin, then break FIFO order in a live loop.
+# Continue to grow the table with an older, nested cursor still on the stack.
+WINDOW = '''
+    func main() {
+        var m: Map<U32, Int> = {};
+        var alias = m;
+        reserve(m, 32);
+        for i in 0..32 {
+            let k = to_u32(i);
+            m[k] = get_or(m, k, 10) + i;
+        }
+        for i in 0..8199 {
+            let old = to_u32(i);
+            let k = to_u32(i + 32);
+            assert(map_remove(alias, old) && !has(m, old), "fifo");
+            m[k] = get_or(m, k, 42) + i;
+            m[k] = get_or(m, k, 0) + 9;
+        }
+        var outer: Array<Int> = [];
+        var inner: Array<Int> = [];
+        for k, v in alias {
+            push(outer, to_int(k));
+            if k == 8200 {
+                for j, w in m {
+                    push(inner, to_int(j));
+                    if j == 8201 {
+                        for i in 8199..8206 { assert(map_remove(m, to_u32(i)), "prefix"); }
+                        assert(map_remove(m, 8209), "hole");
+                        m[8209] = 7;
+                        reserve(m, 128);
+                        for i in 8212..8226 { assert(map_remove(m, to_u32(i)), "compact"); }
+                        for i in 0..2050 {
+                            let id = to_u32(i);
+                            m[id] = get_or(m, id, 8) + i;
+                        }
+                        m[8226] = 5;
+                        assert(w == 8220 && v == 8219, "saved values");
+                    }
+                }
+            }
+            if k == 8226 { assert(v == 5, "visible update"); }
+        }
+        for k in outer { print(k); }
+        for k in inner { print(k); }
+        assert(len(m) == 2061 && m[8209] == 7, "length");
+        var count = 0;
+        for k, v in m {
+            assert(m[k] == v && v == get_or(alias, k, -1), "lookup");
+            if count >= 11 { assert(to_int(k) == count - 11 && v == count - 3, "appended"); }
+            count = count + 1;
+        }
+        assert(count == len(m), "count");
+        clear(m);
+        m[4294967295] = 1;
+        m[0] = 2;
+        assert(map_remove(m, 4294967295) && m[0] == 2, "extremes");
+    }
+'''
+SURVIVORS = [8206, 8207, 8208, 8210, 8211, *range(8226, 8231)]
+WINDOW_OUTPUT = ''.join(f'{n}\n' for n in [8199, 8200, *SURVIVORS, 8199, 8200, 8201, *SURVIVORS]).encode()
+
+
+# Exercise each side of a bitmap boundary, a whole-word FIFO prefix, growth
+# before the first snapshot, and the transition to mutation in a live cursor.
+SPARSE = '''
+    func main() {
+        for n in [63, 64, 65, 127, 128, 129, 191, 192, 193, 255, 256, 257] {
+            var m: Map<U32, Int> = {};
+            var a = m;
+            reserve(m, n);
+            for i in 0..n { a[to_u32(i)] = i; }
+            for i in 0..(n / 3) { assert(map_remove(m, to_u32(i)), "prefix"); }
+            assert(map_remove(a, to_u32(n - 1)), "last");
+            reserve(a, n + 1);
+            for i in n..(n + n / 2) {
+                let k = to_u32(i);
+                m[k] = get_or(m, k, 3) + i;
+            }
+            for i in (n / 3)..n {
+                if i % 3 == 0 { map_remove(m, to_u32(i)); }
+            }
+            reserve(m, 3 * n);
+            print(len(m));
+            var started = false;
+            for k, v in a {
+                print(to_int(k)); print(v);
+                if !started {
+                    started = true;
+                    for j in m {
+                        if to_int(j) % 2 == 0 {
+                            assert(map_remove(a, j), "displaced");
+                            a[j] = -1;
+                        }
+                    }
+                    a[to_u32(n - 1)] = -2;
+                    reserve(a, 5 * n);
+                }
+            }
+            print(len(a));
+            for k, v in m { print(to_int(k)); print(v); }
+            clear(a);
+            for i in 0..n { m[to_u32(i)] = n - i; }
+            for k, v in m { assert(to_int(k) + v == n, "refill"); }
+        }
+    }
+'''
+
+
+def sparse_output():
+    out = []
+    for n in (63, 64, 65, 127, 128, 129, 191, 192, 193, 255, 256, 257):
+        model = {i: i for i in range(n // 3, n - 1) if i % 3}
+        model.update({i: i + 3 for i in range(n, n + n // 2)})
+        out.append(len(model))
+        for index, (k, v) in enumerate(model.items()):
+            if not index or k % 2:
+                out.extend((k, v))
+        for k in list(model):
+            if not k % 2:
+                del model[k]
+                model[k] = -1
+        model[n - 1] = -2
+        out.append(len(model))
+        for k, v in model.items():
+            out.extend((k, v))
+    return ''.join(f'{n}\n' for n in out).encode()
+
+
+class MapMutationTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory(prefix='sakust map ')
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+
+    def compile(self, source):
+        p = self.root / 'main.sak'
+        p.write_text(source, 'utf-8')
+        return compile_source_file(p)
+
+    def build(self, source, *, stress=False, meter=False):
+        try:
+            app = self.compile(source)
+        except CompileError as error:
+            self.fail(error.format())
+        c = self.root / 'map.c'
+        exe = self.root / 'map.exe'
+        flags = '#define SK_GC_STRESS 1\n' if stress else ''
+        c.write_text(flags + (METER if meter else '') + '\n' + app.emit_c(), 'ascii')
+        app.link(c, exe, 'native', ())
+        return exe
+
+    def check(self, command, expected, data=b''):
+        result = subprocess.run(command, input=data, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, expected)
+        self.assertEqual(result.stderr, b'')
+
+    def test_nested_live_loops_compaction_aliases_and_reinsertion(self):
+        self.check([self.build(EDIT, stress=True)], EXPECTED)
+
+    @unittest.skipUnless(ZIG and NODE, 'requires Zig and Node.js WASI')
+    def test_wasi_map_iteration(self):
+        app = build_executable(self.compile(EDIT), self.root / 'map.wasm', 'wasm32-wasi')
+        self.check([NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', app], EXPECTED)
+
+    def test_against_python_dict_including_wrapped_collision_chains(self):
+        exe = self.build('''
+            func main() {
+                var m: Map<Int, Int> = {};
+                var alias = m;
+                while true {
+                    let line = try_read_line();
+                    assert(line.ok, line.error);
+                    if line.done { break; }
+                    let op = words(line.value);
+                    let k = parse_int(op[1]);
+                    if op[0] == "set" { alias[k] = parse_int(op[2]); }
+                    if op[0] == "add" { m[k] = get_or(m, k, 0) + 1; }
+                    if op[0] == "del" { print(map_remove(m, k)); }
+                    if op[0] == "clear" { clear(alias); }
+                    if op[0] == "reserve" { reserve(m, k); }
+                    if op[0] == "dump" {
+                        print(len(alias));
+                        for name, value in m { print(name); print(value); }
+                    }
+                    print(has(alias, k)); print(get_or(m, k, -1));
+                }
+            }
+        ''')
+        commands, result, model = [], [], {}
+
+        def send(op, k=0, v=0):
+            commands.append(f'{op} {k} {v}\n')
+            if op == 'set':
+                model[k] = v
+            if op == 'add':
+                model[k] = model.get(k, 0) + 1
+            if op == 'del':
+                result.append(k in model)
+                model.pop(k, None)
+            if op == 'clear':
+                model.clear()
+            if op == 'dump':
+                result.append(len(model))
+                for key, value in model.items():
+                    result.extend((key, value))
+            result.extend((k in model, model.get(k, -1)))
+
+        # The initial capacity is eight. All six keys enter at the final slot.
+        for key in COLLISIONS:
+            send('set', key, -key)
+        for key in COLLISIONS[::2] + COLLISIONS[1::2]:
+            send('del', key)
+            for probe in COLLISIONS:
+                send('get', probe)
+            send('dump')
+        rng = random.Random(740971)
+        for i in range(18000):
+            k = rng.randrange(-130, 151)
+            send(rng.choice(('set', 'set', 'add', 'del', 'del', 'get')), k, rng.randrange(-900, 900))
+            if i % 41 == 0:
+                send('dump')
+            if i % 367 == 0:
+                send('reserve', rng.randrange(1000))
+            if i % 2081 == 2080:
+                send('clear')
+        send('dump')
+        self.check([exe], ''.join(f'{v}\n'.lower() for v in result).encode(), ''.join(commands).encode())
+
+    def test_u32_churn_before_first_traversal_matches_python_insertion_order(self):
+        # Start with an unobserved map each time. Traversing even once during
+        # setup would bypass the bitmap path this test is intended to cover.
+        program = '''
+            func run() {
+                var m: Map<U32, Int> = {};
+                var a = m;
+                while true {
+                    let line = try_read_line();
+                    assert(line.ok && !line.done, "short input");
+                    let op = words(line.value);
+                    if op[0] == "visit" { break; }
+                    let k = to_u32(parse_int(op[1]));
+                    let n = parse_int(op[2]);
+                    if op[0] == "set" { a[k] = n; }
+                    if op[0] == "add" { m[k] = get_or(m, k, 7) + n; }
+                    if op[0] == "del" { print(map_remove(a, k)); }
+                    if op[0] == "clear" { clear(m); }
+                    if op[0] == "reserve" { reserve(a, n); }
+                    print(len(m)); print(get_or(a, k, -9));
+                }
+                var first = true;
+                for k, v in m {
+                    print(to_int(k)); print(v);
+                    if first {
+                        first = false;
+                        for j, w in a {
+                            if to_int(j) % 3 != 0 {
+                                assert(map_remove(m, j), "reinsert");
+                                a[j] = w + 2;
+                            } else { m[j] = w - 1; }
+                        }
+                        reserve(a, len(m) * 5);
+                    }
+                }
+                print(len(a));
+                for k, v in a { print(to_int(k)); print(m[k]); }
+            }
+            func main() { for i in 0..12 { run(); } }
+        '''
+        rng = random.Random(27181)
+        commands, result = [], []
+        for trial in range(12):
+            model = {}
+
+            def edit(op, key=0, n=0):
+                commands.append(f'{op} {key} {n}\n')
+                if op == 'set':
+                    model[key] = n
+                elif op == 'add':
+                    model[key] = model.get(key, 7) + n
+                elif op == 'del':
+                    result.append(str(key in model).lower())
+                    model.pop(key, None)
+                elif op == 'clear':
+                    model.clear()
+                result.extend((len(model), model.get(key, -9)))
+
+            keys = [0, 2**32 - 1, 2**31, *(rng.getrandbits(32) for _ in range(390))]
+            for i, key in enumerate(keys[:193]):
+                edit('set', key, i)
+            for key in keys[:63 + trial % 3]:
+                edit('del', key)
+            edit('del', keys[128])
+            for i in range(1800):
+                if trial % 2 and i == 677:
+                    edit('clear')
+                elif i % 127 == 42:
+                    edit('reserve', n=rng.randrange(750))
+                elif i % 11 == 0 and model:
+                    edit('del', next(iter(model)))
+                else:
+                    edit(rng.choice(('set', 'add', 'del', 'del', 'get')),
+                         rng.choice(keys), rng.randrange(-900, 900))
+            commands.append('visit\n')
+            for i, (key, value) in enumerate(list(model.items())):
+                if not i or key % 3 == 0:
+                    result.extend((key, value if not i else value - 1))
+                if key % 3:
+                    model[key] = model.pop(key) + 2
+                else:
+                    model[key] -= 1
+            result.append(len(model))
+            for key, value in model.items():
+                result.extend((key, value))
+        self.check([self.build(program)], ''.join(f'{v}\n' for v in result).encode(),
+                   ''.join(commands).encode())
+
+    def test_fifo_wrap_then_arbitrary_removal_in_nested_loops(self):
+        code = self.compile(WINDOW).emit_c()
+        self.assertIn('sk_map_add32(sk_v_m,', code)
+        self.assertIn('sk_map_remove32(sk_tmp_', code)
+        self.check([self.build(WINDOW, stress=True)], WINDOW_OUTPUT)
+
+    @unittest.skipUnless(ZIG and NODE, 'requires Zig and Node.js WASI')
+    def test_fifo_and_sparse_order_with_32_bit_indices(self):
+        app = build_executable(self.compile(WINDOW), self.root / 'window.wasm', 'wasm32-wasi')
+        self.check([NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', app], WINDOW_OUTPUT)
+
+    def test_holes_on_word_boundaries_before_and_during_iteration(self):
+        self.check([self.build(SPARSE, stress=True)], sparse_output())
+
+    @unittest.skipUnless(ZIG and NODE, 'requires Zig and Node.js WASI')
+    def test_sparse_word_boundaries_with_32_bit_indices(self):
+        app = build_executable(self.compile(SPARSE), self.root / 'holes.wasm', 'wasm32-wasi')
+        self.check([NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', app], sparse_output())
+
+    def test_churn_before_first_snapshot_keeps_metadata_small(self):
+        exe = self.build('''
+            func main() {
+                var m: Map<U32, Int> = {};
+                reserve(m, 16384);
+                for i in 0..16384 { m[to_u32(i)] = i; }
+                for i in 0..65536 {
+                    let k = to_u32(i * 3329 % 16384);
+                    assert(map_remove(m, k), "remove");
+                    m[k] = get_or(m, k, 1) + i;
+                }
+                var at = 49152;
+                for k, v in m {
+                    assert(v == at + 1 && to_int(k) == at * 3329 % 16384, "arrival order");
+                    at = at + 1;
+                }
+                print(at);
+            }
+        ''', meter=True)
+        result = subprocess.run([exe], capture_output=True, timeout=30)
+        self.assertEqual((result.returncode, result.stdout), (0, b'65536\n'), result.stderr)
+        self.assertRegex(result.stderr, rb'^heap peak=\d+ live=0\s*$')
+        # Buckets and the two columns fit in 544 KiB on 64-bit targets.
+        # Leave space for a bit per row, headers and the first snapshot.
+        self.assertLess(int(result.stderr.split()[1].split(b'=')[1]), 600 * 1024)
+
+    def test_signed_keys_wrapped_probes_and_accumulation_overflow(self):
+        source = '''
+            func main() {
+                var m: Map<I32, Int> = {};
+                // All six products start in the last bucket of a table of eight.
+                let keys: Array<I32> = [8, 16, 21, 29, 42, 50];
+                for i, k in keys {
+                    m[k] = get_or(m, k, 9) + i;
+                }
+                assert(map_remove(m, 16) && map_remove(m, 42), "shift wrapped probes");
+                for i, k in keys {
+                    assert(has(m, k) == (i != 1 && i != 4), "reachable");
+                    m[k] = get_or(m, k, 8) + (i + 1);
+                }
+                reserve(m, 100);
+                let lo: I32 = -2147483648;
+                let hi: I32 = 2147483647;
+                m[lo] = get_or(m, lo, 0) + 8;
+                m[hi] = get_or(m, hi, 0) + 9;
+                for k, v in m { print(to_int(k)); print(v); }
+                if arg_count() != 0 {
+                    if arg_at(0) == "hit" { m[lo] = 9223372036854775807; }
+                    else { assert(map_remove(m, lo), "absent"); }
+                    m[lo] = get_or(m, lo, 9223372036854775807) + 1;
+                }
+            }
+        '''
+        self.assertIn('sk_map_add32(sk_v_m,', self.compile(source).emit_c())
+        exe = self.build(source, stress=True)
+        rows = [8, 10, 21, 14, 29, 16, 50, 20, 16, 10, 42, 13, -(1 << 31), 8, (1 << 31) - 1, 9]
+        expected = ''.join(f'{n}\n' for n in rows).encode()
+        self.check([exe], expected)
+        for case in ('hit', 'miss'):
+            run = subprocess.run([exe, case], capture_output=True, timeout=10)
+            self.assertEqual((run.returncode, run.stdout), (70, expected))
+            self.assertIn(b'Int addition overflow', run.stderr)
+
+    def test_insertion_limit_does_not_wrap_live_iteration_fences(self):
+        source = '''
+            func main() {
+                var m: Map<U32, Int> = {};
+                reserve(m, 8);
+                let k: U32 = 0;
+                m[k] = get_or(m, k, 10) + 1;
+                m[k] = get_or(m, k, 20) + 1;
+                for id, count in m { print(count); }
+                assert(map_remove(m, k), "removed");
+                if arg_count() == 0 { m[k] = get_or(m, k, 5) + 7; }
+                else { m[k] = 12; }
+            }
+        '''
+        # Reach the last valid insertion without billions of iterations.
+        app = self.compile(source)
+        code = app.emit_c()
+        init = 'map->kind = kind;'
+        self.assertEqual(code.count(init), 1)
+        c = self.root / 'limit.c'
+        c.write_text(code.replace(init, init + ' map->issued = (UINT64_MAX >> 1) - 1;'), 'ascii')
+        exe = self.root / 'limit.exe'
+        app.link(c, exe, 'native', ())
+        for args in ([], ['store']):
+            run = subprocess.run([exe, *args], capture_output=True, timeout=10)
+            self.assertEqual((run.returncode, run.stdout), (70, b'12\n'))
+            self.assertIn(b'Map insertion limit reached', run.stderr)
+
+    def test_narrow_integer_extremes_and_contextual_literals(self):
+        source = 'func main() {\n'
+        for kind, lo, hi in [('U8', 0, 255), ('I8', -128, 127), ('U16', 0, 65535), ('I16', -32768, 32767),
+                             ('U32', 0, 4294967295), ('I32', -2147483648, 2147483647),
+                             ('Int', -9223372036854775808, 9223372036854775807)]:
+            source += f'''
+                {{
+                    var m: Map<{kind}, U8> = {{{lo}: 255, {hi}: 17, 1: 12}};
+                    reserve(m, 12);
+                    assert(map_remove(m, {hi}) && !has(m, {hi}), "upper");
+                    assert(map_remove(m, {lo}) && m[1] == 12, "lower");
+                    m[{hi}] = 99;
+                    assert(m[{hi}] == 99 && len(m) == 2, "new");
+                    clear(m);
+                    assert(!map_remove(m, 1) && len(m) == 0, "clear");
+                }}
+            '''
+        self.check([self.build(source + '}', stress=True)], b'')
+
+    def test_removed_keys_and_cyclic_values_release_their_entire_graph(self):
+        exe = self.build('''
+            struct Node { data: Array<U8>; children: Array<Node>; }
+            func create() -> Node {
+                var children: Array<Node> = [];
+                let node = Node { data: array_filled(110000, 17), children: children };
+                push(children, node);
+                return node;
+            }
+            func main() {
+                var m: Map<String, Node> = {};
+                for i in 0..100 {
+                    let k = str(i);
+                    m[k] = Node { data: [42], children: [] };
+                }
+                for i in 0..120 {
+                    let line = try_read_line();
+                    assert(line.ok && !line.done, "input");
+                    m[line.value] = create();
+                    assert(m[line.value].children[0].data[1] == 17, "live cycle");
+                    assert(map_remove(m, copy_text(line.value)), "remove");
+                }
+                for i in 0..100 { assert(m[str(i)].data[0] == 42, "retained row"); }
+                for i in 0..50 { clear(m); m[str(i)] = create(); }
+                print(len(m["49"].data));
+            }
+        ''', stress=True, meter=True)
+        run = subprocess.run([exe], input=(b'x' * 100000 + b'\n') * 120, capture_output=True, timeout=30)
+        self.assertEqual((run.returncode, run.stdout), (0, b'110000\n'), run.stderr)
+        self.assertRegex(run.stderr, rb'^heap peak=\d+ live=0\s*$')
+
+    def test_rhs_and_keys_may_remove_clear_reinsert_or_detach_the_parent(self):
+        exe = self.build('''
+            struct Item { text: String; note: String; }
+            func row(s: String) -> Item { return Item { text: s, note: "note-" + s }; }
+            func key(m: Map<String, Item>) -> String {
+                print(1);
+                assert(map_remove(m, "old"), "remove old");
+                for i in 0..50 { m[str(i)] = row(str(i)); }
+                return copy_text("x");
+            }
+            func change(m: Map<String, Item>, keep: Bool) -> String {
+                print(2);
+                assert(map_remove(m, "x"), "remove");
+                clear(m);
+                if keep { m["x"] = row("replaced"); }
+                for i in 0..30 { m[str(i)] = row(str(i)); }
+                return copy_text("changed");
+            }
+            func detach(m: Map<Int, Map<String, Item>>) -> String {
+                assert(map_remove(m, 9), "detach");
+                m[9] = {"x": row("new")};
+                return "saved";
+            }
+            func main() {
+                var m: Map<String, Item> = {"old": row("start"), "x": row("original")};
+                m[key(m)].text = change(m, arg_count() == 0);
+                assert(m["x"].text == "changed" && m["x"].note == "note-replaced", "stale address");
+                var parents = {9: m};
+                parents[9]["x"].text = detach(parents);
+                print(m["x"].text); print(parents[9]["x"].text);
+            }
+        ''', stress=True)
+        self.check([exe], b'1\n2\nsaved\nnew\n')
+        failure = subprocess.run([exe, 'absent'], capture_output=True, timeout=10)
+        self.assertEqual((failure.returncode, failure.stdout), (70, b'1\n2\n'))
+        self.assertIn(b'Map key not found', failure.stderr)
+
+    def test_bounded_churn_repeated_reserve_and_deferred_edits(self):
+        exe = self.build('''
+            func reset<K, V>(data: Map<K, V>) { defer clear(data); reserve(data, 2); }
+            func main() {
+                var m: Map<Int, Int> = {};
+                reserve(m, 1024);
+                for i in 0..1024 { m[i] = i + 20; }
+                for i in 0..200000 {
+                    if i % 128 == 0 { reserve(m, 1024); }
+                    assert(map_remove(m, i), "expired");
+                    m[i + 1024] = i + 1044;
+                }
+                var want = 200000;
+                for k, v in m {
+                    assert(k == want && v == k + 20, "window");
+                    want = want + 1;
+                }
+                print(want); reset(m); print(len(m));
+            }
+        ''', meter=True)
+        run = subprocess.run([exe], capture_output=True, timeout=15)
+        self.assertEqual((run.returncode, run.stdout), (0, b'201024\n0\n'), run.stderr)
+        self.assertRegex(run.stderr, rb'^heap peak=\d+ live=0\s*$')
+
+    def test_invalid_capacity_and_non_mutating_program_layout(self):
+        program = '''func main() {
+            var m: Map<Int, Int> = {1: 1}; reserve(m, parse_int(arg_at(0)));
+            for k, v in m { print(v); }
+        }'''
+        code = self.compile(program).emit_c()
+        self.assertNotIn('#define SK_MAP_EDITS', code)
+        exe = self.build(program)
+        self.check([exe, '0'], b'1\n')
+        for arg in ('-1', '9223372036854775807'):
+            run = subprocess.run([exe, arg], capture_output=True, timeout=5)
+            self.assertEqual((run.returncode, run.stdout), (70, b''))
+            self.assertIn(b'Map capacity is invalid', run.stderr)
+
+    def test_mutation_requires_a_variable_and_checks_key_types_and_arity(self):
+        for expr, cause in [
+            ('map_remove(locked, 0)', 'mutable map'), ('reserve(locked, 3)', 'mutable map'),
+            ('clear(locked)', 'mutable map'), ('map_remove({1: 2}, 1)', 'mutable map'),
+            ('map_remove([1], 0)', 'requires a Map'), ('map_remove(m, 256)', 'U8'),
+            ('map_remove(m, "1")', 'expected U8'), ('reserve(m, false)', 'expected Int'),
+            ('map_remove()', 'expects 2'), ('map_remove(m)', 'expects 2'),
+            ('map_remove(m, 1, 2)', 'expects 2'), ('clear(m, 0)', 'expects 1'), ('reserve(m)', 'expects 2'),
+        ]:
+            with self.subTest(expr=expr), self.assertRaisesRegex(CompileError, cause):
+                self.compile('func main() { var m: Map<U8, Int> = {}; let locked = m; ' + expr + '; }')

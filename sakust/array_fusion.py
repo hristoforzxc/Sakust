@@ -52,17 +52,31 @@ def _consume(statement, name, source):
         return None
     measure = None
     length = not call.module_path and call.resolved_name is None and call.name == 'len'
-    if length and is_join(call.arguments[0]):
-        measure, call = call, call.arguments[0]
+    if length:
+        arg = call.arguments[0]
+        if is_join(arg) or (isinstance(arg, ast.CallExpr) and arg.name == 'bytes_from'
+                            and not arg.module_path and arg.resolved_name is None):
+            measure, call = call, arg
     if is_join(source) and not length:
         return None
     if not is_join(call) and (call.module_path or call.resolved_name is not None or call.name not in (
             'len', 'bytes_from', 'array_filter', 'array_map', 'array_fold', 'array_any', 'array_all')):
         return None
+    # bytes_from(array_map(kept, ...)) still evaluates kept first. Only
+    # descend through the first argument of checked array primitives.
+    parents = []
+    if call.name in ('bytes_from', 'array_map', 'array_filter'):
+        inner = call.arguments[0]
+        while (isinstance(inner, ast.CallExpr) and not inner.module_path and inner.resolved_name is None
+               and inner.name in ('array_map', 'array_filter')):
+            parents.append(call)
+            call, inner = inner, inner.arguments[0]
     arg = call.arguments[0]
     if not isinstance(arg, ast.NameExpr) or arg.name != name:
         return None
     call = _updated(call, arguments=[source, *call.arguments[1:]])
+    for parent in reversed(parents):
+        call = _updated(parent, arguments=[call, *parent.arguments[1:]])
     if measure is not None:
         call = _updated(measure, arguments=[call])
     if outer is not None:
@@ -90,7 +104,8 @@ def join_bindings(function):
                     prev = out[-1]
                     init = prev.initializer
                     if (group_source(init) or is_join(init) or isinstance(init, ast.CallExpr) and not init.module_path
-                            and init.resolved_name is None and init.name in ('byte_array', 'array_map', 'array_filter')):
+                            and init.resolved_name is None and init.name in (
+                                'byte_array', 'array_map', 'array_filter', 'bytes_from')):
                         if uses is None:
                             uses = Counter(v.name for v in ast.walk(function.body)
                                            if isinstance(v, (ast.NameExpr, ast.AssignStmt, ast.AssignIndexStmt)))

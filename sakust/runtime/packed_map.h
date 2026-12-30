@@ -26,3 +26,35 @@ static sk_string sk_packed_result(sk_array *array) {
     sk_string view = {(const char *)array->data, array->length, {&array->header}};
     return view;
 }
+
+// The input may remain in an inactive root slot, so never realloc it.
+// Detach a sparse result before it can pin an entire input allocation.
+static sk_string sk_filtered_view(sk_string data, size_t used) {
+    if (!used) return SK_LITERAL("");
+    size_t waste = data.length - used;
+    data.length = used;
+    return waste > 4096 && waste > used ? sk_copy_bytes(data) : data;
+}
+
+// No view of this newly allocated destination has been published yet.
+// Shrinking is optional. The collector can still compact slices later.
+static sk_string sk_filtered_result(sk_array *array, size_t used) {
+    size_t capacity = array->capacity, waste = capacity - used;
+    if (!used || (waste > 4096 && waste > used)) {
+        size_t keep = used;
+#if defined(SK_LIBRARY) && !defined(__wasm__)
+        if (keep) ++keep;
+#endif
+        uint8_t *data = keep ? realloc(array->data, keep) : NULL;
+        if (!keep) free(array->data);
+        if (!keep || data) {
+            array->data = data;
+            array->capacity = keep;
+            sk_backing(&array->header, capacity, keep);
+            sk_leaf_resize(capacity, keep);
+        }
+    }
+    array->length = used;
+    array->header.kind = SK_BYTE_STORE;
+    return sk_packed_result(array);
+}
