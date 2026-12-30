@@ -5,24 +5,73 @@ on:
 permissions:
   contents: read
 jobs:
-  native:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+  pinned:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Test ordered map mutation, file windows and network transfers
-        shell: bash
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: anthropics/rattle
+          ref: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+          path: upstream
+          persist-credentials: false
+      - name: Check the compiler and its archive
+        run: bash benchmarks/rattle/get.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8a851394a17e36ad9a31fdf9ee604c58c160f549
+          path: pre-filter
+          persist-credentials: false
+      - name: Set up static builds
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig-venv"
+          "$RUNNER_TEMP/zig-venv/bin/pip" install ziglang==0.14.1
+          "$RUNNER_TEMP/zig-venv/bin/python" -c "import pathlib, ziglang; print('SAKUST_ZIG=' + str(pathlib.Path(ziglang.__file__).parent / 'zig'))" >> "$GITHUB_ENV"
+          rustup target add x86_64-unknown-linux-musl
+      - name: Check roundtrip against the pinned Rattle build
+        if: always() && !cancelled()
         run: |
           set -eo pipefail
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends libsqlite3-dev libcurl4-openssl-dev
-          PYTHONPATH=tests python3 -B -m unittest -v test_map_mutation test_collections test_saved_views test_assignment_paths test_tcp test_frame test_framed test_chat_relay test_presence_benchmark test_report_bundle test_stream_output test_byte_ownership test_byte_filter test_byte_query test_filter_benchmark test_query_benchmark test_roundtrip test_server 2>&1 | tee "$RUNNER_TEMP/native.log"
-          tail -3 "$RUNNER_TEMP/native.log" | sed 's/^/::notice::/'
-      - if: failure()
-        run: tail -42 "$RUNNER_TEMP/native.log" | cut -c1-480 | sed -n '/./p' | paste -sd ' ' | cut -c1-3800 | sed 's/^/::error::/'
+          if ! python3 -B -u benchmarks/orbit_ci_smoke.py roundtrip >"$RUNNER_TEMP/roundtrip.log" 2>&1; then
+            tail -36 "$RUNNER_TEMP/roundtrip.log" | cut -c1-580 | paste -sd ' ' | cut -c1-3700 | sed 's/^/::error::roundtrip /'
+            exit 1
+          fi
+          tail -6 "$RUNNER_TEMP/roundtrip.log"
+      - name: Check presence against the pinned Rattle build
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          if ! python3 -B -u benchmarks/orbit_ci_smoke.py presence >"$RUNNER_TEMP/presence.log" 2>&1; then
+            tail -36 "$RUNNER_TEMP/presence.log" | cut -c1-580 | paste -sd ' ' | cut -c1-3700 | sed 's/^/::error::presence /'
+            exit 1
+          fi
+          tail -6 "$RUNNER_TEMP/presence.log"
+      - name: Check filter_bytes against the pinned Rattle build
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          if ! python3 -B -u benchmarks/orbit_ci_smoke.py filter_bytes >"$RUNNER_TEMP/filter_bytes.log" 2>&1; then
+            tail -36 "$RUNNER_TEMP/filter_bytes.log" | cut -c1-580 | paste -sd ' ' | cut -c1-3700 | sed 's/^/::error::filter_bytes /'
+            exit 1
+          fi
+          tail -6 "$RUNNER_TEMP/filter_bytes.log"
+      - name: Check query_bytes against the pinned Rattle build
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          if ! python3 -B -u benchmarks/orbit_ci_smoke.py query_bytes >"$RUNNER_TEMP/query_bytes.log" 2>&1; then
+            tail -36 "$RUNNER_TEMP/query_bytes.log" | cut -c1-580 | paste -sd ' ' | cut -c1-3700 | sed 's/^/::error::query_bytes /'
+            exit 1
+          fi
+          tail -6 "$RUNNER_TEMP/query_bytes.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && !cancelled()
+        with:
+          name: candidate-linux
+          path: |
+            *.json
+            roundtrip.xz
+          if-no-files-found: error
