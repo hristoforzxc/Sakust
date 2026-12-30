@@ -397,8 +397,11 @@ def measure(folder, args):
                 for pos, name in enumerate(sequence):
                     capture = i == -len(warmups)
                     reverse = bool(i % 2)
-                    sample, data, audit = trial(servers[name], client, case, capture=capture,
-                                                reverse=reverse, pair=pair)
+                    try:
+                        sample, data, audit = trial(servers[name], client, case, capture=capture,
+                                                    reverse=reverse, pair=pair)
+                    except Exception as error:
+                        raise RuntimeError(f'{key}, {name}, round {i}, slot {pos}: {error}') from error
                     if capture:
                         results[name]['audit'] = audit
                     if i >= 0:

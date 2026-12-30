@@ -39,6 +39,20 @@ jobs:
           ref: 3237c1496bb7566637d2bacf51c67d8c984d4e56
           path: upstream
           persist-credentials: false
+      - name: Check the reporting channel using the compiler input
+        run: |
+          ulimit -Sn
+          ulimit -Hn
+          python3 - <<'PY'
+          from base64 import b64encode
+          from hashlib import sha256
+          from pathlib import Path
+          import resource
+          raw = Path('benchmarks/subscribers.py').read_bytes()
+          print('::notice::descriptor limits', resource.getrlimit(resource.RLIMIT_NOFILE))
+          for size in (4000, 6000, 8192):
+              print('::notice::source', size, sha256(raw).hexdigest(), b64encode(raw).decode()[:size], 'end')
+          PY
       - name: Check the compiler and its archive
         run: bash benchmarks/rattle/get.sh
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -57,7 +71,7 @@ jobs:
         run: |
           set -eo pipefail
           if ! python3 -B -u benchmarks/orbit_ci_smoke.py subscribers >"$RUNNER_TEMP/subscribers.log" 2>&1; then
-            tail -36 "$RUNNER_TEMP/subscribers.log" | cut -c1-580 | paste -sd ' ' | cut -c1-3700 | sed 's/^/::error::subscribers /'
+            tail -24 "$RUNNER_TEMP/subscribers.log" | cut -c1-580 | paste -sd ' ' | tail -c 3660 | sed 's/^/::error::subscribers /'
             exit 1
           fi
           tail -6 "$RUNNER_TEMP/subscribers.log"
