@@ -3,6 +3,7 @@
 // wave we send to distinct peers before waiting for the first response.
 #include "../roundtrip/net.hpp"
 #include <array>
+#include <cerrno>
 using Clock = std::chrono::steady_clock;
 using Packet = std::array<unsigned char, 68>;
 static Packet packet(unsigned peer, unsigned seq) {
@@ -59,7 +60,15 @@ int main(int argc, char **argv) {
         if (fd == invalid_fd) fail("socket");
         fds[i] = fd;
         set_option(fd, IPPROTO_TCP, TCP_NODELAY, 1);
-        if (connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr))) fail("connect");
+        if (connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr))) {
+#ifdef _WIN32
+            int error = WSAGetLastError();
+#else
+            int error = errno;
+#endif
+            std::fprintf(stderr, "connect peer %u/%u on port %u, OS error %d\n", i + 1, peers, port, error);
+            return 1;
+        }
         auto data = packet(i, 0);
         write_all(fd, data.data(), data.size());
         audit.receive(fd, data);

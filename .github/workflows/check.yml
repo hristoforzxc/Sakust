@@ -87,7 +87,7 @@ jobs:
         shell: bash
         run: |
           if test -f "$RUNNER_TEMP/subscribers.log"; then
-            tail -12 "$RUNNER_TEMP/subscribers.log" | cut -c1-800 | tail -c 3600 | sed 's/^/::error::/'
+            tail -20 "$RUNNER_TEMP/subscribers.log" | cut -c1-480 | paste -sd ' ' | tail -c 3600 | sed 's/^/::error::/'
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

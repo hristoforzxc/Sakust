@@ -5,7 +5,6 @@ import std.tcp;
 
 struct Client {
     stream: std.tcp.Stream;
-    record: Array<U8>;
     received: Int;
     written: Int;
 }
@@ -39,7 +38,11 @@ func main() -> Int {
     print(host.port);
     flush_stdout();
     var clients: Array<Client> = [];
+    reserve(clients, limit.value);
+    // Fixed-size records occupy disjoint regions of one contiguous array.
+    var data: Array<U8> = array_filled(68 * limit.value, 0);
     var ready: Array<std.tcp.Event> = [];
+    reserve(ready, 256);
     var closed = 0;
     var total = 0;
     while closed < limit.value {
@@ -62,15 +65,15 @@ func main() -> Int {
                 if !interest(sel, peer.value, len(clients), false) {
                     return 1;
                 }
-                let client = Client { stream: peer.value, record: array_filled(68, 0), received: 0, written: 0 };
+                let client = Client { stream: peer.value, received: 0, written: 0 };
                 push(clients, client);
                 continue;
             }
             let stream = clients[i].stream;
-            var data = clients[i].record;
+            let start = 68 * i;
             let at = clients[i].received;
             if at < 68 {
-                let got = std.tcp.read_into(stream, data, at, 68 - at, 0);
+                let got = std.tcp.read_into(stream, data, start + at, 68 - at, 0);
                 if got.timeout {
                     continue;
                 }
@@ -88,13 +91,13 @@ func main() -> Int {
                 if clients[i].received < 68 {
                     continue;
                 }
-                if std.binary.get_u32be(data, 0) != 64 || data[4] != 1 {
+                if std.binary.get_u32be(data, start) != 64 || data[start + 4] != 1 {
                     return 1;
                 }
-                data[4] = 0;
+                data[start + 4] = 0;
             }
             let sent = clients[i].written;
-            let out = std.tcp.write_from(stream, data, sent, 68 - sent, 0);
+            let out = std.tcp.write_from(stream, data, start + sent, 68 - sent, 0);
             if out.timeout {
                 clients[i].written += out.written;
                 if at < 68 && !interest(sel, stream, i, true) {
