@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import subprocess
 import tempfile
@@ -114,6 +115,46 @@ class BinaryTests(unittest.TestCase):
         else:
             self.assertEqual(run.stderr, b'')
         return run.stdout
+
+    def test_packed_fields_and_numbers_release_unreferenced_neighbors(self):
+        # A dense array amortizes tiny headers. A sparse one must not pin a
+        # whole backing page for every saved id, even without importing fs.
+        program = '''
+            import std.binary;
+            struct Saved { key: Bytes; number: String; tail: Bytes; }
+            func main() {
+                let n = parse_int(arg_at(0));
+                let step = parse_int(arg_at(1));
+                var saved: Array<Saved> = [];
+                reserve(saved, (n + step - 1) / step);
+                var checksum = 0;
+                for i in 0..n {
+                    let field = std.binary.pack_u32be(i);
+                    let number = str(i);
+                    checksum = checksum + byte_at(field, 3) + len(number);
+                    if i % step == 0 {
+                        push(saved, Saved { key: field, number: number, tail: slice(field, 2, 4) });
+                    }
+                }
+                for k, s in saved {
+                    let value = k * step;
+                    assert(std.binary.u32be(s.key, 0) == value && parse_int(s.number) == value, "expired");
+                    assert(std.binary.u16be(s.tail, 0) == value % 65536, "overlap");
+                }
+                print(checksum);
+            }
+        '''
+        totals = (ROOT / 'benchmarks/buffers/totals.h').read_text('ascii') + '\n'
+        exe = self.build(program, '#define HEAP_LIMIT (16 * 1024 * 1024)\n' + METER + totals)
+        for count, stride, limit in [(128000, 1, 12 * 1024 * 1024), (500000, 1024, 600 * 1024)]:
+            with self.subTest(count=count, stride=stride):
+                run = subprocess.run([*exe, str(count), str(stride)], capture_output=True, timeout=20)
+                expected = sum(i % 256 + len(str(i)) for i in range(count))
+                self.assertEqual((run.returncode, run.stdout), (0, f'{expected}\n'.encode()), run.stderr)
+                info = re.fullmatch(rb'calls=(\d+) requested=(\d+) heap peak=(\d+) live=0\s*', run.stderr)
+                self.assertIsNotNone(info, run.stderr)
+                self.assertLess(int(info[1]), count // 40, run.stderr)
+                self.assertLess(int(info[3]), limit, run.stderr)
 
     def test_join_keeps_raw_bytes_and_lifetimes_across_slices(self):
         exe = self.build('''

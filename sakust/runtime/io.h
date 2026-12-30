@@ -85,6 +85,7 @@ static sk_string sk_array_take_bytes(sk_array *values) {
     } else {
         result = sk_view((const char *)values->data, length);
         sk_array *owner = sk_array_allocate(1, NULL, 0);
+        owner->header.kind = SK_BYTE_STORE;
         owner->data = values->data;
         owner->length = length;
         owner->capacity = capacity;
@@ -117,7 +118,7 @@ static sakust_buffer sk_lib_buffer(sk_string value) {
     size_t n = value.length;
     if (n == SIZE_MAX) sk_runtime_error("result too large");
     uint8_t *data = NULL;
-    if (value.owner && value.owner->kind == SK_ARRAY) {
+    if (value.owner && (value.owner->kind == SK_ARRAY || value.owner->kind == SK_BYTE_STORE)) {
         sk_array *a = (sk_array *)value.owner;
         if ((const char *)a->data == value.data && a->length == n) {
             // On a failed resize the collector still owns the original block.

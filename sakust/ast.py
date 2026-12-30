@@ -270,6 +270,12 @@ class AssignFieldStmt(Stmt):
 
 
 @dataclass(slots=True)
+class AssignNestedIndexStmt(Stmt):
+    target: IndexExpr
+    value: Expr
+
+
+@dataclass(slots=True)
 class ReturnStmt(Stmt):
     value: Expr | None
 

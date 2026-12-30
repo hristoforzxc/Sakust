@@ -1,0 +1,37 @@
+// A binary frame can contain NUL, invalid UTF-8, and arbitrary user data.
+// Ask the OS for a local port, connect the peer and reuse both arrays.
+import std.binary;
+import std.tcp;
+
+func main() {
+    let server = std.tcp.listen("127.0.0.1", 0);
+    assert(server.ok, server.error);
+    defer std.tcp.stop(server.value);
+    let client = std.tcp.connect("127.0.0.1", server.port, 3000);
+    assert(client.ok, client.error);
+    defer std.tcp.close(client.value);
+    let peer = std.tcp.accept(server.value, 3000);
+    assert(peer.ok, peer.error);
+    defer std.tcp.close(peer.value);
+    let watches = [std.tcp.watch(peer.value, true, false)];
+    var ready: Array<Event> = [];
+    var packet: Array<U8> = [0, 0, 0, 10, 255];
+    var frame: Array<U8> = array_filled(5, 0);
+    std.binary.put_u16be(packet, 0, len(packet) - 2);
+    let sent = std.tcp.write_from(client.value, packet, 0, len(packet), 3000);
+    assert(sent.ok && sent.written == len(packet), sent.error);
+    assert(std.tcp.shutdown_write(client.value).ok, "end request");
+    let waiting = std.tcp.wait_into(watches, ready, 3000);
+    assert(waiting.ok && len(ready) == 1, "no request");
+    let head = std.tcp.read_exact_into(peer.value, frame, 0, 2, 3000);
+    assert(head.ok, head.error);
+    let size = std.binary.get_u16be(frame, 0);
+    assert(size <= len(frame) - 2, "oversized request");
+    let body = std.tcp.read_exact_into(peer.value, frame, 2, size, 3000);
+    assert(body.ok, body.error);
+    let reply = std.tcp.write_from(peer.value, frame, 2, size, 3000);
+    assert(reply.ok, reply.error);
+    let result = std.tcp.read_exact(client.value, size, 3000);
+    assert(result.ok, result.error);
+    print(std.binary.hex(result.value));
+}

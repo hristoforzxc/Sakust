@@ -122,9 +122,9 @@ SK_INLINE void sk_binary_store(unsigned char *p, uint64_t value, unsigned width,
 }
 
 static sk_string sk_binary_pack(int64_t value, unsigned width, bool little) {
-    sk_buffer *buffer = sk_text_buffer(width);
-    sk_binary_store((unsigned char *)buffer->data, (uint64_t)value, width, little);
-    return sk_publish(buffer, width, width);
+    unsigned char data[8];
+    sk_binary_store(data, (uint64_t)value, width, little);
+    return sk_small_copy(sk_view((const char *)data, width), 256);
 }
 
 SK_INLINE int64_t sk_binary_check_u16(int64_t value) {

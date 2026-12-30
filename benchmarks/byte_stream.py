@@ -28,6 +28,24 @@ COMMON = (METER, TOTALS, DRIVER, PROBE, Path(__file__).resolve(),
           *(HERE / f for f in ('history_scan.py', 'buffers.py', 'process_sample.py', 'process_sample.c',
                                'run_benchmarks.py')))
 MAX_BYTES = 1 << 27
+STATIC = ('Sakust musl', 'Rust musl', 'C++17 static')
+
+
+def check_static(binary):
+    elf = subprocess.check_output(['readelf', '-l', '-d', binary], env=dict(os.environ, LC_ALL='C'), timeout=30)
+    if b'INTERP' in elf or b'NEEDED' in elf or b'LOAD' not in elf:
+        raise ValueError(f'{binary.name}: expected a static ELF executable')
+
+
+def check_set(names, required, previous, system):
+    optional = (previous, 'Sakust clang', 'Rattle')
+    expected = [*required, *(n for n in optional if n and n in names)]
+    if set(STATIC).intersection(names):
+        if system != 'linux':
+            raise ValueError('static comparisons require Linux')
+        expected.extend(STATIC)
+    if names != expected:
+        raise ValueError('build set or order')
 
 
 @dataclass(frozen=True)
@@ -53,6 +71,19 @@ class StreamSuite:
     check_heap: Callable | None = None
     max_baseline: int = MAX_BYTES
     min_peak: int = 65536
+    per_case: bool = False
+    unit: str = 'bytes'
+    default_rows: int = 16 * 1024 * 1024 + 29
+
+    def inputs(self, path, size):
+        # Most stream suites reuse one file. Event-log scenarios need distinct
+        # data rather than a mode-specific branch inside the measured programs.
+        if not self.per_case:
+            payload, signature = self.generate(path, size)
+        for key in self.cases:
+            if self.per_case:
+                payload, signature = self.generate(path, size, key)
+            yield key, signature, self.oracle(payload, signature, key)
 
     def hashes(self):
         return {p.relative_to(ROOT).as_posix(): sha256(p.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
@@ -105,10 +136,14 @@ def prepare(folder, args, suite):
         names.append('Sakust clang')
     if args.rattle:
         names.append('Rattle')
+    if args.static:
+        names.extend(STATIC)
     binaries, counters, builds = {}, {}, {}
     cpp, cpp_env, cpp_version = compiler(cpp=True)
     rustc, rust_version = _find_rustc()
     code = suite.units(folder, args.baseline)
+    if args.static:
+        code['Sakust musl'] = code['Sakust']
     for index, name in enumerate(names):
         binary = folder / f'bench{index}.exe'
         opts = options(name, sys.platform)
@@ -119,13 +154,18 @@ def prepare(folder, args, suite):
             if name == 'Sakust clang':
                 tool = shutil.which('clang')
                 build['version'] = subprocess.check_output([tool, '--version'], text=True).splitlines()[0]
+            if name == 'Sakust musl':
+                tool = os.environ.get('SAKUST_ZIG', 'zig')
+                build['version'] = 'Zig ' + subprocess.check_output([tool, 'version'], text=True).strip()
             instrumented = folder / f'bench{index}-heap.exe'
             for dest, text in ((binary, code[name]), (instrumented, metered(code[name]))):
                 path = dest.with_suffix('.c')
                 path.write_text(text, 'ascii', newline='\n')
                 command = ([tool, '/nologo', *opts, path, '/Fe:' + str(dest)] if os.name == 'nt'
-                           else [tool, path, *opts, '-o', dest])
-                subprocess.run(command, cwd=folder, env=env, check=True, timeout=180)
+                           else [tool, *(['cc'] if name == 'Sakust musl' else []), path, *opts, '-o', dest])
+                subprocess.run(command, cwd=folder, env=env, check=True, timeout=300)
+                if name == 'Sakust musl':
+                    check_static(dest)
             build.update(emitted_c_sha256=digest(binary.with_suffix('.c')),
                          metered_c_sha256=digest(instrumented.with_suffix('.c')),
                          metered_executable_sha256=digest(instrumented))
@@ -146,6 +186,10 @@ def prepare(folder, args, suite):
                 raise ValueError('expected pinned Rattle compiler and unchanged library')
             subprocess.run(['bash', DRIVER, tool, upstream, suite.rust, binary], check=True, timeout=600)
             build.update(version=RATTLE, compiler_sha256=RATTLE_SHA, mode='Rust dialect, unproved')
+        if name in STATIC or name == 'Rattle':
+            if name != 'Sakust musl':
+                check_static(binary)
+            build['linkage'] = 'static'
         build.update(executable_bytes=binary.stat().st_size, executable_sha256=digest(binary))
         binaries[name], builds[name] = binary, build
     suite.check_inputs(binaries, folder)
@@ -173,16 +217,20 @@ def verify(report, folder, suite):
     require(type(report['avx2']) is bool, 'missing ISA metadata')
     require(suite.previous not in names or size <= suite.max_baseline, 'baseline input size')
     required = [*suite.required, *(suite.wide if report['avx2'] else ())]
-    optional = (suite.previous, 'Sakust clang', 'Rattle')
-    require(names == [*required, *(n for n in optional if n and n in names)], 'build set or order')
+    check_set(names, required, suite.previous, system)
     runs = 2 * len(names) * report['cycles']
     require(positive(report['runs']) and report['runs'] == runs and report['order'] == schedule(names, runs) and
             report['warmups'] == schedule(names, 2), 'launch order')
     require(list(report['cases']) == list(suite.cases), 'cases')
     code = suite.units(folder, None)
+    code['Sakust musl'] = code['Sakust']
     for name, build in report['builds'].items():
         require(build['flags'] == options(name, system) and build['version'] and
                 positive(build['executable_bytes']) and signature(build['executable_sha256']), (name, 'build'))
+        if name in STATIC or name == 'Rattle':
+            require(build.get('linkage') == 'static', (name, 'static executable'))
+        else:
+            require('linkage' not in build, (name, 'unexpected static label'))
         if name == 'Rattle':
             require(system == 'linux' and report['avx2'] and build['version'] == RATTLE and build['compiler_sha256'] == RATTLE_SHA
                     and build['mode'] == 'Rust dialect, unproved', 'Rattle')
@@ -196,14 +244,15 @@ def verify(report, folder, suite):
                     signature(build['metered_executable_sha256']), (name, 'emitted C'))
             if name == 'Sakust clang':
                 require(system == 'linux' and 'clang' in build['version'].lower(), 'Clang')
+            elif name == 'Sakust musl':
+                require(re.fullmatch(r'Zig [0-9]+[.][0-9]+[.][0-9]+\S*', build['version']), 'Zig version')
             else:
                 require(build['version'] == report['builds']['Sakust']['version'], 'mixed C versions')
         for prefix, other in [('Rust', 'Rust release'), ('C++', 'C++17')]:
             if name.startswith(prefix):
                 require(build['version'] == report['builds'][other]['version'], (prefix, 'mixed versions'))
-    payload, digest_hex = suite.generate(folder / 'verify.bin', size)
-    for key, case in report['cases'].items():
-        info, _ = suite.oracle(payload, digest_hex, key)
+    for key, _, (info, _) in suite.inputs(folder / 'verify.bin', size):
+        case = report['cases'][key]
         require(case['input'] == info and list(case['results']) == names, (key, 'oracle'))
         for name, result in case['results'].items():
             data = result['samples']
@@ -248,9 +297,7 @@ def measure(folder, args, suite):
                   generated_at_utc=datetime.now(timezone.utc).isoformat(), sources=suite.hashes(), rows=args.rows,
                   builds=builds, avx2=wide, cycles=args.cycles, runs=runs, order=order, warmups=warmups, cases={})
     path = folder / 'signal.bin'
-    payload, signature = suite.generate(path, args.rows)
-    for key in suite.cases:
-        info, expected = suite.oracle(payload, signature, key)
+    for key, signature, (info, expected) in suite.inputs(path, args.rows):
         argv = [path, *suite.arguments(key, info)]
         results = {name: dict(samples=[]) for name in names}
         for i, seq in enumerate(warmups + order, -len(warmups)):
@@ -281,8 +328,8 @@ def main(suite, description):
     dest = parser.add_mutually_exclusive_group(required=True)
     dest.add_argument('--output', type=Path)
     dest.add_argument('--verify', type=Path)
-    parser.add_argument('--rows', type=int, default=min(suite.max_bytes, 16 * 1024 * 1024 + 29),
-                        help='input size in bytes')
+    parser.add_argument('--rows', type=int, default=min(suite.max_bytes, suite.default_rows),
+                        help='input size in ' + suite.unit)
     parser.add_argument('--cycles', type=int, default=1)
     if suite.previous:
         parser.add_argument('--baseline', type=Path, help='checkout or archive of ' + suite.previous)
@@ -291,16 +338,17 @@ def main(suite, description):
     parser.add_argument('--rattle', type=Path)
     parser.add_argument('--rattle-sources', type=Path)
     parser.add_argument('--clang', action='store_true')
+    parser.add_argument('--static', action='store_true', help='add musl Sakust, musl Rust and static C++ on Linux')
     args = parser.parse_args()
     if not 1 <= args.rows <= suite.max_bytes or not 1 <= args.cycles <= 16:
-        parser.error(f'expected 1..{suite.max_bytes} bytes and 1..16 cycles')
+        parser.error(f'expected 1..{suite.max_bytes} {suite.unit} and 1..16 cycles')
     if bool(args.rattle) != bool(args.rattle_sources):
         parser.error('supply --rattle and --rattle-sources together')
     if not args.verify:
         if sys.platform not in ('linux', 'win32') or platform.machine().lower() not in ('x86_64', 'amd64'):
             parser.error('the native comparisons require x86-64 Windows or Linux')
-        if (args.rattle or args.clang) and sys.platform != 'linux':
-            parser.error('Rattle and Clang measurements require Linux')
+        if (args.rattle or args.clang or args.static) and sys.platform != 'linux':
+            parser.error('Rattle, Clang and static comparisons require Linux')
     with TemporaryDirectory(prefix=suite.schema.partition('/')[0] + '-') as temp:
         folder = Path(temp).resolve()
         if args.verify:

@@ -132,7 +132,7 @@ class Library:
             # The web builder checks the transitive dependencies of the exports.
             return cls(f'sakust_{name}', tuple(exports), True, handle, retains_views)
         for module in app.program.modules:
-            if module.module_path in (('std', 'server'), ('std', 'http'), ('std', 'task')):
+            if module.module_path in (('std', 'server'), ('std', 'http'), ('std', 'task'), ('std', 'tcp')):
                 raise NativeCompilerError(f'{".".join(module.module_path)} is not available in library builds')
         if app.checked.threaded:
             raise NativeCompilerError('library builds do not support Sakust worker threads')

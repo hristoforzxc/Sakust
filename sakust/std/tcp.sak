@@ -1,0 +1,166 @@
+import std.time;
+
+// Native TCP. Each successful open belongs to one Sakust thread. Copies of
+// a handle share its lifetime. Use defer close(...) or defer stop(...).
+struct Token {
+    slot: Int;
+    id: Int;
+}
+
+pub struct Stream {
+    token: Token;
+}
+
+pub struct Listener {
+    token: Token;
+}
+
+pub struct Status {
+    ok: Bool;
+    error: String;
+}
+
+pub struct Addresses {
+    ok: Bool;
+    values: Array<String>;
+    error: String;
+}
+
+pub struct ListenResult {
+    ok: Bool;
+    value: Listener;
+    port: Int;
+    error: String;
+}
+
+pub struct Connection {
+    ok: Bool;
+    value: Stream;
+    address: String;
+    port: Int;
+    timeout: Bool;
+    error: String;
+}
+
+// parallel_accept(listener, workers, timeout_ms, connections, [context,] handler)
+// calls handler(Connection[, context]) on a private worker. Negative results
+// count as failures, other results are summed. Check failed even when ok.
+pub struct AcceptResult {
+    ok: Bool;
+    accepted: Int;
+    failed: Int;
+    total: Int;
+    timeout: Bool;
+    error: String;
+}
+
+pub struct Chunk {
+    ok: Bool;
+    value: Bytes;
+    done: Bool;
+    timeout: Bool;
+    error: String;
+}
+
+pub struct ReadResult {
+    ok: Bool;
+    count: Int;
+    done: Bool;
+    timeout: Bool;
+    error: String;
+}
+
+pub struct WriteResult {
+    ok: Bool;
+    written: Int;
+    timeout: Bool;
+    error: String;
+}
+
+pub struct Watch {
+    token: Token;
+    listener: Bool;
+    readable: Bool;
+    writable: Bool;
+}
+
+pub struct Event {
+    index: Int;
+    readable: Bool;
+    writable: Bool;
+    hangup: Bool;
+    failed: Bool;
+}
+
+pub struct Events {
+    ok: Bool;
+    items: Array<Event>;
+    error: String;
+}
+
+// Pass forever() as a TCP timeout only when waiting indefinitely is safe.
+// Finite deadlines (0..2147483647 ms) and zero-time probes remain available
+// on the same stream. Any alias can make the next call with a new deadline.
+pub func forever() -> Int {
+    return 9223372036854775807;
+}
+
+// DNS resolution is a separate, blocking OS call. connect and listen take
+// numeric IPv4 or IPv6 addresses. Use port zero to request a free port.
+pub extern func resolve(host: String) -> Addresses;
+
+pub extern func listen(address: String, port: Int) -> ListenResult;
+
+pub extern func connect(address: String, port: Int, timeout_ms: Int) -> Connection;
+
+pub extern func accept(listener: Listener, timeout_ms: Int) -> Connection;
+
+pub extern func stop(listener: Listener) -> Status;
+
+pub extern func close(stream: Stream) -> Status;
+
+pub extern func shutdown_write(stream: Stream) -> Status;
+
+pub extern func no_delay(stream: Stream, enabled: Bool) -> Status;
+
+// A zero timeout attempts I/O without waiting. A timed out or failed exact
+// read returns the bytes already consumed. A failed write reports progress.
+pub extern func read(stream: Stream, limit: Int, timeout_ms: Int) -> Chunk;
+
+// Append up to limit new bytes without invalidating earlier views. EOF,
+// timeout or error leaves value equal to prefix. The new length is the
+// old length plus the number read, which can be smaller than limit.
+pub extern func read_more(stream: Stream, prefix: Bytes, limit: Int, timeout_ms: Int) -> Chunk;
+
+pub extern func read_exact(stream: Stream, count: Int, timeout_ms: Int) -> Chunk;
+
+// Read into an existing range without resizing the array. On partial
+// failure, count identifies exactly the prefix written at offset.
+pub extern func read_into(stream: Stream, dest: Array<U8>, offset: Int, limit: Int, timeout_ms: Int) -> ReadResult;
+
+pub extern func read_exact_into(stream: Stream, dest: Array<U8>, offset: Int, count: Int, timeout_ms: Int) -> ReadResult;
+
+pub extern func write(stream: Stream, data: Bytes, timeout_ms: Int) -> WriteResult;
+
+// Send a sequence without concatenating its elements. offset counts bytes
+// from the beginning of the sequence. After a partial write, add written
+// to offset before resuming with the same parts.
+pub extern func writev(stream: Stream, parts: Array<Bytes>, offset: Int, timeout_ms: Int) -> WriteResult;
+
+// Use initialized bytes from an array without copying or consuming them.
+pub extern func write_from(stream: Stream, src: Array<U8>, offset: Int, count: Int, timeout_ms: Int) -> WriteResult;
+
+pub func watch(stream: Stream, readable: Bool, writable: Bool) -> Watch {
+    return Watch { token: stream.token, listener: false, readable: readable, writable: writable };
+}
+
+pub func watch_listener(listener: Listener) -> Watch {
+    return Watch { token: listener.token, listener: true, readable: true, writable: false };
+}
+
+// Each stream or listener occurs at most once. On timeout items is empty.
+pub extern func wait(watches: Array<Watch>, timeout_ms: Int) -> Events;
+
+// Replace the contents of ready, preserving its capacity. Timeout and
+// invalid arguments both clear ready. Check ok to distinguish them.
+pub extern func wait_into(watches: Array<Watch>, ready: Array<Event>, timeout_ms: Int) -> Status;
