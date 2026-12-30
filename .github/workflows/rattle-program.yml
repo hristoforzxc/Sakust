@@ -14,9 +14,26 @@ on:
       - 'benchmarks/views.py'
       - 'benchmarks/views/**'
       - 'examples/saved_views.sak'
+      - 'benchmarks/roundtrip.py'
+      - 'benchmarks/roundtrip/**'
+      - 'tests/test_roundtrip.py'
       - 'benchmarks/compose.py'
       - 'benchmarks/compose/**'
       - 'examples/compose.sak'
+      - 'benchmarks/filter_bytes.py'
+      - 'benchmarks/filter/**'
+      - 'examples/byte_filter.sak'
+      - 'tests/test_filter_benchmark.py'
+      - 'benchmarks/query_bytes.py'
+      - 'benchmarks/query/**'
+      - 'examples/byte_query.sak'
+      - 'tests/test_query_benchmark.py'
+      - 'benchmarks/presence.py'
+      - 'benchmarks/presence/**'
+      - 'examples/presence.sak'
+      - 'tests/test_presence_benchmark.py'
+      - 'tests/test_map_mutation.py'
+      - 'tests/test_report_bundle.py'
       - 'benchmarks/transform.py'
       - 'benchmarks/transform/**'
       - 'examples/byte_transform.sak'
@@ -97,6 +114,28 @@ jobs:
           name: history-linux
           path: history-linux.json
           if-no-files-found: error
+      - name: Compare loopback TCP round trips and verify each response
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -m unittest discover -s tests -p test_roundtrip.py -v
+          python -B -u benchmarks/roundtrip.py --clang --rattle rattle-bin --rattle-sources upstream --output roundtrip-linux.json --timings roundtrip-linux.xz 2>&1 | tee "$RUNNER_TEMP/roundtrip.log"
+          python -B benchmarks/roundtrip.py --verify roundtrip-linux.json --timings roundtrip-linux.xz
+          python benchmarks/rattle/report.py roundtrip-linux.json
+      - if: failure()
+        name: Show round-trip diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/roundtrip.log"; then
+            tail -9 "$RUNNER_TEMP/roundtrip.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: roundtrip-linux
+          path: |
+            roundtrip-linux.json
+            roundtrip-linux.xz
+          if-no-files-found: error
       - name: Replay binary delivery events, handling retries and read receipts
         run: |
           set -eo pipefail
@@ -141,7 +180,7 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          python -B -u benchmarks/transform.py --baseline pre-transform --clang --rattle rattle-bin --rattle-sources upstream --output transform-linux.json 2>&1 | tee "$RUNNER_TEMP/transform.log"
+          python -B -u benchmarks/transform.py --baseline pre-transform --clang --static --rattle rattle-bin --rattle-sources upstream --output transform-linux.json 2>&1 | tee "$RUNNER_TEMP/transform.log"
           python -B benchmarks/transform.py --verify transform-linux.json
           python benchmarks/rattle/report.py transform-linux.json
       - if: failure()
@@ -155,6 +194,67 @@ jobs:
         with:
           name: transform-linux
           path: transform-linux.json
+          if-no-files-found: error
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8a851394a17e36ad9a31fdf9ee604c58c160f549
+          path: pre-filter
+          persist-credentials: false
+      - name: Compare one-pass byte filters with full binary output
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/filter_bytes.py --baseline pre-filter --clang --static --rattle rattle-bin --rattle-sources upstream --output filter-linux.json 2>&1 | tee "$RUNNER_TEMP/filter.log"
+          python -B benchmarks/filter_bytes.py --verify filter-linux.json
+          python benchmarks/rattle/report.py filter-linux.json
+      - if: failure()
+        name: Show byte filter diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/filter.log"; then
+            tail -9 "$RUNNER_TEMP/filter.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: filter-linux
+          path: filter-linux.json
+          if-no-files-found: error
+      - name: Compare byte counts and short-circuit searches
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/query_bytes.py --baseline pre-filter --clang --static --rattle rattle-bin --rattle-sources upstream --output query-linux.json 2>&1 | tee "$RUNNER_TEMP/query.log"
+          python -B benchmarks/query_bytes.py --verify query-linux.json
+          python benchmarks/rattle/report.py query-linux.json
+      - if: failure()
+        name: Show byte query diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/query.log"; then
+            tail -9 "$RUNNER_TEMP/query.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: query-linux
+          path: query-linux.json
+      - name: Compare ordered session snapshots under connection churn
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/presence.py --clang --static --rattle rattle-bin --rattle-sources upstream --output presence-linux.json 2>&1 | tee "$RUNNER_TEMP/presence.log"
+          python -B benchmarks/presence.py --verify presence-linux.json
+          python benchmarks/rattle/report.py presence-linux.json
+      - if: failure()
+        name: Show session snapshot diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/presence.log"; then
+            tail -9 "$RUNNER_TEMP/presence.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: presence-linux
+          path: presence-linux.json
           if-no-files-found: error
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -204,7 +304,7 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          python -B -u benchmarks/views.py --clang --rattle rattle-bin --rattle-sources upstream --output views-linux.json 2>&1 | tee "$RUNNER_TEMP/views.log"
+          python -B -u benchmarks/views.py --clang --static --rattle rattle-bin --rattle-sources upstream --output views-linux.json 2>&1 | tee "$RUNNER_TEMP/views.log"
           python -B benchmarks/views.py --verify views-linux.json
           python benchmarks/rattle/report.py views-linux.json
       - if: failure()
@@ -223,7 +323,7 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          python -B -u benchmarks/compose.py --clang --rattle rattle-bin --rattle-sources upstream --output compose-linux.json 2>&1 | tee "$RUNNER_TEMP/compose.log"
+          python -B -u benchmarks/compose.py --clang --static --rattle rattle-bin --rattle-sources upstream --output compose-linux.json 2>&1 | tee "$RUNNER_TEMP/compose.log"
           python -B benchmarks/compose.py --verify compose-linux.json
           python benchmarks/rattle/report.py compose-linux.json
       - if: failure()
@@ -338,6 +438,28 @@ jobs:
           ref: 47baea2055b51a66cd0c382fe82505ae541ef957
           path: pre-fusion
           persist-credentials: false
+      - name: Compare loopback TCP round trips and verify each response
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -m unittest discover -s tests -p test_roundtrip.py -v
+          python -B -u benchmarks/roundtrip.py --output roundtrip-windows.json --timings roundtrip-windows.xz 2>&1 | tee "$RUNNER_TEMP/roundtrip.log"
+          python -B benchmarks/roundtrip.py --verify roundtrip-windows.json --timings roundtrip-windows.xz
+          python benchmarks/rattle/report.py roundtrip-windows.json
+      - if: failure()
+        name: Show round-trip diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/roundtrip.log"; then
+            tail -9 "$RUNNER_TEMP/roundtrip.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: roundtrip-windows
+          path: |
+            roundtrip-windows.json
+            roundtrip-windows.xz
+          if-no-files-found: error
       - name: Measure Windows programs
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -373,6 +495,53 @@ jobs:
         run: |
           if test -f "$RUNNER_TEMP/transform.log"; then
             tail -9 "$RUNNER_TEMP/transform.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8a851394a17e36ad9a31fdf9ee604c58c160f549
+          path: pre-filter
+          persist-credentials: false
+      - name: Compare one-pass byte filters with full binary output
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/filter_bytes.py --baseline pre-filter --output filter-windows.json 2>&1 | tee "$RUNNER_TEMP/filter.log"
+          python -B benchmarks/filter_bytes.py --verify filter-windows.json
+          python benchmarks/rattle/report.py filter-windows.json
+      - if: failure()
+        name: Show byte filter diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/filter.log"; then
+            tail -9 "$RUNNER_TEMP/filter.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - name: Compare byte counts and short-circuit searches
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/query_bytes.py --baseline pre-filter --output query-windows.json 2>&1 | tee "$RUNNER_TEMP/query.log"
+          python -B benchmarks/query_bytes.py --verify query-windows.json
+          python benchmarks/rattle/report.py query-windows.json
+      - if: failure()
+        name: Show byte query diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/query.log"; then
+            tail -9 "$RUNNER_TEMP/query.log" | cut -c1-800 | sed 's/^/::error::/'
+          fi
+      - name: Compare ordered session snapshots under connection churn
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -u benchmarks/presence.py --output presence-windows.json 2>&1 | tee "$RUNNER_TEMP/presence.log"
+          python -B benchmarks/presence.py --verify presence-windows.json
+          python benchmarks/rattle/report.py presence-windows.json
+      - if: failure()
+        name: Show session snapshot diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/presence.log"; then
+            tail -9 "$RUNNER_TEMP/presence.log" | cut -c1-800 | sed 's/^/::error::/'
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

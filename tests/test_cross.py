@@ -24,6 +24,35 @@ class CrossTargetTests(unittest.TestCase):
         self.root = Path(work.name)
 
     @unittest.skipUnless(ZIG, 'set SAKUST_ZIG to test cross builds')
+    def test_windows_gnu_parallel_heap_and_sockets_use_real_thread_local_storage(self):
+        source = self.root / 'streams.sak'
+        source.write_text('''
+            import std.tcp;
+            func listen_once(index: Int) -> Int {
+                let l = std.tcp.listen("127.0.0.1", 0);
+                assert(l.ok, l.error);
+                let copy = array_filled(1024, index);
+                assert(std.tcp.stop(l.value).ok, "worker lost its own listener");
+                return copy[512];
+            }
+            func main() {
+                let output = parallel_map([1, 2, 3, 4, 5, 6, 7, 8], 4, listen_once);
+                for i, item in output { assert(item == i + 1, "worker result"); }
+                print(len(output));
+            }
+        ''', encoding='utf-8')
+        c = self.root / 'parallel.c'
+        c.write_text(compile_source_file(source).emit_c(), encoding='ascii')
+        target = self.root / 'parallel.exe'
+        command = [ZIG, 'cc', '-std=c11', '-target', 'x86_64-windows-gnu', '-Werror=unknown-attributes',
+                   '-Wno-parentheses-equality', '-O2', c]
+        if os.name == 'nt':
+            subprocess.run([*command, '-s', '-municode', '-lws2_32', '-o', target], check=True, timeout=240)
+            self.assertEqual(subprocess.check_output([target], timeout=30), b'8\n')
+        else:
+            subprocess.run([*command, '-fsyntax-only'], check=True, timeout=120)
+
+    @unittest.skipUnless(ZIG, 'set SAKUST_ZIG to test cross builds')
     def test_linux_binaries_have_static_elf_layout_for_selected_cpu(self):
         program = compile_source_file(ROOT / 'examples/word_count.sak')
         for target, cpu in [('linux-x64', 62), ('linux-arm64', 183)]:

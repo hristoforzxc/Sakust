@@ -111,7 +111,9 @@ class ByteFoldTests(unittest.TestCase):
     def test_scalar_and_native_all_tail_sizes_and_extreme_thresholds(self):
         code = self.program.emit_c()
         self.assertEqual(code.count(' = sk_byte_fold('), 9)
-        self.assertEqual(code.count('sk_byte_match('), 5)
+        # The closed filter x > 122 followed by any(x < 124) is a search for byte 123.
+        self.assertEqual(code.count('sk_byte_match('), 6)
+        self.assertIn(', 123, 123, true)', code)
         expected = oracle()
         for name, flags in (('native', ''), ('narrow', '#define SK_NO_AVX2 1\n'),
                             ('scalar', '#define SK_FOLD_SCALAR 1\n')):

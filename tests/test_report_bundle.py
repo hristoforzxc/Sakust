@@ -77,6 +77,70 @@ class ReportBundleTests(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     report.bundle(folder, host)
 
+    def test_columns_restore_mixed_layouts_and_reject_truncation(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            expected = {}
+            for i, suite in enumerate(report.SUITES):
+                schema = {'history': 2, 'jsonl': 'jsonl/2'}.get(suite, suite + '/1')
+                if suite in ('sync', 'storage', 'session', 'host'):
+                    schema = 'buffers/1'
+                samples = [dict(wall_ns=j + i, rss=None, output_sha256='f' * 64) for j in range(50)]
+                results = {'Sakust': dict(samples=samples), 'Rust': dict(samples=[dict(cpu=7, rss=3)])}
+                data = dict(schema=schema, system='linux', suite=suite, cpu='пример',
+                            cases={'input': dict(results=results)})
+                raw = (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode()
+                if i == 0:
+                    raw = raw.replace(b'\n', b'\r\n')
+                name = f'{suite}-linux.json'
+                (folder / name).write_bytes(raw)
+                expected[name] = raw
+            blob = report.bundle(folder, 'linux')
+            packed = report._pack(blob)
+            self.assertTrue(packed.startswith(report.COLUMNS))
+            self.assertEqual(report._unpack(packed), blob)
+            annotations = [dict(message=line.split('::', 2)[-1]) for i in range(report.STEPS)
+                           for line in report.notices(blob, i)]
+            self.assertEqual(report.recover(annotations, 'linux'), expected)
+            for edit in ('short', 'extra', 'order', 'empty', 'wrong_count'):
+                files, columns = json.loads(packed[len(report.COLUMNS):])
+                layout = files['filter-linux.json']['cases']['input']['results']['Sakust']['samples']
+                if edit == 'short':
+                    columns['wall_ns'].pop()
+                elif edit == 'extra':
+                    columns['rss'].append(1)
+                elif edit == 'order':
+                    layout[1].append(layout[1][0])
+                elif edit == 'empty':
+                    layout[1] = []
+                else:
+                    layout[0] = -1
+                with self.subTest(edit=edit), self.assertRaises(ValueError):
+                    report._unpack(report.COLUMNS + json.dumps([files, columns]).encode())
+
+    def test_network_and_binary_streams_have_distinct_report_labels(self):
+        self.assertEqual(report.SUITES[-4:], ('roundtrip', 'filter', 'query', 'presence'))
+        for name, detail in [('filter', 'every output byte'), ('query', 'weighted sum'),
+                             ('presence', 'every ID, total and position')]:
+            data = dict(schema=f'{name}/1', cases={}, builds={}, cpu='test', platform='linux', runs=20)
+            self.assertEqual(report.label(data), name)
+            output = '\n'.join(report.rows(data))
+            self.assertIn('64 KiB', output)
+            self.assertIn(detail, output)
+            self.assertIn('Peak heap bytes', output)
+
+    def test_last_annotation_slot_is_usable_but_no_step_emits_more_than_ten(self):
+        limit = report.STEPS * report.PER_STEP - 1
+        with (patch.object(report, 'CHUNK', 4), patch.object(report.lzma, 'compress', side_effect=lambda raw, **opts: raw)):
+            raw = b'a' * (limit * 3)
+            groups = [list(report.notices(raw, i)) for i in range(report.STEPS)]
+            self.assertEqual([len(group) for group in groups], [10] * report.STEPS)
+            offsets = [int(line.split(' xz/base64 ')[1].split()[0]) for group in groups for line in group
+                       if ' xz/base64 ' in line]
+            self.assertEqual(offsets, list(range(0, 4 * limit, 4)))
+            with self.assertRaises(ValueError):
+                list(report.notices(raw + b'x', 0))
+
     def test_excess_or_invalid_section_never_silently_drops_samples(self):
         with patch.object(report, 'CHUNK', 1):
             with self.assertRaises(ValueError):

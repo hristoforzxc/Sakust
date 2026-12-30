@@ -219,7 +219,7 @@ class _AtCursor(Exception):
 
 class _CompletionChecker(TypeChecker):
     _CALL_ARITY = {**dict.fromkeys(ARRAY_OPERATIONS, 2), 'array_fold': 3, 'task_start': 2,
-                   'parallel_map': 3, 'parallel_serve': 6}
+                   'parallel_map': 3, 'parallel_serve': 6, 'parallel_accept': 5}
 
     def __init__(self, program, path, cursor):
         super().__init__(program.modules[0].source)
@@ -261,9 +261,8 @@ class _CompletionChecker(TypeChecker):
         if (self.current_source is not self.document.source or
                 getattr(reference, 'name_span', None) != self.cursor):
             return super()._resolve_callback(call, args, types)
-        # Argument six can still become the optional server context. In this
-        # position a receiver like cfg[0]. may denote a value, not a module.
-        context = call.name == 'parallel_serve' and len(call.arguments) == 6
+        # The optional context may be a value like cfg[0]. instead of a module.
+        context = call.name in ('parallel_accept', 'parallel_serve') and len(call.arguments) == self._CALL_ARITY[call.name]
         try:
             target = self._callback_target(call, args)
         except CompileError:
@@ -286,7 +285,7 @@ class _CompletionChecker(TypeChecker):
         if not module:
             raise _AtCursor
         expected = {'array_filter': 'Bool', 'array_all': 'Bool', 'array_any': 'Bool',
-                    'array_fold': types[0], 'parallel_serve': 'std.server.Reply'}.get(call.name, self.map_result)
+                    'array_fold': types[0], 'parallel_accept': 'Int', 'parallel_serve': 'std.server.Reply'}.get(call.name, self.map_result)
         # Only declarations can be passed by name. Check generic constraints,
         # parameter types and visibility without specializing every suggestion.
         for function in module.functions:
@@ -318,9 +317,9 @@ class _CompletionChecker(TypeChecker):
                 and expression.span.start <= self.cursor.start < expression.span.end):
             args = expression.arguments
             arity = self._CALL_ARITY[expression.name]
-            if (expression.name == 'parallel_serve' and len(args) == 6 and
+            if (expression.name in ('parallel_accept', 'parallel_serve') and len(args) == arity and
                     getattr(args[-1], 'name_span', None) != self.cursor):
-                arity = 7  # The cursor is inside a context expression.
+                arity += 1  # The cursor is inside a context expression.
             while len(args) < arity:
                 args.append(ast.NameExpr(expression.name_span, '__missing'))
             if expression.name in ('array_map', 'parallel_map') and getattr(args[-1], 'name_span', None) == self.cursor:

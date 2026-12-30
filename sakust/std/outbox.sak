@@ -1,0 +1,128 @@
+// A bounded FIFO of immutable byte ranges. The consumer only advances by
+// the number of bytes the transport actually accepted. No socket required.
+struct Pending {
+    head: Int;
+    count: Int;
+    bytes: Int;
+    ring: Array<Bytes>;
+}
+
+pub struct Outbox {
+    max_items: Int;
+    max_bytes: Int;
+    state: Array<Pending>;
+}
+
+pub func start(max_items: Int, max_bytes: Int) -> Outbox {
+    assert(max_items > 0 && max_items <= 2147483647 && max_bytes >= 0, "invalid outbox limits");
+    let data = Pending { head: 0, count: 0, bytes: 0, ring: [] };
+    return Outbox { max_items: max_items, max_bytes: max_bytes, state: [data] };
+}
+
+pub func count(q: Outbox) -> Int {
+    return q.state[0].count;
+}
+
+pub func pending(q: Outbox) -> Int {
+    return q.state[0].bytes;
+}
+
+// Reject an oversized append without mutating the queue. Empty writes
+// succeed without occupying a slot, even if the queue is already full.
+pub func offer(q: Outbox, data: Bytes) -> Bool {
+    if len(data) == 0 {
+        return true;
+    }
+    var state = q.state;
+    let old = state[0];
+    if old.count >= q.max_items || len(data) > q.max_bytes - old.bytes {
+        return false;
+    }
+    var head = old.head;
+    var ring = old.ring;
+    if old.count == len(ring) {
+        let capacity = min(q.max_items, max(4, old.count * 2));
+        var larger = array_filled(capacity, encode_utf8(""));
+        let tail = old.count - head;
+        copy_into(larger, 0, ring, head, tail);
+        copy_into(larger, tail, ring, 0, head);
+        ring = larger;
+        head = 0;
+    }
+    var at = head + old.count;
+    if at >= len(ring) {
+        at = at - len(ring);
+    }
+    ring[at] = data;
+    state[0] = Pending { head: head, count: old.count + 1, bytes: old.bytes + len(data), ring: ring };
+    return true;
+}
+
+// Return at most limit bytes of the first range, or empty if none remain.
+pub func front(q: Outbox, limit: Int) -> Bytes {
+    assert(limit >= 0, "negative outbox limit");
+    let p = q.state[0];
+    if p.count == 0 {
+        return encode_utf8("");
+    }
+    let data = p.ring[p.head];
+    return slice(data, 0, min(limit, len(data)));
+}
+
+// Replace dest with up to max_items views covering at most max_bytes of
+// the queue. The last view may end inside a message. The returned byte
+// count is the size of the views, not a confirmation of transmission.
+pub func batch_into(q: Outbox, dest: Array<Bytes>, max_items: Int, max_bytes: Int) -> Int {
+    assert(max_items >= 0 && max_bytes >= 0, "negative batch limit");
+    let p = q.state[0];
+    var output = dest;
+    clear(output);
+    let size = min(p.count, min(max_items, max_bytes));
+    reserve(output, size);
+    var at = p.head;
+    var total = 0;
+    while len(output) < size && total < max_bytes {
+        let item = p.ring[at];
+        let n = min(len(item), max_bytes - total);
+        push(output, slice(item, 0, n));
+        total = total + n;
+        at = at + 1;
+        if at == len(p.ring) {
+            at = 0;
+        }
+    }
+    return total;
+}
+
+// Advance across one or more ranges after a successful or partial write.
+pub func consume(q: Outbox, amount: Int) -> Bool {
+    var state = q.state;
+    let old = state[0];
+    if amount < 0 || amount > old.bytes {
+        return false;
+    }
+    var left = amount;
+    var ring = old.ring;
+    var head = old.head;
+    var size = old.count;
+    while left > 0 {
+        let item = ring[head];
+        if left < len(item) {
+            ring[head] = slice(item, left, len(item));
+            break;
+        }
+        left = left - len(item);
+        ring[head] = encode_utf8("");
+        head = head + 1;
+        if head == len(ring) {
+            head = 0;
+        }
+        size = size - 1;
+    }
+    state[0] = Pending { head: head, count: size, bytes: old.bytes - amount, ring: ring };
+    return true;
+}
+
+pub func clear_all(q: Outbox) {
+    consume(q, pending(q));
+}

@@ -10,7 +10,8 @@ if TYPE_CHECKING:
 from . import ast
 from .array_fusion import additive_range, group_reduction, join_bindings, pipeline
 from .byte_fold import byte_fold, byte_loop, byte_test
-from .byte_map import BytePlans, byte_map, product_plan, translation
+from .byte_map import (BytePlans, byte_map, filter_band, filter_set, filter_shuffles,
+                       filter_translation, normalized_band, product_plan, translation)
 from .checker import ARRAY_BUILTIN_NAMES, MAP_BUILTIN_NAMES, CheckedProgram, map_types
 from .heap_effects import collecting_functions, effects
 from .integer_ranges import proven_operations
@@ -126,7 +127,9 @@ class CEmitter:
         self.fixed_arrays = {}
         self.proven = set()
         self.pipelines = {}
+        self.queries = {}
         self.elided = set()
+        calls = []
         signatures = self.checked.signatures.copy()
         for key, signature in self.checked.signatures.items():
             function = signature.declaration
@@ -135,29 +138,38 @@ class CEmitter:
             function = join_bindings(function)
             if function is not signature.declaration:
                 signatures[key] = replace(signature, declaration=function)
-            calls = []
             storage = self.fixed_arrays[key] = set()
             self.proven.update(proven_operations(function, intervals=self.intervals, array_calls=calls,
                                                  loop_guards=self.loop_guards, fixed_storage=storage))
-            # Preorder ensures that only the outer consumer claims a producer.
-            for call in calls:
-                if isinstance(call, ast.ForEachStmt):
-                    self.elided.add(id(call.collection))
-                    continue
-                if id(call) in self.elided:
-                    continue
-                plan = pipeline(call, self.proven)
-                if plan is None:
-                    continue
-                self.pipelines[id(call)] = plan
-                source = call.arguments[0]
-                while source is not plan.source:
-                    self.elided.add(id(source))
-                    source = source.arguments[0]
-                if group_source(source):
-                    self.elided.add(id(source))
         self.checked = replace(self.checked, signatures=signatures)
         self.byte_plans = BytePlans(signatures)
+        # Select byte queries on the final, joined tree. Reuse the same proof
+        # when emitting code and when deciding which calls can collect. A poll
+        # inside a query would keep the just-read block alive for another cycle.
+        for call in calls:
+            if isinstance(call, ast.ForEachStmt):
+                self.elided.add(id(call.collection))
+                continue
+            if id(call) in self.elided:
+                continue
+            if (not call.module_path and call.resolved_name is None
+                    and call.name in ('len', 'array_any', 'array_all')
+                    and (query := self.byte_plans.query(call))):
+                self.queries[id(call)] = query
+                stop = query[0]
+            elif plan := pipeline(call, self.proven):
+                self.pipelines[id(call)] = plan
+                stop = plan.source
+                if group_source(stop):
+                    self.elided.add(id(stop))
+            else:
+                continue
+            # Preorder lets only the outer consumer claim a producer. Keep
+            # the source and all its effects, even for constant answers.
+            source = call.arguments[0]
+            while source is not stop:
+                self.elided.add(id(source))
+                source = source.arguments[0]
         self.collectors = collecting_functions(signatures, elided=self.elided)
 
     def emit(self, *, tests: tuple[ast.FunctionDecl, ...] = (), library: Library | None = None) -> str:
@@ -170,8 +182,10 @@ class CEmitter:
         self.needs_groups = False
         self.needs_byte_fold = False
         self.needs_byte_test = False
+        self.needs_byte_class = False
         self.needs_packed_map = False
         self.needs_join_map = False
+        self.needs_byte_filter = False
         self.needs_byte_map = False
         self.needs_byte_product = False
         self.byte_tables = {}
@@ -194,9 +208,18 @@ class CEmitter:
         self.integer_helpers: set[str] = set()
         self.large_literals: dict[bytes, str] = {}
         server = ('std', 'server') in self.sources
-        input_calls = {node.name for sig in self.checked.signatures.values() for node in ast.walk(sig.declaration.body)
-                       if isinstance(node, ast.CallExpr) and not node.module_path
-                       and node.name in ('try_read_line', 'try_read_line_limit', 'try_read_chunk')}
+        tcp = ('std', 'tcp') in self.sources
+        input_calls = set()
+        self.map_edits = False
+        for sig in self.checked.signatures.values():
+            for node in ast.walk(sig.declaration.body):
+                if not isinstance(node, ast.CallExpr) or node.module_path or node.resolved_name is not None:
+                    continue
+                if node.name in ('try_read_line', 'try_read_line_limit', 'try_read_chunk'):
+                    input_calls.add(node.name)
+                elif node.name == 'map_remove' or (node.name == 'clear' and node.arguments
+                                                  and map_types(node.arguments[0].inferred_type or '')):
+                    self.map_edits = True
         chunks = 'try_read_chunk' in input_calls
         self.stdin_window = library is None and not self.ffi_header() and bool(input_calls)
         self.stdin_reuse = self.stdin_window and chunks
@@ -219,7 +242,8 @@ class CEmitter:
             "#ifdef _WIN32",
             "#include <fcntl.h>",
             "#include <io.h>",
-            *(['#include <winsock2.h>'] if server else []),
+            *(['#include <winsock2.h>'] if server or tcp else []),
+            *(['#include <ws2tcpip.h>'] if tcp else []),
             "#include <windows.h>",
             "#endif",
             "#if defined(_MSC_VER) && !defined(__clang__)",
@@ -238,6 +262,8 @@ class CEmitter:
             *(["#define SK_LIBRARY 1"] if library else []),
             *(["#define SK_PARALLEL 1"] if self.checked.threaded else []),
             *(['static unsigned sk_task_count;'] if self.tasks else []),
+            *(['#define SK_TCP_WINDOWS 1'] if tcp else []),
+            *(['#define SK_MAP_EDITS 1'] if self.map_edits else []),
             *(['#define SK_FS_WINDOWS 1'] if ('std', 'fs') in self.sources else []),
             *(['#define SK_JSON_STREAM 1'] if ('std', 'json_stream') in self.sources else []),
             *(['#define SK_STDIN_REUSE 1'] if self.stdin_reuse else []),
@@ -430,10 +456,15 @@ class CEmitter:
                 self._emit_native_module(path)
         if self.transforms:
             self.lines.append((RUNTIME / 'parallel.h').read_text(encoding='ascii'))
+        tcp_handlers = {key for key in self.handlers if self.checked.signatures[key].parameters[0] == 'std.tcp.Connection'}
         if self.handlers:
+            self.lines.append((RUNTIME / 'admission.h').read_text(encoding='ascii'))
             if ('std', 'sqlite') in self.sources:
                 self.lines.append('#define SK_SERVE_SQLITE 1')
-            self.lines.append((RUNTIME / 'serve.h').read_text(encoding='ascii'))
+            if tcp_handlers:
+                self.lines.append((RUNTIME / 'accept.h').read_text(encoding='ascii'))
+            if len(self.handlers) > len(tcp_handlers):
+                self.lines.append((RUNTIME / 'serve.h').read_text(encoding='ascii'))
         header = self.ffi_header()
         if header:
             self.lines.append(header)
@@ -455,7 +486,11 @@ class CEmitter:
                 '    (void)roots;',
                 f'    {self._c_type(signature.parameters[0])} item;',
                 '    memcpy(&item, src, sizeof(item));',
+                # parallel_map also runs on the caller. Keep its open sockets
+                # outside this callback and close all worker-owned handles.
+                *(['    sk_tcp_registry saved = sk_tcp_enter();'] if tcp else []),
                 f'    {self._c_type(signature.return_type)} result = {self._function_symbol(*key)}({args});',
+                *(['    sk_tcp_leave(saved);'] if tcp else []),
                 '    memcpy(dst, &result, sizeof(result));',
                 '}', '',
             ])
@@ -465,11 +500,22 @@ class CEmitter:
             args = ['roots', 'request'] if key in self.collectors else ['request']
             if len(signature.parameters) == 2:
                 args.append(f'*(const {self._c_type(signature.parameters[1])} *)context')
+            invoke = f"{self._function_symbol(*key)}({', '.join(args)})"
+            if key in tcp_handlers:
+                self.lines.extend([
+                    f'static int64_t {wrapper}(const sk_root *roots, sk_tcp_Connection request, const void *context) {{',
+                    '    (void)roots;',
+                    '    (void)context;',
+                    f'    return {invoke};',
+                    '}', '',
+                ])
+                continue
             self.lines.extend([
                 f'static sk_server_Reply {wrapper}(const sk_root *roots, sk_server_Request request, const void *context) {{',
                 '    (void)roots;',
                 '    (void)context;',
-                f"    return {self._function_symbol(*key)}({', '.join(args)});",
+                *([f'    sk_server_Reply result = {invoke};', '    sk_tcp_shutdown();', '    return result;']
+                  if tcp else [f'    return {invoke};']),
                 '}', '',
             ])
 
@@ -503,12 +549,15 @@ class CEmitter:
             lines[runtime_end:runtime_end] = self._integer_conversions()
         for table, symbol in self.byte_tables.items():
             data = ','.join(map(str, table))
-            lines.insert(runtime_end, f'static const uint8_t {symbol}[256] = {{{data}}};')
+            lines.insert(runtime_end, f'static const uint8_t {symbol}[{len(table)}] = {{{data}}};')
         if self.needs_join_map:
             lines.insert(runtime_end, (RUNTIME / 'join_map.h').read_text(encoding='ascii'))
         if self.needs_packed_map:
             lines.insert(runtime_end, (RUNTIME / 'packed_map.h').read_text(encoding='ascii'))
-        if self.needs_byte_fold or self.needs_byte_map:
+        if self.needs_byte_filter:
+            compact = (RUNTIME / 'byte_filter.h').read_text(encoding='ascii')
+            lines.insert(runtime_end, compact.replace('/* SK_FILTER_SHUFFLES */', filter_shuffles()))
+        if self.needs_byte_fold or self.needs_byte_map or self.needs_byte_filter:
             headers = ['cpu.h']
             if self.needs_byte_map:
                 headers.append('byte_map.h')
@@ -518,6 +567,8 @@ class CEmitter:
                 headers.append('byte_fold.h')
             if self.needs_byte_test:
                 headers.append('byte_test.h')
+            if self.needs_byte_class:
+                headers.append('byte_class.h')
             lines[runtime_end:runtime_end] = [(RUNTIME / name).read_text(encoding='ascii') for name in headers]
         if self.needs_text_loop:
             lines.insert(runtime_end, (RUNTIME / 'text_loop.h').read_text(encoding='ascii'))
@@ -594,6 +645,8 @@ class CEmitter:
             else:
                 self.lines.append(f"    {main_call};")
                 result = '0'
+        if ('std', 'tcp') in self.sources:
+            self.lines.append('    sk_tcp_shutdown();')
         if self.transforms:
             self.lines.extend(['#ifndef __wasi__', '    sk_parallel_shutdown();', '#endif'])
         if self.tasks:
@@ -842,13 +895,15 @@ class CEmitter:
             self.constant_ints.clear()
             return
 
+        if isinstance(statement, ast.AssignNestedIndexStmt):
+            cell = statement.target
+            collection = self._temporary(cell.target.inferred_type, self._emit_expression(cell.target))
+            self._emit_store(collection, cell.index, statement.value, map_types(cell.target.inferred_type) is not None)
+            self.constant_ints.clear()
+            return
+
         if isinstance(statement, ast.AssignFieldStmt):
-            value = self._temporary(
-                statement.value.inferred_type,
-                self._emit_expression(statement.value),
-            )
-            target = self._emit_expression(statement.target)
-            self._line(f"{target} = {value};")
+            self._emit_field_store(statement.target, statement.value)
             self.constant_ints.clear()
             return
 
@@ -1048,6 +1103,66 @@ class CEmitter:
             dest, src = (slot, '&' + local) if store else ('&' + local, slot)
             self._line(f"memcpy({dest}, {src}, sizeof({local}));")
 
+    @staticmethod
+    def _field_path(target: ast.FieldExpr) -> tuple[ast.Expr, str]:
+        row = target
+        members = []
+        while isinstance(row, ast.FieldExpr):
+            members.append(f'sk_f_{row.name}')
+            row = row.target
+        return row, '.'.join(reversed(members))
+
+    def _field_address(self, row: ast.IndexExpr, path: str, owner: str, key: str, *, read: bool) -> str:
+        # Resolve the physical address only after every operand has run.
+        # A key or RHS can reallocate the table or replace its entire row.
+        # The returned expression is consumed immediately, without a call
+        # into user code, an allocation, or a collection in between.
+        c_type = self._c_type(row.inferred_type)
+        if map_types(row.target.inferred_type):
+            index = f'sk_map_index({owner}, &{key})'
+            owner += '->values'
+        elif read and id(row) in self.proven:
+            index = f'(size_t){key}'
+            if isinstance(row.target, ast.NameExpr) and row.target.name in self.fixed_storage:
+                return f'sk_storage_{row.target.name} + {index} * sizeof({c_type}) + offsetof({c_type}, {path})'
+        else:
+            index = f'sk_array_index({owner}, {key})'
+        offset = self._new_temp_name()
+        self._line(f'sk_array_check_element_size({owner}, sizeof({c_type}));')
+        self._line(f'size_t {offset} = {index} * sizeof({c_type}) + offsetof({c_type}, {path});')
+        return f'{owner}->data + {offset}'
+
+    def _emit_field_load(self, target: ast.FieldExpr) -> str:
+        """Snapshot only the selected member of an indexed record, including managed values."""
+        row, path = self._field_path(target)
+        if isinstance(row, ast.IndexExpr):
+            layout = self.structs[row.inferred_type]
+            # A tiny record of packed integers already fits a single load.
+            if len(layout.fields) > 2 or any(f.resolved_type not in NARROW for f in layout.fields):
+                owner = self._temporary(row.target.inferred_type, self._emit_expression(row.target))
+                key = self._temporary(row.index.inferred_type, self._emit_expression(row.index))
+                source = self._field_address(row, path, owner, key, read=True)
+                item = self._new_temp_name()
+                self._line(f'{self._c_type(target.inferred_type)} {item};')
+                self._line(f'memcpy(&{item}, {source}, sizeof({item}));')
+                self._root_slot(target.inferred_type, item)
+                return item
+        return f'({self._emit_expression(row)}).{path}'
+
+    def _emit_field_store(self, target: ast.FieldExpr, value: ast.Expr) -> None:
+        """Capture the last collection and key, never an address across RHS effects."""
+        row, path = self._field_path(target)
+        if isinstance(row, ast.NameExpr):
+            item = self._temporary(value.inferred_type, self._emit_expression(value))
+            self._line(f"{self._emit_expression(target)} = {item};")
+            return
+        assert isinstance(row, ast.IndexExpr)
+        owner = self._temporary(row.target.inferred_type, self._emit_expression(row.target))
+        key = self._temporary(row.index.inferred_type, self._emit_expression(row.index))
+        item = self._temporary(value.inferred_type, self._emit_expression(value))
+        dest = self._field_address(row, path, owner, key, read=False)
+        self._line(f'memcpy({dest}, &{item}, sizeof({item}));')
+
     def _emit_store(self, target: str, index: ast.Expr, value: ast.Expr, is_map: bool, *,
                     in_bounds: bool = False, name: str | None = None) -> None:
         key = self._temporary(index.inferred_type, self._emit_expression(index))
@@ -1226,15 +1341,20 @@ class CEmitter:
                 collection = collection.arguments[0]
                 kind = 'Bytes'
             source = self._temporary(kind, self._emit_expression(collection))
-            end = self._temporary("Int", f"{self._length_helper(kind)}({source})")
-            start = '0'
-            folded = self._begin_text_loop(statement, start, end, source)
-            if reduction := byte_loop(statement, self.proven):
-                variable, vector, interval = reduction
-                result = f'sk_v_{variable}'
-                start = self._additive_prefix(result, end, interval)
-                self._emit_byte_fold(source, kind, start, result, vector)
-            self._line(f"for (int64_t sk_i = {start}; sk_i < {end}; ++sk_i) {{")
+            if pair and self.map_edits:
+                self._line(f'sk_map_cursor sk_cursor = {{0, 0, {source}->issued}};')
+                self._line('int64_t sk_i;')
+                self._line(f'while (sk_map_next({source}, &sk_cursor, &sk_i)) {{')
+            else:
+                end = self._temporary("Int", f"{self._length_helper(kind)}({source})")
+                start = '0'
+                folded = self._begin_text_loop(statement, start, end, source)
+                if reduction := byte_loop(statement, self.proven):
+                    variable, vector, interval = reduction
+                    result = f'sk_v_{variable}'
+                    start = self._additive_prefix(result, end, interval)
+                    self._emit_byte_fold(source, kind, start, result, vector)
+                self._line(f"for (int64_t sk_i = {start}; sk_i < {end}; ++sk_i) {{")
             self.indent += 1
             if indexed:
                 self._line(f"int64_t sk_v_{statement.name} = sk_i;")
@@ -1937,7 +2057,7 @@ class CEmitter:
         self._line('}')
         return result
 
-    def _emit_expression(self, expression: ast.Expr) -> str:
+    def _emit_expression(self, expression: ast.Expr, *, transient_bytes=False) -> str:
         if isinstance(expression, ast.IfExpr):
             return self._emit_if_expression(expression)
         if isinstance(expression, ast.PropagateExpr):
@@ -2098,8 +2218,7 @@ class CEmitter:
             self._root_slot(value_type, value)
             return value
         if isinstance(expression, ast.FieldExpr):
-            target = self._emit_expression(expression.target)
-            return f"({target}).sk_f_{expression.name}"
+            return self._emit_field_load(expression)
         if isinstance(expression, ast.CallExpr):
             if not expression.module_path and expression.name in ("print", "str"):
                 arg = expression.arguments[0]
@@ -2112,6 +2231,10 @@ class CEmitter:
             if (not expression.module_path and expression.resolved_name is None and expression.name == 'len'
                     and is_join(expression.arguments[0])):
                 return self._measure_join(expression.arguments[0])
+            if (not expression.module_path and expression.resolved_name is None
+                    and expression.name in ('len', 'array_any', 'array_all')
+                    and (answer := self._byte_query(expression))):
+                return answer
             if grouped := self._group_consumer(expression):
                 return grouped
             if (expression.name == 'join' and not expression.module_path and expression.resolved_name is None
@@ -2140,15 +2263,21 @@ class CEmitter:
                     return f'sk_byte_at({parts[0]}, {index})'
                 return f'sk_parts_byte_at({self._part_array(parts)}, {len(parts)}, {length}, {index})'
             if expression.inferred_type == 'Bytes' and (transform := self.byte_plans.transform(expression)):
-                return self._emit_byte_transform(*transform)
+                return self._emit_byte_transform(*transform, transient_bytes)
             if (expression.name == 'bytes_from' and not expression.module_path
                     and expression.resolved_name is None and isinstance(expression.arguments[0], ast.CallExpr)):
                 producer = expression.arguments[0]
-                if producer.name == 'array_map' and (producer.array_lambda or producer.array_callback):
-                    # The new array is never observable. Keep one byte per
-                    # element, even when the mapper returns a checked Int.
+                if (producer.name == 'array_filter' and producer.array_lambda
+                        and producer.array_lambda.captures
+                        and (selected := self._captured_filter(producer, transient_bytes))):
+                    return selected
+                if (producer.name in ('array_map', 'array_filter')
+                        and (producer.array_lambda or producer.array_callback)):
+                    # Reserve at most one byte per input element. Grouped
+                    # inputs without a fixed count still use the growing array.
                     plan = self.pipelines.get(id(producer))
-                    if plan is None or all(op.name != 'array_filter' for op in plan.producers):
+                    if (plan is None or not group_source(plan.source) or producer.name == 'array_map'
+                            and all(op.name != 'array_filter' for op in plan.producers)):
                         return self._emit_pipeline(producer, plan, packed=True)
             if plan := self.pipelines.get(id(expression)):
                 return self._emit_pipeline(expression, plan)
@@ -2163,7 +2292,9 @@ class CEmitter:
                         and self._borrows_literal(expression, i)):
                     values.append(self._literal_argument(arg))
                     continue
-                value = self._emit_expression(arg)
+                immediate = (not expression.module_path and expression.resolved_name is None
+                             and expression.name in ('write_stdout_bytes', 'len'))
+                value = self._emit_expression(arg, transient_bytes=immediate)
                 # Immediate array updates already have a checked, rooted variable.
                 if i != 0 or expression.module_path or expression.name not in ('push', 'pop', 'reserve'):
                     value = self._temporary(arg.inferred_type, value)
@@ -2346,9 +2477,122 @@ class CEmitter:
         self._line(f'{result} = sk_byte_fold({data}, (size_t){stop}, {result}, '
                    f'{vector.low}, {vector.high}, {a}, {b});')
 
-    def _emit_byte_transform(self, expr, table, owned):
+    def _byte_query(self, call):
+        query = self.queries.get(id(call))
+        if not query:
+            arg = call.arguments[0]
+            if (call.name == 'len' and isinstance(arg, ast.CallExpr) and arg.name == 'bytes_from'
+                    and not arg.module_path and arg.resolved_name is None
+                    and isinstance(filtering := arg.arguments[0], ast.CallExpr)
+                    and filtering.name == 'array_filter' and filtering.array_lambda and filtering.array_lambda.captures):
+                return self._captured_filter(filtering, False, measure=True)
+            return None
+        expr, keep = query
+        source = self._capture(expr)
+        end = self._temporary('Int', f'{self._length_helper(expr.inferred_type)}({source})')
+        count = call.name == 'len'
+        if keep is None:
+            value = end
+        elif not any(keep):
+            value = '0'
+        else:
+            data = self._byte_data(source, expr.inferred_type)
+            if band := filter_band(keep):
+                lo, hi, inside = band
+                if not count:
+                    self.needs_byte_test = True
+                    value = f'sk_byte_match({data}, (size_t){end}, {lo}, {hi}, {str(inside).lower()})'
+                else:
+                    value = self._temporary('Int', f'sk_byte_fold({data}, (size_t){end}, 0, {lo}, {hi}, 0, 1)')
+                    if not inside:
+                        value = f'({end} - {value})'
+            else:
+                self.needs_byte_class = True
+                bits = self._byte_table(filter_set(keep))
+                value = f'sk_class_scan({data}, (size_t){end}, {bits}, {str(not count).lower()})'
+        if count:
+            return value
+        op = '==' if call.name == 'array_all' else '!='
+        return f'({value} {op} 0)'
+
+    def _captured_filter(self, call, transient, *, measure=False):
+        plan = self.pipelines.get(id(call))
+        if plan and plan.producers:
+            return None
+        expr = plan.source if plan else call.arguments[0]
+        # Captures are lexical slots, never arbitrary expressions. The band
+        # proof accepts only invariant integer names and total operations.
+        slots = [self._emit_expression(x) for x in call.array_lambda.captures]
+        test = byte_test(call, expr.inferred_type, (), slots, self.proven)
+        if not test:
+            return None
+        limits, inside = test
+        self.needs_byte_fold = True  # Clip captured bounds before adjusting strict limits.
+        if measure:
+            source = self._capture(expr)
+            end = self._temporary('Int', f'{self._length_helper(expr.inferred_type)}({source})')
+            count = self._temporary('Int', '0')
+            self._emit_byte_fold(source, expr.inferred_type, end, count, limits)
+            return count if inside else f'({end} - {count})'
+        return self._emit_byte_filter(expr, self.byte_plans.owned(expr), None, None,
+                                      (limits.low, limits.high, inside), transient)
+
+    def _byte_table(self, data):
+        return self.byte_tables.setdefault(data, f'sk_byte_table_{len(self.byte_tables)}')
+
+    def _emit_byte_filter(self, expr, owned, table, keep, band, transient):
+        self.needs_packed_map = self.needs_byte_filter = True
+        source = self._capture(expr)
+        end = self._temporary('Int', f'{self._length_helper(expr.inferred_type)}({source})')
+        if owned == 'read':
+            self._line(f'if ({end}) {source} = sk_private_read({source});')
+        if expr.inferred_type == 'Bytes':
+            data = f'(const uint8_t *){source}.data'
+        else:
+            self._line(f'sk_array_check_element_size({source}, sizeof(uint8_t));')
+            data = f'{source}->data'
+        if owned:
+            dest = f'(uint8_t *){source}.data'
+        else:
+            result = self._temporary('Array<U8>', f'sk_packed_map({end})')
+            dest = f'{result}->data'
+        args = f'{dest}, {data}, (size_t){end}'
+        if keep is None:
+            form = ('copy', 0, 255, 0)
+        elif band is None and (plan := normalized_band(table, keep)):
+            band, form = plan
+        else:
+            form = filter_translation(table, keep)
+        if form is None:
+            invoke = f'sk_filter_table({args}, {self._byte_table(keep)}, {self._byte_table(table)})'
+        else:
+            if band is None:
+                bits = self._byte_table(filter_set(keep))
+                lo, hi, inside = 0, 255, True
+            else:
+                lo, hi, inside = band
+                bits = 'NULL'
+            op, start, stop, value = form
+            mapping = self._new_temp_name()
+            self._line(f'sk_filter_map {mapping} = {{SK_FILTER_{op.upper()}, {start}, {stop - start}, {value}}};')
+            invoke = f'sk_filter_bytes({args}, {lo}, {hi}, {str(inside).lower()}, {bits}, {mapping})'
+        used = self._new_temp_name()
+        self._line(f'size_t {used} = {invoke};')
+        if owned:
+            # A synchronous write or length check cannot retain the view.
+            if transient:
+                return f'sk_subview({source}, 0, {used})'
+            return f'sk_filtered_view({source}, {used})'
+        return f'sk_filtered_result({result}, {used})'
+
+    def _emit_byte_transform(self, expr, table, owned, keep, transient):
+        if keep is not None:
+            return self._emit_byte_filter(expr, owned, table, keep, filter_band(keep), transient)
         source = self._capture(expr)
         if owned and table == bytes(range(256)):
+            if owned == 'read':
+                self.needs_packed_map = True
+                return f'sk_private_read({source})'
             return source
         end = self._temporary('Int', f'{self._length_helper(expr.inferred_type)}({source})')
         if owned:
@@ -2386,7 +2630,7 @@ class CEmitter:
                 self._line(f'sk_byte_product({dest}, {data}, {size}, {str(square).lower()}, {factor}, {bias}, '
                            f'{reverse}, {flip}, {shift});')
                 return
-            symbol = self.byte_tables.setdefault(table, f'sk_byte_table_{len(self.byte_tables)}')
+            symbol = self._byte_table(table)
             self._line(f'sk_translate_table({dest}, {data}, {size}, {symbol});')
             return
         op, lo, hi, value = form
@@ -2459,10 +2703,12 @@ class CEmitter:
             self._line(f'sk_array *{result} = sk_join_begin(&{batch}, {end});')
             self._root_trace(batch, 'sk_trace_join_batch')
         elif packed:
-            assert fixed and call.inferred_type in ('Array<Int>', 'Array<U8>')
+            assert end is not None and call.inferred_type in ('Array<Int>', 'Array<U8>')
             self.needs_packed_map = True
             result = self._temporary('Array<U8>', f'sk_packed_map({end})')
-            span = self.intervals.get(id(expr.body)) if expr else None
+            if not fixed:
+                self._line(f'{result}->length = 0;')
+            span = self.intervals.get(id(expr.body)) if expr and call.name == 'array_map' else None
             if table is None and call.inferred_type == 'Array<Int>' and not (span and 0 <= span[0] <= span[1] <= 255):
                 # bytes_from checks after the entire eager map, including all
                 # callback effects and traps. Record invalid bits until then.
@@ -2497,6 +2743,8 @@ class CEmitter:
         if packed:
             if check_bytes:
                 self._line(f'if ({check_bytes} > 255) sk_runtime_error("byte must be in 0..255");')
+            if not fixed:
+                return f'sk_filtered_result({result}, {result}->length)'
             return f'sk_packed_result({result})'
         if fixed and self._tracer(call.inferred_type[6:-1]) == 'NULL':
             self._line(f'{result}->length = (size_t){end};')
@@ -2568,13 +2816,20 @@ class CEmitter:
                 stop = result if call.name == 'array_any' else '!' + result
                 self._line(f"if ({stop}) break;")
             elif call.name == 'array_filter':
-                self._line(f"if ({invoke}) sk_array_push({result}, &{item}, sizeof({item}));")
+                if packed:
+                    self._line(f'if (!({invoke})) continue;')
+                    if check_bytes:
+                        self._line(f'{check_bytes} |= (uint64_t){item};')
+                    self._line(f'{result}->data[{result}->length++] = (uint8_t){item};')
+                else:
+                    self._line(f"if ({invoke}) sk_array_push({result}, &{item}, sizeof({item}));")
             else:
                 value = self._temporary(call.inferred_type[6:-1], invoke)
                 if packed:
                     if check_bytes:
                         self._line(f'{check_bytes} |= (uint64_t){value};')
-                    self._line(f'{result}->data[{index}] = (uint8_t){value};')
+                    slot = index if fixed else f'{result}->length++'
+                    self._line(f'{result}->data[{slot}] = (uint8_t){value};')
                 elif fixed:
                     # A private, exactly reserved destination cannot resize.
                     # Tracers must see each initialized prefix before the next
@@ -2602,9 +2857,10 @@ class CEmitter:
             return self._emit_array_operation(call, values)
         if call.parallel_worker is not None:
             key = call.parallel_worker
-            if call.name == 'parallel_serve':
-                context = '&' + values[5] if len(values) == 6 else 'NULL'
-                return f"sk_parallel_serve({', '.join(values[:5])}, {context}, {self.handlers[key]})"
+            if call.name in ('parallel_serve', 'parallel_accept'):
+                fixed = 4 if call.name == 'parallel_accept' else 5
+                context = '&' + values[fixed] if len(values) > fixed else 'NULL'
+                return f"sk_{call.name}({', '.join(values[:fixed])}, {context}, {self.handlers[key]})"
             output = self.checked.signatures[key].return_type
             if call.name == 'task_start':
                 result = self._temporary(call.inferred_type, '{0}')
@@ -2644,8 +2900,12 @@ class CEmitter:
             return f'sk_{name}_{self._format_kind(call.arguments[0].inferred_type)}({values[0]})'
         if name == 'len':
             return f'{self._length_helper(call.arguments[0].inferred_type)}({values[0]})'
+        if name in ('clear', 'reserve') and map_types(call.arguments[0].inferred_type):
+            return f"sk_map_{name}({', '.join(values)})"
         if name in MAP_BUILTIN_NAMES:
             table, key, *fallback = values
+            if name == 'map_remove':
+                return f'sk_map_remove({table}, &{key})'
             if not fallback:
                 return f'sk_map_lookup({table}, &{key}, NULL, 0)'
             value = fallback[0]
