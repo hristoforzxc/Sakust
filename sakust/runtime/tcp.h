@@ -57,6 +57,12 @@ typedef struct {
     size_t next;
     uint64_t watch;
     bool listener, shut, blocking, wide;
+#ifdef SK_TCP_SELECTOR
+    struct sk_selector_set *selector;
+    size_t prev_watch, next_watch;
+    int64_t key;
+    short interests;
+#endif
 } sk_tcp_entry;
 
 typedef struct {
@@ -71,13 +77,25 @@ typedef struct {
     size_t used, capacity, vacant;
     int64_t serial;
     uint64_t round;
+#ifdef SK_TCP_SELECTOR
+    struct sk_selector_set *selectors;
+#endif
     bool active;
 } sk_tcp_registry;
 static SK_LOCAL sk_tcp_registry sk_tcp_state;
 
+#ifdef SK_TCP_SELECTOR
+static void sk_selector_shutdown(void);
+static void sk_selector_detach(sk_tcp_entry *e);
+static bool sk_selector_finish_write(sk_tcp_entry *e);
+#endif
+
 static void sk_tcp_shutdown(void) {
     sk_tcp_registry *r = &sk_tcp_state;
     if (!r->active) return;
+#ifdef SK_TCP_SELECTOR
+    sk_selector_shutdown();
+#endif
     for (size_t i = 0; i < r->used; ++i) if (r->entries[i].id) sk_tcp_drop(r->entries[i].fd);
     free(r->entries);
     free(r->poll_table);
@@ -143,7 +161,10 @@ static bool sk_tcp_keep(sk_tcp_fd fd, bool listener, sk_tcp_Token *token) {
         }
         slot = r->used++;
     }
-    sk_tcp_entry entry = {fd, ++r->serial, 0, 0, listener, false, false, false};
+    sk_tcp_entry entry = {0};
+    entry.fd = fd;
+    entry.id = ++r->serial;
+    entry.listener = listener;
     r->entries[slot] = entry;
     token->sk_f_slot = (int64_t)slot;
     token->sk_f_id = entry.id;
@@ -164,6 +185,9 @@ static sk_tcp_Status sk_tcp_status(sk_string message) {
 static sk_tcp_Status sk_tcp_remove(sk_tcp_Token token, bool listener) {
     sk_tcp_entry *e = sk_tcp_find(token, listener);
     if (!e) return sk_tcp_status(listener ? SK_LITERAL("closed listener") : SK_LITERAL("closed stream"));
+#ifdef SK_TCP_SELECTOR
+    if (e->selector) sk_selector_detach(e);
+#endif
     e->id = 0;
     e->next = sk_tcp_state.vacant;
     sk_tcp_state.vacant = (size_t)token.sk_f_slot + 1;
@@ -177,6 +201,10 @@ static sk_tcp_Status sk_tcp_shutdown_write(sk_tcp_Stream stream) {
     if (!e) return sk_tcp_status(SK_LITERAL("closed stream"));
     if (!e->shut && shutdown(e->fd, SK_TCP_SHUT)) return sk_tcp_status(SK_LITERAL("cannot shut down write"));
     e->shut = true;
+#ifdef SK_TCP_SELECTOR
+    if (e->selector && (e->interests & SK_TCP_WRITE) && !sk_selector_finish_write(e))
+        return sk_tcp_status(SK_LITERAL("write side shut down but watch removed"));
+#endif
     return sk_tcp_status(SK_LITERAL(""));
 }
 static sk_tcp_Status sk_tcp_no_delay(sk_tcp_Stream stream, bool enabled) {
@@ -203,6 +231,11 @@ static bool sk_tcp_pending(int64_t deadline) {
 // different alias performed an indefinite read. Listeners stay nonblocking.
 static bool sk_tcp_io_mode(sk_tcp_entry *e, int64_t ms) {
     bool blocking = ms == INT64_MAX;
+#ifdef SK_TCP_SELECTOR
+    // Active watches require a nonblocking descriptor. An unlimited I/O
+    // operation can still wait indefinitely via sk_tcp_ready.
+    if (e->selector) blocking = false;
+#endif
     if (blocking == e->blocking) return true;
 #ifdef _WIN32
     u_long mode = blocking ? 0 : 1;
@@ -424,6 +457,13 @@ static sk_tcp_fd sk_tcp_accept_fd(sk_tcp_fd listener, sk_tcp_address *addr, int6
     for (;;) {
         sk_tcp_addrlen size = sizeof(*addr);
         sk_tcp_fd fd = accept(listener, &addr->raw, &size);
+#if defined(_WIN32) && defined(SK_TCP_SELECTOR)
+        // A socket accepted from a selected listener inherits its event.
+        if (fd != SK_TCP_NONE && WSAEventSelect(fd, NULL, 0)) {
+            sk_tcp_drop(fd);
+            return SK_TCP_NONE;
+        }
+#endif
         if (fd != SK_TCP_NONE || !sk_tcp_again()) return fd;
         int ready = sk_tcp_pending(deadline) ? sk_tcp_ready(listener, false, deadline) : 0;
         if (ready <= 0) {

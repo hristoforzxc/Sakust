@@ -48,7 +48,10 @@ static void sk_trace_string(const void *slot) {
     const sk_string *s = slot;
     sk_header *h = s->owner;
 #ifdef SK_TRIM_VIEWS
-    if (sk_saving && h && sk_can_trim(h)) {
+    // Keep the current string page appendable while any value on it
+    // survives. Only older pages can be compacted. This is a weak cursor:
+    // a page without live strings still dies in the same collection.
+    if (sk_saving && h && h != sk_gc.string_page && sk_can_trim(h)) {
 #ifdef SK_PARALLEL
         // A worker has no authority over the submitting thread's storage.
         if (h->worker_owned != sk_in_worker) return;

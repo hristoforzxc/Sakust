@@ -1,7 +1,7 @@
 """Loopback tests for the framed server, including blocked writers and EOF."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import random
 import re
@@ -86,6 +86,23 @@ func main() {
                     assert(!std.framed.send(peer, data), "write after finish");
                     assert(!std.framed.next(peer).ready, "read after finish");
                     push(saved, peer);
+                } else if mode == "notify" {
+                    if data == encode_utf8("save") {
+                        for old in saved {
+                            assert(!std.framed.send(old, data), "stale peer targeted new occupant");
+                            std.framed.finish(old);
+                        }
+                        push(saved, peer);
+                    } else {
+                        let target = saved[len(saved) - 1];
+                        if data == encode_utf8("close") {
+                            std.framed.finish(target);
+                        } else {
+                            assert(std.framed.send(target, data), "notify saved peer");
+                            if data == encode_utf8("last") { std.framed.finish(target); }
+                        }
+                    }
+                    assert(std.framed.send(peer, data), "acknowledge");
                 } else if mode == "retain" {
                     push(saved, peer);
                     push(saved_bytes, slice(data, len(data) - 1, len(data)));
@@ -333,6 +350,104 @@ class FramedTests(unittest.TestCase):
                     self.assertEqual(recv_exact(slow, len(block)), block)
                 self.assertEqual(slow.recv(1), b'')
                 sender.result(timeout=20)
+
+    def test_saved_peer_between_polls_finish_and_slot_reuse(self):
+        # The subscriber never writes after its handshake. A different
+        # client wakes it through a saved handle after a quiet poll.
+        rounds = 12
+        with self.server(rounds + 1, rounds * 4, 'notify', clients=2) as port, connect(port) as publisher:
+            for i in range(rounds):
+                with connect(port) as subscriber:
+                    wire = frame(b'save')
+                    subscriber.sendall(wire)
+                    self.assertEqual(recv_exact(subscriber, len(wire)), wire)
+                    for body in (b'one', b'\x00' + bytes([i]) * 5000, b'last' if i % 2 else b'close'):
+                        wire = frame(body)
+                        publisher.sendall(wire)
+                        self.assertEqual(recv_exact(publisher, len(wire)), wire)
+                        if body != b'close':
+                            self.assertEqual(recv_exact(subscriber, len(wire)), wire)
+                    self.assertEqual(subscriber.recv(1), b'')
+            publisher.shutdown(socket.SHUT_WR)
+            self.assertEqual(publisher.recv(1), b'')
+
+    def test_simultaneous_waves_and_batched_reconnects(self):
+        # More than one Windows wait group. Rotate the first client, cross
+        # the promotion boundary and recycle slots in a different order.
+        clients, width, waves = 128, 32, 96
+        with self.server(2 * clients, 2 * (clients + width * waves), clients=clients) as port:
+            for generation in range(2):
+                with ExitStack() as stack:
+                    peers = [stack.enter_context(connect(port)) for _ in range(clients)]
+                    for wave in range(-1, waves):
+                        chosen = range(clients) if wave < 0 else [(wave * 19 + j * 67) % clients for j in range(width)]
+                        sent = []
+                        for i in chosen:
+                            wire = frame(struct.pack('>III', generation, i, wave + 1) + bytes([i]) * 52)
+                            peers[i].sendall(wire)
+                            sent.append((i, wire))
+                        for i, wire in reversed(sent):
+                            self.assertEqual(recv_exact(peers[i], len(wire)), wire)
+                    for i in range(clients):
+                        peers[(i * 73) % clients].shutdown(socket.SHUT_WR)
+                    for peer in peers:
+                        self.assertEqual(peer.recv(1), b'')
+
+    def test_blocked_writer_among_idle_connections(self):
+        n, clients = 18, 144
+        with (self.server(clients, n + clients - 1, clients=clients) as port,
+              ExitStack() as stack, ThreadPoolExecutor(1) as pool):
+            peers = [stack.enter_context(connect(port)) for _ in range(clients - 1)]
+            slow = stack.enter_context(connect(port, small=True))
+            block = frame(random.Random(938).randbytes(512 * 1024))
+            started = threading.Event()
+
+            def write():
+                slow.sendall(block)
+                started.set()
+                for _ in range(n - 1):
+                    slow.sendall(block)
+                slow.shutdown(socket.SHUT_WR)
+
+            sender = pool.submit(write)
+            self.assertTrue(started.wait(10))
+            for i, peer in enumerate(peers):
+                ping = frame(struct.pack('>I', i))
+                peer.sendall(ping)
+                self.assertEqual(recv_exact(peer, len(ping)), ping)
+            for _ in range(n):
+                self.assertEqual(recv_exact(slow, len(block)), block)
+            self.assertEqual(slow.recv(1), b'')
+            sender.result(timeout=20)
+            for peer in peers:
+                peer.shutdown(socket.SHUT_WR)
+                self.assertEqual(peer.recv(1), b'')
+
+    def test_idle_alarm_rescheduled_by_input_and_removed_on_close(self):
+        # Keep a connection alive across two idle periods using exchanges
+        # while clients with partial headers time out and release slots.
+        import time
+        n = 72
+        with (self.server(n + 2, 10, expired=n, clients=n + 1, idle=1200) as port,
+              connect(port) as hot, ExitStack() as stack):
+            sleeping = [stack.enter_context(connect(port)) for _ in range(n)]
+            for peer in sleeping:
+                peer.sendall(b'\0')
+            for i in range(9):
+                wire = frame(bytes([i]))
+                hot.sendall(wire)
+                self.assertEqual(recv_exact(hot, len(wire)), wire)
+                time.sleep(0.30)
+            for peer in sleeping:
+                self.assertEqual(peer.recv(1), b'')
+            with connect(port) as replacement:
+                wire = frame(b'new')
+                replacement.sendall(wire)
+                self.assertEqual(recv_exact(replacement, len(wire)), wire)
+                replacement.shutdown(socket.SHUT_WR)
+                self.assertEqual(replacement.recv(1), b'')
+            hot.shutdown(socket.SHUT_WR)
+            self.assertEqual(hot.recv(1), b'')
 
     def test_gc_stress_stale_aliases_and_tiny_views_do_not_pin_whole_frames(self):
         size = 96

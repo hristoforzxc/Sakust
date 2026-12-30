@@ -348,6 +348,7 @@ class CEmitter:
             *(["#define SK_PARALLEL 1"] if self.checked.threaded else []),
             *(['static unsigned sk_task_count;'] if self.tasks else []),
             *(['#define SK_TCP_WINDOWS 1'] if tcp else []),
+            *(['#define SK_TCP_SELECTOR 1'] if ('std', 'selector') in self.sources else []),
             *(['#define SK_MAP_EDITS 1'] if self.map_edits else []),
             *(['#define SK_MAP_COUNTERS 1'] if self.map_counters or self.map_edits else []),
             *(['#define SK_FS_WINDOWS 1'] if ('std', 'fs') in self.sources else []),
@@ -927,12 +928,18 @@ class CEmitter:
         self.indent -= 1
         self._line('}')
 
+    def _discard(self, expression: ast.Expr, value: str) -> None:
+        # An operation such as pop can already have emitted the call and
+        # returned a temporary. Explicitly consume unused results in C, even
+        # in deferred cleanups. Evaluate inline expressions exactly once.
+        self._line(f'{value};' if expression.inferred_type == 'Unit' else f'(void)({value});')
+
     def _cleanup(self, start: int) -> None:
         # The set of active calls is known at each exit. Do not pop on a jump:
         # a sibling branch may still need the same actions with a different root.
         outer = self.root
         for call, values in reversed(self.deferred[start:]):
-            self._line(self._call_with_values(call, values) + ';')
+            self._discard(call, self._call_with_values(call, values))
         self.root = outer
 
     def _scoped_statements(self, block: ast.BlockStmt, *, loop: bool = False) -> None:
@@ -1037,7 +1044,7 @@ class CEmitter:
             return
 
         if isinstance(statement, ast.ExprStmt):
-            self._line(self._emit_expression(statement.expression) + ";")
+            self._discard(statement.expression, self._emit_expression(statement.expression))
             return
 
         if isinstance(statement, ast.MatchStmt):

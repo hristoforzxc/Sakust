@@ -23,6 +23,7 @@ NONALLOCATING_NATIVE = frozenset({
         'u16le', 'u16be', 'u32le', 'u32be', 'i16le', 'i16be', 'i32le', 'i32be', 'i64le', 'i64be',
     )),
     (('std', 'binary'), 'try_put_frame_be'), (('std', 'binary'), 'try_put_frame_le'),
+    *((('std', 'selector'), name) for name in ('create', 'close', 'update', 'remove', 'wait_into')),
     *((('std', 'tcp'), name) for name in (
         'listen', 'stop', 'close', 'shutdown_write', 'no_delay', 'read_into', 'read_exact_into',
         'write', 'write_from', 'writev', 'wait_into',

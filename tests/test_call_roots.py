@@ -92,6 +92,31 @@ class CallRootTests(unittest.TestCase):
     def test_arguments_under_collection_wasm32(self):
         self.assertEqual(self.run_program(PROGRAM, wasm=True), (0, b'ok\n', b''))
 
+    def test_discarded_expressions_and_deferred_pops_keep_all_effects_once(self):
+        program = '''
+            struct Item { value: String; }
+            func log(n: Int) -> Int { print(n); return n; }
+            func main() {
+                var items = [Item { value: "one" }, Item { value: "two" }, Item { value: "three" }];
+                {
+                    pop(items);
+                    defer pop(items);
+                    log(len(items));
+                    42;
+                    items[0].value;
+                }
+                print(pop(items).value);
+            }
+        '''
+        code = self.compile(program).emit_c()
+        self.assertNotRegex(code, r'(?m)^ +sk_tmp_[0-9]+;$')
+        self.assertEqual(self.run_program(program), (0, b'2\none\n', b''))
+
+    def test_discarding_a_checked_expression_still_traps(self):
+        code, out, err = self.run_program('func main() { var values = [1]; values[2]; }')
+        self.assertEqual((code, out), (70, b''))
+        self.assertIn(b'out of bounds', err)
+
     def test_failing_borrow_is_evaluated_before_the_next_argument(self):
         code, out, err = self.run_program('''
             func log(n: Int) -> Int { print(n); return n; }
