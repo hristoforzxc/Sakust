@@ -134,3 +134,50 @@ class CallRootTests(unittest.TestCase):
             body = next(part for part in code.split(symbol)[1:] if part.split('\n')[0].endswith(' {'))
             self.assertEqual('sk_gc_poll(' in body.split('\n}')[0], name != 'guard')
         self.assertEqual(self.run_program(source), (0, b'1\n1\n2\n2\n', b''))
+
+    def test_record_guard_preserves_owned_views_and_recursive_entry_polls(self):
+        source = '''
+            struct Frame { payload: Bytes; ready: Bool; }
+            func refresh(rows: Array<Frame>, value: Bytes) -> Frame {
+                clear(rows);
+                for i in 0..10 { push(rows, Frame { payload: copy_bytes(encode_utf8(str(i))), ready: false }); }
+                return Frame { payload: copy_bytes(value), ready: true };
+            }
+            func open_row(rows: Array<Frame>) -> Bool { return rows[0].ready && len(rows[0].payload) > 0; }
+            func guard(rows: Array<Frame>) -> Frame {
+                let item = rows[0];
+                if open_row(rows) { return item; }
+                return refresh(rows, slice(item.payload, 1, len(item.payload)));
+            }
+            func local(rows: Array<Frame>) -> Frame {
+                let data = copy_bytes(rows[0].payload);
+                return refresh(rows, data);
+            }
+            func recurse(n: Int) -> Frame {
+                if n == 0 { return Frame { payload: encode_utf8("end"), ready: true }; }
+                return other(n - 1);
+            }
+            func other(n: Int) -> Frame { let seed = str(n); return recurse(n); }
+            func main() {
+                var rows: Array<Frame> = [];
+                for i in 0..5 {
+                    clear(rows);
+                    push(rows, Frame { payload: encode_utf8(copy_text("hello")), ready: i == 2 });
+                    let item = guard(rows);
+                    let later = local(rows);
+                    assert(item.ready && later.ready && recurse(i).ready, "ready");
+                    print(decode_utf8(item.payload));
+                }
+            }
+        '''
+        code = self.compile(source).emit_c()
+        for name in ('guard', 'open_row', 'refresh', 'local', 'recurse', 'other'):
+            symbol = f'sk_fn_{len(name)}_{name}('
+            decl = next(line for line in code.splitlines() if symbol in line)
+            self.assertEqual(decl.startswith('SK_INLINE '), name in ('guard', 'open_row'), decl)
+            fn = next(part for part in code.split(symbol)[1:] if part.split('\n')[0].endswith(' {'))
+            self.assertEqual('sk_gc_poll(' in fn.split('\n}')[0], name not in ('guard', 'open_row'))
+        expected = (0, b'ello\nello\nhello\nello\nello\n', b'')
+        self.assertEqual(self.run_program(source), expected)
+        if ZIG and NODE:
+            self.assertEqual(self.run_program(source, wasm=True), expected)

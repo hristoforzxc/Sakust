@@ -202,6 +202,7 @@ class CompoundTests(unittest.TestCase):
             func main() { var m: Map<Int, Int> = {0: 3}; add(m, 0); print(m[0]); }
         ''').emit_c()
         body = code.split('sk_fn_3_add(')[2].split('\n}')[0]
-        self.assertEqual(body.count('sk_map_index('), 1)
+        self.assertEqual(body.count('sk_map_change('), 1)
+        self.assertNotIn('sk_map_index(', body)
         short = 'func main() { var s = ""; for i in 0..15 { s += "abc"; } print(s); }'
         self.assertEqual(self.compile(short).emit_c(), self.compile(short.replace('s +=', 's = s +')).emit_c())

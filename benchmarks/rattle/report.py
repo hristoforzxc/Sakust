@@ -2,6 +2,7 @@
 
 from base64 import b64decode, b64encode
 from hashlib import sha256
+from math import gcd
 import json
 import os
 from pathlib import Path
@@ -132,6 +133,49 @@ def _pretty(data):
     return json.dumps(data, indent=2, ensure_ascii=False) + '\n'
 
 
+# Group equal-significance bytes so runs of similar counters compress
+# together. This encoding is internal, never applied to the published JSON.
+PLANES = b'sakust-planes/1\n'
+
+
+def _planes(files, columns):
+    layout = {}
+    body = bytearray()
+    for key, values in columns.items():
+        if len(values) < 256 or not all(type(n) is int and 0 <= n < 1 << 64 for n in values):
+            continue
+        scale = gcd(*values) or 1
+        width = max(1, ((max(values) // scale).bit_length() + 7) // 8)
+        numbers = b''.join((n // scale).to_bytes(width, 'little') for n in values)
+        for i in range(width):
+            body.extend(numbers[i::width])
+        layout[key] = [len(values), width, scale]
+    rest = {key: values for key, values in columns.items() if key not in layout}
+    head = json.dumps([files, rest, layout], separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+    return PLANES + head + b'\n' + body
+
+
+def _read_planes(packed):
+    head, sep, body = packed[len(PLANES):].partition(b'\n')
+    if not sep:
+        raise ValueError('missing counter layout')
+    files, columns, layout = json.loads(head)
+    offset = 0
+    for key, fields in layout.items():
+        if key in columns or len(fields) != 3 or not all(type(n) is int and n > 0 for n in fields):
+            raise ValueError('invalid counter layout')
+        count, width, scale = fields
+        end = offset + width * count
+        if width > 8 or scale >= 1 << 64 or end > len(body) or end > LIMIT // 2:
+            raise ValueError('invalid counter size')
+        planes = [body[i:i + count] for i in range(offset, end, count)]
+        columns[key] = [int.from_bytes(part, 'little') * scale for part in zip(*planes)]
+        offset = end
+    if offset != len(body):
+        raise ValueError('unused counter bytes')
+    return files, columns
+
+
 def _pack(raw):
     if len(raw) < 65536:
         return raw
@@ -153,13 +197,18 @@ def _pack(raw):
         files[name] = data
     if not columns:
         return raw
+    if len(raw) >= 1 << 20:
+        return _planes(files, columns)
     return COLUMNS + json.dumps([files, columns], separators=(',', ':'), ensure_ascii=False).encode('utf-8')
 
 
 def _unpack(packed):
-    if not packed.startswith(COLUMNS):
+    if packed.startswith(PLANES):
+        files, columns = _read_planes(packed)
+    elif packed.startswith(COLUMNS):
+        files, columns = json.loads(packed[len(COLUMNS):])
+    else:
         return packed
-    files, columns = json.loads(packed[len(COLUMNS):])
     position = dict.fromkeys(columns, 0)
     for name, data in files.items():
         if isinstance(data, str):

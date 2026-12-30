@@ -175,9 +175,10 @@ class CEmitter:
 
     def _inline_helpers(self, signatures):
         # Keep expansions bounded. A single record result in a loop can avoid
-        # a hidden ABI return slot. A scalar guard can often answer without
-        # even entering the allocating function on its final return path.
+        # a hidden ABI return slot. A guard may answer on the caller's stack
+        # without ever entering the allocating function on its last path.
         records, guards, looping, indirect = set(), set(), set(), set()
+        predicates = set()
         callers, calls = {}, {}
         for key, sig in signatures.items():
             fn = sig.declaration
@@ -200,9 +201,17 @@ class CEmitter:
                             targets.add(callback)
             if key in looping or size > 192:
                 continue
+            # A short, leaf predicate over an indexed record can reuse the
+            # enclosing caller's bounds checks and element loads.
+            if (fn.resolved_return_type == 'Bool' and key not in self.collectors and not targets
+                    and size <= 64 and len(fn.body.statements) == 1
+                    and isinstance(fn.body.statements[0], ast.ReturnStmt)
+                    and any(isinstance(node, ast.IndexExpr) for node in ast.walk(fn.body))):
+                predicates.add(key)
             if fn.resolved_return_type in self.structs and key not in self.collectors:
                 records.add(key)
-            elif (key in self.collectors and size <= 128 and fn.resolved_return_type in SCALAR_TYPES
+            elif (key in self.collectors and size <= 128
+                  and (fn.resolved_return_type in SCALAR_TYPES or fn.resolved_return_type in self.structs)
                   and fn.body.statements and isinstance(last := fn.body.statements[-1], ast.ReturnStmt)
                   and isinstance(tail := last.value, ast.CallExpr) and tail.resolved_name is not None):
                 # The only possible allocation must be in the final call. Its
@@ -231,7 +240,8 @@ class CEmitter:
                     pending.extend(calls.get(target, ()))
             else:
                 forwarders.add(key)
-        return records | forwarders, forwarders
+        predicates = {key for key in predicates - indirect if 1 <= len(callers.get(key, ())) <= 3}
+        return records | forwarders | predicates, forwarders
 
     def emit(self, *, tests: tuple[ast.FunctionDecl, ...] = (), library: Library | None = None) -> str:
         self._plan_arrays()
@@ -272,9 +282,13 @@ class CEmitter:
         tcp = ('std', 'tcp') in self.sources
         input_calls, output_calls = set(), set()
         file_chunks = False
-        self.map_edits = False
+        self.map_edits = self.map_counters = False
         for sig in self.checked.signatures.values():
             for node in ast.walk(sig.declaration.body):
+                if ((isinstance(node, ast.AssignIndexStmt) and node.index.inferred_type in ('Int', 'U32', 'I32')
+                     and self._accumulation(node)) or
+                        (isinstance(node, ast.UpdateStmt) and self._counter_update(node.value))):
+                    self.map_counters = True
                 if not isinstance(node, ast.CallExpr):
                     continue
                 if node.resolved_module_path == ('std', 'fs') and node.resolved_name == 'read':
@@ -335,6 +349,7 @@ class CEmitter:
             *(['static unsigned sk_task_count;'] if self.tasks else []),
             *(['#define SK_TCP_WINDOWS 1'] if tcp else []),
             *(['#define SK_MAP_EDITS 1'] if self.map_edits else []),
+            *(['#define SK_MAP_COUNTERS 1'] if self.map_counters or self.map_edits else []),
             *(['#define SK_FS_WINDOWS 1'] if ('std', 'fs') in self.sources else []),
             *(['#define SK_JSON_STREAM 1'] if ('std', 'json_stream') in self.sources else []),
             *(['#define SK_STDIN_REUSE 1'] if self.stdin_reuse else []),
@@ -1249,6 +1264,13 @@ class CEmitter:
                 return item
         return f'({self._emit_expression(row)}).{path}'
 
+    @staticmethod
+    def _counter_update(operation: ast.BinaryExpr) -> bool:
+        row = operation.left
+        return (isinstance(row, ast.IndexExpr) and row.inferred_type == 'Int'
+                and row.index.inferred_type in ('U32', 'I32', 'Int') and map_types(row.target.inferred_type) is not None
+                and operation.operator in ('+', '-') and isinstance(operation.right, (ast.IntExpr, ast.NameExpr)))
+
     def _emit_update(self, operation: ast.BinaryExpr) -> None:
         """Snapshot the value once, but never retain a row pointer across a call."""
         target = operation.left
@@ -1262,6 +1284,12 @@ class CEmitter:
         assert isinstance(row, ast.IndexExpr)
         owner = self._temporary(row.target.inferred_type, self._emit_expression(row.target))
         key = self._temporary(row.index.inferred_type, self._emit_expression(row.index))
+        if self._counter_update(operation):
+            amount = self._emit_expression(operation.right)
+            subtract = 'true' if operation.operator == '-' else 'false'
+            wide = 'true' if row.index.inferred_type == 'Int' else 'false'
+            self._line(f'sk_map_change({owner}, &{key}, {amount}, {subtract}, {wide});')
+            return
         source = self._element_address(row, path, owner, key, read=True)
         old = self._new_temp_name()
         self._line(f'{self._c_type(kind)} {old};')
@@ -1475,6 +1503,8 @@ class CEmitter:
                 self._line('int64_t sk_i;')
                 self._line(f'while (sk_map_next({source}, &sk_cursor, &sk_i)) {{')
             else:
+                if pair and self.map_counters and pair[0] in ('Int', 'U32', 'I32') and pair[1] == 'Int':
+                    self._line(f'sk_map_observe({source});')
                 end = self._temporary("Int", f"{self._length_helper(kind)}({source})")
                 start = '0'
                 folded = self._begin_text_loop(statement, start, end, source)

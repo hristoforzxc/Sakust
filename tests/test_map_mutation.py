@@ -720,6 +720,409 @@ class MapMutationTests(unittest.TestCase):
             self.assertEqual((run.returncode, run.stdout), (70, expected))
             self.assertIn(b'Int addition overflow', run.stderr)
 
+    def test_counter_transitions_keep_every_value_and_position(self):
+        # Probe through another handle without traversing the map. Stop each
+        # stream at a different point where the packed index may be retired.
+        source = '''
+            func exercise() {
+                var m: Map<Int, Int> = {};
+                var alias = m;
+                reserve(m, 1024);
+                while true {
+                    let line = try_read_line();
+                    assert(line.ok && !line.done, "short stream");
+                    let fields = words(line.value);
+                    let op = fields[0];
+                    if op == "dump" { break; }
+                    let id = parse_int(fields[1]);
+                    let value = parse_int(fields[2]);
+                    if op == "add" { m[id] = get_or(m, id, -3) + value; }
+                    if op == "remove" { print(map_remove(alias, id)); }
+                    if op == "clear" { clear(alias); }
+                    if op == "set" { alias[id] = value; }
+                    if op == "change" { alias[id] += value; }
+                    if op == "reserve" { reserve(alias, value); }
+                    if op == "probe" {
+                        let found = has(alias, id);
+                        print(found);
+                        print(get_or(m, id, -42));
+                        if found { print(alias[id]); }
+                    }
+                }
+                print(len(alias));
+                for k, v in m {
+                    print(k);
+                    print(v);
+                    assert(v == alias[k], "lost key");
+                }
+            }
+            func main() { for i in 0..COUNT { exercise(); } }
+        '''
+        rng = random.Random(731907)
+        commands, expected = [], []
+        streams = 0
+        for base, step in ((0, 1), (-(1 << 63), 1), ((1 << 63) - 1, -1),
+                           (-400, 1), (37, 1 << 32), (0, 65536), ((1 << 32) - 400, 1),
+                           (-101, (1 << 31) - 1), (17, (1 << 32) + 1), (0, -((1 << 32) + 1))):
+            for transition in ('dump', 'reserve', 'set', 'change', 'collision', 'expand', 'clear', 'twin', 'wide'):
+                streams += 1
+                model = {}
+
+                def send(op, index=0, n=0, *, twin=False):
+                    k = base + index * step
+                    if twin:
+                        # Same low word, different high word, still a signed Int.
+                        k ^= 1 << 32
+                    commands.append(f'{op} {k} {n}\n')
+                    if op == 'add':
+                        model[k] = model.get(k, -3) + n
+                    elif op == 'set':
+                        model[k] = n
+                    elif op == 'change':
+                        model[k] += n
+                    elif op == 'remove':
+                        expected.append(str(k in model).lower())
+                        model.pop(k, None)
+                    elif op == 'clear':
+                        model.clear()
+                    elif op == 'probe':
+                        expected.extend((str(k in model).lower(), model.get(k, -42)))
+                        if k in model:
+                            expected.append(model[k])
+
+                for i in range(720):
+                    send('add', i, i % 7)
+                for i in range(2368):
+                    send('remove', i)
+                    send('add', i + 720, -i)
+                    if i % 257 == 0:
+                        send('probe', i + 720, twin=True)
+                        send('remove', i + 720, twin=True)
+                        send('probe', i + 720)
+                for i in range(850):
+                    key = rng.randrange(2368, 3248)
+                    send(rng.choice(('add', 'remove', 'add')), key, rng.randrange(-1000, 1000))
+                    if not i % 71:
+                        send('probe', key)
+                send('add', 2391, 6)
+                send('probe', 2391)
+                send('probe', 2391 + 2048)
+                send('remove', 2391 + 2048)
+                if transition == 'twin':
+                    send('add', 2391, 21, twin=True)
+                    send('probe', 2391)
+                    send('probe', 2391, twin=True)
+                    send('remove', 2391)
+                    send('probe', 2391, twin=True)
+                    send('add', 2391, -2)
+                elif transition == 'wide':
+                    send('add', 2391, 1 << 34)
+                    send('probe', 2391)
+                elif transition == 'collision':
+                    send('add', 2391 + 2048, 19)
+                elif transition == 'expand':
+                    for i in range(2300, 4320):
+                        send('add', i, -11)
+                elif transition == 'clear':
+                    send('clear')
+                    for i in range(1100):
+                        send('add', i, i)
+                elif transition != 'dump':
+                    send(transition, 2391, 8192)
+                commands.append('dump\n')
+                expected.append(len(model))
+                for k, v in model.items():
+                    expected.extend((k, v))
+        source = source.replace('COUNT', str(streams))
+        self.check([self.build(source)], ''.join(f'{v}\n' for v in expected).encode(), ''.join(commands).encode())
+
+    def test_counters_without_deletion_keep_plain_iteration_and_live_aliases(self):
+        source = '''
+            func populate(table: Map<Int, Int>, start: Int, stop: Int) {
+                var shared = table;
+                for i in start..stop { shared[i] = get_or(shared, i, 7) + i; }
+            }
+            func check(table: Map<Int, Int>, n: Int) {
+                var seen = 0;
+                for key, value in table {
+                    assert(key == seen && value == table[seen], "snapshot");
+                    if key == 0 { populate(table, 0, 24000); }
+                    if key > 0 { assert(value == 7 + 2 * key, "live value"); }
+                    seen += 1;
+                }
+                assert(seen == n && len(table) == 24000, "appended rows escaped the fence");
+                for key in table {
+                    let expect = if key < n { 7 + 2 * key } else { 7 + key };
+                    assert(table[key] == expect, "extension");
+                }
+            }
+            func main() {
+                for n in [4, 800, 12000] {
+                    var m: Map<Int, Int> = {};
+                    populate(m, 0, n);
+                    check(m, n);
+                    var ids: Map<U32, Int> = {};
+                    reserve(ids, 2048);
+                    for j in 0..2 {
+                        for i in 0..1800 {
+                            let k = to_u32(i * 65536);
+                            ids[k] = get_or(ids, k, -1) + i;
+                        }
+                    }
+                    assert(ids[0] == -1 && !has(ids, 4294967295), "packed reads");
+                    var total = 0;
+                    for k, v in ids {
+                        assert(k == to_u32(total * 65536) && v == 2 * total - 1, "high placement");
+                        total += 1;
+                    }
+                    print(total);
+                }
+            }
+        '''
+        code = self.compile(source).emit_c()
+        self.assertIn('#define SK_MAP_COUNTERS 1', code)
+        self.assertNotIn('#define SK_MAP_EDITS', code)
+        self.assertIn('sk_map_observe(sk_tmp_', code)
+        self.check([self.build(source, stress=True)], b'1800\n' * 3)
+        if ZIG and NODE:
+            app = build_executable(self.compile(source), self.root / 'plain.wasm', 'wasm32-wasi')
+            self.check([NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', app], b'1800\n' * 3)
+
+    def test_probe_chain_movement_while_totals_are_packed(self):
+        # Neighbouring keys collide under both direct placements. Force
+        # repeated probe repairs, FIFO shifts and bitmap compactions before
+        # the first traversal, with and without a shared high word.
+        source = '''
+            func verify(stride: Int, finish: Int) {
+                var m: Map<Int, Int> = {};
+                var alias = m;
+                reserve(m, 1024);
+                for i in 0..850 {
+                    let key = i * stride;
+                    m[key] = get_or(m, key, 5) + i;
+                }
+                for i in 0..2800 {
+                    let next = (i + 850) * stride;
+                    assert(map_remove(alias, i * stride), "fifo drop");
+                    assert(!has(m, i * stride) && !map_remove(m, i * stride), "removed");
+                    m[next] = get_or(m, next, 855) + i;
+                }
+                for i in 0..2600 {
+                    let id = 2800 + (i * 371 % 850);
+                    let key = id * stride;
+                    assert(alias[key] == id + 5, "displaced key");
+                    assert(map_remove(m, key), "hole");
+                    alias[key] = get_or(alias, key, -10) + id;
+                    m[key] = get_or(m, key, 42) + 15;
+                    assert(has(alias, key) && get_or(alias, key, 42) == id + 5, "reused row");
+                }
+                let key = 3020 * stride;
+                let other = key + 4294967296;
+                assert(!has(m, other) && !map_remove(alias, other), "same low word");
+                for i in 2800..3650 { assert(alias[i * stride] == i + 5, "repaired chain"); }
+                if finish == 1 { reserve(alias, 8192); }
+                if finish == 2 { m[other] = get_or(m, other, 20) + 2; }
+                if finish == 3 { m[key] = get_or(m, key, 0) + 4294967296; }
+                if finish == 4 { clear(m); }
+                if finish == 5 { alias[key] += 9; }
+                var n = 0;
+                for k, v in alias {
+                    assert(v == m[k], "materialized row");
+                    if k == other { assert(finish == 2 && n == 850 && v == 22, "twin"); }
+                    else {
+                        let id = 2800 + ((n + 1750) * 371 % 850);
+                        var expect = id + 5;
+                        if k == key && finish == 3 { expect += 4294967296; }
+                        if k == key && finish == 5 { expect += 9; }
+                        assert(k == id * stride && v == expect, "restored order");
+                    }
+                    n += 1;
+                }
+                print(n);
+            }
+            func main() {
+                for stride in [2048, 4294969344, -4294969344] {
+                    for finish in 0..6 { verify(stride, finish); }
+                }
+            }
+        '''
+        self.check([self.build(source, stress=True)], b'850\n850\n851\n850\n0\n850\n' * 3)
+
+    def test_counter_width_and_checked_addition(self):
+        source = '''
+            func calculate(n: Int, amount: Int, fresh: Bool) -> Int {
+                var m: Map<I32, Int> = {};
+                reserve(m, 1024);
+                for i in 0..700 {
+                    let key = to_i32(i - 350);
+                    m[key] = get_or(m, key, 0) + n;
+                }
+                let id: I32 = if fresh { 999 } else { 0 };
+                assert(map_remove(m, -1), "remove");
+                let other = m;
+                assert(other[0] == n && !has(m, -1), "initial value");
+                m[id] = get_or(m, id, n) + amount;
+                assert(other[-350] == n && other[349] == n, "neighbors");
+                var total = 0;
+                for k, v in other {
+                    assert(v == if k == id { n + amount } else { n }, "restore");
+                    total += 1;
+                }
+                assert(total == if fresh { 700 } else { 699 }, "length");
+                return other[id];
+            }
+            func main() {
+                if arg_count() > 0 {
+                    print(calculate(parse_int(arg_at(0)), parse_int(arg_at(1)), arg_at(2) == "new"));
+                    return;
+                }
+                for fresh in [true, false] {
+                    print(calculate(0, 0, fresh));
+                    print(calculate(-2147483647, -1, fresh));
+                    print(calculate(2147483647, 1, fresh));
+                    print(calculate(-2147483648, 1, fresh));
+                    print(calculate(0, -9223372036854775808, fresh));
+                    print(calculate(0, 9223372036854775807, fresh));
+                }
+            }
+        '''
+        expected = b'0\n-2147483648\n2147483648\n-2147483647\n-9223372036854775808\n9223372036854775807\n' * 2
+        exe = self.build(source, stress=True)
+        self.check([exe], expected)
+        for op in ('new', 'hit'):
+            for n, delta in ((1, (1 << 63) - 1), (-1, -(1 << 63))):
+                run = subprocess.run([exe, str(n), str(delta), op], capture_output=True, timeout=10)
+                self.assertEqual((run.returncode, run.stdout), (70, b''), run.stderr)
+                self.assertIn(b'Int addition overflow', run.stderr)
+        if ZIG and NODE:
+            app = build_executable(self.compile(source), self.root / 'counter.wasm', 'wasm32-wasi')
+            self.check([NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', app], expected)
+
+    def test_preloaded_compound_updates_widen_and_keep_the_missing_key_error(self):
+        source = '''
+            func change(m: Map<Int, Int>, key: Int, n: Int) {
+                var shared = m;
+                shared[key] += n;
+                shared[key] -= 1;
+            }
+            func main() {
+                var m: Map<Int, Int> = {};
+                reserve(m, 1024);
+                for i in 0..1000 { m[7 + i * 2048] = i; }
+                for i in 0..4000 { change(m, 7 + (i % 1000) * 2048, 2); }
+                let first = 7;
+                if arg_count() == 1 {
+                    let name = arg_at(0);
+                    let low = -9223372036854775808;
+                    if name == "plus" { m[first] += 9223372036854775807; }
+                    if name == "minus" { m[first] -= low; }
+                    if name == "missing" { m[8] += 0; }
+                    if name == "same" { m[4294967303] -= 10; }
+                    return;
+                }
+                m[first] -= 2147483652;
+                assert(m[first] == -2147483648, "widen");
+                m[first] += 2147483652;
+                var n = 0;
+                for k, v in m {
+                    assert(v == n + 4 && k == 7 + 2048 * n, "source order");
+                    if n == 0 { for i in 0..2000 { change(m, 7 + (i % 1000) * 2048, 1); } }
+                    n += 1;
+                }
+                var ids: Map<U32, Int> = {};
+                for i in 0..4096 { ids[to_u32(i)] = 1; }
+                for i in 0..32768 { ids[to_u32(i % 4096)] += 2; }
+                ids[0] += 2147483647;
+                assert(ids[0] == 2147483664 && ids[4095] == 17, "unsigned key");
+                print(n);
+            }
+        '''
+        exe = self.build(source, stress=True)
+        self.check([exe], b'1000\n')
+        for arg, message in [('plus', b'Int addition overflow'), ('minus', b'Int subtraction overflow'),
+                             ('missing', b'Map key not found'), ('same', b'Map key not found')]:
+            result = subprocess.run([exe, arg], capture_output=True, timeout=10)
+            self.assertEqual((result.returncode, result.stdout), (70, b''), result.stderr)
+            self.assertIn(message, result.stderr)
+        if ZIG and NODE:
+            app = build_executable(self.compile(source), self.root / 'change.wasm', 'wasm32-wasi')
+            self.check([NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', app], b'1000\n')
+
+    def test_all_shared_alignment_widths_check_low_bits_and_rebuild(self):
+        # Each stride has exactly the advertised power of two as a factor.
+        # The live interval crosses zero and is wider than 32 bits.
+        source = '''
+            func exercise(stride: Int, suffix: Int) {
+                var m: Map<Int, Int> = {};
+                var alias = m;
+                reserve(m, 1024);
+                for i in 0..850 { m[(i - 400) * stride + suffix] = i; }
+                for j in 0..2 {
+                    for i in 0..850 {
+                        let id = (i - 400) * stride + suffix;
+                        m[id] += i;
+                        assert(!has(alias, id - 1) && !has(alias, id + 1), "low bits");
+                        assert(get_or(m, id, -1) == i * (j + 2), "aligned sum");
+                    }
+                }
+                let key = stride + suffix;
+                assert(!map_remove(alias, key - 1), "unaligned miss");
+                assert(map_remove(alias, key) && !has(m, key), "aligned removal");
+                m[key] = get_or(m, key, 2) + 3;
+                let next = key + 1;
+                m[next] = get_or(m, next, 6) + 1;
+                var n = 0;
+                for k, v in alias {
+                    if n < 849 {
+                        let i = if n < 401 { n } else { n + 1 };
+                        assert(k == (i - 400) * stride + suffix && v == 3 * i, "restored");
+                    } else if n == 849 { assert(k == key && v == 5, "reinserted"); }
+                    else { assert(k == next && v == 7, "unaligned"); }
+                    assert(m[k] == v, "reachable");
+                    n += 1;
+                }
+                assert(n == 851, "size");
+            }
+            func main() {
+                var step = 1;
+                for bits in 1..33 {
+                    step *= 2;
+                    let factor = if bits == 32 { 1500001 } else { 3000001 };
+                    exercise(step * factor, step - 1);
+                }
+                print(32);
+            }
+        '''
+        self.check([self.build(source, stress=True)], b'32\n')
+
+    def test_different_windows_can_share_the_old_fingerprint(self):
+        # The low word of b xor the folded high word equals a. In the
+        # temporary 32-bit window both are distinct and fit at once.
+        source = '''
+            func main() {
+                var m: Map<Int, Int> = {};
+                reserve(m, 1024);
+                for i in 0..700 {
+                    let k = 4294966896 + i;
+                    m[k] = get_or(m, k, 3) + i;
+                }
+                let a = 4294967295;
+                let b = 5935498830;
+                m[b] = get_or(m, b, 0) + 11;
+                assert(m[a] == 402 && m[b] == 11, "projected keys");
+                reserve(m, 4096);
+                assert(m[a] == 402 && m[b] == 11, "restored keys");
+                assert(map_remove(m, a) && !has(m, a) && m[b] == 11, "independent removal");
+                var seen = 0;
+                for k, v in m {
+                    assert(m[k] == v, "reachable key");
+                    seen += 1;
+                }
+                print(seen);
+            }
+        '''
+        self.check([self.build(source, stress=True)], b'700\n')
+
     def test_insertion_limit_does_not_wrap_live_iteration_fences(self):
         source = '''
             func main() {

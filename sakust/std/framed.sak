@@ -29,6 +29,9 @@ struct Progress {
     max_request: Int;
     queue: std.outbox.Outbox;
     max_reply: Int;
+    // Admit the next request only if its largest reply will still fit.
+    read_byte_limit: Int;
+    read_part_limit: Int;
     data: Bytes;
     offset: Int;
     partial: Bool;
@@ -93,6 +96,7 @@ func attach(socket: std.tcp.Stream, limits: Limits, now: Int) -> Peer {
     let q = std.outbox.start(limits.queued_parts, limits.queued_bytes);
     let p = Progress {
         stream: socket, max_request: limits.request_bytes, queue: q, max_reply: limits.reply_bytes,
+        read_byte_limit: limits.queued_bytes - limits.reply_bytes - 4, read_part_limit: limits.queued_parts - 2,
         data: encode_utf8(""), offset: 0, partial: false, last_io: now, draining: false,
         closed: false, blocked: false, retry_at: 0,
         packed: Packed { small: [], begin: 0, end: 0, parts: 0, queued: 0 }, error: ""
@@ -109,6 +113,10 @@ pub func pending(peer: Peer) -> Int {
     return (p.end - p.begin) + p.queued;
 }
 
+func can_read(state: Array<Progress>) -> Bool {
+    return state[0].packed.parts <= state[0].read_part_limit && state[0].packed.end - state[0].packed.begin <= state[0].read_byte_limit - state[0].packed.queued;
+}
+
 func capacity(q: std.outbox.Outbox, p: Packed, size: Int) -> Bool {
     return p.parts <= q.max_items - 2 && size + 4 <= q.max_bytes - (p.end - p.begin) - p.queued;
 }
@@ -123,7 +131,7 @@ pub func send_prefixed(peer: Peer, prefix: Bytes, body: Bytes) -> Bool {
         return false;
     }
     let size = len(prefix) + len(body);
-    if state[0].packed.parts > state[0].queue.max_items - 2 {
+    if state[0].packed.parts > state[0].read_part_limit {
         return false;
     }
     // small is never larger than the byte budget. A successful append to
@@ -226,7 +234,7 @@ pub func next(peer: Peer) -> Message {
     var state = peer.progress;
     let data = state[0].data;
     let offset = state[0].offset;
-    if state[0].draining || state[0].partial || offset == len(data) || !capacity(state[0].queue, state[0].packed, state[0].max_reply) {
+    if state[0].draining || state[0].partial || offset == len(data) || !can_read(state) {
         return Message { ready: false, value: encode_utf8(""), error: state[0].error };
     }
     // No cursor or limit can be supplied by a caller here. Keep a partial
@@ -372,7 +380,7 @@ pub func poll_into(server: Server, output: Array<Peer>, timeout_ms: Int) -> Poll
             continue;
         }
         delay = min(delay, pool.limits.idle_ms - (now - p.last_io));
-        let room = !p.draining && capacity(p.queue, p.packed, p.max_reply);
+        let room = !p.draining && can_read(state);
         let reading = room && (p.partial || len(p.data) == 0);
         if room && !reading {
             delay = 0;
@@ -455,7 +463,7 @@ pub func poll_into(server: Server, output: Array<Peer>, timeout_ms: Int) -> Poll
             result = retire(peers, i, false, result);
             continue;
         }
-        if !progress.draining && !progress.partial && progress.offset < len(progress.data) && capacity(progress.queue, progress.packed, progress.max_reply) {
+        if !progress.draining && !progress.partial && progress.offset < len(progress.data) && can_read(peer.progress) {
             push(available, peer);
         }
         i = i + 1;

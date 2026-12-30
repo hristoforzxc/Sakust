@@ -118,6 +118,38 @@ class ReportBundleTests(unittest.TestCase):
                 with self.subTest(edit=edit), self.assertRaises(ValueError):
                     report._unpack(report.COLUMNS + json.dumps([files, columns]).encode())
 
+    def test_counter_planes_keep_integer_precision_and_column_types(self):
+        columns = dict(zeros=[0] * 400, cpu_ns=[i * 15625000 for i in range(400)],
+                       wide=[0, 1, 255, (1 << 64) - 1] * 100, signed=[-1, 0, 1] * 101,
+                       flags=[True, False] * 200, optional=[None, 1] * 200,
+                       arbitrary=[1 << 70] * 400, short=[10, 20])
+        files = {'test': 'utf8\nТест\r\n'}
+        blob = report._planes(files, columns)
+        self.assertEqual(report._read_planes(blob), (files, columns))
+        head, body = blob[len(report.PLANES):].split(b'\n', 1)
+        _, rest, layout = json.loads(head)
+        self.assertEqual(set(rest), {'signed', 'flags', 'optional', 'arbitrary', 'short'})
+        self.assertEqual(layout['cpu_ns'], [400, 2, 15625000])
+        self.assertEqual(layout['wide'], [400, 8, 1])
+        for bad in (blob[:-1], blob + b'\x00', report.PLANES + head):
+            with self.assertRaises(ValueError):
+                report._unpack(bad)
+        for value in ([0, 1, 1], [400, 1, False], [400, 9, 1], [400, 1, 1 << 64], [10**9, 8, 2]):
+            layout['zeros'] = value
+            changed = json.dumps([files, rest, layout]).encode()
+            with self.assertRaises(ValueError):
+                report._unpack(report.PLANES + changed + b'\n' + body)
+
+    def test_megabyte_bundle_round_trip(self):
+        samples = [dict(wall_ns=i * 1001, cpu_ns=0, slot=i % 9, rss=None,
+                        timings_sha256=sha256(str(i).encode()).hexdigest()) for i in range(6000)]
+        data = dict(cases={'loop': dict(results={'A': dict(samples=samples)})})
+        files = {'a.json': report._pretty(data), 'b.json': '{"cases":{}}\r\n'}
+        raw = json.dumps(files, separators=(',', ':')).encode()
+        packed = report._pack(raw)
+        self.assertTrue(packed.startswith(report.PLANES))
+        self.assertEqual(report._unpack(lzma.decompress(lzma.compress(packed))), raw)
+
     def test_network_and_binary_streams_have_distinct_report_labels(self):
         self.assertEqual(report.SUITES[-4:], ('roundtrip', 'filter', 'query', 'presence'))
         for name, detail in [('filter', 'every output byte'), ('query', 'weighted sum'),

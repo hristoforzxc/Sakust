@@ -11,7 +11,7 @@ import threading
 import time
 import unittest
 
-from sakust.compiler import compile_source_file
+from sakust.compiler import build_executable, compile_source_file
 from sakust.errors import CompileError
 from test_framed import connect, frame
 from test_tcp import line, process, recv_exact
@@ -151,6 +151,12 @@ class ChannelTests(unittest.TestCase):
         with process(self.stress if stress else self.normal, mode, str(ms), str(limit), str(n), str(workers)) as child:
             yield int(line(child))
             self.assertEqual(int(line(child)), count)
+
+    def test_receipts_example(self):
+        source = Path(__file__).resolve().parents[1] / 'examples/receipts.sak'
+        exe = build_executable(compile_source_file(source), self.normal.with_name('receipts.exe'), 'native')
+        with process(exe) as child:
+            self.assertEqual([line(child), line(child)], [b'1 5', b'2 8'])
 
     def test_header_payload_empty_and_mixed_batch(self):
         rng = random.Random(91)
