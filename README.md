@@ -54,6 +54,9 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 * Launch [Беседы](examples/inbox/README.md), a local message archive with a web UI, search, SQLite storage and transactional imports from [Telegram Desktop JSON](examples/inbox/telegram-example.json) or JSON Lines. Run `python -m sakust run examples/inbox -- local.sqlite` and open the printed loopback URL.
 * Move a search operation into a [native library](examples/chat_search/README.md). Run `python -m sakust lib examples/chat_search --export first --export recent --python --rust --java` to generate a C/C++ header, a shared library and bindings for Python, Rust and Java (64-bit JDK 22+).
 * [Search messages in your browser](https://hristoforzxc.github.io/Sakust/demos/search.html) or [use the same code in Node.js](examples/web_search/README.md). With Zig 0.14.1, run `python -m sakust lib examples/web_search/search.sak --js --export search --export search_block` and then `node examples/web_search/demo.mjs`. The compiler generates a WebAssembly module, a JavaScript loader and TypeScript declarations. Run `python examples/web_search/standalone.py` to build one HTML file that works offline.
+* Run a [local TCP relay with SQLite](examples/chat_sync/README.md#локальный-tcp-сервер-с-sqlite). Two clients exchange text, binary attachments and read receipts. The server checks duplicate deliveries and rolls back a whole batch on a gap or conflict. Build it with `python -m sakust build examples/chat_sync/relay.sak` and run `python -u examples/chat_sync/relay_client.py`. Use trusted loopback clients only. The example has no authentication or TLS.
+* Handle [TCP streams](docs/reference.ru.md#stdtcp) with deadlines, gather writes, reusable buffers and readiness notifications. Try `python -m sakust run examples/tcp_frame.sak` for a loopback round trip that prints `000aff`. Use [parallel_accept](docs/reference.ru.md#parallel_accept) for isolated workers or [std.framed](sakust/std/framed.sak) for a single event loop with bounded reply queues.
+* [Track connected clients](examples/presence.sak) in an ordered map with `reserve`, `map_remove` and `clear`. Update a nested field directly, as in `clients[id].unread = 0;`. [Filter binary data](examples/byte_filter.sak) or [count and test bytes](examples/byte_query.sak) without retaining intermediate arrays when the compiler can prove that the steps are safe to combine.
 * [Synchronize chat counters](examples/chat_sync/README.md) in a native SQLite host or in [your browser](https://hristoforzxc.github.io/Sakust/demos/sync.html). The same Sakust library handles retries, detects missing events and returns a new snapshot only on success. For repeated updates, start a [local worker](examples/chat_sync/worker.sak) and drive it with the [Python client](examples/chat_sync/live.py). It keeps the state between requests and rolls back a rejected batch.
 * Keep a [chat session in the application process](examples/chat_sync/README.md#сессия-внутри-приложения). Use `lib --handle Session` to update a live index with new events, read one counter and checkpoint only when needed. Run the same library from [Python](examples/chat_sync/direct.py) and [JavaScript](examples/chat_sync/direct.mjs).
 * Read [binary delivery events](examples/chat_events.sak) with `for event in std.binary.records(data, 16)`. The loop checks the frame size and reads unaligned fields without allocating a list of records. Two `U32` fields store the sequence and unread count in eight bytes per chat. The example widens the count before processing retries, then checks the selected value before storing it.
@@ -1652,8 +1655,9 @@ Invalid input produces no report. [Measured results](benchmarks/README.md#stock-
 ## Current limits
 
 The catalog supports exact versions and local publication. It has no account
-service, automatic upgrades or version-range solver. There is no general socket
-API, GUI toolkit or direct machine-code backend.
+service, automatic upgrades or version-range solver. Native TCP streams are
+available on Windows and Linux. UDP, a GUI toolkit and a direct machine-code
+backend are outside the current release.
 WASI targets Preview 1 command-line hosts; the runtime does not expose a browser DOM.
 
 ## Examples

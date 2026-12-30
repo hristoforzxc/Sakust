@@ -2551,7 +2551,8 @@ class CEmitter:
             else:
                 self.needs_byte_class = True
                 bits = self._byte_table(filter_set(keep))
-                value = f'sk_class_scan({data}, (size_t){end}, {bits}, {str(not count).lower()})'
+                matches = self._byte_table(keep)
+                value = f'sk_class_scan({data}, (size_t){end}, {bits}, {matches}, {str(not count).lower()})'
         if count:
             return value
         op = '==' if call.name == 'array_all' else '!='

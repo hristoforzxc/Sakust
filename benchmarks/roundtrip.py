@@ -1,7 +1,7 @@
 """Measure binary TCP round trips, validating every status byte, ID and payload."""
 
 from argparse import ArgumentParser
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from functools import cache
 from hashlib import sha256
@@ -160,7 +160,53 @@ def transcript(folder, case):
     return audit
 
 
-def trial(server, client, case, *, capture=False):
+def cpu_pair():
+    """Prefer two physical cores on one package for single-peer Linux tests."""
+    if sys.platform != 'linux' or not hasattr(os, 'sched_setaffinity'):
+        return None
+    try:
+        cores = {}
+        for cpu in sorted(os.sched_getaffinity(0)):
+            root = Path(f'/sys/devices/system/cpu/cpu{cpu}/topology')
+            package = int((root / 'physical_package_id').read_text())
+            core = int((root / 'core_id').read_text())
+            if package < 0 or core < 0:
+                continue
+            first = cores.setdefault(package, [cpu, package, core])
+            if core != first[2]:
+                return dict(server=first, client=[cpu, package, core])
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def check_pair(pair, system):
+    if pair is None:
+        return
+    require(system == 'linux' and isinstance(pair, dict) and set(pair) == {'server', 'client'} and
+            all(type(row) is list and len(row) == 3 and all(type(n) is int and n >= 0 for n in row)
+                for row in pair.values()), 'CPU placement')
+    server, client = pair['server'], pair['client']
+    require(server[0] != client[0] and server[1] == client[1] and server[2] != client[2], 'distinct physical cores')
+
+
+@contextmanager
+def inherit_cpu(pair, role):
+    """The child inherits this mask at spawn. Restore the caller on every exit."""
+    if pair is None:
+        yield
+        return
+    previous = os.sched_getaffinity(0)
+    target = {pair[role][0]}
+    try:
+        os.sched_setaffinity(0, target)
+        require(os.sched_getaffinity(0) == target, 'could not set CPU placement')
+        yield
+    finally:
+        os.sched_setaffinity(0, previous)
+
+
+def trial(server, client, case, *, capture=False, pair=None):
     result = []
 
     def interact(child):
@@ -168,7 +214,8 @@ def trial(server, client, case, *, capture=False):
         command = [client, str(port), *map(str, case)]
         if capture:
             command.append('--capture')
-        proc = subprocess.run(command, cwd=folder, capture_output=True, timeout=45)
+        with inherit_cpu(pair, 'client'):
+            proc = subprocess.run(command, cwd=folder, capture_output=True, timeout=45)
         require(proc.returncode == 0 and not proc.stderr, ('load generator', server.name, proc.stderr[:300]))
         result.append(proc.stdout)
 
@@ -177,8 +224,9 @@ def trial(server, client, case, *, capture=False):
         path = folder / 'stdout'
         with path.open('wb') as writer, path.open('rb') as reader:
             try:
-                counters, status = process_sample.run([server, str(case[0])], writer, err,
-                                                      15, subprocess.DEVNULL, interact=interact)
+                with inherit_cpu(pair, 'server'):
+                    counters, status = process_sample.run([server, str(case[0])], writer, err,
+                                                          15, subprocess.DEVNULL, interact=interact)
             except BaseException:
                 err.seek(0)
                 print('failed server', server.name, err.read(512), file=sys.stderr)
@@ -335,6 +383,8 @@ def verify_samples(report, raw=None):
     runs = 2 * len(names) * report['cycles']
     require(positive(report['runs']) and report['runs'] == runs and report['order'] == schedule(names, runs)
             and report['warmups'] == schedule(names, 2), 'launch order')
+    require('single_peer_cpus' in report, 'missing CPU placement')
+    check_pair(report['single_peer_cpus'], system)
     require(list(report['cases']) == list(CASES), 'case list')
     for key, case in CASES.items():
         group = report['cases'][key]
@@ -398,7 +448,8 @@ def measure(folder, args):
     names = list(servers)
     runs = 2 * args.cycles * len(names)
     order, warmups = schedule(names, runs), schedule(names, 2)
-    report = dict(schema='roundtrip/1', system=sys.platform, platform=platform.platform(), machine=platform.machine(),
+    pair = cpu_pair()
+    report = dict(single_peer_cpus=pair, schema='roundtrip/1', system=sys.platform, platform=platform.platform(), machine=platform.machine(),
                   python=platform.python_version(), cpu=cpu_name(), logical_cpus=os.cpu_count(),
                   generated_at_utc=datetime.now(timezone.utc).isoformat(), sources=sources(),
                   builds=builds, client=client_build, cycles=args.cycles, runs=runs, order=order, warmups=warmups, cases={})
@@ -411,7 +462,8 @@ def measure(folder, args):
                     # Capture only the first warmup. Every timed batch still
                     # undergoes a full byte comparison in the native client.
                     capture = i == -len(warmups)
-                    sample, data, audit = trial(servers[name], client, case, capture=capture)
+                    sample, data, audit = trial(servers[name], client, case, capture=capture,
+                                                pair=pair if case[0] == 1 else None)
                     if capture:
                         results[name]['audit'] = audit
                     if i >= 0:

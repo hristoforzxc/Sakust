@@ -27,6 +27,12 @@ def rows(data):
         yield ''
         yield 'Loopback TCP, from the client barrier to completion. Handshakes and startup are outside the timer.'
         yield 'The first warmup captures both directions. The client compares every reply in every run.'
+        pair = data.get('single_peer_cpus')
+        if pair:
+            yield (f"Single peer on separate cores. Server CPU {pair['server'][0]}, client CPU {pair['client'][0]}. "
+                   'Multiple peers use the OS scheduler.')
+        else:
+            yield 'The OS schedules the server and clients without explicit CPU placement.'
         yield 'Active time and batch percentiles exclude the delayed reader. Process counters cover only the server.'
         yield ''
         yield '| Case | Server | Active ms | Batch p50 us | Batch p95 us | Batch p99 us | Frames/s |'

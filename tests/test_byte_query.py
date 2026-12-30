@@ -146,6 +146,78 @@ class ByteQueryTests(unittest.TestCase):
         out = subprocess.check_output([NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', wasm], input=DATA, timeout=45)
         self.assertTrue(out == expected(DATA))
 
+    def test_match_at_vector_boundaries_and_partial_tails(self):
+        path = self.root / 'boundaries.sak'
+        path.write_text('''
+            func run(data: Bytes) {
+                print(array_any(byte_array(data), x => x == 255));
+                print(array_all(byte_array(data), x => x != 255));
+                print(len(array_filter(byte_array(data), x => x == 0 || x == 128 || x == 255)));
+                print(array_any(byte_array(data), x => x == 0 || x == 128 || x == 255));
+            }
+            func main() {
+                var a: Array<U8> = array_filled(1057, 11);
+                for start in [0, 1, 15, 31] {
+                    for n in [0, 1, 31, 32, 127, 128, 255, 256, 257, 383, 384, 385, 1025] {
+                        for i in [-1, 0, 31, 32, 63, 64, 95, 96, 127, 128, 191, 223, 255, 256, n - 1, n] {
+                            a[start + n] = 255;
+                            if i >= 0 && i < n { a[start + i] = 255; }
+                            run(slice(bytes_from(a), start, start + n));
+                            if i >= 0 && i < n { a[start + i] = 11; }
+                            a[start + n] = 11;
+                        }
+                    }
+                }
+            }
+        ''', 'ascii')
+        want = bytearray()
+        for _ in range(4):
+            for n in (0, 1, 31, 32, 127, 128, 255, 256, 257, 383, 384, 385, 1025):
+                for i in (-1, 0, 31, 32, 63, 64, 95, 96, 127, 128, 191, 223, 255, 256, n - 1, n):
+                    want.extend(b'true\nfalse\n1\ntrue\n' if 0 <= i < n else b'false\ntrue\n0\nfalse\n')
+        program = compile_source_file(path)
+        code = program.emit_c()
+        self.assertIn('sk_equal_wide(', code)
+        self.assertIn('sk_class_scan(', code)
+        for mode in ('default', 'SK_NO_AVX2', 'SK_FOLD_SCALAR'):
+            unit = self.root / ('edge-' + mode + '.c')
+            flags = '' if mode == 'default' else f'#define {mode} 1\n'
+            unit.write_text(flags + code, 'ascii')
+            exe = unit.with_suffix('.exe')
+            program.link(unit, exe, 'native', ())
+            self.assertEqual(subprocess.check_output([exe], timeout=30), want, mode)
+
+    def test_ascii_counts_at_lane_overflow_and_unaligned_tails(self):
+        sizes = [31, 32, 33, 63, 64, 65, 8128, 8159, 8160, 8161, 8192, 8193,
+                 16319, 16320, 16321, 16384, 65535, 65536, 65537]
+        path = self.root / 'counters.sak'
+        path.write_text('''
+            func main() {
+                let input = try_read_stdin_bytes();
+                assert(input.ok, input.error);
+                for start in [0, 1, 15, 31] {
+                    for n in SIZES {
+                        let data = slice(input.value, start, start + n);
+                        print(len(array_filter(byte_array(data), x => x == 0 || x == 65 || x == 127)));
+                        print(len(array_filter(byte_array(data), x => x == 0 || x == 65 || x == 255)));
+                    }
+                }
+            }
+        '''.replace('SIZES', str(sizes)), 'ascii')
+        program = compile_source_file(path)
+        code = program.emit_c()
+        self.assertIn('sk_class_scan(', code)
+        exe = build_executable(program, self.root / 'counters.exe', 'native')
+        for data in (bytes(range(256)) * 257, b'A' * 65568, b'\x80' * 65568, b'\xff' * 65568):
+            expected = []
+            for start in (0, 1, 15, 31):
+                for n in sizes:
+                    chunk = data[start:start + n]
+                    for last in (127, 255):
+                        expected.append(chunk.count(0) + chunk.count(65) + chunk.count(last))
+            want = ''.join(f'{n}\n' for n in expected).encode()
+            self.assertEqual(subprocess.check_output([exe], input=data, timeout=30), want)
+
     def test_recursive_and_large_helpers_keep_checked_calls(self):
         path = self.root / 'bounded.sak'
         layers = ['func step0(x: U8) -> Bool { return x == 0; }']

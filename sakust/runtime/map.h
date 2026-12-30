@@ -9,6 +9,10 @@ typedef struct {
     sk_header header;
     sk_key_kind kind;
     unsigned shift; // Select log2(capacity) high bits of a 32-bit product.
+    uint32_t fold, factor;
+    bool direct;
+    size_t sample; // Next row count at which to try collision-free indexing.
+    size_t ready;  // Upper bound on rows for the allocation-free append path.
     sk_array *keys;
     sk_array *values;
     // Only string keys need a scan to hash. Cache their hashes in insertion order.
@@ -33,18 +37,16 @@ static inline uint64_t sk_hash_byte(uint64_t hash, char byte) {
     return (hash ^ (unsigned char)byte) * UINT64_C(1099511628211);
 }
 
-// A permutation of 32-bit keys lets a 64-bit bucket identify a hit
-// and recover the home slot without fetching a second cache line.
-SK_INLINE uint32_t sk_hash_u32(uint32_t x) {
-    return x * UINT32_C(0x9e3779b1);
-}
+// Store the entire 32-bit key in the high half of a tagged bucket.
+// The home function can then change without changing the key tag.
+#define SK_MAP_FACTOR UINT32_C(0x9e3779b1)
 
 static uint64_t sk_key_hash(sk_key_kind kind, const void *key) {
     if (kind == SK_KEY_BOOL) return *(const bool *)key;
     if (kind != SK_KEY_STRING) {
         uint64_t x;
         if (kind == SK_KEY_INT) x = (uint64_t)*(const int64_t *)key;
-        else if (kind == SK_KEY_32) return sk_hash_u32(*(const uint32_t *)key);
+        else if (kind == SK_KEY_32) return *(const uint32_t *)key;
         else if (kind == SK_KEY_16) x = *(const uint16_t *)key;
         else x = *(const uint8_t *)key;
         x = (x ^ (x >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
@@ -86,10 +88,11 @@ SK_INLINE size_t sk_map_entry(const sk_map *map, size_t row, uint64_t hash) {
 #endif
 }
 
-// Select the high bits of the product for this power-of-two capacity.
-// Equal low bits (timestamps and aligned IDs) do not imply equal slots.
+// Start with the high bits of a multiplicative hash. In direct mode,
+// multiplying by 2^shift selects the low bits instead, after an optional
+// XOR fold. In both modes compare the complete tag, including key zero.
 SK_INLINE size_t sk_map_home32(const sk_map *map, uint32_t hash) {
-    return hash >> map->shift;
+    return ((hash ^ ((hash >> 16) & map->fold)) * map->factor) >> map->shift;
 }
 
 SK_INLINE size_t sk_map_home(const sk_map *map, uint64_t hash) {
@@ -100,9 +103,17 @@ SK_INLINE size_t sk_map_home(const sk_map *map, uint64_t hash) {
 
 SK_INLINE size_t sk_map_slot32(const sk_map *map, uint32_t hash) {
     size_t mask = map->capacity - 1, slot = sk_map_home32(map, hash);
-    while (map->buckets[slot] && ((uint64_t)map->buckets[slot] >> 32) != hash)
+    while (map->buckets[slot] && ((uint64_t)map->buckets[slot] >> 32) != hash) {
+        // A different tag in a direct slot proves absence. No probing
+        // or table mutation is necessary until an insertion actually occurs.
+        if (map->direct) return SIZE_MAX;
         slot = (slot + 1) & mask;
+    }
     return slot;
+}
+
+SK_INLINE size_t sk_map_resident(const sk_map *map, size_t slot) {
+    return slot == SIZE_MAX ? 0 : map->buckets[slot];
 }
 
 static size_t sk_map_slot(const sk_map *map, const void *key, uint64_t hash) {
@@ -213,7 +224,7 @@ SK_INLINE void sk_map_relocate(sk_map *map, size_t to, size_t from, bool narrow)
     if (narrow) {
         uint32_t *keys = (uint32_t *)map->keys->data;
         unsigned char *values = map->values->data;
-        uint32_t hash = sk_hash_u32(keys[from]);
+        uint32_t hash = keys[from];
         size_t slot = sk_map_slot32(map, hash);
         map->buckets[slot] = sk_map_entry(map, to, hash);
         keys[to] = keys[from];
@@ -335,20 +346,23 @@ static void sk_map_track_holes(sk_map *map) {
 }
 
 SK_INLINE bool sk_map_erase(sk_map *map, size_t slot, bool tagged) {
-    if (!map->buckets[slot]) return false;
+    if (!sk_map_resident(map, slot)) return false;
     size_t at = sk_map_row(map, map->buckets[slot]);
     size_t n = map->keys->length;
     if (!map->order && at != map->removed) sk_map_track_holes(map);
-    // A probe must reach every remaining entry before meeting a hole.
-    // Shift only entries whose original probe sequence crossed this slot.
-    size_t mask = map->capacity - 1;
-    for (size_t j = (slot + 1) & mask; map->buckets[j]; j = (j + 1) & mask) {
-        size_t entry = map->buckets[j];
-        uint64_t hash = tagged ? (uint64_t)entry >> 32 : sk_map_hash_at(map, sk_map_row(map, entry));
-        size_t home = tagged ? sk_map_home32(map, (uint32_t)hash) : sk_map_home(map, hash);
-        if (((slot - home) & mask) < ((j - home) & mask)) {
-            map->buckets[slot] = map->buckets[j];
-            slot = j;
+    // Direct tables never have displaced entries to repair.
+    if (!map->direct) {
+        // A probe must reach every remaining entry before meeting a hole.
+        // Shift only entries whose original probe sequence crossed this slot.
+        size_t mask = map->capacity - 1;
+        for (size_t j = (slot + 1) & mask; map->buckets[j]; j = (j + 1) & mask) {
+            size_t entry = map->buckets[j];
+            uint64_t hash = tagged ? (uint64_t)entry >> 32 : sk_map_hash_at(map, sk_map_row(map, entry));
+            size_t home = tagged ? sk_map_home32(map, (uint32_t)hash) : sk_map_home(map, hash);
+            if (((slot - home) & mask) < ((j - home) & mask)) {
+                map->buckets[slot] = map->buckets[j];
+                slot = j;
+            }
         }
     }
     map->buckets[slot] = 0;
@@ -371,10 +385,59 @@ static bool sk_map_remove(sk_map *map, const void *key) {
 
 SK_INLINE bool sk_map_remove32(sk_map *map, const void *key) {
     if (!sk_map_tagged(map)) return sk_map_remove(map, key);
-    size_t slot = sk_map_slot32(map, sk_hash_u32(*(const uint32_t *)key));
+    size_t slot = sk_map_slot32(map, *(const uint32_t *)key);
     return sk_map_erase(map, slot, true);
 }
 #endif
+
+static void sk_map_reindex(sk_map *map) {
+    size_t mask = map->capacity - 1;
+    for (size_t i = 0; i < map->keys->length; ++i) {
+#ifdef SK_MAP_EDITS
+        if (sk_map_deleted(map, i)) continue;
+#endif
+        uint64_t hash = sk_map_hash_at(map, i);
+        size_t slot = sk_map_home(map, hash);
+        while (map->buckets[slot]) slot = (slot + 1) & mask;
+        map->buckets[slot] = sk_map_entry(map, i, hash);
+    }
+}
+
+static void sk_map_fallback(sk_map *map) {
+    map->direct = false;
+    map->factor = SK_MAP_FACTOR;
+    map->fold = 0;
+    memset(map->buckets, 0, map->capacity * sizeof(*map->buckets));
+    sk_map_reindex(map);
+}
+
+// Try all live keys, never just a prefix. Changing buckets leaves row
+// numbers, insertion order and any active iterators intact. A partial
+// result is discarded by the next placement or the fallback rebuild.
+static bool sk_map_place(sk_map *map, uint32_t fold) {
+    map->fold = fold;
+    memset(map->buckets, 0, map->capacity * sizeof(*map->buckets));
+    for (size_t i = 0; i < map->keys->length; ++i) {
+#ifdef SK_MAP_EDITS
+        if (sk_map_deleted(map, i)) continue;
+#endif
+        uint32_t key = ((const uint32_t *)map->keys->data)[i];
+        size_t slot = sk_map_home32(map, key);
+        if (map->buckets[slot]) return false;
+        map->buckets[slot] = sk_map_entry(map, i, key);
+    }
+    return true;
+}
+
+// At most two attempts and one return to probing per table size. Delay
+// the attempts after a large reserve so clearing the buckets takes work
+// proportional to the number of rows already inserted.
+static void sk_map_choose(sk_map *map) {
+    map->sample = SIZE_MAX;
+    map->direct = true;
+    map->factor = UINT32_C(1) << map->shift;
+    if (!sk_map_place(map, 0) && !sk_map_place(map, UINT32_MAX)) sk_map_fallback(map);
+}
 
 static void sk_map_resize(sk_map *map, size_t capacity) {
     size_t old_capacity = map->capacity;
@@ -393,16 +456,28 @@ static void sk_map_resize(sk_map *map, size_t capacity) {
     if (!map->buckets) sk_runtime_error("out of memory");
     sk_backing(&map->header, old_capacity * sizeof(*map->buckets), capacity * sizeof(*map->buckets));
     sk_leaf_resize(old_capacity * sizeof(*map->buckets), capacity * sizeof(*map->buckets));
-    size_t mask = capacity - 1;
-    for (size_t i = 0; i < map->keys->length; ++i) {
+    map->direct = false;
+    map->factor = SK_MAP_FACTOR;
+    map->fold = 0;
+    map->sample = SIZE_MAX;
+    if (sk_map_tagged(map) && capacity >= 2048)
+        map->sample = capacity / 16 > 512 ? capacity / 16 : 512;
+    if (map->keys->length >= map->sample) sk_map_choose(map);
+    else sk_map_reindex(map);
+}
+
+// Recompute after any reserve or slow insertion. Compaction and clear
+// cannot shrink the columns. A newly created deletion bitmap or stamp
+// array always covers the entire key capacity.
+static void sk_map_room(sk_map *map) {
+    size_t room = map->capacity - map->capacity / 4;
+    if (room > map->keys->capacity) room = map->keys->capacity;
+    if (room > map->values->capacity) room = map->values->capacity;
+    if (room > map->sample) room = map->sample;
 #ifdef SK_MAP_EDITS
-        if (sk_map_deleted(map, i)) continue;
+    if (map->order && room > map->order_capacity) room = map->order_capacity;
 #endif
-        uint64_t hash = sk_map_hash_at(map, i);
-        size_t slot = sk_map_home(map, hash);
-        while (map->buckets[slot]) slot = (slot + 1) & mask;
-        map->buckets[slot] = sk_map_entry(map, i, hash);
-    }
+    map->ready = room;
 }
 
 static void sk_map_reserve(sk_map *map, int64_t requested) {
@@ -420,6 +495,7 @@ static void sk_map_reserve(sk_map *map, int64_t requested) {
 #ifdef SK_MAP_EDITS
     if (map->order && (size_t)requested > map->order_capacity) sk_map_grow_order(map, (size_t)requested);
 #endif
+    sk_map_room(map);
 }
 
 static sk_map *sk_map_make(sk_key_kind kind, size_t value_size, sk_trace trace) {
@@ -454,6 +530,16 @@ static void sk_map_insert(sk_map *map, const void *key, uint64_t hash, size_t sl
         sk_map_resize(map, map->capacity * 2);
         slot = sk_map_slot(map, key, hash);
     }
+    if (map->keys->length >= map->sample) {
+        sk_map_choose(map);
+        slot = sk_map_slot32(map, (uint32_t)hash);
+    }
+    if (slot == SIZE_MAX) {
+        // The first conflict invalidates direct placement. Rebuild before
+        // appending so the new key participates exactly once.
+        sk_map_fallback(map);
+        slot = sk_map_slot32(map, (uint32_t)hash);
+    }
     // Never allocate rows that cannot fit before the next rehash. This
     // matters when a reserved table fills with live and deleted entries.
     size_t limit = map->capacity - map->capacity / 4;
@@ -475,12 +561,13 @@ static void sk_map_insert(sk_map *map, const void *key, uint64_t hash, size_t sl
     sk_array_push(map->values, value, size);
     if (map->hashes) sk_array_push(map->hashes, &hash, sizeof(hash));
     map->buckets[slot] = sk_map_entry(map, map->keys->length - 1, hash);
+    sk_map_room(map);
 }
 
 static void sk_map_set(sk_map *map, const void *key, const void *value, size_t size) {
     uint64_t hash = sk_key_hash(map->kind, key);
     size_t slot = sk_map_slot(map, key, hash);
-    size_t entry = map->buckets[slot];
+    size_t entry = sk_map_resident(map, slot);
     if (entry) sk_array_set(map->values, (int64_t)sk_map_row(map, entry), value, size);
     else sk_map_insert(map, key, hash, slot, value, size);
 }
@@ -488,7 +575,7 @@ static void sk_map_set(sk_map *map, const void *key, const void *value, size_t s
 static inline void sk_map_add_hashed(sk_map *map, const void *key, uint64_t hash,
                                      int64_t fallback, int64_t amount) {
     size_t slot = sk_map_slot(map, key, hash);
-    size_t entry = map->buckets[slot];
+    size_t entry = sk_map_resident(map, slot);
     if (entry) {
         int64_t *value = (int64_t *)map->values->data + sk_map_row(map, entry);
         *value = sk_add(*value, amount);
@@ -504,9 +591,9 @@ static void sk_map_add_int(sk_map *map, const void *key, int64_t fallback, int64
 
 SK_INLINE void sk_map_add32(sk_map *map, const void *key, int64_t fallback, int64_t amount) {
     if (!sk_map_tagged(map)) { sk_map_add_int(map, key, fallback, amount); return; }
-    uint32_t hash = sk_hash_u32(*(const uint32_t *)key);
+    uint32_t hash = *(const uint32_t *)key;
     size_t slot = sk_map_slot32(map, hash);
-    size_t entry = map->buckets[slot];
+    size_t entry = sk_map_resident(map, slot);
     if (entry) {
         int64_t *value = (int64_t *)map->values->data + sk_map_row(map, entry);
         *value = sk_add(*value, amount);
@@ -514,9 +601,9 @@ SK_INLINE void sk_map_add32(sk_map *map, const void *key, int64_t fallback, int6
     }
     int64_t total = sk_add(fallback, amount);
     size_t n = map->keys->length;
-    if (n >= map->keys->capacity || n >= map->values->capacity || n >= map->capacity - map->capacity / 4
+    if (n >= map->ready || slot == SIZE_MAX
 #ifdef SK_MAP_EDITS
-        || map->issued == (UINT64_MAX >> 1) || (map->order && n >= map->order_capacity)
+        || map->issued == (UINT64_MAX >> 1)
 #endif
     ) {
         sk_map_insert(map, key, hash, slot, &total, sizeof(total));
@@ -547,14 +634,16 @@ static void sk_map_add_words(sk_map *map, sk_string text, int64_t fallback, int6
 
 // A missing key leaves the caller's fallback untouched.
 static bool sk_map_lookup(const sk_map *map, const void *key, void *result, size_t size) {
-    size_t entry = map->buckets[sk_map_slot(map, key, sk_key_hash(map->kind, key))];
+    size_t slot = sk_map_slot(map, key, sk_key_hash(map->kind, key));
+    size_t entry = sk_map_resident(map, slot);
     if (!entry) return false;
     if (result) sk_array_get(map->values, (int64_t)sk_map_row(map, entry), result, size);
     return true;
 }
 
 static size_t sk_map_index(const sk_map *map, const void *key) {
-    size_t entry = map->buckets[sk_map_slot(map, key, sk_key_hash(map->kind, key))];
+    size_t slot = sk_map_slot(map, key, sk_key_hash(map->kind, key));
+    size_t entry = sk_map_resident(map, slot);
     if (!entry) sk_runtime_error("Map key not found");
     return sk_map_row(map, entry);
 }

@@ -404,6 +404,89 @@ class MapMutationTests(unittest.TestCase):
         self.check([self.build(program)], ''.join(f'{v}\n' for v in result).encode(),
                    ''.join(commands).encode())
 
+    def test_direct_index_collision_during_iteration_and_after_fifo_wrap(self):
+        # At capacity 2048 the second set of keys collides with every live
+        # primary slot. Lookups and failed removals must leave it untouched.
+        source = '''
+            func main() {
+                for step in [1, 65536] {
+                    var table: Map<U32, Int> = {};
+                    var alias = table;
+                    reserve(table, 1024);
+                    for i in 0..768 {
+                        let id = to_u32(i * step);
+                        table[id] = get_or(table, id, 7) + i;
+                    }
+                    for i in 0..4200 {
+                        let old = to_u32(i * step);
+                        assert(map_remove(alias, old) && !has(table, old), "old key");
+                        let fresh = to_u32((i + 768) * step);
+                        table[fresh] = get_or(alias, fresh, 7) + (i + 768);
+                    }
+                    for i in 4200..4968 {
+                        let missing = to_u32((i + 2048) * step);
+                        assert(!has(alias, missing) && !map_remove(table, missing), "occupied miss");
+                        assert(get_or(table, missing, -1) == -1, "unrelated key");
+                    }
+                    var count = 0;
+                    for k, v in table {
+                        let i = to_int(k) / step;
+                        assert(i == 4200 + count && v == i + 7, "original order");
+                        if count == 2 {
+                            let fresh = to_u32((i + 2048) * step);
+                            alias[fresh] = get_or(alias, fresh, 19) + 1;
+                            assert(table[k] == v && table[fresh] == 20, "both keys retained");
+                            assert(map_remove(alias, to_u32(4967 * step)), "remove last");
+                            reserve(alias, 8192);
+                        }
+                        count = count + 1;
+                    }
+                    assert(count == 767 && len(table) == 768, "insertion fence");
+                    var n = 0;
+                    for k, v in alias {
+                        let i = to_int(k) / step;
+                        if n == 767 { assert(i == 6250 && v == 20, "new tail"); }
+                        else { assert(i == 4200 + n && v == i + 7, "retained row"); }
+                        n = n + 1;
+                    }
+                    assert(n == 768, "complete snapshot");
+                    clear(alias);
+                    table[0] = 55;
+                    table[to_u32(16384 * step)] = 77;
+                    assert(len(table) == 2 && alias[0] == 55, "store after clear");
+                }
+            }
+        '''
+        self.check([self.build(source, stress=True)], b'')
+
+    def test_direct_index_handles_generic_stores_and_a_missing_index(self):
+        source = '''
+            struct Row { label: String; count: Int; }
+            func main() {
+                var m: Map<U32, Row> = {};
+                reserve(m, 1024);
+                for i in 0..1024 { m[to_u32(i)] = Row { label: str(i), count: i }; }
+                if arg_count() != 0 { print(m[2053].count); }
+                assert(!has(m, 2053), "conflicting tag");
+                m[2053] = Row { label: "new", count: 66 };
+                m[5].count = 99;
+                assert(m[5].label == "5" && m[5].count == 99 && m[2053].label == "new", "separate values");
+                for i in 1024..8000 { m[to_u32(i)] = Row { label: str(i), count: i }; }
+                assert(len(m) == 8000, "overwrite count");
+                for k, v in m {
+                    let i = to_int(k);
+                    assert(v.label == str(i) && v.count == if i == 5 { 99 } else { i }, "rehash");
+                }
+            }
+        '''
+        app = self.compile(source)
+        self.assertNotIn('#define SK_MAP_EDITS', app.emit_c())
+        exe = self.build(source)
+        self.check([exe], b'')
+        run = subprocess.run([exe, 'missing'], capture_output=True, timeout=10)
+        self.assertEqual((run.returncode, run.stdout), (70, b''))
+        self.assertIn(b'Map key not found', run.stderr)
+
     def test_fifo_wrap_then_arbitrary_removal_in_nested_loops(self):
         code = self.compile(WINDOW).emit_c()
         self.assertIn('sk_map_add32(sk_v_m,', code)

@@ -89,7 +89,50 @@ class RoundtripTests(unittest.TestCase):
                 net.process_sample.run(cmd, writer, err, 5, subprocess.DEVNULL, interact=interact)
         self.assertIsNotNone(seen[0].returncode)
 
-    def fake_trial(self, server, client, case, *, capture=False):
+    def test_cpu_pair_skips_siblings_and_unrelated_packages(self):
+        layout = {2: (3, 5), 5: (3, 5), 7: (4, 1), 9: (3, 8)}
+
+        def read(path):
+            cpu = int(path.parent.parent.name[3:])
+            return str(layout[cpu][int(path.name == 'core_id')])
+
+        with (patch.object(net.sys, 'platform', 'linux'), patch.object(Path, 'read_text', read),
+              patch.object(net.os, 'sched_setaffinity', create=True),
+              patch.object(net.os, 'sched_getaffinity', return_value=set(layout), create=True) as available):
+            self.assertEqual(net.cpu_pair(), {'server': [2, 3, 5], 'client': [9, 3, 8]})
+            available.return_value = {2, 5, 7}
+            self.assertIsNone(net.cpu_pair())
+            available.side_effect = OSError('unavailable')
+            self.assertIsNone(net.cpu_pair())
+
+    def test_placement_validation_and_restoration_on_failure(self):
+        pair = {'server': [0, 0, 1], 'client': [2, 0, 3]}
+        net.check_pair(pair, 'linux')
+        for bad in ([0, 0, 3], [2, 0, 1], [2, 1, 3], [True, 0, 3], [2, -1, 3], [2, 3], None):
+            with self.assertRaises(ValueError):
+                net.check_pair(dict(pair, client=bad), 'linux')
+        with self.assertRaises(ValueError):
+            net.check_pair(pair, 'win32')
+        current = {0, 1, 2, 3}
+
+        def switch(pid, target):
+            self.assertEqual(pid, 0)
+            current.clear()
+            current.update(target)
+
+        with (patch.object(net.os, 'sched_setaffinity', switch, create=True),
+              patch.object(net.os, 'sched_getaffinity', lambda pid: current.copy(), create=True)):
+            with self.assertRaisesRegex(RuntimeError, 'aborted'):
+                with net.inherit_cpu(pair, 'server'):
+                    self.assertEqual(current, {0})
+                    with net.inherit_cpu(pair, 'client'):
+                        self.assertEqual(current, {2})
+                    self.assertEqual(current, {0})
+                    raise RuntimeError('aborted')
+            self.assertEqual(current, {0, 1, 2, 3})
+
+    def fake_trial(self, server, client, case, *, capture=False, pair=None):
+        self.assertIsNone(pair)
         # Exercise the actual writer and reader using a compact, deterministic fixture.
         run = self.runs[server] = self.runs.get(server, 0) + 1
         data = f'{100 + run} 2 40 10 {11 + run}\n'.encode()
@@ -132,6 +175,7 @@ class RoundtripTests(unittest.TestCase):
         prefix = ('cases', 'small', 'results', 'Sakust')
         changes = [('schema', 'roundtrip/2'), ('cycles', True), ('order', 0, []), ('warmups', []),
                    ('sources', {}), ('builds', 'Sakust', 'flags', []), ('client', 'version', 'mixed'),
+                   ('single_peer_cpus', {'server': [0, 0, 0], 'client': [1, 0, 1]}),
                    ('builds', 'Sakust framed', 'emitted_c_sha256', 'a' * 64), ('cases', 'small', 'input', 'rows', 0),
                    (*prefix, 'summary', 'median_ms', 17), (*prefix, 'latency', 'p95_us', 1),
                    (*prefix, 'audit', 'input_sha256', '3' * 64), (*prefix, 'audit', 'output_sha256', '0' * 64)]
