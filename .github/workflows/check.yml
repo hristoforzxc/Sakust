@@ -1,4 +1,4 @@
-name: Sakust TCP, binary streams and ordered sessions on Linux
+name: Sakust subscribers, TCP and binary streams on Linux
 on:
   push:
     branches: [verify/orbit-streams-8a85139]
@@ -52,56 +52,20 @@ jobs:
           "$RUNNER_TEMP/zig-venv/bin/pip" install ziglang==0.14.1
           "$RUNNER_TEMP/zig-venv/bin/python" -c "import pathlib, ziglang; print('SAKUST_ZIG=' + str(pathlib.Path(ziglang.__file__).parent / 'zig'))" >> "$GITHUB_ENV"
           rustup target add x86_64-unknown-linux-musl
-      - name: Check roundtrip against the pinned Rattle build
+      - name: Check subscribers against the pinned Rattle build
         if: always() && !cancelled()
         run: |
           set -eo pipefail
-          if ! python3 -B -u benchmarks/orbit_ci_smoke.py roundtrip >"$RUNNER_TEMP/roundtrip.log" 2>&1; then
-            tail -36 "$RUNNER_TEMP/roundtrip.log" | cut -c1-580 | paste -sd ' ' | cut -c1-3700 | sed 's/^/::error::roundtrip /'
+          if ! python3 -B -u benchmarks/orbit_ci_smoke.py subscribers >"$RUNNER_TEMP/subscribers.log" 2>&1; then
+            tail -36 "$RUNNER_TEMP/subscribers.log" | cut -c1-580 | paste -sd ' ' | cut -c1-3700 | sed 's/^/::error::subscribers /'
             exit 1
           fi
-          tail -6 "$RUNNER_TEMP/roundtrip.log"
-      - name: Check presence against the pinned Rattle build
-        if: always() && !cancelled()
-        run: |
-          set -eo pipefail
-          if ! python3 -B -u benchmarks/orbit_ci_smoke.py presence >"$RUNNER_TEMP/presence.log" 2>&1; then
-            tail -36 "$RUNNER_TEMP/presence.log" | cut -c1-580 | paste -sd ' ' | cut -c1-3700 | sed 's/^/::error::presence /'
-            exit 1
-          fi
-          tail -6 "$RUNNER_TEMP/presence.log"
-      - name: Check views against the pinned Rattle build
-        if: always() && !cancelled()
-        run: |
-          set -eo pipefail
-          if ! python3 -B -u benchmarks/orbit_ci_smoke.py views >"$RUNNER_TEMP/views.log" 2>&1; then
-            tail -36 "$RUNNER_TEMP/views.log" | cut -c1-580 | paste -sd ' ' | cut -c1-3700 | sed 's/^/::error::views /'
-            exit 1
-          fi
-          tail -6 "$RUNNER_TEMP/views.log"
-      - name: Check filter_bytes against the pinned Rattle build
-        if: always() && !cancelled()
-        run: |
-          set -eo pipefail
-          if ! python3 -B -u benchmarks/orbit_ci_smoke.py filter_bytes >"$RUNNER_TEMP/filter_bytes.log" 2>&1; then
-            tail -36 "$RUNNER_TEMP/filter_bytes.log" | cut -c1-580 | paste -sd ' ' | cut -c1-3700 | sed 's/^/::error::filter_bytes /'
-            exit 1
-          fi
-          tail -6 "$RUNNER_TEMP/filter_bytes.log"
-      - name: Check query_bytes against the pinned Rattle build
-        if: always() && !cancelled()
-        run: |
-          set -eo pipefail
-          if ! python3 -B -u benchmarks/orbit_ci_smoke.py query_bytes >"$RUNNER_TEMP/query_bytes.log" 2>&1; then
-            tail -36 "$RUNNER_TEMP/query_bytes.log" | cut -c1-580 | paste -sd ' ' | cut -c1-3700 | sed 's/^/::error::query_bytes /'
-            exit 1
-          fi
-          tail -6 "$RUNNER_TEMP/query_bytes.log"
+          tail -6 "$RUNNER_TEMP/subscribers.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && !cancelled()
         with:
           name: candidate-linux
           path: |
             *.json
-            roundtrip.xz
+            subscribers.xz
           if-no-files-found: error

@@ -22,13 +22,15 @@ typedef struct sk_selector_set {
 #else
     sk_tcp_pollfd *polls;
     size_t *slots, capacity;
+#ifdef _WIN32
+    unsigned batches;
+#endif
 #ifdef SK_SELECTOR_GROUPED
     WSAEVENT signals[SK_SELECTOR_GROUPS];
     // Small sets do not need event objects or the per-read notification
     // cost. A failed optional promotion falls back to an ordinary poll.
     bool grouped, plain;
     uint64_t pending, writable, unconfirmed;
-    unsigned probes;
     unsigned writers[SK_SELECTOR_GROUPS];
 #endif
 #endif
@@ -88,6 +90,9 @@ static void sk_selector_detach(sk_tcp_entry *e) {
     e->selector = NULL;
     e->prev_watch = e->next_watch = 0;
     e->interests = 0;
+#ifdef _WIN32
+    e->reported = false;
+#endif
 }
 
 // Half-close cancels only write interest. A read/write registration keeps
@@ -281,12 +286,9 @@ static bool sk_selector_groups(sk_selector_set *set, int64_t deadline, uint64_t 
     *mask = set->pending;
     set->pending = 0;
     // A run of partial batches can outlive the signal that started it.
-    // Revisit all unconfirmed groups before blocking and periodically
-    // under continuous traffic. A hot writer cannot starve a quiet peer.
-    if (!*mask || ++set->probes >= 8) {
-        *mask |= set->unconfirmed;
-        set->probes = 0;
-    }
+    // Revisit all unconfirmed groups before blocking and on each
+    // fairness probe during continuous traffic.
+    if (!*mask || set->batches >= 8) *mask |= set->unconfirmed;
     DWORD timeout = deadline == INT64_MAX ? WSA_INFINITE : 0;
     if (deadline && deadline != INT64_MAX) timeout = (DWORD)sk_max(0, deadline - sk_time_monotonic_ms());
     // A write-only watch may predate this selector or the last WSAEWOULDBLOCK.
@@ -310,6 +312,29 @@ static bool sk_selector_groups(sk_selector_set *set, int64_t deadline, uint64_t 
 }
 #endif
 
+static size_t sk_selector_collect(sk_selector_set *set, uint64_t mask, bool unseen) {
+    size_t count = 0;
+    for (size_t group = 0; group < SK_SELECTOR_GROUPS; ++group) {
+        if (!(mask & (UINT64_C(1) << group))) continue;
+        for (size_t cursor = set->heads[group]; cursor;) {
+            size_t slot = cursor - 1;
+            sk_tcp_entry *e = &sk_tcp_state.entries[slot];
+            cursor = e->next_watch;
+#ifdef _WIN32
+            if (unseen && e->reported) continue;
+            if (!set->batches) e->reported = false;
+#else
+            (void)unseen;
+#endif
+            set->polls[count].fd = e->fd;
+            set->polls[count].events = e->interests;
+            set->polls[count].revents = 0;
+            set->slots[count++] = slot;
+        }
+    }
+    return count;
+}
+
 static bool sk_selector_ready(sk_selector_set *set, sk_array *dest, int64_t deadline) {
     if (!sk_selector_room(set)) return false;
 #ifdef SK_SELECTOR_GROUPED
@@ -326,29 +351,41 @@ static bool sk_selector_ready(sk_selector_set *set, sk_array *dest, int64_t dead
             if (!mask) return true;
         } else set->pending = UINT64_MAX;
 #endif
-        size_t count = 0;
-        for (size_t group = 0; group < SK_SELECTOR_GROUPS; ++group) {
-            if (!(mask & (UINT64_C(1) << group))) continue;
-            for (size_t cursor = set->heads[group]; cursor;) {
-                sk_tcp_entry *e = &sk_tcp_state.entries[cursor - 1];
-                set->polls[count].fd = e->fd;
-                set->polls[count].events = e->interests;
-                set->polls[count].revents = 0;
-                set->slots[count++] = cursor - 1;
-                cursor = e->next_watch;
-            }
+        size_t count;
+        int n;
+#ifdef _WIN32
+        // A continuously ready socket can repeatedly win an incomplete
+        // WSAPoll, even within a single group. Every eighth batch first
+        // poll only registrations not yet reported in this round. When
+        // none remain ready, start a fresh round with the entire mask.
+        bool sweep = set->batches >= 8;
+        if (sweep) set->batches = 0;
+        if (sweep) {
+            count = sk_selector_collect(set, mask, true);
+            n = count ? sk_tcp_poll(set->polls, (int)count, 0) : 0;
         }
-        int n = count ? sk_tcp_poll(set->polls, (int)count, grouped ? 0 : deadline) : 0;
+        if (!sweep || !n)
+#endif
+        {
+            count = sk_selector_collect(set, mask, false);
+            n = count ? sk_tcp_poll(set->polls, (int)count, grouped ? 0 : deadline) : 0;
+        }
         if (n < 0) {
 #ifdef SK_SELECTOR_GROUPED
             set->pending = UINT64_MAX;
 #endif
             return false;
         }
+#ifdef _WIN32
+        set->batches = n ? set->batches + 1 : 0;
+#endif
         for (size_t i = 0; i < count && n; ++i) {
             short f = set->polls[i].revents;
             if (!f) continue;
             size_t slot = set->slots[i];
+#ifdef _WIN32
+            sk_tcp_state.entries[slot].reported = true;
+#endif
             sk_selector_emit(dest, sk_tcp_state.entries[slot].key, (f & SK_TCP_READ) != 0,
                              (f & SK_TCP_WRITE) != 0, (f & POLLHUP) != 0, (f & (POLLERR | POLLNVAL)) != 0);
 #ifdef SK_SELECTOR_GROUPED

@@ -1,0 +1,20 @@
+// Use Rattle's checked-size syscall wrappers instead of libc FFI.
+use std::os::linux;
+fn create_set() -> i32 { linux::epoll_create1(0x80000) as i32 }
+fn update_set(epfd: i32, fd: i32, add: bool, event: &mut [u8; 12]) -> i32 {
+    if add {
+        linux::epoll_ctl_add(epfd as u32, 1, fd as u32, Some(&event[..])) as i32
+    } else {
+        linux::epoll_ctl_mod(epfd as u32, 3, fd as u32, Some(&event[..])) as i32
+    }
+}
+fn wait_set(epfd: i32, events: &mut [u8; 3072]) -> i32 {
+    loop {
+        let n = linux::epoll_wait(epfd as u32, &mut events[..], 256, 30000);
+        if n != -4 { return n as i32; }
+    }
+}
+fn close_set(fd: i32) {
+    // Only this selector owns the descriptor returned by epoll_create1.
+    unsafe { linux::close(fd as u32); }
+}

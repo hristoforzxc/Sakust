@@ -202,6 +202,31 @@ WAVE = GROUP + '''
 '''
 
 
+PARTIAL = r'''
+static int partial_batches;
+static void verify_partial(void) {
+    if (partial_batches < 2) abort();
+}
+static int partial_poll(sk_tcp_pollfd *items, int count, int64_t deadline) {
+    static bool registered;
+    if (!registered && atexit(verify_partial)) abort();
+    registered = true;
+    int n = sk_tcp_poll(items, count, deadline);
+    if (n <= 1) return n;
+    ++partial_batches;
+    bool emitted = false;
+    for (int i = 0; i < count; ++i) {
+        if (emitted) items[i].revents = 0;
+        else if (items[i].revents) emitted = true;
+    }
+    return 1;
+}
+#define sk_tcp_poll partial_poll
+#define WSAWaitForMultipleEvents(n, s, all, ms, alert) \
+    (partial_batches ? WSA_WAIT_TIMEOUT : WSAWaitForMultipleEvents(n, s, all, ms, alert))
+'''
+
+
 class SelectorTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='sakust selector ')
@@ -362,29 +387,35 @@ static void *reject_resize(void *p, size_t n, const char *fn) {
     def test_grouped_poll_may_return_partial_batches_without_more_notifications(self):
         # Each call simulates a successful, incomplete WSAPoll. Once the
         # first batch has arrived no new notifications will be available.
-        self.check(WAVE, hooks=r'''
-static int partial_batches;
-static void verify_partial(void) {
-    if (partial_batches < 2) abort();
-}
-static int partial_poll(sk_tcp_pollfd *items, int count, int64_t deadline) {
-    static bool registered;
-    if (!registered && atexit(verify_partial)) abort();
-    registered = true;
-    int n = sk_tcp_poll(items, count, deadline);
-    if (n <= 1) return n;
-    ++partial_batches;
-    bool emitted = false;
-    for (int i = 0; i < count; ++i) {
-        if (emitted) items[i].revents = 0;
-        else if (items[i].revents) emitted = true;
-    }
-    return 1;
-}
-#define sk_tcp_poll partial_poll
-#define WSAWaitForMultipleEvents(n, s, all, ms, alert) \
-    (partial_batches ? WSA_WAIT_TIMEOUT : WSAWaitForMultipleEvents(n, s, all, ms, alert))
-''')
+        self.check(WAVE, hooks=PARTIAL)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Winsock grouped events')
+    def test_partial_batches_cannot_starve_a_peer_behind_a_busy_socket(self):
+        # Do not consume *any* bytes before every socket has been reported.
+        # 0 and 61 (and 1 and 62) share a Windows notification group.
+        body = GROUP + '''
+            let ids = [0, 1, 2, 3, 4, 5, 61, 62];
+            for i in ids {
+                assert(std.tcp.write(clients[i], encode_utf8("!"), 3000).ok, "write");
+                let w = std.tcp.watch(peers[i], true, false);
+                assert(std.tcp.wait_into([w], events, 3000).ok && len(events) == 1, "queued");
+            }
+            var seen = array_filled(96, false);
+            for turn in 0..96 {
+                assert(std.selector.wait_into(sel, events, 0).ok && len(events) == 1, "lost level");
+                assert(events[0].readable, "wrong interest");
+                seen[events[0].index] = true;
+            }
+            for i in ids {
+                assert(seen[i], "starved by another ready socket");
+                assert(std.tcp.read(peers[i], 1, 0).value == encode_utf8("!"), "byte");
+            }
+            assert(std.selector.wait_into(sel, events, 0).ok && len(events) == 0, "drained");
+        }
+        '''
+        for flags in ('', '#define SK_SELECTOR_POLL 1\n'):
+            with self.subTest(flags=flags):
+                self.check(body, flags, hooks=PARTIAL)
 
     @unittest.skipUnless(sys.platform == 'win32', 'Winsock grouped events')
     def test_failed_promotion_rolls_back_events_and_registrations(self):

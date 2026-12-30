@@ -62,6 +62,9 @@ typedef struct {
     size_t prev_watch, next_watch;
     int64_t key;
     short interests;
+#ifdef _WIN32
+    bool reported;
+#endif
 #endif
 } sk_tcp_entry;
 

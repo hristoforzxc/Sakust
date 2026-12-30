@@ -1,0 +1,115 @@
+// One record in flight per subscriber. Reuse its storage for the reply.
+import std.binary;
+import std.selector;
+import std.tcp;
+
+struct Client {
+    stream: std.tcp.Stream;
+    record: Array<U8>;
+    received: Int;
+    written: Int;
+}
+
+func interest(sel: std.selector.Selector, stream: std.tcp.Stream, index: Int, writing: Bool) -> Bool {
+    return std.selector.update(sel, std.tcp.watch(stream, !writing, writing), index).ok;
+}
+
+func main() -> Int {
+    if arg_count() != 1 {
+        return 2;
+    }
+    let limit = try_parse_int(arg_at(0));
+    if !limit.ok || limit.value < 1 || limit.value > 8192 {
+        return 2;
+    }
+    let opened = std.selector.create();
+    if !opened.ok {
+        return 1;
+    }
+    let sel = opened.value;
+    defer std.selector.close(sel);
+    let host = std.tcp.listen("127.0.0.1", 0);
+    if !host.ok {
+        return 1;
+    }
+    defer std.tcp.stop(host.value);
+    if !std.selector.update(sel, std.tcp.watch_listener(host.value), -1).ok {
+        return 1;
+    }
+    print(host.port);
+    flush_stdout();
+    var clients: Array<Client> = [];
+    var ready: Array<std.tcp.Event> = [];
+    var closed = 0;
+    var total = 0;
+    while closed < limit.value {
+        if !std.selector.wait_into(sel, ready, 30000).ok || len(ready) == 0 {
+            return 1;
+        }
+        for event in ready {
+            let i = event.index;
+            if event.failed {
+                return 1;
+            }
+            if i == -1 {
+                let peer = std.tcp.accept(host.value, 0);
+                if peer.timeout {
+                    continue;
+                }
+                if !peer.ok || len(clients) >= limit.value || !std.tcp.no_delay(peer.value, true).ok {
+                    return 1;
+                }
+                if !interest(sel, peer.value, len(clients), false) {
+                    return 1;
+                }
+                let client = Client { stream: peer.value, record: array_filled(68, 0), received: 0, written: 0 };
+                push(clients, client);
+                continue;
+            }
+            let stream = clients[i].stream;
+            var data = clients[i].record;
+            let at = clients[i].received;
+            if at < 68 {
+                let got = std.tcp.read_into(stream, data, at, 68 - at, 0);
+                if got.timeout {
+                    continue;
+                }
+                if !got.ok {
+                    return 1;
+                }
+                if got.done {
+                    if at != 0 || !std.tcp.close(stream).ok {
+                        return 1;
+                    }
+                    closed += 1;
+                    continue;
+                }
+                clients[i].received += got.count;
+                if clients[i].received < 68 {
+                    continue;
+                }
+                if std.binary.get_u32be(data, 0) != 64 || data[4] != 1 {
+                    return 1;
+                }
+                data[4] = 0;
+            }
+            let sent = clients[i].written;
+            let out = std.tcp.write_from(stream, data, sent, 68 - sent, 0);
+            if out.timeout {
+                clients[i].written += out.written;
+                if at < 68 && !interest(sel, stream, i, true) {
+                    return 1;
+                }
+                continue;
+            }
+            if !out.ok || (at == 68 && !interest(sel, stream, i, false)) {
+                return 1;
+            }
+            clients[i].received = 0;
+            clients[i].written = 0;
+            total += 1;
+        }
+    }
+    print(total);
+    return 0;
+}
