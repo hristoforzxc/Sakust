@@ -29,6 +29,17 @@ COMMON = (METER, TOTALS, DRIVER, PROBE, Path(__file__).resolve(),
                                'run_benchmarks.py')))
 MAX_BYTES = 1 << 27
 STATIC = ('Sakust musl', 'Rust musl', 'C++17 static')
+MUSL = {'Sakust musl': 'Sakust', 'Sakust buffer musl': 'Sakust buffer'}
+
+
+def static_builds(required):
+    return (*STATIC, *(name for name, base in MUSL.items() if name not in STATIC and base in required))
+
+
+def add_musl_units(code):
+    for name, base in MUSL.items():
+        if base in code:
+            code[name] = code[base]
 
 
 def check_static(binary):
@@ -40,10 +51,10 @@ def check_static(binary):
 def check_set(names, required, previous, system):
     optional = (previous, 'Sakust clang', 'Rattle')
     expected = [*required, *(n for n in optional if n and n in names)]
-    if set(STATIC).intersection(names):
+    if set(static_builds(required)).intersection(names):
         if system != 'linux':
             raise ValueError('static comparisons require Linux')
-        expected.extend(STATIC)
+        expected.extend(static_builds(required))
     if names != expected:
         raise ValueError('build set or order')
 
@@ -116,7 +127,7 @@ def options(name, system):
         return [*flags('C++17', system), isa, *([define] if name == 'C++17 AVX2' else [])]
     if name == 'C++17 SSE2':
         return [*flags('C++17', system), '/DBAND_SSE2' if system == 'win32' else '-DBAND_SSE2']
-    return flags(name, system)
+    return flags('Sakust musl' if name in MUSL else name, system)
 
 
 def metered(unit):
@@ -137,13 +148,13 @@ def prepare(folder, args, suite):
     if args.rattle:
         names.append('Rattle')
     if args.static:
-        names.extend(STATIC)
+        names.extend(static_builds(suite.required))
     binaries, counters, builds = {}, {}, {}
     cpp, cpp_env, cpp_version = compiler(cpp=True)
     rustc, rust_version = _find_rustc()
     code = suite.units(folder, args.baseline)
     if args.static:
-        code['Sakust musl'] = code['Sakust']
+        add_musl_units(code)
     for index, name in enumerate(names):
         binary = folder / f'bench{index}.exe'
         opts = options(name, sys.platform)
@@ -154,7 +165,7 @@ def prepare(folder, args, suite):
             if name == 'Sakust clang':
                 tool = shutil.which('clang')
                 build['version'] = subprocess.check_output([tool, '--version'], text=True).splitlines()[0]
-            if name == 'Sakust musl':
+            if name in MUSL:
                 tool = os.environ.get('SAKUST_ZIG', 'zig')
                 build['version'] = 'Zig ' + subprocess.check_output([tool, 'version'], text=True).strip()
             instrumented = folder / f'bench{index}-heap.exe'
@@ -162,9 +173,9 @@ def prepare(folder, args, suite):
                 path = dest.with_suffix('.c')
                 path.write_text(text, 'ascii', newline='\n')
                 command = ([tool, '/nologo', *opts, path, '/Fe:' + str(dest)] if os.name == 'nt'
-                           else [tool, *(['cc'] if name == 'Sakust musl' else []), path, *opts, '-o', dest])
+                           else [tool, *(['cc'] if name in MUSL else []), path, *opts, '-o', dest])
                 subprocess.run(command, cwd=folder, env=env, check=True, timeout=300)
-                if name == 'Sakust musl':
+                if name in MUSL:
                     check_static(dest)
             build.update(emitted_c_sha256=digest(binary.with_suffix('.c')),
                          metered_c_sha256=digest(instrumented.with_suffix('.c')),
@@ -186,8 +197,8 @@ def prepare(folder, args, suite):
                 raise ValueError('expected pinned Rattle compiler and unchanged library')
             subprocess.run(['bash', DRIVER, tool, upstream, suite.rust, binary], check=True, timeout=600)
             build.update(version=RATTLE, compiler_sha256=RATTLE_SHA, mode='Rust dialect, unproved')
-        if name in STATIC or name == 'Rattle':
-            if name != 'Sakust musl':
+        if name in static_builds(suite.required) or name == 'Rattle':
+            if name not in MUSL:
                 check_static(binary)
             build['linkage'] = 'static'
         build.update(executable_bytes=binary.stat().st_size, executable_sha256=digest(binary))
@@ -223,11 +234,11 @@ def verify(report, folder, suite):
             report['warmups'] == schedule(names, 2), 'launch order')
     require(list(report['cases']) == list(suite.cases), 'cases')
     code = suite.units(folder, None)
-    code['Sakust musl'] = code['Sakust']
+    add_musl_units(code)
     for name, build in report['builds'].items():
         require(build['flags'] == options(name, system) and build['version'] and
                 positive(build['executable_bytes']) and signature(build['executable_sha256']), (name, 'build'))
-        if name in STATIC or name == 'Rattle':
+        if name in static_builds(suite.required) or name == 'Rattle':
             require(build.get('linkage') == 'static', (name, 'static executable'))
         else:
             require('linkage' not in build, (name, 'unexpected static label'))
@@ -244,7 +255,7 @@ def verify(report, folder, suite):
                     signature(build['metered_executable_sha256']), (name, 'emitted C'))
             if name == 'Sakust clang':
                 require(system == 'linux' and 'clang' in build['version'].lower(), 'Clang')
-            elif name == 'Sakust musl':
+            elif name in MUSL:
                 require(re.fullmatch(r'Zig [0-9]+[.][0-9]+[.][0-9]+\S*', build['version']), 'Zig version')
             else:
                 require(build['version'] == report['builds']['Sakust']['version'], 'mixed C versions')

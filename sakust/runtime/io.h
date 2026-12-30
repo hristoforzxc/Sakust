@@ -64,6 +64,16 @@ static void sk_copy_bytes_into(sk_array *dest, int64_t at, sk_string source, int
     sk_copy_range(dest, at, source.data, source.length, start, count, 1);
 }
 
+static void sk_append_bytes_from(sk_array *dest, sk_string src, int64_t start, int64_t count) {
+    sk_array_check_element_size(dest, 1);
+    if (start < 0 || count < 0 || (uint64_t)start > src.length || (uint64_t)count > src.length - (size_t)start)
+        sk_runtime_error("append range out of bounds");
+    if (!count) return;
+    sk_array_append_room(dest, (size_t)count);
+    memcpy(dest->data + dest->length, src.data + (size_t)start, (size_t)count);
+    dest->length += (size_t)count;
+}
+
 static sk_string sk_bytes_from_u8(const sk_array *values) {
     sk_array_check_element_size(values, sizeof(uint8_t));
     if (!values->length) return SK_LITERAL("");

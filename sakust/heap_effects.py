@@ -27,6 +27,7 @@ NONALLOCATING_NATIVE = frozenset({
         'listen', 'stop', 'close', 'shutdown_write', 'no_delay', 'read_into', 'read_exact_into',
         'write', 'write_from', 'writev', 'wait_into',
     )),
+    *((('std', 'fs'), name) for name in ('read_into', 'write_from', 'write')),
     (('std', 'json'), 'remember_tree'),
     (('std', 'json_stream'), 'scan'), (('std', 'json_stream'), 'retire'),
     (('std', 'search'), 'byte'), (('std', 'search'), 'find_bytes'),

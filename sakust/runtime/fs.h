@@ -252,6 +252,30 @@ static sk_fs_Chunk sk_fs_read(sk_fs_Reader reader, int64_t size) {
     return sk_fs_read_chunk(reader, size, true);
 }
 
+// No managed allocation or safe point while borrowing the array. Validate
+// the entire request before changing the destination or the shared cursor.
+static sk_fs_ReadResult sk_fs_read_into(sk_fs_Reader reader, sk_array *dest, int64_t offset, int64_t limit) {
+    sk_fs_ReadResult result = {false, 0, false, SK_LITERAL("closed file handle")};
+    sk_fs_entry *entry = sk_fs_reader(reader);
+    if (!entry) return result;
+    if (limit < 1 || limit > 16777216) {
+        result.sk_f_error = SK_LITERAL("expected 1..16777216 bytes");
+        return result;
+    }
+    if (!sk_array_range(dest, offset, limit)) {
+        result.sk_f_error = SK_LITERAL("read range outside array");
+        return result;
+    }
+    sk_stream *input = &entry->stream;
+    sk_fs_finish_cr(input);
+    input->checked_lines = false;
+    result.sk_f_count = (int64_t)sk_stream_copy(input, (char *)dest->data + (size_t)offset, (size_t)limit);
+    result.sk_f_ok = !ferror(input->file);
+    result.sk_f_done = result.sk_f_ok && !result.sk_f_count;
+    result.sk_f_error = result.sk_f_ok ? SK_LITERAL("") : SK_LITERAL("could not read file");
+    return result;
+}
+
 // The logical offset excludes read-ahead. Resolve a deferred LF after a CR
 // only on regular files. A pipe must not block on a position query.
 static sk_fs_OffsetResult sk_fs_tell(sk_fs_Reader reader) {
@@ -378,16 +402,17 @@ static sk_fs_StageResult sk_fs_stage(sk_string path) {
     return result;
 }
 
-static sk_fs_Status sk_fs_write(sk_fs_Writer writer, sk_string data) {
-    sk_fs_entry *e = *sk_fs_find(writer.sk_f_token.sk_f_id, true);
+static sk_fs_Status sk_fs_append(sk_fs_entry *e, sk_string data, size_t block_size) {
     if (!e) return sk_fs_status(SK_LITERAL("closed file handle"));
+    if (!data.length && !e->failed) return sk_fs_status(SK_LITERAL(""));
 #if !defined(__wasi__) && !defined(SK_FS_DEFAULT_WRITER)
-    // Select a buffer once, before any operation on the new stream. Large
-    // binary writes already bypass stdio's small buffer. Keep the storage
-    // alive until fclose, including the error, discard and shutdown paths.
+    // Choose buffering before the first write. A reusable array can have
+    // a tiny final block, even on the very first call. Use the full array
+    // length so that short files do not allocate a second large buffer.
+    // Keep any selected buffer alive through fclose on all exit paths.
     if (!e->started) {
         e->started = true;
-        if (data.length < 4096) {
+        if (block_size < 4096) {
             e->write_buffer = malloc(SK_FS_WRITE_BYTES);
             if (e->write_buffer && setvbuf(e->stream.file, e->write_buffer, _IOFBF, SK_FS_WRITE_BYTES)) {
                 free(e->write_buffer);
@@ -395,12 +420,29 @@ static sk_fs_Status sk_fs_write(sk_fs_Writer writer, sk_string data) {
             }
         }
     }
+#else
+    (void)block_size;
 #endif
     if (e->failed || fwrite(data.data, 1, data.length, e->stream.file) != data.length || ferror(e->stream.file)) {
         e->failed = true;
         return sk_fs_status(SK_LITERAL("could not write temporary file"));
     }
     return sk_fs_status(SK_LITERAL(""));
+}
+
+static sk_fs_Status sk_fs_write(sk_fs_Writer writer, sk_string data) {
+    return sk_fs_append(*sk_fs_find(writer.sk_f_token.sk_f_id, true), data, data.length);
+}
+
+static sk_fs_Status sk_fs_write_from(sk_fs_Writer writer, const sk_array *src, int64_t offset, int64_t count) {
+    sk_fs_entry *e = *sk_fs_find(writer.sk_f_token.sk_f_id, true);
+    if (!e) return sk_fs_status(SK_LITERAL("closed file handle"));
+    if (!sk_array_range(src, offset, count)) {
+        e->failed = true;
+        return sk_fs_status(SK_LITERAL("write range outside array"));
+    }
+    sk_string view = count ? sk_view((const char *)src->data + (size_t)offset, (size_t)count) : SK_LITERAL("");
+    return sk_fs_append(e, view, src->length);
 }
 
 static sk_fs_Status sk_fs_commit(sk_fs_Writer writer) {

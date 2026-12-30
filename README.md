@@ -68,6 +68,7 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 * Scan a TSV history with [bounded reads](examples/history_scan.sak) and compare it against Rust, C++ and Rattle using [the same input and output checks](benchmarks/history_scan.py).
 * Sum a range of sensor readings with [filter, map and fold](examples/telemetry.sak). For example, `python -m sakust run examples/telemetry.sak -- readings.bin 64 191` reports the number of bytes and the sum of values from 64 through 191. The compiler can process this expression in a single pass over each immutable block. [Compare it with ordinary loops and hand-written SIMD](benchmarks/telemetry/README.md).
 * [Format a transcript or frame a binary file](examples/compose.sak) with ordinary loops. [Compare the same source](benchmarks/compose/README.md) with incremental growth, a previous compiler, Rust, C++ and Rattle.
+* [Copy a binary file](examples/copy_file.sak) through one 64 KiB array, or [collect selected ranges](examples/buffered_views.sak) with `append_from` and write them in reverse block order.
 * [Keep selected file slices](examples/saved_views.sak) after closing a reader. [Measure retained memory](benchmarks/views/README.md) for a few bytes, a page or most of each block. Use `std.fs.tell` and `std.fs.seek` to revisit a position in a regular file.
 * [Transform a binary file](examples/byte_transform.sak) one 64 KiB block at a time with `array_map` and `bytes_from`. The compiler can combine multiple byte transforms and reuse private input blocks while preserving every retained view. [Run the output check and benchmark](benchmarks/transform/README.md).
 
@@ -636,6 +637,12 @@ in elements. Nested arrays and maps retain their shared storage. For example,
 `copy_into(data, 1, data, 0, len(data) - 1)` shifts a nonempty array one
 place to the right. The first element remains in place.
 
+Use `append_from(dest, source, start, count)` to grow a mutable array by a
+checked range of elements. For example, `append_from(a, a, 0, len(a))`
+duplicates the current contents, even when the backing storage moves.
+Both range operations accept an immutable `Bytes` source for an `Array<U8>`
+destination. An empty range may start just past the last element.
+
 For a binary request on a pipe, call `try_read_chunk(n)` with the exact number
 of bytes expected. Check `ok` before using `value`, then check its length to
 detect a truncated request. Reply with `write_stdout_bytes` and `flush_stdout()`
@@ -899,6 +906,7 @@ language wrapper:
 | `len(value)` | `String`, `Bytes`, `Array<T>` or `Map<K,V>` → `Int` | Bytes or element count. |
 | `bytes_from(xs)` | `Array<U8>` or `Array<Int>` → `Bytes` | Copies the bytes. Each `Int` must be in 0…255. |
 | `copy_into(dest, at, source, start, count)` | `Array<T>, Int, Array<T>, Int, Int → Unit` | Overwrite a checked range of a mutable array. Overlap is safe. A destination of type `Array<U8>` also accepts `Bytes` as the source. |
+| `append_from(dest, source, start, count)` | `Array<T>, Array<T>, Int, Int → Unit` | Append a checked range. The two arrays may be the same. An `Array<U8>` destination can also read from `Bytes`. |
 | `try_read_chunk(n)` | `Int → BytesResult` | Wait for 1 to 16,777,216 bytes from stdin, EOF or an error. A short final chunk is valid. A successful empty chunk means EOF. |
 | `take_bytes(xs)` | mutable `Array<U8>` variable → `Bytes` | Returns its contents and empties the shared array. |
 | `byte_array(data)` | `Bytes` → `Array<U8>` | Copies the bytes into a mutable array. |
@@ -945,6 +953,25 @@ func main() {
 The last line is `0`. `std.datetime.parse_rfc3339` reads years 0001–9999
 with an explicit `Z` or signed `HH:MM` offset and up to three fractional digits.
 For example, `1970-01-01T00:59:59.999+01:00` represents `-1` millisecond.
+
+## Reusing a file buffer
+
+[Copy a file](examples/copy_file.sak) with a fixed amount of working memory.
+
+```powershell
+python -m sakust run examples/copy_file.sak -- examples/metrics/records.jsonl build/records.jsonl
+```
+
+Allocate a mutable `Array<U8>` once. Each call to
+`std.fs.read_into(reader, buffer, offset, limit)` fills up to `limit` bytes
+without resizing the array. Check `ok` first, then `done`. Use only the `count`
+bytes from this read, especially on the last block. Pass the same range to
+`std.fs.write_from(writer, buffer, offset, count)` before reusing the buffer.
+The example closes the reader before publishing so it can copy a file in place.
+
+To retain part of each block, use `append_from` on a second array. The
+[buffered example](examples/buffered_views.sak) reserves space for the
+selected ranges and turns them into immutable bytes with `take_bytes`.
 
 ## Publishing a complete file
 
@@ -1640,7 +1667,7 @@ the worker decides when to check `std.task.cancelled()` and what to return.
 and waits for leftover tasks. Blocking I/O can delay exit indefinitely.
 
 Inputs follow the `parallel_map` rules. Task workers can also open their own
-`std.fs` readers, call `line`, `read` and `close`, and return new collections.
+`std.fs` readers, call `line`, `read`, `read_into` and `close`, and return new collections.
 Handles cannot cross threads. A runtime error terminates the entire process.
 See [the contract](docs/reference.ru.md#stdtask) and [the full example](examples/stock_diff.sak):
 

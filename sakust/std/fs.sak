@@ -31,6 +31,13 @@ pub struct Chunk {
     done: Bool;
 }
 
+pub struct ReadResult {
+    ok: Bool;
+    count: Int;
+    done: Bool;
+    error: String;
+}
+
 pub struct Status {
     ok: Bool;
     error: String;
@@ -46,6 +53,10 @@ pub extern func open(path: String) -> OpenResult;
 
 pub extern func read(reader: Reader, size: Int) -> Chunk;
 
+// Fill an existing range without resizing. count reports the bytes
+// written at offset, including any prefix received before an I/O error.
+pub extern func read_into(reader: Reader, dest: Array<U8>, offset: Int, limit: Int) -> ReadResult;
+
 pub extern func line(reader: Reader, limit: Int) -> LineResult;
 // Absolute byte positions on regular files. All copies share the cursor.
 pub extern func tell(reader: Reader) -> OffsetResult;
@@ -59,6 +70,9 @@ pub extern func close(reader: Reader) -> Status;
 pub extern func stage(path: String) -> StageResult;
 
 pub extern func write(writer: Writer, data: Bytes) -> Status;
+
+// Write a range synchronously. A failed write prevents publication.
+pub extern func write_from(writer: Writer, src: Array<U8>, offset: Int, count: Int) -> Status;
 
 pub extern func commit(writer: Writer) -> Status;
 // Fail without overwriting any current destination. Also consumes the writer.

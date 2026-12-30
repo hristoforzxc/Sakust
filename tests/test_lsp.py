@@ -194,6 +194,10 @@ class LanguageServerTests(unittest.TestCase):
             ('func main(){try_to_u8(§', 'try_to_u8(value: Int) -> U8Result', 0),
             ('func main(){to_i32(§', 'to_i32(value: Int) -> I32', 0),
             ('func main(){try_read_chunk(§', 'try_read_chunk(size: Int) -> BytesResult', 0),
+            ('func main(){var a = [1]; append_from(a, a, 0, §',
+             'append_from(dest: Array<T>, source: Array<T>, start: Int, count: Int) -> Unit', 3),
+            ('func main(){var a: Array<U8> = [0]; let b = encode_utf8("x"); append_from(a, b, §0, 1);}',
+             'append_from(dest: Array<U8>, source: Bytes, start: Int, count: Int) -> Unit', 2),
             ('func main(){var a = [1]; copy_into(a, 0, a, 0, §',
              'copy_into(dest: Array<T>, at: Int, source: Array<T>, start: Int, count: Int) -> Unit', 4),
             ('func main(){var a: Array<U8> = [0]; let b = encode_utf8("x"); copy_into(a, 0, b, §0, 1);}',
@@ -214,7 +218,7 @@ class LanguageServerTests(unittest.TestCase):
             changed(p, bad, 3) + changed(p, src, 4) + STOP)
         self.assertIn('digits: Array<U8>', replies[1]['result']['contents']['value'])
         labels = [v['label'] for v in replies[2]['result']]
-        for label in ('I32', 'U8', 'I16Result', 'array_filled', 'try_to_u32', 'byte_array', 'take_bytes', 'copy_into', 'try_read_chunk'):
+        for label in ('I32', 'U8', 'I16Result', 'array_filled', 'try_to_u32', 'byte_array', 'take_bytes', 'copy_into', 'append_from', 'try_read_chunk'):
             self.assertEqual(labels.count(label), 1, label)
         self.assertEqual({v['label']: v['detail'] for v in replies[3]['result']},
                          {'ok': 'Bool', 'value': 'I16', 'error': 'String'})

@@ -50,6 +50,9 @@ def _builtin(name, *, combined=False):
         yield _OPERATIONS[name]
         if name in ('clear', 'reserve'):
             yield 'Unit', 'map: Map<K, V>', *_OPERATIONS[name][2:]
+    elif name == 'append_from':
+        yield 'Unit', 'dest: Array<T>', 'source: Array<T>', 'start: Int', 'count: Int'
+        yield 'Unit', 'dest: Array<U8>', 'source: Bytes', 'start: Int', 'count: Int'
     elif name == 'copy_into':
         yield 'Unit', 'dest: Array<T>', 'at: Int', 'source: Array<T>', 'start: Int', 'count: Int'
         yield 'Unit', 'dest: Array<U8>', 'at: Int', 'source: Bytes', 'start: Int', 'count: Int'
@@ -325,14 +328,14 @@ def signature_help(path: Path, source: SourceFile, offset: int, buffers: dict[Pa
         if call.name in ('parallel_accept', 'parallel_serve'):
             minimum = 5 if call.name == 'parallel_accept' else 6
             selected = int(active >= minimum or (checked is not None and len(checked.arguments) > minimum))
-        elif call.name in ('slice', 'byte_at', 'copy_into', 'clear', 'reserve'):
-            position = 2 if call.name == 'copy_into' else 0
+        elif call.name in ('slice', 'byte_at', 'copy_into', 'append_from', 'clear', 'reserve'):
+            position = {'copy_into': 2, 'append_from': 1}.get(call.name, 0)
             kind = _argument_type(checked or call, position)
             if kind is None and (len(call.arguments) > position or offset < len(source.text)):
                 # Earlier function bodies cannot open delimiters around this argument.
                 kind = _probe_type(path, source, tokens[function_start:], call, buffers, import_cache, position)
             selected = int((kind or '').startswith('Map<') if call.name in ('clear', 'reserve') else kind == 'Bytes')
-            combined = call.name != 'copy_into' and kind not in ('String', 'Bytes')
+            combined = position == 0 and kind not in ('String', 'Bytes')
         signatures = [_info(call.name, *item) for item in _builtin(call.name, combined=combined)]
     else:
         if checked:

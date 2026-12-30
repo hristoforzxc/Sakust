@@ -17,7 +17,12 @@ typedef struct {
     uint32_t fold, upper; // A common high word makes folded Int tags exact.
     unsigned char mode;
     bool common;
-    size_t sample; // Next row count at which to try collision-free indexing.
+    // While counting, the table has already finished sampling. Its next
+    // resize or a return to ordinary buckets resets the sample threshold.
+    union {
+        size_t sample;
+        size_t multiplier;
+    };
     size_t ready;  // Upper bound on rows for the allocation-free append path.
     sk_array *keys;
     sk_array *values;
@@ -437,6 +442,8 @@ SK_INLINE bool sk_map_deleted(const sk_map *map, size_t i) {
 // bucket. The original totals are restored from tags, never from rows.
 SK_INLINE uint64_t sk_map_project(const sk_map *map, int64_t key) {
     uint64_t delta = (uint64_t)key - map->origin;
+    if (!map->multiplier) return delta;
+    delta *= map->multiplier;
     unsigned bits = map->rotation;
     // Rotation puts any mismatch in the shared low bits into the high
     // word. A successful range check therefore proves the entire key.
@@ -498,6 +505,40 @@ static bool sk_map_counter_place(sk_map *map, uint32_t fold, bool probing) {
     return true;
 }
 
+// Timestamps and regularly spaced identifiers can use a stride with
+// odd factors too. Find a common step only if it can fit the full span.
+// For an odd d, multiplication by its inverse restores the quotient
+// of a multiple of d and permutes all 64-bit inputs without aliasing.
+static void sk_map_stride(sk_map *map, int64_t lo, int64_t hi, unsigned bits) {
+    uint64_t span = (uint64_t)hi - (uint64_t)lo, step = span;
+    const int64_t *keys = (const int64_t *)map->keys->data;
+    for (size_t i = 0; i < map->keys->length; ++i) {
+        if (sk_map_deleted(map, i)) continue;
+        uint64_t gap = (uint64_t)keys[i] - (uint64_t)lo;
+        while (gap) {
+            uint64_t rem = step % gap;
+            step = gap;
+            gap = rem;
+        }
+        if (step <= (span >> 32)) {
+            map->compare_key = true;
+            return;
+        }
+    }
+    uint64_t odd = step >> bits, inv = odd;
+    // An odd square is 1 mod 8. Each step doubles the correct bits.
+    for (int i = 0; i < 5; ++i) inv *= 2 - odd * inv;
+    map->multiplier = (size_t)inv;
+    uint64_t start = (uint64_t)lo;
+    if (lo > 0) {
+        // Leave room below the sample, preferring a small origin.
+        uint64_t near_zero = start % step;
+        if (near_zero > step / 2) near_zero -= step;
+        if (((uint64_t)hi - near_zero) / step <= UINT32_MAX) start = near_zero;
+    }
+    map->origin = start;
+}
+
 // Try a translated 32-bit window, skipping any shared alignment bits
 // for wider ranges. Arbitrary keys still require a full comparison.
 // There is at most one resident for each projected key even during probing.
@@ -520,6 +561,7 @@ static void sk_map_counter_begin(sk_map *map) {
             if (keys[i] > hi) hi = keys[i];
         }
     }
+    map->multiplier = 0;
     if (map->kind != SK_KEY_32) {
         if ((uint64_t)hi - (uint64_t)lo > UINT32_MAX) {
             uint32_t varied = 0;
@@ -528,8 +570,9 @@ static void sk_map_counter_begin(sk_map *map) {
             unsigned bits = 0;
             while (bits < 32 && !(varied & (UINT32_C(1) << bits))) ++bits;
             map->rotation = (unsigned char)bits;
+            map->multiplier = 1;
             if (((uint64_t)hi - (uint64_t)lo) >> bits > UINT32_MAX) {
-                map->compare_key = true;
+                sk_map_stride(map, lo, hi, bits);
             } else {
                 uint64_t mask = (uint64_t)UINT32_MAX << bits;
                 uint64_t start = (uint64_t)lo & ~mask;
@@ -546,6 +589,7 @@ static void sk_map_counter_begin(sk_map *map) {
     map->mode = SK_MAP_COUNTER;
     if (!sk_map_counter_place(map, 0, false) && !sk_map_counter_place(map, UINT32_MAX, false) &&
         !sk_map_counter_place(map, 0, true)) {
+        map->sample = SIZE_MAX;
         if (map->kind == SK_KEY_INT) sk_map_fallback(map);
         else sk_map_choose(map);
         return;
@@ -561,19 +605,30 @@ SK_INLINE int64_t sk_map_counter_value(size_t entry) {
 }
 
 static void sk_map_counter_end(sk_map *map) {
-    size_t n = map->keys->length;
-    sk_array_reserve(map->values, (int64_t)n);
-    map->values->length = n;
+    // No iterator can have observed these rows. Restore just the live
+    // totals, moving keys left in order while their tags are still valid.
+    // Once conversion starts the old slot-to-row table is never read again.
+    size_t n = map->keys->length, kept = 0, live = n;
+#ifdef SK_MAP_EDITS
+    live -= map->removed;
+#endif
+    sk_array_reserve(map->values, (int64_t)live);
     if (map->ready > map->values->capacity) map->ready = map->values->capacity;
     int64_t *values = (int64_t *)map->values->data;
     for (size_t i = 0; i < n; ++i) {
         if (sk_map_deleted(map, i)) continue;
         uint32_t hash = sk_map_counter_tag(map, i);
-        values[i] = sk_map_counter_value(map->buckets[sk_map_counter_slot(map, hash)]);
+        values[kept] = sk_map_counter_value(map->buckets[sk_map_counter_slot(map, hash)]);
+#ifdef SK_MAP_EDITS
+        if (i != kept) sk_map_move(map->keys, kept, i);
+#endif
+        ++kept;
     }
 #ifdef SK_MAP_EDITS
-    map->offset = 0;
+    sk_map_reset_bits(map);
+    map->offset = map->removed = 0;
 #endif
+    map->keys->length = map->values->length = kept;
     // The temporary projection can distinguish keys with equal folded
     // fingerprints. Only a common high word proves the old tags unique.
     if (map->kind != SK_KEY_32 && !map->common) {
@@ -969,9 +1024,11 @@ static void sk_map_insert(sk_map *map, const void *key, uint64_t hash, size_t sl
     size_t limit = map->capacity - map->capacity / 4;
     if (map->keys->length == map->keys->capacity && map->keys->length > limit / 2) {
         sk_array_reserve(map->keys, (int64_t)limit);
-        sk_array_reserve(map->values, (int64_t)limit);
         if (map->hashes) sk_array_reserve(map->hashes, (int64_t)limit);
     }
+    // Counter mode can leave the two columns at different capacities.
+    if (map->values->length == map->values->capacity && map->values->length > limit / 2)
+        sk_array_reserve(map->values, (int64_t)limit);
 #ifdef SK_MAP_EDITS
     if (map->issued == (UINT64_MAX >> 1)) sk_runtime_error("Map insertion limit reached");
     if (map->order) {
@@ -1067,6 +1124,19 @@ SK_INLINE void sk_map_add32(sk_map *map, const void *key, int64_t fallback, int6
     sk_map_accumulate(map, key, fallback, amount, *(const uint32_t *)key, sizeof(uint32_t));
 }
 
+#ifdef SK_MAP_COUNTERS
+static bool sk_map_widen(sk_map *map, uint32_t tag, int64_t fallback, int64_t amount, int64_t key) {
+#ifndef SK_MAP_EDITS
+    // A probing index without deletion may not have stored the rows.
+    if (!map->row_mask) return false;
+#endif
+    if (!map->multiplier) map->multiplier = 1;
+    map->compare_key = true;
+    map->common = false;
+    return sk_map_counter_add(map, tag, fallback, amount, key, true);
+}
+#endif
+
 SK_INLINE void sk_map_add64(sk_map *map, const void *key, int64_t fallback, int64_t amount) {
     if (sizeof(size_t) != 8 || map->capacity > UINT32_MAX) {
         sk_map_add_int(map, key, fallback, amount);
@@ -1076,7 +1146,9 @@ SK_INLINE void sk_map_add64(sk_map *map, const void *key, int64_t fallback, int6
     if (map->mode == SK_MAP_COUNTER) {
         int64_t value = *(const int64_t *)key;
         uint64_t tag = sk_map_project(map, value);
-        if (tag <= UINT32_MAX && sk_map_counter_add(map, (uint32_t)tag, fallback, amount, value, true)) return;
+        if (tag <= UINT32_MAX) {
+            if (sk_map_counter_add(map, (uint32_t)tag, fallback, amount, value, true)) return;
+        } else if (sk_map_widen(map, (uint32_t)tag, fallback, amount, value)) return;
         sk_map_counter_end(map);
     }
 #endif

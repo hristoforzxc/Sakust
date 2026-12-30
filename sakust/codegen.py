@@ -291,7 +291,7 @@ class CEmitter:
                     self.map_counters = True
                 if not isinstance(node, ast.CallExpr):
                     continue
-                if node.resolved_module_path == ('std', 'fs') and node.resolved_name == 'read':
+                if node.resolved_module_path == ('std', 'fs') and node.resolved_name in ('read', 'read_into'):
                     file_chunks = True
                 if node.module_path or node.resolved_name is not None:
                     continue
@@ -3057,6 +3057,8 @@ class CEmitter:
         if name == 'array_filled':
             element = call.arguments[1].inferred_type
             return f'sk_array_filled({values[0]}, &{values[1]}, sizeof({values[1]}), {self._tracer(element)})'
+        if name == 'append_from' and call.arguments[1].inferred_type == 'Bytes':
+            return f"sk_append_bytes_from({', '.join(values)})"
         if name == 'copy_into' and call.arguments[2].inferred_type == 'Bytes':
             return f"sk_copy_bytes_into({', '.join(values)})"
         if name == 'bytes_from' and call.arguments[0].inferred_type == 'Array<U8>':

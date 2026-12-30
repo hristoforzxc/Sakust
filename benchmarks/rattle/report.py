@@ -62,6 +62,7 @@ def rows(data):
         yield 'Sakust incremental disables loop sizing. Allocation counters come from separate runs.'
     if data['schema'] == 'views/1':
         yield ''
+        yield 'Sakust buffer uses one reusable array and copies the selected ranges into a single reservation.'
         yield 'The keep control pins whole blocks. The copy control explicitly copies each retained slice.'
         yield 'Heap counters cover separate Sakust runs. Compare peak process memory across languages.'
     if data['schema'] in ('inbox/1', 'telegram/1'):

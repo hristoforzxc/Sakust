@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 name = sys.argv[1]
-assert name in ('roundtrip', 'presence', 'filter_bytes', 'query_bytes')
+assert name in ('roundtrip', 'presence', 'filter_bytes', 'query_bytes', 'views')
 cmd = [sys.executable, '-B', '-u', 'benchmarks/' + name + '.py']
 report = Path(name + '.json')
 extra = ['--timings', 'roundtrip.xz'] if name == 'roundtrip' else []
@@ -19,6 +19,8 @@ subprocess.run([*cmd, '--clang', '--rattle', 'rattle-bin', '--rattle-sources', '
 subprocess.run([*cmd, '--verify', report, *extra], check=True)
 data = json.loads(report.read_bytes())
 assert data['system'] == 'linux' and 'Rattle' in data['builds']
+if name == 'views':
+    assert all(n in data['builds'] for n in ('Sakust buffer', 'Sakust buffer musl', 'Sakust musl', 'Rust musl', 'C++17 static'))
 for key, case in data['cases'].items():
     results = []
     for label, measurements in case['results'].items():

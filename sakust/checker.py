@@ -78,7 +78,7 @@ BUILTIN_SIGNATURES = {
     "max": ("Int", ("Int", "Int")),
     "sqrt": ("Float", ("Float",)),
 }
-ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear", "take_bytes", "copy_into"))
+ARRAY_BUILTIN_NAMES = frozenset(("push", "pop", "reserve", "clear", "take_bytes", "copy_into", "append_from"))
 ARRAY_OPERATIONS = frozenset(("array_map", "array_filter", "array_fold", "array_any", "array_all"))
 MAP_BUILTIN_NAMES = frozenset(("has", "get_or", "map_remove"))
 BUILTIN_NAMES = frozenset(("print", "str", "array_filled", "parallel_map", "parallel_serve", "parallel_accept", "task_start", *BUILTIN_SIGNATURES,
@@ -994,7 +994,8 @@ class TypeChecker:
                     hint = self._array_element_type(expected)
                 elif i == 1 and not expression.module_path and expression.name == "push":
                     hint = self._array_element_type(argument_types[0])
-                elif i == 2 and not expression.module_path and expression.name == "copy_into":
+                elif not expression.module_path and ((i == 2 and expression.name == "copy_into")
+                                                     or (i == 1 and expression.name == "append_from")):
                     hint = argument_types[0]
                 elif i in (1, 2) and not expression.module_path and expression.name in MAP_BUILTIN_NAMES:
                     pair = map_types(argument_types[0])
@@ -1098,6 +1099,8 @@ class TypeChecker:
                     yield 'task_start'
             elif arity == 3:
                 yield from ('get_or', 'parallel_map', 'array_fold')
+            elif arity == 4:
+                yield 'append_from'
             elif arity == 5:
                 yield 'copy_into'
             elif arity in (6, 7) and ('std', 'server') in self.imports[target]:
@@ -1389,7 +1392,7 @@ class TypeChecker:
                 local_db = operation in ('parallel_serve', 'parallel_accept') and module == ('std', 'sqlite')
                 if operation == 'task_start' and key == (('std', 'task'), 'cancelled'):
                     continue
-                if module == ('std', 'fs') and name in ('open', 'read', 'line', 'tell', 'seek', 'close'):
+                if module == ('std', 'fs') and name in ('open', 'read', 'read_into', 'line', 'tell', 'seek', 'close'):
                     continue
                 if function.body is None and module not in WORKER_MODULES and not local_db:
                     callee = '.'.join((*module, name))
@@ -1591,7 +1594,8 @@ class TypeChecker:
     def _check_array_builtin(
         self, expression: ast.CallExpr, argument_types: list[str]
     ) -> str:
-        expected_count = {'pop': 1, 'clear': 1, 'take_bytes': 1, 'copy_into': 5}.get(expression.name, 2)
+        expected_count = {'pop': 1, 'clear': 1, 'take_bytes': 1, 'copy_into': 5,
+                          'append_from': 4}.get(expression.name, 2)
         if len(argument_types) != expected_count:
             self._fail(
                 expression.name_span,
@@ -1616,11 +1620,13 @@ class TypeChecker:
         elif expression.name == "take_bytes":
             self._require_same_type(first_argument.span, "Array<U8>", argument_types[0])
             result_type = "Bytes"
-        elif expression.name == "copy_into":
-            for i in (1, 3, 4):
-                self._require_same_type(expression.arguments[i].span, "Int", argument_types[i])
-            if not (element_type == "U8" and argument_types[2] == "Bytes"):
-                self._require_same_type(expression.arguments[2].span, argument_types[0], argument_types[2])
+        elif expression.name in ("copy_into", "append_from"):
+            source = 2 if expression.name == "copy_into" else 1
+            for i in range(1, expected_count):
+                if i != source:
+                    self._require_same_type(expression.arguments[i].span, "Int", argument_types[i])
+            if not (element_type == "U8" and argument_types[source] == "Bytes"):
+                self._require_same_type(expression.arguments[source].span, argument_types[0], argument_types[source])
             result_type = "Unit"
         elif expression.name == "clear":
             result_type = "Unit"

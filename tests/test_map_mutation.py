@@ -763,7 +763,9 @@ class MapMutationTests(unittest.TestCase):
         streams = 0
         for base, step in ((0, 1), (-(1 << 63), 1), ((1 << 63) - 1, -1),
                            (-400, 1), (37, 1 << 32), (0, 65536), ((1 << 32) - 400, 1),
-                           (-101, (1 << 31) - 1), (17, (1 << 32) + 1), (0, -((1 << 32) + 1))):
+                           (-101, (1 << 31) - 1), (17, (1 << 32) + 1), (0, -((1 << 32) + 1)),
+                           (-101, 10000001), (33, 50000010), (123456789, -86400000000),
+                           (-(1 << 63) + 13, 4294967301), ((1 << 63) - 23, -10000019)):
             for transition in ('dump', 'reserve', 'set', 'change', 'collision', 'expand', 'clear', 'twin', 'wide'):
                 streams += 1
                 model = {}
@@ -947,6 +949,97 @@ class MapMutationTests(unittest.TestCase):
             }
         '''
         self.check([self.build(source, stress=True)], b'850\n850\n851\n850\n0\n850\n' * 3)
+
+    def test_counter_snapshot_restores_only_live_rows_and_can_grow_again(self):
+        # 23,984 physical positions, but only 16,384 values to restore.
+        # The next insertion crosses the value capacity before the key one.
+        source = '''
+            func main() {
+                var m: Map<Int, Int> = {};
+                var alias = m;
+                reserve(m, 16384);
+                for i in 0..16384 { m[i] = get_or(m, i, 0) + i; }
+                for i in 0..7600 {
+                    let k = i * 7313 % 16384;
+                    assert(map_remove(alias, k), "remove");
+                    m[k] = get_or(m, k, 16384) + i;
+                }
+                var prev = -1;
+                var n = 0;
+                for k, v in alias {
+                    assert(v == m[k], "lookup");
+                    if n < 8784 {
+                        assert(k == v && k > prev, "original order");
+                        prev = k;
+                    } else {
+                        let i = n - 8784;
+                        assert(k == i * 7313 % 16384 && v == 16384 + i, "new order");
+                    }
+                    n += 1;
+                }
+                print(n);
+                if arg_count() > 0 {
+                    for i in n..36000 { m[i] = get_or(m, i, 7) + i; }
+                    for i in n..36000 { assert(alias[i] == i + 7, "grown"); }
+                    print(len(alias));
+                }
+            }
+        '''
+        exe = self.build(source, meter=True)
+        for args, expected in (([], b'16384\n'), (['grow'], b'16384\n36000\n')):
+            result = subprocess.run([exe, *args], capture_output=True, timeout=30)
+            self.assertEqual((result.returncode, result.stdout), (0, expected), result.stderr)
+            self.assertRegex(result.stderr, rb'^heap peak=\d+ live=0\s*$')
+            if not args:
+                # 256 KiB buckets + 192 KiB keys + 128 KiB values, plus headers and bitmap.
+                self.assertLess(int(result.stderr.split()[1].split(b'=')[1]), 600 * 1024)
+
+    def test_counter_crosses_zero_and_rejects_foreign_keys_with_the_same_tag(self):
+        # Both direct and probing layouts leave their first window. Without
+        # edits a probing table may have no saved row numbers at all.
+        program = '''
+            func exercise(start: Int, step: Int) {
+                var m: Map<Int, Int> = {};
+                var a = m;
+                reserve(m, 1024);
+                for i in 0..960 {
+                    let key = start + i * step;
+                    m[key] = get_or(m, key, 7) + i;
+                }
+                let k = start + 437 * step;
+                let other = k + 4294967296;
+                assert(!has(a, other) && get_or(a, other, -1) == -1, "foreign");
+                EDIT
+                a[other] = get_or(a, other, 4) + 2;
+                m[k] -= 3;
+                assert(a[other] == 6 && a[k] == 441, "independent");
+                var n = 0;
+                for key, v in m {
+                    if n < 960 {
+                        assert(key == start + n * step && v == if n == 437 { 441 } else { n + 7 }, "order");
+                    } else { assert(key == other && v == 6, "last"); }
+                    assert(a[key] == v, "restored");
+                    n += 1;
+                }
+                assert(n == 961, "count");
+            }
+            func main() {
+                for step in [1, 2048, 65536, 10000001, 50000010, 4294967297, 86400000000] {
+                    exercise(-600 * step, step);
+                    exercise(600 * step, -step);
+                    exercise(-101, step);
+                    exercise(9223372036854, step);
+                }
+                print(28);
+            }
+        '''
+        for edits in (False, True):
+            source = program.replace('EDIT', 'assert(!map_remove(a, other), "foreign removal");' if edits else '')
+            self.assertEqual('#define SK_MAP_EDITS 1' in self.compile(source).emit_c(), edits)
+            self.check([self.build(source, stress=True)], b'28\n')
+            if ZIG and NODE:
+                app = build_executable(self.compile(source), self.root / f'step{edits}.wasm', 'wasm32-wasi')
+                self.check([NODE, '--no-warnings', ROOT / 'tests/wasi.cjs', app], b'28\n')
 
     def test_counter_width_and_checked_addition(self):
         source = '''

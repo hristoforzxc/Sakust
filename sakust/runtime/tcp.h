@@ -619,12 +619,6 @@ static sk_tcp_Chunk sk_tcp_read_more(sk_tcp_Stream stream, sk_string prefix, int
     return result;
 }
 
-// Validate ranges without adding two user-supplied signed integers.
-static bool sk_tcp_range(const sk_array *a, int64_t offset, int64_t count) {
-    return offset >= 0 && count >= 0 && (uint64_t)offset <= a->length &&
-           (uint64_t)count <= a->length - (size_t)offset;
-}
-
 // Shared loop for owned and caller-provided buffers. There is no GC safe
 // point or array resize while a pointer into an array is borrowed here.
 static sk_tcp_ReadResult sk_tcp_receive(sk_tcp_Stream stream, int64_t count, int64_t ms, bool exact,
@@ -635,7 +629,7 @@ static sk_tcp_ReadResult sk_tcp_receive(sk_tcp_Stream stream, int64_t count, int
     out.sk_f_error = SK_LITERAL("invalid read size");
     if (count < (exact ? 0 : 1) || count > SK_TCP_MAX_READ) return out;
     out.sk_f_error = SK_LITERAL("read range outside array");
-    if (dest && !sk_tcp_range(dest, offset, count)) return out;
+    if (dest && !sk_array_range(dest, offset, count)) return out;
     sk_tcp_entry *e = sk_tcp_find(stream.sk_f_token, false);
     out.sk_f_error = SK_LITERAL("closed stream");
     if (!e) return out;
@@ -888,7 +882,7 @@ static sk_tcp_WriteResult sk_tcp_writev(sk_tcp_Stream stream, const sk_array *pa
 
 static sk_tcp_WriteResult sk_tcp_write_from(sk_tcp_Stream stream, const sk_array *src, int64_t offset,
                                              int64_t count, int64_t ms) {
-    if (!sk_tcp_range(src, offset, count)) {
+    if (!sk_array_range(src, offset, count)) {
         sk_tcp_WriteResult out = {0};
         out.sk_f_error = SK_LITERAL("write range outside array");
         return out;

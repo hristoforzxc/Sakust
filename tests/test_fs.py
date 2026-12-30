@@ -95,6 +95,160 @@ class FileTests(unittest.TestCase):
         self.invoke(src, dest)
         self.assertEqual(dest.read_bytes(), b'')
 
+    def test_read_into_shares_read_ahead_and_preserves_immutable_views(self):
+        self.build('''
+            import std.fs;
+            func main() {
+                let f = std.fs.open("mixed").value;
+                let alias = f;
+                var buf: Array<U8> = array_filled(65543, 169);
+                let shared = buf;
+                let first = std.fs.line(f, 65535);
+                assert(first.ok && len(first.value) == 65535, first.error);
+                let pair = std.fs.read_into(alias, buf, 1, 2);
+                assert(pair.ok && !pair.done && pair.count == 2 && pair.error == "", "split CRLF");
+                assert(shared[0] == 169 && shared[1] == 255 && shared[2] == 0 && shared[3] == 169, "guards");
+                assert(std.fs.tell(f).value == 65539, "position after CRLF");
+                let saved = std.fs.line(f, 12).value;
+                let bytes = std.fs.read(alias, 4).value;
+                let start = std.fs.tell(f).value;
+                let block = std.fs.read_into(alias, buf, 3, 65537);
+                assert(block.ok && block.count == 65537 && !block.done, "buffered tail plus refill");
+                assert(len(shared) == 65543 && shared[2] == 0 && shared[65540] == 169, "unchanged length");
+                for i in 0..block.count { assert(to_int(buf[3 + i]) == i % 256, "data"); }
+                assert(std.fs.tell(alias).value == start + block.count, "position after refill");
+                let end = std.fs.read_into(f, buf, 0, 8);
+                assert(end.ok && !end.done && end.count == 2 && buf[0] == 90 && buf[1] == 32, "short");
+                assert(buf[2] == 0 && buf[3] == 0 && buf[4] == 1, "short read suffix");
+                for i in 0..2 {
+                    let empty = std.fs.read_into(alias, buf, 0, len(buf));
+                    assert(empty.ok && empty.done && empty.count == 0 && buf[0] == 90, "EOF");
+                }
+                assert(std.fs.seek(f, 65539).ok && std.fs.read_into(alias, buf, 2, 1).ok, "seek");
+                assert(!std.fs.line(f, 10).ok, "resume inside UTF-8");
+                assert(std.fs.close(alias).ok, "close");
+                let stale = std.fs.read_into(f, buf, 0, 1);
+                assert(!stale.ok && !stale.done && stale.count == 0 && stale.error != "" && buf[0] == 90, "stale");
+                print(slice(first.value, 65531, 65535));
+                print(saved);
+                write_stdout_bytes(bytes);
+            }
+        ''', meter=True)
+        (self.root / 'mixed').write_bytes(b'z' * 65535 + b'\r\n\xff\0' + 'ёж\rdata'.encode() +
+                                          bytes(range(256)) * 256 + b'\0Z ')
+        result = self.invoke()
+        self.assertEqual(result.stdout, 'zzzz\nёж\ndata'.encode())
+        self.assertRegex(result.stderr, rb'^heap peak=\d+ live=0\s*$')
+
+    def test_file_array_ranges_reject_overflow_without_moving_the_cursor_or_publishing(self):
+        self.build('''
+            import std.fs;
+            func main() {
+                let r = std.fs.open("src").value;
+                var data: Array<U8> = [11, 0, 255, 77, 88];
+                let saved = bytes_from(data);
+                for i in [-1, 1, 5, 6, 4294967296, 9223372036854775807] {
+                    let read = std.fs.read_into(r, data, i, 5);
+                    assert(!read.ok && !read.done && read.count == 0 && read.error != "", "read offset");
+                    let w = std.fs.stage("old").value;
+                    assert(std.fs.write_from(w, data, 1, 2).ok, "accepted prefix");
+                    assert(!std.fs.write_from(w, data, i, 5).ok, "write offset");
+                    assert(!std.fs.write_from(w, data, 0, 5).ok && !std.fs.commit(w).ok, "failed writer");
+                }
+                for n in [-1, 0, 5, 16777217, 4294967296, 9223372036854775807] {
+                    let read = std.fs.read_into(r, data, 1, n);
+                    assert(!read.ok && !read.done && read.count == 0, "read size");
+                    if n != 0 {
+                        let w = std.fs.stage("absent").value;
+                        assert(!std.fs.write_from(w, data, 1, n).ok && !std.fs.commit_new(w).ok, "write size");
+                    }
+                }
+                assert(std.fs.tell(r).value == 0 && bytes_from(data) == saved, "invalid read side effect");
+                assert(std.fs.read_into(r, data, 4, 1).ok && data[4] == 65 && std.fs.close(r).ok, "last slot");
+                var empty: Array<U8> = [];
+                let out = std.fs.stage("dest").value;
+                let other = out;
+                assert(std.fs.write_from(out, empty, 0, 0).ok && std.fs.write_from(out, data, 5, 0).ok, "empty");
+                assert(std.fs.write_from(other, data, 1, 3).ok, "part");
+                data[1] = 66;
+                assert(std.fs.write_from(out, data, 1, 1).ok && std.fs.text(out, "!").ok, "reuse");
+                assert(std.fs.commit(other).ok && !std.fs.write_from(out, data, 0, 1).ok, "consumed");
+            }
+        ''')
+        (self.root / 'src').write_bytes(b'ABC')
+        (self.root / 'old').write_bytes(b'previous')
+        before = set(self.root.iterdir())
+        self.assertEqual(self.invoke().stderr, b'')
+        self.assertEqual((self.root / 'old').read_bytes(), b'previous')
+        self.assertEqual((self.root / 'dest').read_bytes(), b'\x00\xffMB!')
+        self.assertEqual(set(self.root.iterdir()) - before, {self.root / 'dest'})
+
+    def test_copy_file_reuses_one_buffer_including_in_place_and_rejects_missing_input(self):
+        source = (ROOT / 'examples/copy_file.sak').read_text('utf-8')
+        emitted = self.compile(source).emit_c()
+        loop = emitted.rsplit('static sk_string sk_fn_8_transfer(', 1)[1].split('while (true) {', 1)[1].split('\n}', 1)[0]
+        self.assertNotIn('sk_gc_poll(', loop)
+        self.assertNotIn('sk_array_filled(', loop)
+        self.build(source, meter=True)
+        src, dest = self.root / 'данные.bin', self.root / 'copy.bin'
+        src.write_bytes(b'')
+        dest.write_bytes(b'original')
+        before = set(self.root.iterdir())
+        self.invoke(code=2)
+        self.invoke('missing', dest, code=1)
+        self.assertEqual(dest.read_bytes(), b'original')
+        for n in (0, 1, 65535, 65536, 65537, 8388613):
+            raw = (bytes(range(256)) * (n // 256 + 1))[:n]
+            src.write_bytes(raw)
+            for target in (dest, src):
+                result = self.invoke(src, target)
+                self.assertEqual(result.stdout, b'')
+                self.assertRegex(result.stderr, rb'^heap peak=\d+ live=0\s*$')
+                self.assertLess(int(result.stderr.split()[1].split(b'=')[1]), 80 * 1024)
+                self.assertTrue(target.read_bytes() == raw)
+        self.assertEqual(set(self.root.iterdir()), before)
+
+    @unittest.skipUnless(ZIG and shutil.which('node'), 'requires Zig and Node.js')
+    def test_wasi_read_into_and_write_from_in_place(self):
+        source = ROOT / 'examples/copy_file.sak'
+        app = build_executable(compile_source_file(source), self.root / 'copy.wasm', 'wasm32-wasi')
+        cmd = ['node', '--no-warnings', ROOT / 'tests/wasi.cjs', app, '/data/src', '/data/src']
+        for raw in (b'', bytes(range(256)) * 512 + b'\x1a\0\xff'):
+            (self.root / 'src').write_bytes(raw)
+            result = subprocess.run(cmd, capture_output=True, cwd=self.root, timeout=25)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
+            self.assertTrue((self.root / 'src').read_bytes() == raw)
+
+    def test_workers_can_fill_private_arrays_and_cannot_publish_files(self):
+        self.build('''
+            import std.fs;
+            func first(path: String) -> Int {
+                let reader = std.fs.open(path).value;
+                defer std.fs.close(reader);
+                var buf: Array<U8> = [0, 0];
+                let part = std.fs.read_into(reader, buf, 1, 1);
+                assert(part.ok && part.count == 1, part.error);
+                return to_int(buf[1]);
+            }
+            func main() {
+                let found = parallel_map(["a", "b", "a"], 2, first);
+                for n in found { print(n); }
+            }
+        ''')
+        (self.root / 'a').write_bytes(b'\xff')
+        (self.root / 'b').write_bytes(b'\0')
+        self.assertEqual(self.invoke().stdout, b'255\n0\n255\n')
+        with self.assertRaises(CompileError):
+            self.compile('''
+                import std.fs;
+                func send(i: Int) -> Bool {
+                    let w = std.fs.stage("dest").value;
+                    var buf: Array<U8> = [1];
+                    return std.fs.write_from(w, buf, 0, 1).ok;
+                }
+                func main() { parallel_map([1], 1, send); }
+            ''')
+
     def test_independent_cr_cursors_invalid_utf8_limits_and_binary_tail(self):
         self.build('''
             import std.fs;
