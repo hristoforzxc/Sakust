@@ -151,7 +151,7 @@ class ReportBundleTests(unittest.TestCase):
         self.assertEqual(report._unpack(lzma.decompress(lzma.compress(packed))), raw)
 
     def test_network_and_binary_streams_have_distinct_report_labels(self):
-        self.assertEqual(report.SUITES[-4:], ('roundtrip', 'filter', 'query', 'presence'))
+        self.assertEqual(report.SUITES[-5:], ('roundtrip', 'filter', 'query', 'presence', 'subscribers'))
         for name, detail in [('filter', 'every output byte'), ('query', 'weighted sum'),
                              ('presence', 'every ID, total and position')]:
             data = dict(schema=f'{name}/1', cases={}, builds={}, cpu='test', platform='linux', runs=20)
@@ -160,6 +160,42 @@ class ReportBundleTests(unittest.TestCase):
             self.assertIn('64 KiB', output)
             self.assertIn(detail, output)
             self.assertIn('Peak heap bytes', output)
+
+    def test_linux_replay_requires_both_complete_partitions(self):
+        def parts(name, suites):
+            files = {}
+            for suite in suites:
+                schema = {'history': 2, 'jsonl': 'jsonl/2'}.get(suite, suite + '/1')
+                if suite in ('sync', 'storage', 'session', 'host'):
+                    schema = 'buffers/1'
+                data = dict(schema=schema, system='linux', suite=suite, cpu='test')
+                files[suite + '-linux.json'] = json.dumps(data)
+            raw = json.dumps(files).encode()
+            return [dict(message=line.split('::', 2)[-1]) for i in range(report.STEPS)
+                    for line in report.notices(raw, i, name)]
+
+        offline = parts('offline.json', report.OFFLINE)
+        tcp = parts('tcp.json', report.TCP)
+        self.assertEqual(report.TCP, ('roundtrip', 'subscribers'))
+        result = report.recover(reversed(offline + tcp), 'linux')
+        self.assertEqual(list(result), [name + '-linux.json' for name in report.SUITES])
+        for bad in (offline, tcp, offline + tcp[1:], offline + tcp + tcp, tcp + offline[:-1],
+                    offline + tcp + parts('reports.json', report.SUITES)):
+            with self.assertRaises(ValueError):
+                report.recover(bad, 'linux')
+        with self.assertRaises(ValueError):
+            report.recover(offline + tcp, 'windows')
+
+    def test_subscriber_rows_identify_wave_width_and_phase(self):
+        metrics = dict(median_ms=4.1, p50_us=10, p95_us=17, p99_us=22)
+        result = dict(summary=dict(median_ms=7, p95_ms=10, median_cpu_ms=4, median_peak_rss_bytes=4096),
+                      latency=dict(single=metrics, wave=metrics))
+        case = dict(input=dict(peers=512, width=32), results={'Sakust': result})
+        data = dict(schema='subscribers/1', cases={'room': case}, builds={}, cpu='test', platform='linux', runs=16)
+        self.assertEqual(report.label(data), 'subscribers')
+        output = '\n'.join(report.rows(data))
+        for width, phase in [(1, 'single'), (32, 'wave')]:
+            self.assertIn(f'| room | Sakust | 512 | {width} | {phase} | 4.1 | 10 | 17 | 22 |', output)
 
     def test_last_annotation_slot_is_usable_but_no_step_emits_more_than_ten(self):
         limit = report.STEPS * report.PER_STEP - 1

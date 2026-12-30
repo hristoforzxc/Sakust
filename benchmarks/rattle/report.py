@@ -44,6 +44,20 @@ def rows(data):
                 speed = result['summary']['rows_per_second']
                 yield (f"| {key} | {program} | {metrics['active_ms']} | {metrics['p50_us']} | "
                        f"{metrics['p95_us']} | {metrics['p99_us']} | {speed} |")
+    if data['schema'] == 'subscribers/1':
+        yield ''
+        yield 'One server thread handles all subscribers. The timer excludes TCP setup and the first exchange.'
+        yield 'Each sample times both phases. CPU and memory cover the server process, including setup.'
+        yield 'A wave ends when every reply has arrived and passed the byte comparison.'
+        yield ''
+        yield '| Case | Server | Peers | Replies per wave | Phase | Median ms | p50 us | p95 us | p99 us |'
+        yield '| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |'
+        for key, case in data['cases'].items():
+            for program, result in case['results'].items():
+                for phase, metrics in result['latency'].items():
+                    width = 1 if phase == 'single' else case['input']['width']
+                    yield (f"| {key} | {program} | {case['input']['peers']} | {width} | {phase} | "
+                           f"{metrics['median_ms']} | {metrics['p50_us']} | {metrics['p95_us']} | {metrics['p99_us']} |")
     if data['schema'] in ('filter/1', 'query/1'):
         yield ''
         if data['schema'] == 'query/1':
@@ -89,7 +103,9 @@ def rows(data):
 
 
 SUITES = ('history', 'events', 'jsonl', 'sync', 'storage', 'session', 'host', 'telemetry', 'transform',
-          'inbox', 'views', 'telegram', 'compose', 'roundtrip', 'filter', 'query', 'presence')
+          'inbox', 'views', 'telegram', 'compose', 'roundtrip', 'filter', 'query', 'presence', 'subscribers')
+TCP = ('roundtrip', 'subscribers')
+OFFLINE = tuple(name for name in SUITES if name not in TCP)
 CHUNK = 4000
 PER_STEP = 10
 STEPS = 5
@@ -101,14 +117,15 @@ def label(data):
     return {'telemetry/1': 'telemetry', 'transform/1': 'transform', 'events/1': 'events',
             'jsonl/1': 'jsonl', 'jsonl/2': 'jsonl', 'inbox/1': 'inbox', 'telegram/1': 'telegram',
             'views/1': 'views', 'compose/1': 'compose', 'roundtrip/1': 'roundtrip',
-            'filter/1': 'filter', 'query/1': 'query', 'presence/1': 'presence', 2: 'history'}[data['schema']]
+            'filter/1': 'filter', 'query/1': 'query', 'presence/1': 'presence',
+            'subscribers/1': 'subscribers', 2: 'history'}[data['schema']]
 
 
-def bundle(folder, host):
+def bundle(folder, host, suites=SUITES):
     """Keep original JSON bytes and names together under the public check budget."""
     system = {'linux': 'linux', 'windows': 'win32'}[host]
     files = {}
-    for suite in SUITES:
+    for suite in suites:
         path = folder / f'{suite}-{host}.json'
         raw = path.read_bytes()
         data = json.loads(raw)
@@ -232,10 +249,10 @@ def _unpack(packed):
     return json.dumps(files, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
 
 
-def notices(raw, section):
+def notices(raw, section, name='reports.json'):
     # Keep at most ten notices per step, including the hash in section zero.
-    # Compress all reports together so field names, sources and host metadata
-    # can be shared. The individual JSON artifacts are still downloadable.
+    # Linux TCP runs have a separate replay job. Compress reports within
+    # each job so that each batch fits in the public check annotations.
     if not 0 <= section < STEPS:
         raise ValueError('invalid report section')
     payload = _pack(raw)
@@ -247,26 +264,27 @@ def notices(raw, section):
     if len(packed) > CHUNK * (PER_STEP * STEPS - 1):
         raise ValueError('compressed reports exceed the public annotation budget')
     if section == 0:
-        yield f'::notice title=Reports::reports.json sha256={sha256(raw).hexdigest()}'
+        yield f'::notice title=Reports::{name} sha256={sha256(raw).hexdigest()}'
     start = max(0, section * PER_STEP - 1) * CHUNK
     stop = ((section + 1) * PER_STEP - 1) * CHUNK
     for i in range(start, min(len(packed), stop), CHUNK):
-        yield f'::notice title=Sample data::reports.json xz/base64 {i:06d} {packed[i:i+CHUNK]}'
+        yield f'::notice title=Sample data::{name} xz/base64 {i:06d} {packed[i:i+CHUNK]}'
 
 
-def recover(annotations, host):
-    """Recover exact JSON bytes from one job's check annotations in any order."""
+def _recover(annotations, host, name, suites):
+    prefix = name + ' '
     system = {'linux': 'linux', 'windows': 'win32'}[host]
     chunks, hashes = [], []
     for annotation in annotations:
         message = annotation['message']
-        if not message.startswith('reports.json '):
+        if not message.startswith(prefix):
             continue
-        digest = re.fullmatch(r'reports\.json sha256=([0-9a-f]{64})', message)
+        message = message[len(prefix):]
+        digest = re.fullmatch(r'sha256=([0-9a-f]{64})', message)
         if digest:
             hashes.append(digest[1])
             continue
-        part = re.fullmatch(r'reports\.json xz/base64 (\d{6}) (\S+)', message)
+        part = re.fullmatch(r'xz/base64 (\d{6}) (\S+)', message)
         if not part or len(part[2]) > CHUNK or len(chunks) >= STEPS * PER_STEP - 1:
             raise ValueError('invalid report fragment')
         chunks.append((int(part[1]), part[2]))
@@ -285,15 +303,27 @@ def recover(annotations, host):
     if len(raw) > LIMIT or sha256(raw).hexdigest() != hashes[0]:
         raise ValueError('invalid report bundle or SHA-256 mismatch')
     files = json.loads(raw)
-    if list(files) != [f'{suite}-{host}.json' for suite in SUITES]:
+    if list(files) != [f'{suite}-{host}.json' for suite in suites]:
         raise ValueError('wrong report set or platform')
     output = {}
-    for suite, (name, contents) in zip(SUITES, files.items()):
+    for suite, (name, contents) in zip(suites, files.items()):
         data = json.loads(contents)
         if label(data) != suite or data['system'] != system:
             raise ValueError(f'wrong report for {name}')
         output[name] = contents.encode('utf-8')
     return output
+
+
+def recover(annotations, host):
+    """Restore all reports from one host, including the Linux TCP replay job."""
+    annotations = list(annotations)
+    if not any(row['message'].startswith(('offline.json ', 'tcp.json ')) for row in annotations):
+        return _recover(annotations, host, 'reports.json', SUITES)
+    if host != 'linux' or any(row['message'].startswith('reports.json ') for row in annotations):
+        raise ValueError('mixed report bundles')
+    files = _recover(annotations, host, 'offline.json', OFFLINE)
+    files.update(_recover(annotations, host, 'tcp.json', TCP))
+    return {f'{name}-linux.json': files[f'{name}-linux.json'] for name in SUITES}
 
 
 def unpack(annotations, host, folder):
@@ -315,7 +345,12 @@ def main():
         unpack(json.loads(Path(sys.argv[3]).read_bytes()), sys.argv[2], Path(sys.argv[4]))
         return
     if len(sys.argv) == 4 and sys.argv[1] == '--bundle':
-        for line in notices(bundle(Path.cwd(), sys.argv[2]), int(sys.argv[3])):
+        host, _, partition = sys.argv[2].partition('-')
+        if partition and host != 'linux':
+            raise ValueError('only Linux runs have a separate TCP replay job')
+        name, suites = {'': ('reports.json', SUITES), 'offline': ('offline.json', OFFLINE),
+                        'tcp': ('tcp.json', TCP)}[partition]
+        for line in notices(bundle(Path.cwd(), host, suites), int(sys.argv[3]), name):
             print(line)
         return
     if len(sys.argv) != 2:

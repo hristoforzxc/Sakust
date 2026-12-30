@@ -28,7 +28,8 @@ def check(path, digest, system):
     suite = path.stem.split('-')[0]
     if suite in EXTRA and (data.get('schema') != 'buffers/1' or data.get('suite') != suite):
         raise ValueError(f'{path}: inconsistent buffer workload')
-    if suite in ('telemetry', 'transform', 'inbox', 'views', 'telegram', 'compose', 'roundtrip', 'filter', 'query', 'presence') and data.get('schema') != f'{suite}/1':
+    if suite in ('telemetry', 'transform', 'inbox', 'views', 'telegram', 'compose', 'roundtrip', 'filter', 'query',
+                 'presence', 'subscribers') and data.get('schema') != f'{suite}/1':
         raise ValueError(f'{path}: inconsistent {suite} workload')
     builds = list(data['builds'])
     count = data['runs']
@@ -36,8 +37,12 @@ def check(path, digest, system):
     if (data['system'] != SYSTEMS[system] or data['order'] != order or
             data['warmups'] != schedule(builds, 2) or not data['cases']):
         raise ValueError(f'{path}: inconsistent host or launch order')
-    if suite == 'roundtrip':
-        from roundtrip import verify_samples, signature
+    if suite in ('roundtrip', 'subscribers'):
+        from roundtrip import signature
+        if suite == 'roundtrip':
+            from roundtrip import verify_samples
+        else:
+            from subscribers import verify_samples
         verify_samples(data)
         if not signature(data['timings_xz_sha256']):
             raise ValueError(f'{path}: missing timing archive digest')
@@ -84,12 +89,12 @@ def main():
         suites = run.get('suites', list(DRIVERS))
         # The initial three workloads were extended first by sync and storage,
         # then sessions, native hosts, byte reductions, maps, Inbox, retained slices,
-        # Telegram JSON, composition, TCP round trips, byte filters, queries and session snapshots.
+        # Telegram JSON, composition, TCP round trips, byte filters, queries, session snapshots and long-lived subscribers.
         expected = {**DRIVERS, **EXTRA, 'telemetry': 'telemetry.py', 'transform': 'transform.py',
                     'inbox': 'inbox_measure.py', 'views': 'views.py', 'telegram': 'telegram_measure.py',
                     'compose': 'compose.py', 'roundtrip': 'roundtrip.py', 'filter': 'filter_bytes.py',
-                    'query': 'query_bytes.py', 'presence': 'presence.py'}
-        if len(suites) not in (3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17) or suites != list(expected)[:len(suites)]:
+                    'query': 'query_bytes.py', 'presence': 'presence.py', 'subscribers': 'subscribers.py'}
+        if (len(suites) != 3 and not 5 <= len(suites) <= len(expected)) or suites != list(expected)[:len(suites)]:
             raise ValueError(f'incomplete suites for {folder}')
         drivers = {name: expected[name] for name in suites}
         reports = {RESULTS / folder / f'{case}-{system}.json': driver

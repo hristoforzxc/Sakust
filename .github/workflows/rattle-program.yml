@@ -18,6 +18,9 @@ on:
       - 'benchmarks/roundtrip.py'
       - 'benchmarks/roundtrip/**'
       - 'tests/test_roundtrip.py'
+      - 'benchmarks/subscribers.py'
+      - 'benchmarks/subscribers/**'
+      - 'tests/test_subscribers.py'
       - 'benchmarks/compose.py'
       - 'benchmarks/compose/**'
       - 'examples/compose.sak'
@@ -136,6 +139,28 @@ jobs:
           path: |
             roundtrip-linux.json
             roundtrip-linux.xz
+          if-no-files-found: error
+      - name: Measure sparse and burst traffic over long-lived TCP connections
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -m unittest discover -s tests -p test_subscribers.py -v
+          python -B -u benchmarks/subscribers.py --static --clang --rattle rattle-bin --rattle-sources upstream --output subscribers-linux.json --timings subscribers-linux.xz 2>&1 | tee "$RUNNER_TEMP/subscribers.log"
+          python -B benchmarks/subscribers.py --verify subscribers-linux.json --timings subscribers-linux.xz
+          python benchmarks/rattle/report.py subscribers-linux.json
+      - if: failure()
+        name: Show subscriber diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/subscribers.log"; then
+            tail -12 "$RUNNER_TEMP/subscribers.log" | cut -c1-800 | tail -c 3600 | sed 's/^/::error::/'
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: subscribers-linux
+          path: |
+            subscribers-linux.json
+            subscribers-linux.xz
           if-no-files-found: error
       - name: Replay binary delivery events, handling retries and read receipts
         run: |
@@ -399,16 +424,16 @@ jobs:
             session-linux.json
             host-linux.json
           if-no-files-found: error
-      - name: Publish verified Linux samples (1/5)
-        run: python benchmarks/rattle/report.py --bundle linux 0
-      - name: Publish verified Linux samples (2/5)
-        run: python benchmarks/rattle/report.py --bundle linux 1
-      - name: Publish verified Linux samples (3/5)
-        run: python benchmarks/rattle/report.py --bundle linux 2
-      - name: Publish verified Linux samples (4/5)
-        run: python benchmarks/rattle/report.py --bundle linux 3
-      - name: Publish verified Linux samples (5/5)
-        run: python benchmarks/rattle/report.py --bundle linux 4
+      - name: Publish verified Linux offline samples (1/5)
+        run: python benchmarks/rattle/report.py --bundle linux-offline 0
+      - name: Publish verified Linux offline samples (2/5)
+        run: python benchmarks/rattle/report.py --bundle linux-offline 1
+      - name: Publish verified Linux offline samples (3/5)
+        run: python benchmarks/rattle/report.py --bundle linux-offline 2
+      - name: Publish verified Linux offline samples (4/5)
+        run: python benchmarks/rattle/report.py --bundle linux-offline 3
+      - name: Publish verified Linux offline samples (5/5)
+        run: python benchmarks/rattle/report.py --bundle linux-offline 4
       - name: Compare C compiler inlining and optimization policies
         run: |
           python3 -B -u benchmarks/events_profile.py --previous previous
@@ -417,6 +442,45 @@ jobs:
         name: Show diagnostics
         run: |
           tail -9 "$RUNNER_TEMP/compare.log" | cut -c1-800 | sed 's/^/::error::/'
+  replay-linux-tcp:
+    needs: compare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: roundtrip-linux
+          path: reports
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: subscribers-linux
+          path: reports
+      - name: Recompute latency ranks on a clean runner from both timing archives
+        run: |
+          python -B benchmarks/roundtrip.py --verify reports/roundtrip-linux.json --timings reports/roundtrip-linux.xz
+          python -B benchmarks/subscribers.py --verify reports/subscribers-linux.json --timings reports/subscribers-linux.xz
+          python -B -m unittest discover -s tests -p test_report_bundle.py -v
+      - name: Publish verified Linux TCP samples (1/5)
+        working-directory: reports
+        run: python ../benchmarks/rattle/report.py --bundle linux-tcp 0
+      - name: Publish verified Linux TCP samples (2/5)
+        working-directory: reports
+        run: python ../benchmarks/rattle/report.py --bundle linux-tcp 1
+      - name: Publish verified Linux TCP samples (3/5)
+        working-directory: reports
+        run: python ../benchmarks/rattle/report.py --bundle linux-tcp 2
+      - name: Publish verified Linux TCP samples (4/5)
+        working-directory: reports
+        run: python ../benchmarks/rattle/report.py --bundle linux-tcp 3
+      - name: Publish verified Linux TCP samples (5/5)
+        working-directory: reports
+        run: python ../benchmarks/rattle/report.py --bundle linux-tcp 4
   windows:
     runs-on: windows-2022
     timeout-minutes: 45
@@ -460,6 +524,28 @@ jobs:
           path: |
             roundtrip-windows.json
             roundtrip-windows.xz
+          if-no-files-found: error
+      - name: Measure sparse and burst traffic over long-lived TCP connections
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -B -m unittest discover -s tests -p test_subscribers.py -v
+          python -B -u benchmarks/subscribers.py --output subscribers-windows.json --timings subscribers-windows.xz 2>&1 | tee "$RUNNER_TEMP/subscribers.log"
+          python -B benchmarks/subscribers.py --verify subscribers-windows.json --timings subscribers-windows.xz
+          python benchmarks/rattle/report.py subscribers-windows.json
+      - if: failure()
+        name: Show subscriber diagnostics
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/subscribers.log"; then
+            tail -12 "$RUNNER_TEMP/subscribers.log" | cut -c1-800 | tail -c 3600 | sed 's/^/::error::/'
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: subscribers-windows
+          path: |
+            subscribers-windows.json
+            subscribers-windows.xz
           if-no-files-found: error
       - name: Measure Windows programs
         run: |
