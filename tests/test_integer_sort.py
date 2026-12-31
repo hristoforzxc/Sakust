@@ -141,6 +141,31 @@ def stress_inputs(rng, lo, hi):
         yield [hi - rng.getrandbits(32 if i % 101 == 0 else 17) for i in range(32819)]
 
 
+def varied_masks(rng, lo, hi, rounds):
+    # Independent of the benchmark generator. Spread a random set of varying
+    # bits around one or more fixed fields, including a possible sign change.
+    width = (hi - lo).bit_length()
+    for i in range(rounds):
+        n = rng.choice((33, 255, 256, 4097, 8191, 8192, 8193, 16383, 16384, 16385, 22001))
+        bits = rng.sample(range(width), rng.randrange(1, width + 1))
+        mask = sum(1 << k for k in bits)
+        base = rng.getrandbits(width) & ~mask
+        values = [lo + (base | (rng.getrandbits(width) & mask)) for _ in range(n)]
+        if i % 4 == 1:
+            # Force two fields to carry the same information.
+            half = width // 2
+            values = [lo + ((x - lo) & ((1 << half) - 1)) * ((1 << half) + 1) for x in values]
+        if i % 4 == 2:
+            # Most keys share a prefix, interrupted by records at both extremes.
+            values = [lo if j % 89 == 0 else hi if j % 313 == 0 else x for j, x in enumerate(values)]
+        if i % 4 == 3:
+            values.sort()
+            for _ in range(1 + n // 401):
+                a, b = rng.sample(range(n), 2)
+                values[a], values[b] = values[b], values[a]
+        yield values
+
+
 def batches():
     rng = random.Random(3029)
     data, expected = bytearray(), bytearray()
@@ -158,6 +183,8 @@ def batches():
             add([rng.choice((lo, hi, 0, 0, lo + 1, hi - 1)) for _ in range(n)])
             add([rng.randint(max(-6, lo), 7) for _ in range(n)])
         for seq in stress_inputs(rng, lo, hi):
+            add(seq)
+        for seq in varied_masks(random.Random(9173 + tag), lo, hi, 8 if (hi - lo).bit_length() < 64 else 20):
             add(seq)
         add([hi] * 171)
         add([lo] * 53 + [0] * 25 + [hi] * 17)

@@ -1,4 +1,4 @@
-name: Check integer ordering, binary transfers and the Rattle comparison
+name: Check large integer arrays and varied field layouts
 on:
   push:
     branches: [verify/order-b6c8825]
@@ -67,7 +67,7 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          if ! python3 -B -u benchmarks/order.py --static --clang --rows 524291 --rattle rattle-bin --rattle-sources upstream --output order-linux.json >"$RUNNER_TEMP/order.log" 2>&1; then
+          if ! python3 -B -u benchmarks/order.py --static --clang --rows 4194304 --rattle rattle-bin --rattle-sources upstream --output order-linux.json >"$RUNNER_TEMP/order.log" 2>&1; then
             tail -42 "$RUNNER_TEMP/order.log" | cut -c1-520 | paste -sd ' ' | tail -c 3800 | sed 's/^/::error::/'
             exit 1
           fi
