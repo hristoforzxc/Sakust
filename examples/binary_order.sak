@@ -1,0 +1,39 @@
+// Read signed 64-bit little-endian values. Write sorted values or zero-based
+// source indices in the same format. The optional count checks the input.
+import std.binary;
+import std.sort;
+
+func main() -> Int {
+    if arg_count() < 2 || arg_count() > 3 {
+        eprint("usage: binary_order FILE sort|sorted|indices [COUNT]");
+        return 2;
+    }
+    let mode = arg_at(1);
+    if mode != "sort" && mode != "sorted" && mode != "indices" {
+        eprint("unknown operation");
+        return 2;
+    }
+    var count = -1;
+    if arg_count() == 3 {
+        let expected = try_parse_int(arg_at(2));
+        if !expected.ok || expected.value < 0 {
+            eprint("expected a nonnegative number of records");
+            return 2;
+        }
+        count = expected.value;
+    }
+    var values = std.binary.decode_i64le(read_bytes(arg_at(0)));
+    if count >= 0 && len(values) != count {
+        eprint("unexpected record count");
+        return 1;
+    }
+    if mode == "indices" {
+        values = std.sort.indices(values);
+    } else if mode == "sorted" {
+        values = std.sort.sorted(values);
+    } else {
+        std.sort.sort(values);
+    }
+    write_stdout_bytes(std.binary.encode_i64le(values));
+    return 0;
+}

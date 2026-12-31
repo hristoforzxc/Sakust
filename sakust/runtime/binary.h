@@ -262,3 +262,80 @@ static sk_bytes_result sk_binary_try_unhex(sk_string text) {
     result.sk_f_value = sk_publish(buffer, length, length);
     return result;
 }
+
+// Fixed-width arrays use exactly the wire width. Copy through byte addresses
+// so unaligned slices work too. The unsigned byte representation preserves
+// every bit, including signed minima. No user code can run during a transfer.
+SK_INLINE bool sk_binary_native_order(bool little) {
+#ifdef SK_BINARY_LE
+    return little;
+#else
+    uint16_t one = 1;
+    unsigned char first;
+    memcpy(&first, &one, 1);
+    return (first == 1) == little;
+#endif
+}
+
+SK_INLINE void sk_binary_flip(unsigned char *data, size_t bytes, unsigned width) {
+    for (size_t at = 0; at < bytes; at += width) {
+        for (unsigned i = 0; i < width / 2; ++i) {
+            unsigned char tmp = data[at + i];
+            data[at + i] = data[at + width - 1 - i];
+            data[at + width - 1 - i] = tmp;
+        }
+    }
+}
+
+SK_INLINE sk_array *sk_binary_unpack_array(sk_string data, unsigned width, bool little) {
+    int64_t count = sk_binary_count(data, width);
+    sk_array *items = sk_array_allocate(width, NULL, (uint64_t)count);
+    if (data.length) memcpy(items->data, data.data, data.length);
+    if (!sk_binary_native_order(little)) sk_binary_flip(items->data, data.length, width);
+    return items;
+}
+
+// Only a read immediately inside decode can supply this handle. No Bytes,
+// slice or other array can still see it. The reader reserves a multiple
+// of eight bytes, so changing the unit preserves exact heap accounting.
+SK_INLINE sk_array *sk_binary_unpack_read(sk_array *fresh, unsigned width, bool little) {
+    if (fresh->length % width) sk_runtime_error("incomplete binary record");
+    if (!sk_binary_native_order(little)) sk_binary_flip(fresh->data, fresh->length, width);
+    fresh->length /= width;
+    fresh->capacity /= width;
+    fresh->element_size = width;
+    return fresh;
+}
+
+SK_INLINE sk_string sk_binary_pack_array(const sk_array *items, unsigned width, bool little, bool borrow) {
+    sk_array_check_element_size(items, width);
+    if (!items->length) return SK_LITERAL("");
+    size_t bytes = items->length * width;
+    bool native = sk_binary_native_order(little);
+    // Only the synchronous writer or len may consume a borrow. Neither can
+    // collect, call user code, resize an array or retain a pointer to it.
+    if (borrow && native) return sk_view((const char *)items->data, bytes);
+    sk_buffer *buffer = sk_text_buffer(bytes);
+    memcpy(buffer->data, items->data, bytes);
+    if (!native) sk_binary_flip((unsigned char *)buffer->data, bytes, width);
+    return sk_publish(buffer, bytes, bytes);
+}
+
+#define SK_BINARY_ARRAY(name, width, little) \
+    static sk_array *sk_binary_decode_##name(sk_string data) { \
+        return sk_binary_unpack_array(data, width, little); \
+    } \
+    static sk_string sk_binary_encode_##name(const sk_array *items) { \
+        return sk_binary_pack_array(items, width, little, false); \
+    }
+SK_BINARY_ARRAY(i16le, 2, true)
+SK_BINARY_ARRAY(i16be, 2, false)
+SK_BINARY_ARRAY(u16le, 2, true)
+SK_BINARY_ARRAY(u16be, 2, false)
+SK_BINARY_ARRAY(i32le, 4, true)
+SK_BINARY_ARRAY(i32be, 4, false)
+SK_BINARY_ARRAY(u32le, 4, true)
+SK_BINARY_ARRAY(u32be, 4, false)
+SK_BINARY_ARRAY(i64le, 8, true)
+SK_BINARY_ARRAY(i64be, 8, false)
+#undef SK_BINARY_ARRAY

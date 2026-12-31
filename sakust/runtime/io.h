@@ -236,16 +236,30 @@ static size_t sk_file_hint(FILE *file, size_t prefix) {
 #endif
 }
 
-static sk_bytes_result sk_read_stream(FILE *file, sk_string prefix) {
+// A fresh array can receive the payload directly. A text result instead
+// needs a managed header and a trailing NUL in the same allocation.
+static void *sk_input_resize(void *block, size_t capacity, bool array) {
+    if (!array) return sk_resize_buffer((sk_buffer *)block, capacity);
+    // Leave a whole number of fields for any supported integer width.
+    if (capacity > SIZE_MAX - sizeof(sk_array) - 7) return NULL;
+    return realloc(block, (capacity + 7) & ~(size_t)7);
+}
+
+static unsigned char *sk_input_data(void *block, bool array) {
+    return array ? (unsigned char *)block : (unsigned char *)((sk_buffer *)block)->data;
+}
+
+static sk_bytes_result sk_read_stream(FILE *file, sk_string prefix, sk_array *dest) {
     size_t length = prefix.length, capacity = sk_file_hint(file, length);
     size_t initial = length > 4096 ? length : 4096;
-    sk_buffer *contents = capacity ? sk_resize_buffer(NULL, capacity) : NULL;
+    void *contents = capacity ? sk_input_resize(NULL, capacity, dest != NULL) : NULL;
     if (!contents) {
         capacity = initial;
-        contents = sk_resize_buffer(NULL, capacity);
+        contents = sk_input_resize(NULL, capacity, dest != NULL);
         if (!contents) return sk_bytes_error(SK_LITERAL("out of memory"));
     }
-    if (length) memcpy(contents->data, prefix.data, length);
+    unsigned char *data = sk_input_data(contents, dest != NULL);
+    if (length) memcpy(data, prefix.data, length);
     while (true) {
         if (length == capacity) {
             // Check for one more byte before growing a full buffer. This also
@@ -257,16 +271,17 @@ static sk_bytes_result sk_read_stream(FILE *file, sk_string prefix) {
                 return sk_bytes_error(SK_LITERAL("file is too large"));
             }
             size_t larger = capacity < 2048 ? 4096 : capacity * 2;
-            sk_buffer *next = sk_resize_buffer(contents, larger);
+            void *next = sk_input_resize(contents, larger, dest != NULL);
             if (!next) {
                 free(contents);
                 return sk_bytes_error(SK_LITERAL("out of memory"));
             }
             contents = next;
             capacity = larger;
-            ((unsigned char *)contents->data)[length++] = (unsigned char)byte;
+            data = sk_input_data(contents, dest != NULL);
+            data[length++] = (unsigned char)byte;
         }
-        size_t count = fread(contents->data + length, 1, capacity - length, file);
+        size_t count = fread(data + length, 1, capacity - length, file);
         length += count;
         if (!count) break;
     }
@@ -280,17 +295,27 @@ static sk_bytes_result sk_read_stream(FILE *file, sk_string prefix) {
         return empty;
     }
     if (capacity - length > 4096 && length <= capacity - capacity / 4) {
-        sk_buffer *compact = sk_resize_buffer(contents, length);
+        void *compact = sk_input_resize(contents, length, dest != NULL);
         if (compact) { contents = compact; capacity = length; }
     }
-    sk_bytes_result result = {true, sk_publish(contents, length, capacity), SK_LITERAL("")};
+    if (dest) {
+        capacity = (capacity + 7) & ~(size_t)7;
+        dest->data = (unsigned char *)contents;
+        dest->length = length;
+        dest->capacity = capacity;
+        sk_backing(&dest->header, 0, capacity);
+        sk_leaf_resize(0, capacity);
+        sk_bytes_result ok = {true, SK_LITERAL(""), SK_LITERAL("")};
+        return ok;
+    }
+    sk_bytes_result result = {true, sk_publish((sk_buffer *)contents, length, capacity), SK_LITERAL("")};
     return result;
 }
 
-static sk_bytes_result sk_try_read_bytes(sk_string path) {
+static sk_bytes_result sk_input_file(sk_string path, sk_array *dest) {
     FILE *file = sk_open(path, false);
     if (!file) return sk_bytes_error(SK_LITERAL("could not open file for reading"));
-    sk_bytes_result result = sk_read_stream(file, SK_LITERAL(""));
+    sk_bytes_result result = sk_read_stream(file, SK_LITERAL(""), dest);
     if (fclose(file) && result.sk_f_ok) return sk_bytes_error(SK_LITERAL("could not close file after reading"));
     return result;
 }
@@ -338,7 +363,7 @@ static sk_bytes_result sk_try_read_chunk(int64_t size) {
 }
 #endif
 
-static sk_bytes_result sk_try_read_stdin_bytes(void) {
+static sk_bytes_result sk_input_stdin(sk_array *dest) {
     sk_string prefix = SK_LITERAL("");
 #ifdef SK_STDIN_WINDOW
     if (sk_stdin_stream.window.length) {
@@ -349,12 +374,29 @@ static sk_bytes_result sk_try_read_stdin_bytes(void) {
     }
 #endif
     sk_finish_cr(stdin, &sk_stdin_after_cr);
-    return sk_read_stream(stdin, prefix);
+    return sk_read_stream(stdin, prefix, dest);
 }
+
+static sk_bytes_result sk_try_read_bytes(sk_string path) { return sk_input_file(path, NULL); }
+static sk_bytes_result sk_try_read_stdin_bytes(void) { return sk_input_stdin(NULL); }
 
 static sk_string sk_expect_bytes(sk_bytes_result result) {
     if (!result.sk_f_ok) sk_runtime_error(result.sk_f_error.data);
     return result.sk_f_value;
+}
+
+// Only used for a direct consuming call. The new handle is the sole owner
+// of its storage, including when a short read makes the size hint stale.
+static sk_array *sk_read_byte_array(sk_string path) {
+    sk_array *dest = sk_array_allocate(1, NULL, 0);
+    sk_expect_bytes(sk_input_file(path, dest));
+    return dest;
+}
+
+static sk_array *sk_read_stdin_array(void) {
+    sk_array *dest = sk_array_allocate(1, NULL, 0);
+    sk_expect_bytes(sk_input_stdin(dest));
+    return dest;
 }
 
 static sk_string sk_read_bytes(sk_string path) { return sk_expect_bytes(sk_try_read_bytes(path)); }

@@ -85,6 +85,7 @@ class StreamSuite:
     per_case: bool = False
     unit: str = 'bytes'
     default_rows: int = 16 * 1024 * 1024 + 29
+    rust_blocks: Path | None = None
 
     def inputs(self, path, size):
         # Most stream suites reuse one file. Event-log scenarios need distinct
@@ -119,6 +120,8 @@ def supports_avx2(folder, cc, env):
 
 
 def options(name, system):
+    if name == 'Rust stable':
+        return [*flags('Rust release', system), '--cfg', 'stable_order']
     if name in ('Rust +avx2', 'Rust AVX2'):
         manual = ['--cfg', 'band_avx2'] if name == 'Rust AVX2' else []
         return [*flags('Rust release', system), '-C', 'target-feature=+avx2', *manual]
@@ -184,6 +187,8 @@ def prepare(folder, args, suite):
         elif name.startswith('Rust'):
             build['version'] = rust_version
             source = suite.simd if name in ('Rust SSE2', 'Rust AVX2') else suite.rust
+            if name == 'Rust blocks':
+                source = suite.rust_blocks
             subprocess.run([rustc, *opts, source, '-o', binary], cwd=folder, check=True, timeout=180)
         elif name.startswith('C++'):
             build['version'] = cpp_version
@@ -195,7 +200,7 @@ def prepare(folder, args, suite):
             if digest(tool) != RATTLE_SHA or subprocess.check_output(
                     ['git', 'status', '--porcelain', '--', 'rattle/library'], cwd=upstream):
                 raise ValueError('expected pinned Rattle compiler and unchanged library')
-            subprocess.run(['bash', DRIVER, tool, upstream, suite.rust, binary], check=True, timeout=600)
+            subprocess.run(['bash', DRIVER, tool, upstream, suite.rust_blocks or suite.rust, binary], check=True, timeout=600)
             build.update(version=RATTLE, compiler_sha256=RATTLE_SHA, mode='Rust dialect, unproved')
         if name in static_builds(suite.required) or name == 'Rattle':
             if name not in MUSL:

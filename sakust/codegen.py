@@ -254,6 +254,7 @@ class CEmitter:
         self.needs_byte_fold = False
         self.needs_byte_test = False
         self.needs_byte_class = False
+        self.integer_sorts: set[str] = set()
         self.needs_packed_map = False
         self.needs_join_map = False
         self.needs_byte_filter = False
@@ -638,6 +639,14 @@ class CEmitter:
         for table, symbol in self.byte_tables.items():
             data = ','.join(map(str, table))
             lines.insert(runtime_end, f'static const uint8_t {symbol}[{len(table)}] = {{{data}}};')
+        if self.integer_sorts:
+            header = (RUNTIME / 'integer_sort.h').read_text(encoding='ascii')
+            for kind in sorted(self.integer_sorts):
+                bits = 64 if kind == 'Int' else int(kind[1:])
+                bias = '0' if kind.startswith('U') else f'(UINT64_C(1) << {bits - 1})'
+                lines.insert(runtime_end, header.replace('SK_SORT_TYPE', self._c_type(kind))
+                             .replace('SK_SORT_UNSIGNED', f'uint{bits}_t').replace('SK_SORT_BIAS', bias)
+                             .replace('sk_ord_', f'sk_ord_{kind}_'))
         if self.needs_join_map:
             lines.insert(runtime_end, (RUNTIME / 'join_map.h').read_text(encoding='ascii'))
         if self.needs_packed_map:
@@ -814,7 +823,27 @@ class CEmitter:
             self.root = "sk_parent"
             if (function.module_path, function.name) not in self.forwarders:
                 self._line("sk_gc_poll(sk_parent);")
-        if function.module_path == ('std', 'json_stream') and function.specialization_of == 'buffered':
+        if (function.module_path == ('std', 'sort') and function.specialization_of in ('indices', 'sorted', 'sort')
+                and (kind := function.parameters[0].resolved_type[6:-1]) in INTEGERS):
+            self.integer_sorts.add(kind)
+            values = 'sk_v_' + function.parameters[0].name
+            operation = function.specialization_of
+            self._line('#ifndef SK_SORT_GENERIC')
+            if operation == 'indices':
+                # The original stable merge remains available for longer arrays.
+                self._line(f'if ({values}->length <= UINT32_MAX) return sk_ord_{kind}_run({values}, true, false);')
+                self._line('#endif')
+            elif operation == 'sorted':
+                self._line(f'return sk_ord_{kind}_run({values}, false, true);')
+                self._line('#else')
+            else:
+                self._line(f'(void)sk_ord_{kind}_run({values}, false, false);')
+                self._line('#else')
+            self.byte_plans.enter(function)
+            self._scoped_statements(function.body)
+            if operation != 'indices':
+                self._line('#endif')
+        elif function.module_path == ('std', 'json_stream') and function.specialization_of == 'buffered':
             for line in self.records.array_read(function):
                 self._line(line)
         elif function.module_path == ('std', 'json_record') and function.specialization_of:
@@ -2431,6 +2460,8 @@ class CEmitter:
                 if len(parts) == 1:
                     return f'sk_byte_at({parts[0]}, {index})'
                 return f'sk_parts_byte_at({self._part_array(parts)}, {len(parts)}, {length}, {index})'
+            if transfer := self._binary_transfer(expression, transient_bytes):
+                return transfer
             if expression.inferred_type == 'Bytes' and (transform := self.byte_plans.transform(expression)):
                 return self._emit_byte_transform(*transform, transient_bytes)
             if (expression.name == 'bytes_from' and not expression.module_path
@@ -2473,6 +2504,43 @@ class CEmitter:
                 values.append(value)
             return self._call_with_values(expression, values)
         raise AssertionError(f"unhandled expression: {type(expression).__name__}")
+
+    def _binary_transfer(self, call: ast.CallExpr, transient: bool) -> str | None:
+        # Optimize the resolved standard functions only, with one source
+        # argument. Deferred calls keep their ordinary, captured snapshots.
+        if len(call.arguments) != 1:
+            return None
+        source = call.arguments[0]
+        byte_array = call.name == 'byte_array' and not call.module_path and call.resolved_name is None
+        if not byte_array:
+            if call.resolved_module_path != ('std', 'binary'):
+                return None
+            op, _, kind = call.resolved_name.partition('_')
+            if op not in ('decode', 'encode') or kind not in (
+                    'i16le', 'i16be', 'u16le', 'u16be', 'i32le', 'i32be', 'u32le', 'u32be', 'i64le', 'i64be'):
+                return None
+            width = int(kind[1:3]) // 8
+            little = 'true' if kind.endswith('le') else 'false'
+            if op == 'encode':
+                if not transient:
+                    return None
+                items = self._capture(source)
+                self._line(f'sk_gc_poll({self._root_argument()});')
+                return f'sk_binary_pack_array({items}, {width}, {little}, true)'
+        if not (isinstance(source, ast.CallExpr) and not source.module_path and source.resolved_name is None
+                and source.name in ('read_stdin_bytes', 'read_bytes')):
+            return None
+        if source.name == 'read_bytes':
+            path = self._capture(source.arguments[0])
+            read = f'sk_read_byte_array({path})'
+        else:
+            read = 'sk_read_stdin_array()'
+        if byte_array:
+            return read
+        # Root the new handle at the safe point of the native decoder.
+        fresh = self._temporary('Array<U8>', read)
+        self._line(f'sk_gc_poll({self._root_argument()});')
+        return f'sk_binary_unpack_read({fresh}, {width}, {little})'
 
     @staticmethod
     def _json_quote(node: ast.Expr) -> bool:
