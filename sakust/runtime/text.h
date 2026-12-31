@@ -27,6 +27,7 @@ static SK_LOCAL bool sk_saving;
 // Compact a regular read when at least 1/16 can be returned. For large
 // allocations bound the transient copy to an eighth of the source.
 SK_INLINE size_t sk_view_limit(const sk_header *h) {
+    if (h->kind == SK_STRING_PAGE || h->kind == SK_TCP_RUN) return h->bytes / 8;
     return h->bytes <= 512 * 1024 ? h->bytes - h->bytes / 16 : h->bytes / 8;
 }
 
@@ -47,7 +48,10 @@ static void sk_trace_string(const void *slot) {
     const sk_string *s = slot;
     sk_header *h = s->owner;
 #ifdef SK_TRIM_VIEWS
-    if (sk_saving && h && sk_can_trim(h) && h->bytes >= 16384) {
+    // Keep the current string page appendable while any value on it
+    // survives. Only older pages can be compacted. This is a weak cursor:
+    // a page without live strings still dies in the same collection.
+    if (sk_saving && h && h != sk_gc.string_page && sk_can_trim(h)) {
 #ifdef SK_PARALLEL
         // A worker has no authority over the submitting thread's storage.
         if (h->worker_owned != sk_in_worker) return;
@@ -118,6 +122,16 @@ static void sk_write_stdout(sk_string value) {
         sk_runtime_error("could not write standard output");
 }
 
+static void sk_flush_stdout(void) {
+#ifdef SK_FILE_OUTPUT
+    if (sk_output_regular) {
+        if (!sk_sync_output()) sk_runtime_error("could not flush standard output");
+        return;
+    }
+#endif
+    if (fflush(stdout) || ferror(stdout)) sk_runtime_error("could not flush standard output");
+}
+
 static void sk_eprint(sk_string value) {
     if (!sk_sync_output()) sk_runtime_error("could not flush standard output");
     fwrite(value.data, 1, value.length, stderr);
@@ -139,7 +153,7 @@ static void sk_assert(bool condition, sk_string message, const char *location) {
 // Reserve exactly one record, including its LF. A null result selects
 // the stdio path without exposing a partially constructed record.
 SK_INLINE char *sk_buffer_line(size_t length) {
-#ifdef SK_FILE_OUTPUT
+#ifdef SK_OUTPUT_BLOCK
     if (sk_output_regular && length < sizeof(sk_output_block)) {
         if (length >= sizeof(sk_output_block) - sk_output_used && !sk_drain_output())
             sk_runtime_error("could not write standard output");
@@ -760,14 +774,36 @@ static sk_string sk_copy_text(sk_string view) {
     return sk_publish(buffer, view.length, view.length);
 }
 
+// Short independent immutable values share the current heap's string
+// page with the record decoder. Every range has its own trailing zero.
+// Published bytes are never touched. The page cursor is a weak reference.
+static sk_string sk_small_copy(sk_string view, size_t initial) {
+    sk_record_page *page = (sk_record_page *)sk_gc.string_page;
+    if (!page || page->header.bytes - sizeof(*page) - page->used <= view.length) {
+        size_t capacity = page ? 4096 : initial;
+        if (view.length >= capacity) return sk_copy_text(view);
+        page = malloc(sizeof(*page) + capacity);
+        if (!page) return sk_copy_text(view);
+        sk_track(&page->header, SK_STRING_PAGE, sizeof(*page) + capacity);
+        page->used = 0;
+        sk_gc.string_page = &page->header;
+    }
+    char *dest = page->data + page->used;
+    memcpy(dest, view.data, view.length);
+    dest[view.length] = 0;
+    page->used += view.length + 1;
+    sk_string result = {dest, view.length, {&page->header}};
+    return result;
+}
+
 static sk_string sk_str_int(int64_t value) {
     sk_number_buffer local;
-    return sk_copy_text(sk_format_int(&local, value));
+    return sk_small_copy(sk_format_int(&local, value), 256);
 }
 
 static sk_string sk_str_float(double value) {
     sk_number_buffer local;
-    return sk_copy_text(sk_format_float(&local, value));
+    return sk_small_copy(sk_format_float(&local, value), 256);
 }
 
 static sk_string sk_str_bool(bool value) { return value ? SK_LITERAL("true") : SK_LITERAL("false"); }

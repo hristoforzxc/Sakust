@@ -1,0 +1,51 @@
+// Copy a binary file through one reusable buffer. Close the reader before
+// publishing so the source and destination can be the same file.
+import std.fs;
+
+func transfer(reader: std.fs.Reader, writer: std.fs.Writer) -> String {
+    var buffer: Array<U8> = array_filled(65536, 0);
+    while true {
+        let block = std.fs.read_into(reader, buffer, 0, len(buffer));
+        if !block.ok {
+            return block.error;
+        }
+        if block.done {
+            break;
+        }
+        let sent = std.fs.write_from(writer, buffer, 0, block.count);
+        if !sent.ok {
+            return sent.error;
+        }
+    }
+    return "";
+}
+
+func main() -> Int {
+    if arg_count() != 2 {
+        eprint("usage: copy_file SOURCE DESTINATION");
+        return 2;
+    }
+    let pending = std.fs.stage(arg_at(1));
+    if !pending.ok {
+        eprint(pending.error);
+        return 1;
+    }
+    defer std.fs.discard(pending.value);
+    let input = std.fs.open(arg_at(0));
+    if !input.ok {
+        eprint(input.error);
+        return 1;
+    }
+    let issue = transfer(input.value, pending.value);
+    let closed = std.fs.close(input.value);
+    if issue != "" || !closed.ok {
+        eprint(if issue != "" { issue } else { closed.error });
+        return 1;
+    }
+    let status = std.fs.commit(pending.value);
+    if !status.ok {
+        eprint(status.error);
+        return 1;
+    }
+    return 0;
+}

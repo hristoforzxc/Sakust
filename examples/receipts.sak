@@ -1,0 +1,58 @@
+// Two messages and a receipt for each one. Both endpoints run in this
+// process, so the client must flush its small batch before the server reads.
+import std.binary;
+import std.framed;
+import std.tcp;
+
+struct Receipt {
+    messages: Int;
+    bytes: Int;
+}
+
+func main() {
+    let listener = std.tcp.listen("127.0.0.1", 0);
+    assert(listener.ok, listener.error);
+    defer std.tcp.stop(listener.value);
+    let connection = std.tcp.connect("127.0.0.1", listener.port, 3000);
+    assert(connection.ok, connection.error);
+    let client = std.framed.channel(connection.value, 8, 4096, 3000);
+    defer std.framed.close_channel(client);
+    let incoming = std.tcp.accept(listener.value, 3000);
+    assert(incoming.ok, incoming.error);
+    let server = std.framed.channel(incoming.value, 4096, 8, 3000);
+    defer std.framed.close_channel(server);
+
+    let requests = std.framed.writer(client);
+    let replies = std.framed.writer(server);
+    let messages = [encode_utf8("Hello"), bytes_from([0, 10, 255])];
+    for data in messages {
+        assert(std.framed.send(requests, data), "request queue full");
+    }
+    let sent = std.framed.drain(client);
+    assert(sent.ok, sent.error);
+
+    var receipt = Receipt { messages: 0, bytes: 0 };
+    for i in 0..len(messages) {
+        let item = std.framed.read(server);
+        assert(item.ready, item.error);
+        receipt.messages += 1;
+        receipt.bytes += len(item.value);
+        let number = std.binary.pack_u32be(receipt.messages);
+        let total = std.binary.pack_u32be(receipt.bytes);
+        assert(std.framed.send_prefixed(replies, number, total), "receipt queue full");
+    }
+    std.framed.finish(replies);
+    let delivered = std.framed.drain(server);
+    assert(delivered.ok, delivered.error);
+
+    var expected = 0;
+    for i, data in messages {
+        expected += len(data);
+        let ack = std.framed.read(client);
+        assert(ack.ready && len(ack.value) == 8, "missing receipt");
+        let number = std.binary.u32be(ack.value, 0);
+        let total = std.binary.u32be(ack.value, 4);
+        assert(number == i + 1 && total == expected, "wrong receipt");
+        print(f"{number} {total}");
+    }
+}

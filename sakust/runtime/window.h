@@ -223,6 +223,19 @@ SK_INLINE sk_line_result sk_stream_line(sk_stream *e, int64_t limit) {
     return sk_fs_block_line(e, (size_t)limit, n);
 }
 
+// After resolving a pending CR, consume the same read-ahead tail for
+// both immutable chunks and caller-owned arrays. Only the requested
+// bytes may change. The caller checks ferror even after a partial read.
+SK_INLINE size_t sk_stream_copy(sk_stream *e, char *dest, size_t wanted) {
+    size_t n = e->window.length < wanted ? e->window.length : wanted;
+    if (n) {
+        memcpy(dest, e->window.data, n);
+        sk_fs_advance(e, n);
+    }
+    if (n < wanted) n += fread(dest + n, 1, wanted - n, e->file);
+    return n;
+}
+
 // A pending token can be prepended to the next read. Reserve a fixed
 // prefix budget so that successive buffers have the same allocation size.
 // Only fresh bytes count towards the requested read size and file offset.
@@ -255,12 +268,7 @@ static sk_string sk_stream_fill(sk_stream *e, int64_t size, sk_string *out, bool
     sk_buffer *buf = sk_fs_buffer(e, capacity);
     if (!buf) return SK_LITERAL("out of memory");
     if (prefix.length) memcpy(buf->data, prefix.data, prefix.length);
-    size_t n = e->window.length < wanted ? e->window.length : wanted;
-    if (n) {
-        memcpy(buf->data + prefix.length, e->window.data, n);
-        sk_fs_advance(e, n);
-    }
-    if (n < wanted) n += fread(buf->data + prefix.length + n, 1, wanted - n, e->file);
+    size_t n = sk_stream_copy(e, buf->data + prefix.length, wanted);
     if (ferror(e->file)) {
         free(buf);
         return SK_LITERAL("could not read file");

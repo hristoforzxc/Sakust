@@ -82,6 +82,12 @@ pub extern func get_i64be(data: Array<U8>, offset: Int) -> Int;
 
 pub extern func put_i64be(data: Array<U8>, offset: Int, value: Int);
 
+// Write the combined payload length as a U32 followed by prefix and body.
+// Return the next offset or -1 without changing any byte on failure.
+pub extern func try_put_frame_be(dest: Array<U8>, offset: Int, prefix: Bytes, body: Bytes) -> Int;
+
+pub extern func try_put_frame_le(dest: Array<U8>, offset: Int, prefix: Bytes, body: Bytes) -> Int;
+
 // Immutable views of equally sized records. A direct for loop can consume
 // them without building an intermediate array. Reject partial input.
 pub extern func records(data: Bytes, width: Int) -> Array<Bytes>;

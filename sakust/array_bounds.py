@@ -1,7 +1,7 @@
 """Length relations for array bounds checks in checked Sakust code.
 
-A successful element store never shortens its target. A push or reserve may
-move storage, so code generation must still fetch the data pointer *after*
+A successful element store never shortens its target. Operations that grow
+storage require code generation to fetch the data pointer *after*
 evaluating the index and the value. A call can shorten an array through an
 alias, including a field in another argument or a deferred invocation.
 """
@@ -60,12 +60,13 @@ class ArrayBounds:
                 if (node.resolved_name is not None or node.module_path or node.array_callback is not None
                         or node.name in ('pop', 'clear', 'take_bytes')):
                     may_shrink = True
-                elif node.name in ('len', 'push', 'reserve', 'bytes_from', 'copy_into'):
+                elif node.name in ('len', 'push', 'reserve', 'bytes_from', 'copy_into', 'append_from'):
                     local_uses.add(id(node.arguments[0]))
-                    if node.name in ('push', 'reserve'):
+                    if node.name in ('push', 'reserve', 'append_from'):
                         growing.add(id(node.arguments[0]))
-                    elif node.name == 'copy_into':
-                        local_uses.add(id(node.arguments[2]))
+                    if node.name in ('copy_into', 'append_from'):
+                        source = 2 if node.name == 'copy_into' else 1
+                        local_uses.add(id(node.arguments[source]))
 
         # Names are safe keys only for bindings with one declaration in the
         # entire function. Ignore shadowed array and length names completely.

@@ -17,11 +17,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Install native SQLite and HTTP headers
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends libsqlite3-dev libcurl4-openssl-dev
       - name: Compare NEON and scalar code with independent oracles
         run: |
           test "$(uname -m)" = aarch64
           python3 -m unittest discover -s tests -p 'test_byte_fold.py' -v
           python3 -m unittest discover -s tests -p 'test_byte_map.py' -v
+          python3 -m unittest discover -s tests -p 'test_byte_filter.py' -v
+          python3 -m unittest discover -s tests -p 'test_byte_query.py' -v
+          python3 -m unittest discover -s tests -p 'test_map_mutation.py' -v
+          PYTHONPATH=tests python3 -B -m unittest -v test_compound test_call_roots test_channel test_framed test_tcp test_selector test_chat_relay test_subscribers test_report_bundle
           python3 -m unittest discover -s tests -p 'test_byte_ownership.py' -v
           python3 -m unittest discover -s tests -p 'test_array_*.py' -v
           python3 -m unittest discover -s tests -p 'test_integer_ranges.py' -v
@@ -35,7 +43,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_group_pipelines.py' -v
           python3 -m unittest discover -s tests -p 'test_search.py' -v
           python3 -m unittest discover -s tests -p 'test_text_growth.py' -v
-          python3 -m unittest discover -s tests -p 'test_fs.py' -v -k 'block_validation'
+          PYTHONPATH=tests python3 -B -m unittest -v test_fs test_seek test_append_from test_copy_into test_frame test_saved_views
   test:
     outputs:
       publish_id: ${{ steps.publish.outputs.artifact-id }}
@@ -116,6 +124,8 @@ jobs:
           python -m sakust fmt --check examples/json_record.sak
           python -m sakust fmt --check examples/compose.sak
           python -m sakust fmt --check examples/saved_views.sak
+          python -m sakust fmt --check examples/buffered_views.sak
+          python -m sakust fmt --check examples/copy_file.sak
           python -m sakust fmt --check examples/json_stream_record.sak
           python -m sakust fmt --check sakust/std/json_stream.sak
           python -m sakust fmt --check sakust/std/fs.sak
@@ -135,6 +145,10 @@ jobs:
       - run: python -m sakust fmt --check sakust/std/binary.sak
       - run: python -m sakust fmt --check sakust/std/bits.sak
       - run: python -m sakust fmt --check examples/chat_events.sak
+      - run: python -m sakust fmt --check examples/watches.sak
+      - run: python -m sakust fmt --check benchmarks/subscribers/serve.sak
+      - run: python -m sakust check examples/watches.sak
+      - run: python -m sakust check benchmarks/subscribers/serve.sak
       - run: python -m sakust fmt --check examples/history_scan.sak
       - run: python -m sakust fmt --check examples/jsonl_select.sak
       - run: python -m sakust fmt --check examples/inbox

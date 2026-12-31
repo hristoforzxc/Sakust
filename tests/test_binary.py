@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import subprocess
 import tempfile
@@ -77,6 +78,55 @@ func main() {
 '''
 
 
+FRAME_WRITES = '''
+    import std.binary;
+    func main() {
+        let raw = read_stdin_bytes();
+        let empty = encode_utf8("");
+        var dest: Array<U8> = array_filled(1037, 170);
+        let alias = dest;
+        let original = bytes_from(dest);
+        for i in [0, 1, 2, 3, 17, 253, 254, 255, 256, 257, 510, 511, 512, 513, 1024] {
+            for cut in [0, min(1, i), i / 2, i] {
+                let prefix = slice(raw, 3, 3 + cut);
+                let body = slice(raw, 3 + cut, 3 + i);
+                let start = len(dest) - 4 - i;
+                let saved = bytes_from(dest);
+                for pos in [-9223372036854775808, -1, start + 1, 1037, 4294967296, 9223372036854775807] {
+                    assert(std.binary.try_put_frame_be(dest, pos, prefix, body) == -1, "bad BE range");
+                    assert(std.binary.try_put_frame_le(dest, pos, prefix, body) == -1, "bad LE range");
+                }
+                assert(bytes_from(alias) == saved, "partial write");
+                assert(std.binary.try_put_frame_be(dest, start, prefix, body) == len(dest), "BE end");
+                write_stdout_bytes(bytes_from(alias));
+                assert(std.binary.try_put_frame_le(dest, 1, prefix, body) == i + 5, "LE end");
+                write_stdout_bytes(bytes_from(alias));
+            }
+        }
+        var tiny: Array<U8> = [];
+        assert(std.binary.try_put_frame_be(tiny, 0, empty, empty) == -1, "no header room");
+        assert(std.binary.try_put_frame_le(tiny, 0, empty, empty) == -1, "no header room");
+        let retained = take_bytes(dest);
+        assert(std.binary.try_put_frame_be(dest, 0, retained, empty) == -1, "detached storage");
+        write_stdout_bytes(retained);
+        write_stdout_bytes(original);
+    }
+'''
+
+
+def frame_writes():
+    raw = random.Random(9275).randbytes(1030)
+    data = bytearray([170]) * 1037
+    result = bytearray()
+    for n in (0, 1, 2, 3, 17, 253, 254, 255, 256, 257, 510, 511, 512, 513, 1024):
+        for _ in range(4):
+            data[-4 - n:] = n.to_bytes(4, 'big') + raw[3:3 + n]
+            result.extend(data)
+            data[1:5 + n] = n.to_bytes(4, 'little') + raw[3:3 + n]
+            result.extend(data)
+    return raw, result + data + bytes([170]) * 1037
+
+
 class BinaryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -114,6 +164,46 @@ class BinaryTests(unittest.TestCase):
         else:
             self.assertEqual(run.stderr, b'')
         return run.stdout
+
+    def test_packed_fields_and_numbers_release_unreferenced_neighbors(self):
+        # A dense array amortizes tiny headers. A sparse one must not pin a
+        # whole backing page for every saved id, even without importing fs.
+        program = '''
+            import std.binary;
+            struct Saved { key: Bytes; number: String; tail: Bytes; }
+            func main() {
+                let n = parse_int(arg_at(0));
+                let step = parse_int(arg_at(1));
+                var saved: Array<Saved> = [];
+                reserve(saved, (n + step - 1) / step);
+                var checksum = 0;
+                for i in 0..n {
+                    let field = std.binary.pack_u32be(i);
+                    let number = str(i);
+                    checksum = checksum + byte_at(field, 3) + len(number);
+                    if i % step == 0 {
+                        push(saved, Saved { key: field, number: number, tail: slice(field, 2, 4) });
+                    }
+                }
+                for k, s in saved {
+                    let value = k * step;
+                    assert(std.binary.u32be(s.key, 0) == value && parse_int(s.number) == value, "expired");
+                    assert(std.binary.u16be(s.tail, 0) == value % 65536, "overlap");
+                }
+                print(checksum);
+            }
+        '''
+        totals = (ROOT / 'benchmarks/buffers/totals.h').read_text('ascii') + '\n'
+        exe = self.build(program, '#define HEAP_LIMIT (16 * 1024 * 1024)\n' + METER + totals)
+        for count, stride, limit in [(128000, 1, 12 * 1024 * 1024), (500000, 1024, 600 * 1024)]:
+            with self.subTest(count=count, stride=stride):
+                run = subprocess.run([*exe, str(count), str(stride)], capture_output=True, timeout=20)
+                expected = sum(i % 256 + len(str(i)) for i in range(count))
+                self.assertEqual((run.returncode, run.stdout), (0, f'{expected}\n'.encode()), run.stderr)
+                info = re.fullmatch(rb'calls=(\d+) requested=(\d+) heap peak=(\d+) live=0\s*', run.stderr)
+                self.assertIsNotNone(info, run.stderr)
+                self.assertLess(int(info[1]), count // 40, run.stderr)
+                self.assertLess(int(info[3]), limit, run.stderr)
 
     def test_join_keeps_raw_bytes_and_lifetimes_across_slices(self):
         exe = self.build('''
@@ -246,6 +336,18 @@ class BinaryTests(unittest.TestCase):
     def test_mutable_fields_in_wasm32(self):
         wasm = build_executable(self.compile(self.mutable_source()), self.root / 'mutable.wasm', 'wasm32-wasi')
         self.check_mutable_fields(['node', '--no-warnings', ROOT / 'tests/wasi.cjs', wasm])
+
+    def test_frame_writes_are_atomic_for_both_byte_orders_and_preserve_aliases(self):
+        raw, expected = frame_writes()
+        for flags in (STRESS, '#define SK_BINARY_PORTABLE 1\n'):
+            with self.subTest(flags=flags):
+                self.assertEqual(self.invoke(self.build(FRAME_WRITES, flags), raw), expected)
+
+    @unittest.skipUnless(ZIG and shutil.which('node'), 'requires Zig and Node.js WASI')
+    def test_frame_writes_check_64_bit_offsets_before_narrowing_in_wasi(self):
+        raw, expected = frame_writes()
+        wasm = build_executable(self.compile(FRAME_WRITES), self.root / 'frames.wasm', 'wasm32-wasi')
+        self.assertEqual(self.invoke(['node', '--no-warnings', ROOT / 'tests/wasi.cjs', wasm], raw), expected)
 
     def test_mutable_field_loop_does_not_allocate_or_change_existing_snapshots(self):
         source = '''

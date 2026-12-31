@@ -270,6 +270,19 @@ class AssignFieldStmt(Stmt):
 
 
 @dataclass(slots=True)
+class AssignNestedIndexStmt(Stmt):
+    target: IndexExpr
+    value: Expr
+
+
+@dataclass(slots=True)
+class UpdateStmt(Stmt):
+    # The left operand is both the read and the destination. Keep one copy
+    # so effects, references and specialization visit each index exactly once.
+    value: BinaryExpr
+
+
+@dataclass(slots=True)
 class ReturnStmt(Stmt):
     value: Expr | None
 

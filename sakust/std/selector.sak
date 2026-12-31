@@ -1,0 +1,36 @@
+import std.tcp;
+
+// A persistent set of TCP watches owned by the calling thread. Copies of
+// a Selector share all registrations and close together. Closing the set
+// releases its registrations, leaving all member sockets open.
+struct Token {
+    id: Int;
+}
+
+pub struct Selector {
+    token: Token;
+}
+
+pub struct Created {
+    ok: Bool;
+    value: Selector;
+    error: String;
+}
+
+pub extern func create() -> Created;
+
+pub extern func close(selector: Selector) -> std.tcp.Status;
+
+// Add a watch or replace its interests and application-defined index. A
+// socket belongs to at most one selector. Closing the socket unregisters it.
+// shutdown_write cancels the write interest and preserves any read interest.
+// A write-only watch is removed on shutdown_write.
+pub extern func update(selector: Selector, watch: std.tcp.Watch, index: Int) -> std.tcp.Status;
+
+// The stream/listener identity matters, not the supplied interest flags.
+pub extern func remove(selector: Selector, watch: std.tcp.Watch) -> std.tcp.Status;
+
+// Replace ready with a batch of level-triggered events in unspecified order.
+// Event.index is the number passed to update. A timeout is a successful
+// empty batch. An empty selector or invalid timeout clears ready and fails.
+pub extern func wait_into(selector: Selector, ready: Array<std.tcp.Event>, timeout_ms: Int) -> std.tcp.Status;

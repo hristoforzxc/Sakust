@@ -64,6 +64,16 @@ static void sk_copy_bytes_into(sk_array *dest, int64_t at, sk_string source, int
     sk_copy_range(dest, at, source.data, source.length, start, count, 1);
 }
 
+static void sk_append_bytes_from(sk_array *dest, sk_string src, int64_t start, int64_t count) {
+    sk_array_check_element_size(dest, 1);
+    if (start < 0 || count < 0 || (uint64_t)start > src.length || (uint64_t)count > src.length - (size_t)start)
+        sk_runtime_error("append range out of bounds");
+    if (!count) return;
+    sk_array_append_room(dest, (size_t)count);
+    memcpy(dest->data + dest->length, src.data + (size_t)start, (size_t)count);
+    dest->length += (size_t)count;
+}
+
 static sk_string sk_bytes_from_u8(const sk_array *values) {
     sk_array_check_element_size(values, sizeof(uint8_t));
     if (!values->length) return SK_LITERAL("");
@@ -85,6 +95,7 @@ static sk_string sk_array_take_bytes(sk_array *values) {
     } else {
         result = sk_view((const char *)values->data, length);
         sk_array *owner = sk_array_allocate(1, NULL, 0);
+        owner->header.kind = SK_BYTE_STORE;
         owner->data = values->data;
         owner->length = length;
         owner->capacity = capacity;
@@ -117,7 +128,7 @@ static sakust_buffer sk_lib_buffer(sk_string value) {
     size_t n = value.length;
     if (n == SIZE_MAX) sk_runtime_error("result too large");
     uint8_t *data = NULL;
-    if (value.owner && value.owner->kind == SK_ARRAY) {
+    if (value.owner && (value.owner->kind == SK_ARRAY || value.owner->kind == SK_BYTE_STORE)) {
         sk_array *a = (sk_array *)value.owner;
         if ((const char *)a->data == value.data && a->length == n) {
             // On a failed resize the collector still owns the original block.
@@ -374,4 +385,25 @@ static sk_io_result_t sk_try_write_text(sk_string path, sk_string contents) {
 }
 static void sk_write_bytes(sk_string path, sk_string data) { sk_expect_io(sk_try_write_bytes(path, data)); }
 static void sk_write_text(sk_string path, sk_string text) { sk_write_bytes(path, text); }
-static void sk_write_stdout_bytes(sk_string data) { sk_write_stdout(data); }
+static void sk_write_stdout_bytes(sk_string data) {
+#if defined(SK_BYTE_OUTPUT) && defined(SK_OUTPUT_BLOCK)
+    // Compacted chunks often leave a short tail. Fill one contiguous block
+    // across calls, copying only bytes, never holding a managed pointer.
+    // Whole blocks already take the direct fwrite path.
+    if (sk_output_regular && data.length < sizeof(sk_output_block)) {
+        if (!data.length) return;
+        size_t room = sizeof(sk_output_block) - sk_output_used;
+        if (data.length >= room) {
+            if (room) memcpy(sk_output_block + sk_output_used, data.data, room);
+            sk_output_used += room;
+            if (!sk_drain_output()) sk_runtime_error("could not write standard output");
+            data.data += room;
+            data.length -= room;
+        }
+        if (data.length) memcpy(sk_output_block + sk_output_used, data.data, data.length);
+        sk_output_used += data.length;
+        return;
+    }
+#endif
+    sk_write_stdout(data);
+}

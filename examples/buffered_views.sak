@@ -1,0 +1,79 @@
+// Reuse one input buffer. Keep just the selected bytes until the file is closed.
+// Each block chooses its own starting offset from the first byte.
+import std.fs;
+
+func width(mode: String) -> Int {
+    if mode == "none" {
+        return 0;
+    }
+    if mode == "sparse" {
+        return 24;
+    }
+    if mode == "page" {
+        return 4096;
+    }
+    if mode == "dense" {
+        return 61440;
+    }
+    return -1;
+}
+
+func main() -> Int {
+    if arg_count() != 3 {
+        eprint("usage: buffered_views FILE none|sparse|page|dense SIZE");
+        return 2;
+    }
+    let take = width(arg_at(1));
+    let size = try_parse_int(arg_at(2));
+    if take < 0 || !size.ok || size.value < 0 || size.value > 67108864 {
+        eprint("invalid mode or file size (expected 0..67108864)");
+        return 2;
+    }
+    let file = std.fs.open(arg_at(0));
+    if !file.ok {
+        eprint(file.error);
+        return 1;
+    }
+    var data: Array<U8> = array_filled(65536, 0);
+    var saved: Array<U8> = [];
+    reserve(saved, ((size.value + 65535) / 65536) * take);
+    var total = 0;
+    var check = 0;
+    while true {
+        let block = std.fs.read_into(file.value, data, 0, len(data));
+        if !block.ok {
+            std.fs.close(file.value);
+            eprint(block.error);
+            return 1;
+        }
+        if block.done {
+            break;
+        }
+        let n = block.count;
+        total += n;
+        if total > size.value {
+            break;
+        }
+        let first = to_int(data[0]);
+        check += first + to_int(data[n - 1]);
+        if take > 0 {
+            let start = if n > 256 { first + 1 } else { 0 };
+            append_from(saved, data, start, min(n - start, take));
+        }
+    }
+    let closed = std.fs.close(file.value);
+    if !closed.ok || total != size.value {
+        eprint("file size changed or close failed");
+        return 1;
+    }
+    print(f"{total} {check}");
+    // Only the last block can contribute a short slice.
+    let bytes = take_bytes(saved);
+    var end = len(bytes);
+    while end > 0 {
+        let start = ((end - 1) / take) * take;
+        write_stdout_bytes(slice(bytes, start, end));
+        end = start;
+    }
+    return 0;
+}

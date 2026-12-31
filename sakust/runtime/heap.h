@@ -10,10 +10,10 @@
 
 // All managed objects start with this header. Allocation never starts a
 // collection: roots are exact only at the compiler's explicit safe points.
-#if (defined(SK_FS_WINDOWS) || defined(SK_STDIN_REUSE)) && !defined(SK_KEEP_WINDOWS)
+#ifndef SK_KEEP_WINDOWS
 #define SK_TRIM_VIEWS 1
 #endif
-typedef enum { SK_TEXT, SK_ARRAY, SK_SHORT_ARRAY, SK_MAP, SK_STRING_PAGE, SK_VIEW_PAGE, SK_TEXT_RUN } sk_kind;
+typedef enum { SK_TEXT, SK_ARRAY, SK_SHORT_ARRAY, SK_MAP, SK_STRING_PAGE, SK_VIEW_PAGE, SK_TEXT_RUN, SK_BYTE_STORE, SK_TCP_RUN } sk_kind;
 typedef struct sk_header {
     struct sk_header *next;
     // Leaf buffers have no outgoing edges. During marking only, they may
@@ -35,7 +35,13 @@ typedef struct { sk_header header; size_t begin, end; char data[]; } sk_text_run
 
 #ifdef SK_TRIM_VIEWS
 SK_INLINE bool sk_can_trim(const sk_header *h) {
-    return h->kind == SK_TEXT || h->kind == SK_TEXT_RUN;
+    // Rare retained values should not pin a whole page of packet headers
+    // or formatted numbers. Regular file windows have a separate threshold.
+    if (h->kind == SK_STRING_PAGE) return h->bytes >= 1024;
+    // A detached take_bytes allocation has no outgoing edges and no
+    // mutable alias. Its retained views can move just like file or TCP data.
+    return h->bytes >= 16384 &&
+           (h->kind == SK_TEXT || h->kind == SK_TEXT_RUN || h->kind == SK_BYTE_STORE || h->kind == SK_TCP_RUN);
 }
 #endif
 
@@ -68,14 +74,23 @@ typedef struct {
     // Traced bytes surviving the previous collection. A transient large
     // token may cross the stream budget without enlarging the live graph.
     size_t retained;
+#ifdef SK_TCP_WINDOWS
+    // Weak, heap-local write cursor. No connection owns the unused tail.
+    sk_header *tcp_page;
+#endif
 } sk_heap;
+#ifdef SK_TCP_WINDOWS
+#define SK_HEAP_INIT {NULL, NULL, 0, SK_GC_MIN_BYTES, 0, NULL, 0, NULL}
+#else
 #define SK_HEAP_INIT {NULL, NULL, 0, SK_GC_MIN_BYTES, 0, NULL, 0}
+#endif
 
 #if (!defined(SK_PARALLEL) && !defined(SK_LIBRARY)) || defined(__wasi__)
 #define SK_LOCAL
-#elif defined(_WIN32)
+#elif defined(_MSC_VER)
 #define SK_LOCAL __declspec(thread)
 #else
+// MinGW can silently ignore __declspec(thread) in C11 mode.
 #define SK_LOCAL _Thread_local
 #endif
 static SK_LOCAL sk_heap sk_gc = SK_HEAP_INIT;

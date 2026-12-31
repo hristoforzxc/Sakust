@@ -50,10 +50,12 @@ if sys.platform == 'win32':
             raise RuntimeError('missing Windows memory counters')
         return Sample(wall, (ticks(kernel) + ticks(user)) * 100, m.peak_ws, m.peak_commit)
 
-    def run(command, out, err, timeout, stdin):
+    def run(command, out, err, timeout, stdin, *, interact=None):
         start = perf_counter_ns()
         with subprocess.Popen(command, stdin=stdin, stdout=out, stderr=err) as child:
             try:
+                if interact is not None:
+                    interact(child)
                 return measure(child, start, timeout), child.returncode
             except BaseException:
                 child.kill()
@@ -75,7 +77,7 @@ elif sys.platform == 'linux':
                         Path(__file__).with_suffix('.c'), '-o', binary], check=True, timeout=60)
         return binary
 
-    def run(command, out, err, timeout, stdin):
+    def run(command, out, err, timeout, stdin, *, interact=None):
         if not os.path.isabs(command[0]):
             raise ValueError('use the absolute path of the executable')
         with TemporaryFile() as counters:
@@ -83,6 +85,8 @@ elif sys.platform == 'linux':
             with subprocess.Popen([launcher(), str(fd), *command], stdin=stdin, stdout=out,
                                   stderr=err, pass_fds=(fd,), start_new_session=True) as child:
                 try:
+                    if interact is not None:
+                        interact(child)
                     status = child.wait(timeout=timeout)
                 except BaseException:
                     try:

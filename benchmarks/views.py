@@ -10,9 +10,10 @@ from process_sample import sample
 
 
 SAK = ROOT / 'examples/saved_views.sak'
+BUFFER = ROOT / 'examples/buffered_views.sak'
 RUST = ROOT / 'benchmarks/views/scan.rs'
 CPP = RUST.with_suffix('.cpp')
-REQUIRED = ('Sakust', 'Sakust keep', 'Sakust copy', 'Rust release', 'Rust checked', 'C++17')
+REQUIRED = ('Sakust', 'Sakust keep', 'Sakust copy', 'Sakust buffer', 'Rust release', 'Rust checked', 'C++17')
 WIDTHS = {'none': 0, 'sparse': 24, 'page': 4096, 'dense': 61440}
 BLOCK = 65536
 MAX = 64 * 1024 * 1024
@@ -77,8 +78,10 @@ def units(folder, baseline):
     copy.write_text(source.replace(expression, 'push(saved, copy_bytes(slice(data, start, stop)));'),
                     'utf-8', newline='\n')
     emitted(ROOT, path, copy)
+    explicit = path.read_text('ascii')
+    emitted(ROOT, path, BUFFER)
     return {'Sakust': current, 'Sakust clang': current, 'Sakust keep': '#define SK_KEEP_WINDOWS 1\n' + current,
-            'Sakust copy': path.read_text('ascii')}
+            'Sakust copy': explicit, 'Sakust buffer': path.read_text('ascii')}
 
 
 def check_heap(name, key, info, heap):
@@ -88,6 +91,15 @@ def check_heap(name, key, info, heap):
     # container storage. Do not use it to infer a competitor's memory usage.
     if peak < info['saved_bytes'] or heap['calls'] > 6 * blocks + 32:
         raise ValueError((name, key, 'retained bytes or allocation count'))
+    if name in ('Sakust buffer', 'Sakust buffer musl'):
+        # One input array plus one reservation for the selected bytes.
+        # take_bytes may compact an unusually short final selection.
+        reserved = blocks * WIDTHS[key]
+        kept = info['saved_bytes']
+        spare = reserved - kept
+        snapshot = kept if spare > max(kept, 4096) else 0
+        if heap['calls'] > 24 or peak > BLOCK + reserved + snapshot + 8192:
+            raise ValueError((name, key, 'extra buffers or per-block allocations'))
     if key == 'none' and (peak > BLOCK * 3 or heap['calls'] > 24):
         raise ValueError((name, key, 'unexpected retention without a saved view'))
     if name == 'Sakust keep' and key != 'none' and peak < info['bytes']:
@@ -98,7 +110,7 @@ def check_heap(name, key, info, heap):
 
 def suite():
     return byte_stream.StreamSuite(
-        schema='views/1', sources=(SAK, RUST, CPP, Path(__file__).resolve()), required=REQUIRED, wide=(),
+        schema='views/1', sources=(SAK, BUFFER, RUST, CPP, Path(__file__).resolve()), required=REQUIRED, wide=(),
         previous=None, previous_c=None, previous_meter=None, cases=tuple(WIDTHS), rust=RUST, cpp=CPP,
         units=units, generate=generate, oracle=oracle, arguments=lambda key, info: (key, str(info['bytes'])),
         check_inputs=check_inputs, check_heap=check_heap, max_bytes=MAX)

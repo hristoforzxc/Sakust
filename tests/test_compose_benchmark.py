@@ -66,7 +66,7 @@ class ComposeBenchmarkTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             folder = Path(tmp).resolve()
             args = Namespace(rows=131085, cycles=1, output=folder / 'report.json', baseline=None,
-                             clang=False, rattle=None)
+                             clang=False, rattle=None, static=False)
             byte_stream.measure(folder, args, compose.suite())
             report = json.loads(args.output.read_bytes())
             self.assertEqual(tuple(report['cases']), compose.CASES)

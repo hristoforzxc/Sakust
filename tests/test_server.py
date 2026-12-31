@@ -85,7 +85,7 @@ class ServerTests(unittest.TestCase):
         c = self.root / 'test.c'
         code = compilation.emit_c()
         if fail_launch:
-            launch = 'sk_thread_launch(&threads[started], sk_serve_worker, &slots[started])'
+            launch = 'sk_thread_launch(&threads[started], run, slot)'
             self.assertEqual(code.count(launch), 1)
             code = code.replace(launch, 'started != 1 && ' + launch)
         c.write_text('#define SK_GC_STRESS 1\n' + code, encoding='ascii')

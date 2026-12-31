@@ -1,0 +1,66 @@
+// The same protocol using a bounded channel per worker. The driver sets
+// an external deadline on all servers, including those with blocking I/O.
+import std.framed;
+import std.tcp;
+
+func serve(peer: std.tcp.Connection) -> Int {
+    if !std.tcp.no_delay(peer.value, true).ok {
+        return -1;
+    }
+    let io = std.framed.channel(peer.value, 1048576, 1048576, std.tcp.forever());
+    defer std.framed.close_channel(io);
+    let writer = std.framed.writer(io);
+    let success = bytes_from([0]);
+    var count = 0;
+    while true {
+        let item = std.framed.read(io);
+        if !item.ready {
+            return if item.error == "" { count } else { -1 };
+        }
+        let data = item.value;
+        if len(data) < 9 || byte_at(data, 0) != 1 {
+            return -1;
+        }
+        if !std.framed.send_prefixed(writer, success, slice(data, 1, len(data))) {
+            return -1;
+        }
+        count += 1;
+    }
+    return -1;
+}
+
+func main() -> Int {
+    if arg_count() != 1 {
+        return 2;
+    }
+    let n = try_parse_int(arg_at(0));
+    if !n.ok || n.value < 1 || n.value > 64 {
+        return 2;
+    }
+    let listener = std.tcp.listen("127.0.0.1", 0);
+    if !listener.ok {
+        return 1;
+    }
+    defer std.tcp.stop(listener.value);
+    print(listener.port);
+    flush_stdout();
+    if n.value == 1 {
+        let peer = std.tcp.accept(listener.value, 30000);
+        if !peer.ok {
+            return 1;
+        }
+        defer std.tcp.close(peer.value);
+        let count = serve(peer);
+        if count < 0 {
+            return 1;
+        }
+        print(count);
+    } else {
+        let report = parallel_accept(listener.value, n.value, 30000, n.value, serve);
+        if !report.ok || report.failed != 0 || report.accepted != n.value {
+            return 1;
+        }
+        print(report.total);
+    }
+    return 0;
+}

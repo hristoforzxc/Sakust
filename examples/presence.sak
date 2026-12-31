@@ -1,0 +1,76 @@
+// Rebuild an ordered list of live sessions from little-endian (id, bytes)
+// pairs. Zero disconnects a client. (0, 0xffffffff) resets the whole pool.
+import std.binary;
+import std.fs;
+
+func snapshot(sessions: Map<U32, Int>, seen: Int, removed: Int, resets: Int) -> Bytes {
+    var data: Array<U8> = array_filled(16 + len(sessions) * 12, 0);
+    std.binary.put_u32le(data, 0, seen);
+    std.binary.put_u32le(data, 4, removed);
+    std.binary.put_u32le(data, 8, resets);
+    std.binary.put_u32le(data, 12, len(sessions));
+    var pos = 16;
+    for id, total in sessions {
+        std.binary.put_u32le(data, pos, to_int(id));
+        std.binary.put_i64le(data, pos + 4, total);
+        pos = pos + 12;
+    }
+    return take_bytes(data);
+}
+
+func main() -> Int {
+    if arg_count() != 1 {
+        eprint("usage: presence EVENTS.bin");
+        return 2;
+    }
+    let file = std.fs.open(arg_at(0));
+    if !file.ok {
+        eprint(file.error);
+        return 1;
+    }
+    defer std.fs.close(file.value);
+    var sessions: Map<U32, Int> = {};
+    reserve(sessions, 16384);
+    var seen = 0;
+    var removed = 0;
+    var resets = 0;
+    while true {
+        let block = std.fs.read(file.value, 65536);
+        if !block.ok {
+            eprint(block.error);
+            return 1;
+        }
+        if block.done {
+            break;
+        }
+        let data = block.value;
+        if len(data) % 8 != 0 || seen + len(data) / 8 > 4294967295 {
+            eprint("incomplete or oversized log");
+            return 1;
+        }
+        for event in std.binary.records(data, 8) {
+            let id = to_u32(std.binary.u32le(event, 0));
+            let amount = std.binary.u32le(event, 4);
+            if amount == 0 {
+                if map_remove(sessions, id) {
+                    removed = removed + 1;
+                }
+            } else if amount <= 1048576 {
+                sessions[id] = get_or(sessions, id, 0) + amount;
+                if len(sessions) > 16384 {
+                    eprint("too many active sessions");
+                    return 1;
+                }
+            } else if id == 0 && amount == 4294967295 {
+                clear(sessions);
+                resets = resets + 1;
+            } else {
+                eprint("invalid event");
+                return 1;
+            }
+        }
+        seen = seen + len(data) / 8;
+    }
+    write_stdout_bytes(snapshot(sessions, seen, removed, resets));
+    return 0;
+}

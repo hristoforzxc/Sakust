@@ -194,6 +194,10 @@ class LanguageServerTests(unittest.TestCase):
             ('func main(){try_to_u8(§', 'try_to_u8(value: Int) -> U8Result', 0),
             ('func main(){to_i32(§', 'to_i32(value: Int) -> I32', 0),
             ('func main(){try_read_chunk(§', 'try_read_chunk(size: Int) -> BytesResult', 0),
+            ('func main(){var a = [1]; append_from(a, a, 0, §',
+             'append_from(dest: Array<T>, source: Array<T>, start: Int, count: Int) -> Unit', 3),
+            ('func main(){var a: Array<U8> = [0]; let b = encode_utf8("x"); append_from(a, b, §0, 1);}',
+             'append_from(dest: Array<U8>, source: Bytes, start: Int, count: Int) -> Unit', 2),
             ('func main(){var a = [1]; copy_into(a, 0, a, 0, §',
              'copy_into(dest: Array<T>, at: Int, source: Array<T>, start: Int, count: Int) -> Unit', 4),
             ('func main(){var a: Array<U8> = [0]; let b = encode_utf8("x"); copy_into(a, 0, b, §0, 1);}',
@@ -214,7 +218,7 @@ class LanguageServerTests(unittest.TestCase):
             changed(p, bad, 3) + changed(p, src, 4) + STOP)
         self.assertIn('digits: Array<U8>', replies[1]['result']['contents']['value'])
         labels = [v['label'] for v in replies[2]['result']]
-        for label in ('I32', 'U8', 'I16Result', 'array_filled', 'try_to_u32', 'byte_array', 'take_bytes', 'copy_into', 'try_read_chunk'):
+        for label in ('I32', 'U8', 'I16Result', 'array_filled', 'try_to_u32', 'byte_array', 'take_bytes', 'copy_into', 'append_from', 'try_read_chunk'):
             self.assertEqual(labels.count(label), 1, label)
         self.assertEqual({v['label']: v['detail'] for v in replies[3]['result']},
                          {'ok': 'Bool', 'value': 'I16', 'error': 'String'})
@@ -249,6 +253,16 @@ class LanguageServerTests(unittest.TestCase):
             ('func main(){byte_at(slice(bytes_from([1,2]), 0, 1), §', 'byte_at(value: Bytes, index: Int) -> Int', 1),
             ('func main(){byte_at(decode_utf8(bytes_from([1])), §', 'byte_at(value: String, index: Int) -> Int', 1),
             ('func main(){arg_count(§);}', 'arg_count() -> Int', None),
+        ])
+
+    def test_map_and_array_mutation_signatures_follow_the_first_argument(self):
+        self.signature_cases([
+            ('func main(){var m:Map<Int, String> = {}; reserve(m, §',
+             'reserve(map: Map<K, V>, capacity: Int) -> Unit', 1),
+            ('func f(m:Map<Int, Array<Bool>>){clear(§m);}', 'clear(map: Map<K, V>) -> Unit', 0),
+            ('func main(){var m={1:2}; map_remove(m, §', 'map_remove(map: Map<K, V>, key: K) -> Bool', 1),
+            ('func main(){var xs=[1]; reserve(xs, §', 'reserve(items: Array<T>, capacity: Int) -> Unit', 1),
+            ('func f(xs:Array<String>){clear(§xs);}', 'clear(items: Array<T>) -> Unit', 0),
         ])
 
     def test_signature_incomplete_overloads_use_the_type_in_scope(self):
@@ -582,6 +596,23 @@ class LanguageServerTests(unittest.TestCase):
         edits = replies[4]['result']['changes'][p.as_uri()]
         self.assertEqual([e['range'] for e in edits], [region(2, i, i + 4) for i in (line.index('item'), line.rindex('item'))])
 
+    def test_compound_assignment_records_each_source_reference_once(self):
+        p = self.path
+        line = '    n += 2; a[n] *= n;'
+        text = 'func main() {\n    var n = 0; var a = [1, 2, 3];\n' + line + '\n}'
+        replies, reports = self.exchange(START + opened(p, text) +
+            query('definition', 1, p, 2, line.index('n')) + query('hover', 2, p, 2, line.index('a')) +
+            query('rename', 3, p, 2, line.rindex('n'), newName='pos') +
+            query('references', 4, p, 2, line.index('a'), context={'includeDeclaration': False}) + STOP)
+        self.assertFalse(any(r['diagnostics'] for r in reports), reports)
+        self.assertEqual(replies[1]['result']['range'], region(1, 8, 9))
+        self.assertIn('a: Array<Int>', replies[2]['result']['contents']['value'])
+        edits = replies[3]['result']['changes'][p.as_uri()]
+        self.assertEqual([e['range'] for e in edits], [region(1, 8, 9)] +
+                         [region(2, i, i + 1) for i, ch in enumerate(line) if ch == 'n'])
+        a = line.index('a')
+        self.assertEqual([v['range'] for v in replies[4]['result']], [region(2, a, a + 1)])
+
     def test_shadowed_names_assignment_for_loop_and_references(self):
         p = self.path
         text = ('func main() {\n    var n = 12;\n    { let n = str(n); print(n); }\n'
@@ -820,6 +851,29 @@ class LanguageServerTests(unittest.TestCase):
             with self.subTest(text=fragment):
                 self.assertIn(label, [v['label'] for v in replies[i]['result']])
         self.assertEqual([v['label'] for v in replies[9]['result']], ['with_size'])
+
+    def test_parallel_accept_suggests_connection_callbacks_and_optional_context(self):
+        p = self.path
+        prefix = ('import std.tcp; struct Config { size:Int; } '
+                  'func handle(c:Connection)->Int{return 1;} '
+                  'func with_size(c:Connection, n:Int)->Int{return n;} '
+                  'func wrong(c:Connection, n:Int)->String{return "no";} '
+                  'func start(l:Listener){let cfg=Config {size:4};parallel_accept(l, 2, 5000, 4, ')
+        packet = START
+        for i, suffix in enumerate(['ha', 'cfg.', 'cfg.size, wi', 'cfg.size, '], 1):
+            source = prefix + suffix
+            method = 'signatureHelp' if i == 4 else 'completion'
+            packet += (opened(p, source) if i == 1 else changed(p, source, i)) + query(method, i, p, 0, len(source))
+        replies, _ = self.exchange(packet + STOP)
+        for i, label in enumerate(['handle', 'size', 'with_size'], 1):
+            items = [item['label'] for item in replies[i]['result']]
+            self.assertIn(label, items)
+        # The fifth argument can still be any context expression. Only the
+        # sixth argument unambiguously requires a callback returning Int.
+        self.assertEqual([item['label'] for item in replies[3]['result']], ['with_size'])
+        result = replies[4]['result']
+        self.assertEqual((result['activeSignature'], result['activeParameter']), (1, 5))
+        self.assertIn('std.tcp.Connection, T', result['signatures'][1]['label'])
 
     def test_qualified_builtin_export_is_visible_only_through_its_module(self):
         module = self.root / 'stats.sak'

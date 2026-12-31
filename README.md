@@ -54,6 +54,11 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 * Launch [Беседы](examples/inbox/README.md), a local message archive with a web UI, search, SQLite storage and transactional imports from [Telegram Desktop JSON](examples/inbox/telegram-example.json) or JSON Lines. Run `python -m sakust run examples/inbox -- local.sqlite` and open the printed loopback URL.
 * Move a search operation into a [native library](examples/chat_search/README.md). Run `python -m sakust lib examples/chat_search --export first --export recent --python --rust --java` to generate a C/C++ header, a shared library and bindings for Python, Rust and Java (64-bit JDK 22+).
 * [Search messages in your browser](https://hristoforzxc.github.io/Sakust/demos/search.html) or [use the same code in Node.js](examples/web_search/README.md). With Zig 0.14.1, run `python -m sakust lib examples/web_search/search.sak --js --export search --export search_block` and then `node examples/web_search/demo.mjs`. The compiler generates a WebAssembly module, a JavaScript loader and TypeScript declarations. Run `python examples/web_search/standalone.py` to build one HTML file that works offline.
+* Run a [local TCP relay with SQLite](examples/chat_sync/README.md#локальный-tcp-сервер-с-sqlite). Two clients exchange text, binary attachments and read receipts. The server checks duplicate deliveries and rolls back a whole batch on a gap or conflict. Build it with `python -m sakust build examples/chat_sync/relay.sak` and run `python -u examples/chat_sync/relay_client.py`. Use trusted loopback clients only. The example has no authentication or TLS.
+* Handle [TCP streams](docs/reference.ru.md#stdtcp) with deadlines, gather writes, reusable buffers and readiness notifications. Try `python -m sakust run examples/tcp_frame.sak` for a loopback round trip that prints `000aff`. Use [parallel_accept](docs/reference.ru.md#parallel_accept) for isolated workers or [std.framed.poll_into](sakust/std/framed.sak) for a single event loop with bounded reply queues.
+* Keep [TCP watches](docs/reference.ru.md#stdselector) across calls with `std.selector`. Run `python -m sakust run examples/watches.sak` to see [three clients](examples/watches.sak) send in a different order from their arrival. The server prints `303`, `101`, `303` and `202` on separate lines.
+* Exchange [binary receipts](examples/receipts.sak) over a [framed channel](docs/reference.ru.md#канал-на-одно-соединение). Run `python -m sakust run examples/receipts.sak` to send two messages and check the running byte total after each one. Both endpoints use the same API.
+* [Track connected clients](examples/presence.sak) in an ordered map with `reserve`, `map_remove` and `clear`. Update a nested field directly, as in `clients[id].unread += 1;`. The [compound assignment](docs/reference.ru.md#составное-присваивание) evaluates `id` once. [Filter binary data](examples/byte_filter.sak) or [count and test bytes](examples/byte_query.sak) without retaining intermediate arrays when the compiler can prove that the steps are safe to combine.
 * [Synchronize chat counters](examples/chat_sync/README.md) in a native SQLite host or in [your browser](https://hristoforzxc.github.io/Sakust/demos/sync.html). The same Sakust library handles retries, detects missing events and returns a new snapshot only on success. For repeated updates, start a [local worker](examples/chat_sync/worker.sak) and drive it with the [Python client](examples/chat_sync/live.py). It keeps the state between requests and rolls back a rejected batch.
 * Keep a [chat session in the application process](examples/chat_sync/README.md#сессия-внутри-приложения). Use `lib --handle Session` to update a live index with new events, read one counter and checkpoint only when needed. Run the same library from [Python](examples/chat_sync/direct.py) and [JavaScript](examples/chat_sync/direct.mjs).
 * Read [binary delivery events](examples/chat_events.sak) with `for event in std.binary.records(data, 16)`. The loop checks the frame size and reads unaligned fields without allocating a list of records. Two `U32` fields store the sequence and unread count in eight bytes per chat. The example widens the count before processing retries, then checks the selected value before storing it.
@@ -64,6 +69,9 @@ The following examples use changes after [v0.3.0](https://github.com/hristoforzx
 * Scan a TSV history with [bounded reads](examples/history_scan.sak) and compare it against Rust, C++ and Rattle using [the same input and output checks](benchmarks/history_scan.py).
 * Sum a range of sensor readings with [filter, map and fold](examples/telemetry.sak). For example, `python -m sakust run examples/telemetry.sak -- readings.bin 64 191` reports the number of bytes and the sum of values from 64 through 191. The compiler can process this expression in a single pass over each immutable block. [Compare it with ordinary loops and hand-written SIMD](benchmarks/telemetry/README.md).
 * [Format a transcript or frame a binary file](examples/compose.sak) with ordinary loops. [Compare the same source](benchmarks/compose/README.md) with incremental growth, a previous compiler, Rust, C++ and Rattle.
+* [Copy a binary file](examples/copy_file.sak) through one 64 KiB array, or [collect selected ranges](examples/buffered_views.sak) with `append_from` and write them in reverse block order.
+* [Compare one-thread TCP servers](benchmarks/subscribers/README.md) on up to 2,048 long-lived connections. Measure single replies, bursts, per-wave tail latency and server memory on the same workload.
+* Compare [TCP round trips](benchmarks/roundtrip/README.md) across three Sakust servers, Rust, Rattle and C++. Check [ordered session snapshots](benchmarks/presence/README.md), [byte filters](benchmarks/filter/README.md) and [log queries](benchmarks/query/README.md) against independent Python implementations.
 * [Keep selected file slices](examples/saved_views.sak) after closing a reader. [Measure retained memory](benchmarks/views/README.md) for a few bytes, a page or most of each block. Use `std.fs.tell` and `std.fs.seek` to revisit a position in a regular file.
 * [Transform a binary file](examples/byte_transform.sak) one 64 KiB block at a time with `array_map` and `bytes_from`. The compiler can combine multiple byte transforms and reuse private input blocks while preserving every retained view. [Run the output check and benchmark](benchmarks/transform/README.md).
 
@@ -632,6 +640,12 @@ in elements. Nested arrays and maps retain their shared storage. For example,
 `copy_into(data, 1, data, 0, len(data) - 1)` shifts a nonempty array one
 place to the right. The first element remains in place.
 
+Use `append_from(dest, source, start, count)` to grow a mutable array by a
+checked range of elements. For example, `append_from(a, a, 0, len(a))`
+duplicates the current contents, even when the backing storage moves.
+Both range operations accept an immutable `Bytes` source for an `Array<U8>`
+destination. An empty range may start just past the last element.
+
 For a binary request on a pipe, call `try_read_chunk(n)` with the exact number
 of bytes expected. Check `ok` before using `value`, then check its length to
 detect a truncated request. Reply with `write_stdout_bytes` and `flush_stdout()`
@@ -895,6 +909,7 @@ language wrapper:
 | `len(value)` | `String`, `Bytes`, `Array<T>` or `Map<K,V>` → `Int` | Bytes or element count. |
 | `bytes_from(xs)` | `Array<U8>` or `Array<Int>` → `Bytes` | Copies the bytes. Each `Int` must be in 0…255. |
 | `copy_into(dest, at, source, start, count)` | `Array<T>, Int, Array<T>, Int, Int → Unit` | Overwrite a checked range of a mutable array. Overlap is safe. A destination of type `Array<U8>` also accepts `Bytes` as the source. |
+| `append_from(dest, source, start, count)` | `Array<T>, Array<T>, Int, Int → Unit` | Append a checked range. The two arrays may be the same. An `Array<U8>` destination can also read from `Bytes`. |
 | `try_read_chunk(n)` | `Int → BytesResult` | Wait for 1 to 16,777,216 bytes from stdin, EOF or an error. A short final chunk is valid. A successful empty chunk means EOF. |
 | `take_bytes(xs)` | mutable `Array<U8>` variable → `Bytes` | Returns its contents and empties the shared array. |
 | `byte_array(data)` | `Bytes` → `Array<U8>` | Copies the bytes into a mutable array. |
@@ -941,6 +956,25 @@ func main() {
 The last line is `0`. `std.datetime.parse_rfc3339` reads years 0001–9999
 with an explicit `Z` or signed `HH:MM` offset and up to three fractional digits.
 For example, `1970-01-01T00:59:59.999+01:00` represents `-1` millisecond.
+
+## Reusing a file buffer
+
+[Copy a file](examples/copy_file.sak) with a fixed amount of working memory.
+
+```powershell
+python -m sakust run examples/copy_file.sak -- examples/metrics/records.jsonl build/records.jsonl
+```
+
+Allocate a mutable `Array<U8>` once. Each call to
+`std.fs.read_into(reader, buffer, offset, limit)` fills up to `limit` bytes
+without resizing the array. Check `ok` first, then `done`. Use only the `count`
+bytes from this read, especially on the last block. Pass the same range to
+`std.fs.write_from(writer, buffer, offset, count)` before reusing the buffer.
+The example closes the reader before publishing so it can copy a file in place.
+
+To retain part of each block, use `append_from` on a second array. The
+[buffered example](examples/buffered_views.sak) reserves space for the
+selected ranges and turns them into immutable bytes with `take_bytes`.
 
 ## Publishing a complete file
 
@@ -1636,7 +1670,7 @@ the worker decides when to check `std.task.cancelled()` and what to return.
 and waits for leftover tasks. Blocking I/O can delay exit indefinitely.
 
 Inputs follow the `parallel_map` rules. Task workers can also open their own
-`std.fs` readers, call `line`, `read` and `close`, and return new collections.
+`std.fs` readers, call `line`, `read`, `read_into` and `close`, and return new collections.
 Handles cannot cross threads. A runtime error terminates the entire process.
 See [the contract](docs/reference.ru.md#stdtask) and [the full example](examples/stock_diff.sak):
 
@@ -1652,8 +1686,9 @@ Invalid input produces no report. [Measured results](benchmarks/README.md#stock-
 ## Current limits
 
 The catalog supports exact versions and local publication. It has no account
-service, automatic upgrades or version-range solver. There is no general socket
-API, GUI toolkit or direct machine-code backend.
+service, automatic upgrades or version-range solver. Native TCP streams are
+available on Windows and Linux. UDP, a GUI toolkit and a direct machine-code
+backend are outside the current release.
 WASI targets Preview 1 command-line hosts; the runtime does not expose a browser DOM.
 
 ## Examples

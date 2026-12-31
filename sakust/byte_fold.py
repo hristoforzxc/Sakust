@@ -124,7 +124,7 @@ def byte_fold(call, source_type, stages, proven):
 
 
 def byte_test(call, source_type, stages, slots, proven):
-    """Return the band and whether the first counterexample lies inside it."""
+    """Find a matching byte for any/filter, or a counterexample for all."""
     if source_type not in ('Bytes', 'Array<U8>') or not call.array_lambda:
         return None
     # A filter changes the domain of a universal quantifier. Keep the
@@ -139,7 +139,7 @@ def byte_test(call, source_type, stages, slots, proven):
         bounds = _limits(fn.body, fn.parameters[0].name, captures, proven, negate=negate)
         if bounds:
             band = _reduction(bounds, (0, 1), '+')
-            inside = (call.name == 'array_any') != negate
+            inside = (call.name != 'array_all') != negate
             return band, inside
     return None
 

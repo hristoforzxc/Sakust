@@ -1,0 +1,46 @@
+// Keep a registration across waits. The event key identifies the sender,
+// even when clients send in a different order from their arrival.
+import std.selector;
+import std.tcp;
+
+func main() {
+    let host = std.tcp.listen("127.0.0.1", 0);
+    assert(host.ok, host.error);
+    defer std.tcp.stop(host.value);
+    let created = std.selector.create();
+    assert(created.ok, created.error);
+    let set = created.value;
+    defer std.selector.close(set);
+    var clients: Array<std.tcp.Stream> = [];
+    var peers: Map<Int, std.tcp.Stream> = {};
+    var events: Array<std.tcp.Event> = [];
+    for key in [101, 202, 303] {
+        let client = std.tcp.connect("127.0.0.1", host.port, 3000);
+        assert(client.ok, client.error);
+        push(clients, client.value);
+        let connection = std.tcp.accept(host.value, 3000);
+        assert(connection.ok, connection.error);
+        peers[key] = connection.value;
+        let watch = std.tcp.watch(connection.value, true, false);
+        let registered = std.selector.update(set, watch, key);
+        assert(registered.ok, registered.error);
+    }
+    for sender in [2, 0, 2, 1] {
+        let sent = std.tcp.write(clients[sender], encode_utf8("!"), 3000);
+        assert(sent.ok, sent.error);
+        let status = std.selector.wait_into(set, events, 3000);
+        assert(status.ok, status.error);
+        assert(len(events) == 1 && events[0].readable, "expected one message");
+        let key = events[0].index;
+        let received = std.tcp.read(peers[key], 1, 0);
+        assert(received.ok && received.value == encode_utf8("!"), "missing byte");
+        print(key);
+    }
+    // Closing a watched stream also removes its registration.
+    for key, peer in peers {
+        std.tcp.close(peer);
+    }
+    for client in clients {
+        std.tcp.close(client);
+    }
+}

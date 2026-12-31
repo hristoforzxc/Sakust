@@ -20,11 +20,40 @@ SK_AVX2_FN bool sk_byte_match_wide(const unsigned char *data, size_t n,
 }
 #endif
 
+#if defined(SK_AVX2_FN) && defined(SK_FOLD_SSE2)
+// Each iteration covers four full vectors. The caller sends any tail to memchr.
+SK_AVX2_FN bool sk_equal_wide(const uint8_t *data, size_t n, uint8_t byte) {
+    __m256i v = _mm256_set1_epi8((char)byte);
+    for (size_t i = 0; i < n; i += 128) {
+        __m256i a = _mm256_cmpeq_epi8(_mm256_loadu_si256((const __m256i *)(data + i)), v);
+        __m256i b = _mm256_cmpeq_epi8(_mm256_loadu_si256((const __m256i *)(data + i + 32)), v);
+        __m256i c = _mm256_cmpeq_epi8(_mm256_loadu_si256((const __m256i *)(data + i + 64)), v);
+        __m256i d = _mm256_cmpeq_epi8(_mm256_loadu_si256((const __m256i *)(data + i + 96)), v);
+        if (_mm256_movemask_epi8(_mm256_or_si256(_mm256_or_si256(a, b), _mm256_or_si256(c, d)))) {
+            _mm256_zeroupper();
+            return true;
+        }
+    }
+    _mm256_zeroupper();
+    return false;
+}
+#endif
+
 SK_INLINE bool sk_byte_match(const unsigned char *data, size_t n, int64_t lo, int64_t hi, bool inside) {
     if (!n) return false;
     if (lo > hi) return !inside;
     if (lo == 0 && hi == 255) return inside;
-    if (inside && lo == hi) return memchr(data, (int)lo, n) != NULL;
+    if (inside && lo == hi) {
+#if defined(SK_AVX2_FN) && defined(SK_FOLD_SSE2)
+        if (n >= 256 && sk_has_avx2()) {
+            size_t whole = n & ~(size_t)127;
+            if (sk_equal_wide(data, whole, (uint8_t)lo)) return true;
+            data += whole;
+            n -= whole;
+        }
+#endif
+        return n && memchr(data, (int)lo, n) != NULL;
+    }
     uint8_t first = (uint8_t)lo, span = (uint8_t)(hi - lo);
     if (((uint8_t)(data[0] - first) <= span) == inside) return true;
     size_t i = 0;

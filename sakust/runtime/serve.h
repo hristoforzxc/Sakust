@@ -7,16 +7,8 @@ typedef struct {
     sk_handler handle;
     const void *context;
     int max_bytes;
-    int64_t timeout_ms, limit;
-    // Only the admission lock protects accepted and error. There is no queue
-    // of accepted sockets: busy workers leave new clients in the OS backlog.
-    int64_t accepted;
-    sk_string error;
-#ifdef _WIN32
-    SRWLOCK lock;
-#else
-    pthread_mutex_t lock;
-#endif
+    int64_t timeout_ms;
+    sk_admission gate;
 } sk_serve_pool;
 
 typedef struct {
@@ -24,40 +16,16 @@ typedef struct {
     int64_t replied, rejected, failed;
 } sk_serve_slot;
 
-static void sk_serve_lock(sk_serve_pool *pool) {
-#ifdef _WIN32
-    AcquireSRWLockExclusive(&pool->lock);
-#else
-    if (pthread_mutex_lock(&pool->lock)) sk_runtime_error("cannot lock server");
-#endif
-}
-
-static void sk_serve_unlock(sk_serve_pool *pool) {
-#ifdef _WIN32
-    ReleaseSRWLockExclusive(&pool->lock);
-#else
-    if (pthread_mutex_unlock(&pool->lock)) sk_runtime_error("cannot unlock server");
-#endif
-}
-
 static sk_socket sk_serve_next(sk_serve_pool *pool) {
+    if (!sk_admission_begin(&pool->gate)) return SK_NO_SOCKET;
     sk_socket client = SK_NO_SOCKET;
-    sk_serve_lock(pool);
-    if (!pool->error.length && (!pool->limit || pool->accepted < pool->limit)) {
-        if (pool->accepted == INT64_MAX) {
-            pool->error = SK_LITERAL("server connection counter exhausted");
-        } else {
-            // Wait indefinitely for the next connection. Only one worker can
-            // wait here, so another cannot race it past the final admission.
-            int ready;
-            do {
-                ready = sk_server_accept(pool->listener, &client, sk_server_now() + INT_MAX);
-            } while (!ready);
-            if (ready < 0) pool->error = SK_LITERAL("cannot accept connection");
-            else ++pool->accepted;
-        }
-    }
-    sk_serve_unlock(pool);
+    int ready;
+    do {
+        ready = sk_server_accept(pool->listener, &client, sk_server_now() + INT_MAX);
+    } while (!ready);
+    if (ready < 0) pool->gate.error = SK_LITERAL("cannot accept connection");
+    else ++pool->gate.accepted;
+    sk_admission_unlock(&pool->gate);
     return client;
 }
 
@@ -121,47 +89,18 @@ static sk_server_ServeResult sk_parallel_serve(sk_server_Listener server, int64_
     pool.context = context;
     pool.max_bytes = (int)max_bytes;
     pool.timeout_ms = timeout_ms;
-    pool.limit = connections;
-    pool.error = SK_LITERAL("");
-#ifdef _WIN32
-    InitializeSRWLock(&pool.lock);
-#else
-    if (pthread_mutex_init(&pool.lock, NULL)) {
-        result.sk_f_error = SK_LITERAL("cannot initialize server lock");
-        return result;
-    }
-#endif
-    sk_thread threads[SK_WORKERS];
+    pool.gate.limit = connections;
     sk_serve_slot slots[SK_WORKERS] = {0};
     int count = (int)(connections ? sk_min(workers, connections) : workers);
-    // The admission lock doubles as a start gate. A partial startup takes
-    // no requests, and even the first worker observes the failure before I/O.
-    sk_serve_lock(&pool);
-    int started = 0;
-    while (started < count) {
-        slots[started].pool = &pool;
-        if (!(sk_thread_launch(&threads[started], sk_serve_worker, &slots[started]))) {
-            pool.error = SK_LITERAL("cannot start server worker");
-            break;
-        }
-        ++started;
-    }
-    sk_serve_unlock(&pool);
-    for (int i = 0; i < started; ++i) {
-        if (!sk_thread_join(threads[i])) {
-            fputs("Sakust runtime error: cannot join server worker\n", stderr);
-            fflush(stderr);
-            _Exit(70);
-        }
+    for (int i = 0; i < count; ++i) slots[i].pool = &pool;
+    sk_admission_run(&pool.gate, count, sk_serve_worker, slots, sizeof(*slots));
+    for (int i = 0; i < count; ++i) {
         result.sk_f_replied += slots[i].replied;
         result.sk_f_rejected += slots[i].rejected;
         result.sk_f_failed += slots[i].failed;
     }
-#ifndef _WIN32
-    if (pthread_mutex_destroy(&pool.lock)) sk_runtime_error("cannot destroy server lock");
-#endif
-    result.sk_f_accepted = pool.accepted;
-    result.sk_f_error = pool.error;
-    result.sk_f_ok = !pool.error.length;
+    result.sk_f_accepted = pool.gate.accepted;
+    result.sk_f_error = pool.gate.error;
+    result.sk_f_ok = !pool.gate.error.length;
     return result;
 }

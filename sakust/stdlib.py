@@ -21,6 +21,8 @@ NATIVE_MODULES = {
     ('std', 'sqlite_json'): (None, None),  # uses std.sqlite, std.json and std.fs
     ('std', 'task'): (None, None),
     ('std', 'time'): (None, None),
+    ('std', 'tcp'): ('ws2_32', None),  # monotonic deadlines from std.time
+    ('std', 'selector'): (None, None),  # uses std.tcp
 }
 
 # These use only memory owned by the guest, including in the browser.
@@ -30,9 +32,12 @@ WASI_MODULES = PORTABLE_MODULES | frozenset({
     ('std', 'dir'), ('std', 'env'), ('std', 'fs'), ('std', 'csv_stream'), ('std', 'json_stream'), ('std', 'time'),
 })
 WORKER_MODULES = PORTABLE_MODULES | frozenset({
-    ('std', 'dir'), ('std', 'http'), ('std', 'json_stream'), ('std', 'time'),
+    ('std', 'dir'), ('std', 'http'), ('std', 'json_stream'), ('std', 'time'), ('std', 'tcp'),
+    ('std', 'selector'),
 })
 SERIAL_HANDLES = frozenset({
     'std.fs.Reader', 'std.fs.Writer', 'std.sqlite.Database', 'std.sqlite.Statement', 'std.sqlite.Cursor',
     'std.server.Listener', 'std.server.Request', 'std.task.Task',
+    'std.tcp.Token', 'std.tcp.Stream', 'std.tcp.Listener', 'std.tcp.Watch',
+    'std.selector.Token', 'std.selector.Selector',
 })

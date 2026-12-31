@@ -32,6 +32,7 @@ _OPERATIONS = {
     'push': ('Unit', 'items: Array<T>', 'value: T'), 'pop': ('T', 'items: Array<T>'),
     'take_bytes': ('Bytes', 'items: Array<U8>'),
     'clear': ('Unit', 'items: Array<T>'), 'reserve': ('Unit', 'items: Array<T>', 'capacity: Int'),
+    'map_remove': ('Bool', 'map: Map<K, V>', 'key: K'),
     'has': ('Bool', 'map: Map<K, V>', 'key: K'), 'get_or': ('V', 'map: Map<K, V>', 'key: K', 'fallback: V'),
     'array_filled': ('Array<T>', 'length: Int', 'value: T'),
     'array_map': ('Array<U>', 'items: Array<T>', 'transform: (T) => U'),
@@ -47,6 +48,11 @@ _OPERATIONS = {
 def _builtin(name, *, combined=False):
     if name in _OPERATIONS:
         yield _OPERATIONS[name]
+        if name in ('clear', 'reserve'):
+            yield 'Unit', 'map: Map<K, V>', *_OPERATIONS[name][2:]
+    elif name == 'append_from':
+        yield 'Unit', 'dest: Array<T>', 'source: Array<T>', 'start: Int', 'count: Int'
+        yield 'Unit', 'dest: Array<U8>', 'source: Bytes', 'start: Int', 'count: Int'
     elif name == 'copy_into':
         yield 'Unit', 'dest: Array<T>', 'at: Int', 'source: Array<T>', 'start: Int', 'count: Int'
         yield 'Unit', 'dest: Array<U8>', 'at: Int', 'source: Bytes', 'start: Int', 'count: Int'
@@ -65,6 +71,11 @@ def _builtin(name, *, combined=False):
                 yield kind, 'value: ' + kind, 'start: Int', 'end: Int'
             else:
                 yield 'Int', 'value: ' + kind, 'index: Int'
+    elif name == 'parallel_accept':
+        common = ('std.tcp.AcceptResult', 'listener: std.tcp.Listener', 'workers: Int', 'timeout_ms: Int',
+                  'connections: Int')
+        yield *common, 'handler: (std.tcp.Connection) => Int'
+        yield *common, 'context: T', 'handler: (std.tcp.Connection, T) => Int'
     elif name == 'parallel_serve':
         common = ('std.server.ServeResult', 'listener: std.server.Listener', 'workers: Int', 'max_bytes: Int',
                   'timeout_ms: Int', 'connections: Int')
@@ -314,16 +325,17 @@ def signature_help(path: Path, source: SourceFile, offset: int, buffers: dict[Pa
     selected = 0
     if not call.module_path and call.name in BUILTIN_NAMES:
         combined = False
-        if call.name == 'parallel_serve':
-            selected = int(active >= 6 or (checked is not None and len(checked.arguments) == 7))
-        elif call.name in ('slice', 'byte_at', 'copy_into'):
-            position = 2 if call.name == 'copy_into' else 0
+        if call.name in ('parallel_accept', 'parallel_serve'):
+            minimum = 5 if call.name == 'parallel_accept' else 6
+            selected = int(active >= minimum or (checked is not None and len(checked.arguments) > minimum))
+        elif call.name in ('slice', 'byte_at', 'copy_into', 'append_from', 'clear', 'reserve'):
+            position = {'copy_into': 2, 'append_from': 1}.get(call.name, 0)
             kind = _argument_type(checked or call, position)
             if kind is None and (len(call.arguments) > position or offset < len(source.text)):
                 # Earlier function bodies cannot open delimiters around this argument.
                 kind = _probe_type(path, source, tokens[function_start:], call, buffers, import_cache, position)
-            selected = int(kind == 'Bytes')
-            combined = call.name != 'copy_into' and kind not in ('String', 'Bytes')
+            selected = int((kind or '').startswith('Map<') if call.name in ('clear', 'reserve') else kind == 'Bytes')
+            combined = position == 0 and kind not in ('String', 'Bytes')
         signatures = [_info(call.name, *item) for item in _builtin(call.name, combined=combined)]
     else:
         if checked:

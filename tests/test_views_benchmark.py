@@ -21,6 +21,34 @@ with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1] / 'bench
 
 
 class ViewBenchmarkTests(unittest.TestCase):
+    def test_static_controls_must_be_complete_in_order_and_really_static(self):
+        base = [*views.REQUIRED, 'Sakust clang', 'Rattle']
+        complete = [*base, *byte_stream.STATIC, 'Sakust buffer musl']
+        self.assertEqual(byte_stream.static_builds(('Sakust',)), byte_stream.STATIC)
+        self.assertEqual(byte_stream.options('Sakust buffer musl', 'linux'),
+                         byte_stream.options('Sakust musl', 'linux'))
+        byte_stream.check_set(complete, views.REQUIRED, None, 'linux')
+        byte_stream.check_set(base, views.REQUIRED, None, 'linux')
+        for system, names in [('win32', complete), ('linux', complete[:-1]), ('linux', complete[1:]),
+                              ('linux', [*base, *reversed(byte_stream.STATIC), 'Sakust buffer musl'])]:
+            with self.subTest(system=system, names=names), self.assertRaises(ValueError):
+                byte_stream.check_set(names, views.REQUIRED, None, system)
+        with patch.object(byte_stream.subprocess, 'check_output', return_value=b'  LOAD   0x000'):
+            byte_stream.check_static(Path('server'))
+        for output in (b'', b'LOAD  INTERP', b'LOAD  (NEEDED)  libc'):
+            with patch.object(byte_stream.subprocess, 'check_output', return_value=output), self.assertRaises(ValueError):
+                byte_stream.check_static(Path('dynamic'))
+
+    def test_buffer_budget_allows_only_the_short_snapshot(self):
+        info = dict(blocks=1, saved_bytes=24576, bytes=24577)
+        heap = dict(calls=11, peak_bytes=65536 + 61440 + 24576 + 500)
+        for name in ('Sakust buffer', 'Sakust buffer musl'):
+            views.check_heap(name, 'dense', info, heap)
+            with self.assertRaises(ValueError):
+                views.check_heap(name, 'dense', info, dict(heap, peak_bytes=heap['peak_bytes'] + 65536))
+            with self.assertRaises(ValueError):
+                views.check_heap(name, 'dense', dict(info, saved_bytes=61440, bytes=65536), heap)
+
     def test_reference_reverses_records_without_reversing_bytes(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / 'sample.bin'
@@ -53,7 +81,7 @@ class ViewBenchmarkTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             folder = Path(tmp).resolve()
             args = Namespace(rows=16 * 65536 + 29, cycles=1, output=folder / 'report.json', baseline=None,
-                             clang=False, rattle=None)
+                             clang=False, rattle=None, static=False)
             byte_stream.measure(folder, args, views.suite())
             report = json.loads(args.output.read_bytes())
             self.assertEqual(tuple(report['cases']), tuple(views.WIDTHS))
@@ -63,6 +91,9 @@ class ViewBenchmarkTests(unittest.TestCase):
             self.assertLess(sparse['Sakust']['heap']['calls'], sparse['Sakust copy']['heap']['calls'])
             self.assertLess(sparse['Sakust']['heap']['peak_bytes'] * 4, sparse['Sakust keep']['heap']['peak_bytes'])
             self.assertNotIn('heap', sparse['Rust release'])
+            self.assertLessEqual(sparse['Sakust buffer']['heap']['calls'], 24)
+            self.assertLess(sparse['Sakust buffer']['heap']['peak_bytes'], 80 * 1024)
+            self.assertIn('examples/buffered_views.sak', report['sources'])
             case = ('cases', 'page')
             result = (*case, 'results', 'Sakust')
             edits = [('schema', 'transform/1'), ('order', []), ('warmups', []), ('runs', 0),
@@ -73,6 +104,8 @@ class ViewBenchmarkTests(unittest.TestCase):
                      (*result, 'samples', 0, 'output_sha256', '3' * 64), (*result, 'samples', 0, 'slot', 99),
                      (*result, 'samples', 1, 'cpu_ns', -1), (*result, 'summary', 'rows_per_second', 0),
                      (*result, 'heap', 'live_bytes', 1), (*result, 'heap', 'calls', 1000),
+                     ('builds', 'Sakust buffer', 'emitted_c_sha256', '0' * 64),
+                     ('cases', 'sparse', 'results', 'Sakust buffer', 'heap', 'calls', 25),
                      ('cases', 'none', 'results', 'Sakust', 'heap', 'calls', 25),
                      ('cases', 'sparse', 'results', 'Sakust keep', 'heap', 'peak_bytes', 131072),
                      ('cases', 'dense', 'results', 'Sakust', 'heap', 'peak_bytes', 65536),

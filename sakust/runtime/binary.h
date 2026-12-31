@@ -122,9 +122,9 @@ SK_INLINE void sk_binary_store(unsigned char *p, uint64_t value, unsigned width,
 }
 
 static sk_string sk_binary_pack(int64_t value, unsigned width, bool little) {
-    sk_buffer *buffer = sk_text_buffer(width);
-    sk_binary_store((unsigned char *)buffer->data, (uint64_t)value, width, little);
-    return sk_publish(buffer, width, width);
+    unsigned char data[8];
+    sk_binary_store(data, (uint64_t)value, width, little);
+    return sk_small_copy(sk_view((const char *)data, width), 256);
 }
 
 SK_INLINE int64_t sk_binary_check_u16(int64_t value) {
@@ -195,6 +195,33 @@ SK_BINARY_BOTH(i32, 4)
 SK_BINARY_BOTH(i64, 8)
 #undef SK_BINARY_BOTH
 #undef SK_BINARY_ACCESS
+
+// Write a length followed by two immutable views. Failure is atomic, even
+// for an offset outside size_t on wasm32. The views cannot alias a mutable
+// byte array; take_bytes detaches the original storage from every alias.
+SK_INLINE int64_t sk_binary_frame(sk_array *dest, int64_t offset, sk_string prefix,
+                                  sk_string body, bool little) {
+    sk_array_check_element_size(dest, sizeof(uint8_t));
+    if ((uint64_t)offset > dest->length || prefix.length > UINT32_MAX ||
+            body.length > UINT32_MAX - prefix.length) return -1;
+    size_t size = prefix.length + body.length;
+    size_t room = dest->length - (size_t)offset;
+    if (room < 4 || size > room - 4 || (uint64_t)offset + size + 4 > INT64_MAX) return -1;
+    unsigned char *p = dest->data + (size_t)offset;
+    sk_binary_store(p, size, 4, little);
+    if (prefix.length == 1) p[4] = (unsigned char)prefix.data[0];
+    else if (prefix.length) memcpy(p + 4, prefix.data, prefix.length);
+    if (body.length) memcpy(p + 4 + prefix.length, body.data, body.length);
+    return offset + (int64_t)size + 4;
+}
+
+SK_INLINE int64_t sk_binary_try_put_frame_be(sk_array *dest, int64_t offset, sk_string prefix, sk_string body) {
+    return sk_binary_frame(dest, offset, prefix, body, false);
+}
+
+SK_INLINE int64_t sk_binary_try_put_frame_le(sk_array *dest, int64_t offset, sk_string prefix, sk_string body) {
+    return sk_binary_frame(dest, offset, prefix, body, true);
+}
 
 // The text needs exactly two characters per byte. No array of String views.
 static sk_string sk_binary_hex(sk_string data) {
