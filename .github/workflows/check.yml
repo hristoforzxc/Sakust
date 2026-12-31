@@ -1,30 +1,47 @@
-name: Measure Linux TCP transfer sizes and buffer alignment
+name: Compare receive buffers and scatter writes with two TCP controls
 on:
   push:
     branches: [verify/orbit-streams-8a85139]
 permissions:
   contents: read
 jobs:
-  transfer:
+  buffers:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
+        sample: [first, second]
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Run the same protocol at four payload sizes
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: anthropics/rattle
+          ref: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+          path: upstream
+          persist-credentials: false
+      - name: Check pinned compiler and archive
+        run: bash benchmarks/rattle/get.sh
+      - name: Check protocol and compare on the same physical cores
         shell: bash
         run: |
           set -eo pipefail
           python3 -B -u benchmarks/transfer_probe.py 2>&1 | tee "$RUNNER_TEMP/probe.log"
       - if: failure()
-        run: tail -18 "$RUNNER_TEMP/probe.log" | cut -c1-450 | sed -n '/./p' | paste -sd ' ' | cut -c1-3800 | sed 's/^/::error::/'
+        run: test ! -f "$RUNNER_TEMP/probe.log" || tail -18 "$RUNNER_TEMP/probe.log" | cut -c1-450 | sed -n '/./p' | paste -sd ' ' | cut -c1-3800 | sed 's/^/::error::/'
+      - name: Publish compressed trial observations
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import base64, lzma
+          packed=base64.b64encode(lzma.compress(Path('transfer.json').read_bytes(),preset=8)).decode('ascii')
+          if len(packed)<=40000:
+              for i in range(0,len(packed),4000):print(f'::notice::data-{i:05d} '+packed[i:i+4000])
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: transfer-${{ matrix.os }}
+          name: transfer-${{ matrix.sample }}
           path: transfer.json
           if-no-files-found: error

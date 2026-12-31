@@ -1,13 +1,11 @@
-"""Isolate the large-write path on Linux. Keep trial builds separate from language comparisons."""
+"""Test whether page offsets explain a large-write gap on Linux. Keep trial builds separate from language comparisons."""
 from pathlib import Path
-import hashlib, json, os, subprocess, sys, platform, tempfile
+import hashlib, json, subprocess, sys, platform, tempfile
 from statistics import median
 import roundtrip as rt
 
 RECV='int n = (int)recv(e->fd, data + used, capacity - used, 0);'
 SEND='int n = (int)send(e->fd, src, (size_t)chunk, MSG_NOSIGNAL);'
-ALLOC='array->data = bytes ? (unsigned char *)malloc(bytes) : NULL;'
-OPT='int flag = enabled;'
 
 def replace(s,before,after):
     assert s.count(before)==1,before
@@ -15,24 +13,22 @@ def replace(s,before,after):
 
 def variants(s):
     yield 'original',s
+    for offset in (0,16,32,64,96,128,256,2048):
+        # Fixed arrays in this program never resize in place or transfer
+        # their payload. Compare offsets within the same page-aligned block.
+        yield 'p'+str(offset), replace(s,'sk_array *array = (sk_array *)malloc(prefix + (compact ? bytes : 0));',f"""sk_array *array = NULL;
+    if (element_size == 1 && bytes > 65536) {{
+        compact = true;
+        prefix = 4096 + {offset};
+        void *base = NULL;
+        if (posix_memalign(&base,4096,prefix+bytes)==0) array=base;
+    }} else array = (sk_array *)malloc(prefix + (compact ? bytes : 0));""")
+    yield 'gather', replace(s,SEND,"""struct iovec vec[2] = {{(void *)src, (size_t)chunk}, {NULL, 0}};
+        if (chunk > 5) {vec[0].iov_len=5; vec[1].iov_base=(void *)(src+5); vec[1].iov_len=(size_t)chunk-5;}
+        struct msghdr msg = {0}; msg.msg_iov=vec; msg.msg_iovlen=chunk>5 ? 2 : 1;
+        int n = (int)sendmsg(e->fd, &msg, MSG_NOSIGNAL);""")
     yield 'sysread',replace(s,RECV,'int n = (int)read(e->fd, data + used, capacity - used);')
-    yield 'read64',replace(s,RECV,'int n = (int)recv(e->fd, data + used, sk_min(capacity - used, 65536), 0);')
-    yield 'msg',replace(s,SEND,'''struct iovec vec = {(void *)src, (size_t)chunk};
-        struct msghdr msg = {0}; msg.msg_iov=&vec; msg.msg_iovlen=1;
-        int n = (int)sendmsg(e->fd, &msg, MSG_NOSIGNAL);''')
-    for size in (32768,65536,131072):
-        yield 'write'+str(size//1024),replace(s,SEND,f'''if (chunk > {size}) chunk={size};
-        int n = (int)send(e->fd, src, (size_t)chunk, MSG_NOSIGNAL);''')
-    for size in (64,4096):
-        yield 'align'+str(size),replace(s,ALLOC,f'''if (bytes < 65536) {{ {ALLOC} }}
-        else {{ void *memory = NULL; if (posix_memalign(&memory,{size},bytes) != 0) memory=NULL; array->data=memory; }}''')
-    for size in (128,512):
-        yield 'rx'+str(size),replace(s,OPT,OPT+f'''
-    int target={size}*1024;
-    if (setsockopt(e->fd,SOL_SOCKET,SO_RCVBUF,&target,sizeof(target))) abort();''')
-    yield 'tx512',replace(s,OPT,OPT+'''
-    int target=524288;
-    if (setsockopt(e->fd,SOL_SOCKET,SO_SNDBUF,&target,sizeof(target))) abort();''')
+    yield 'window16',replace(s,'int64_t sk_tmp_4 = INT64_C(65536);','int64_t sk_tmp_4 = INT64_C(16384);')
 
 def compile_servers(folder,check=False):
     path=folder/'original.c';rt.emitted(rt.ROOT,path,rt.NET/'serve.sak')
@@ -43,6 +39,15 @@ def compile_servers(folder,check=False):
         subprocess.run(['cc',source,*rt.options('Sakust','linux'),'-o',binary],check=True)
         rt.check_protocol(binary)
         progs[name]=binary
+    path=folder/'channel.c';rt.emitted(rt.ROOT,path,rt.NET/'channel.sak')
+    if check:return
+    subprocess.run(['cc',path,*rt.options('Sakust','linux'),'-o',folder/'channel'],check=True)
+    tool=Path('rattle-bin').resolve(strict=True);upstream=Path('upstream').resolve(strict=True)
+    assert rt.digest(tool)==rt.RATTLE_SHA
+    subprocess.run(['bash',rt.DRIVER,tool,upstream,rt.NET/'serve.rs',folder/'rattle'],check=True,timeout=300)
+    subprocess.run(['rustc',*rt.options('Rust release','linux'),rt.NET/'serve.rs','-o',folder/'rust'],check=True)
+    for name in ['channel','rust','rattle']:
+        progs[name]=folder/name;rt.check_protocol(folder/name)
     return progs
 
 def evaluate(folder):
@@ -51,9 +56,9 @@ def evaluate(folder):
     output={'host':rt.cpu_name(),'arch':platform.machine(),'pair':cpu,'client':rt.digest(client),
             'programs':{k:rt.digest(v) for k,v in progs.items()},'cases':{}}
     print('::notice::'+str((output['host'],cpu)),flush=True)
-    for size in (262144,131027,524288,1048576):
+    for size in (262144,196613,393191,1048576):
         case=(1,50331648//size,1,size,0)
-        order=rt.schedule(names,2*len(names) if size==262144 else 8)
+        order=rt.schedule(names,2*len(names) if size==262144 else 10)
         samples={k:[] for k in names};audit={}
         for i,seq in enumerate(rt.schedule(names,2)+order,-2):
             for pos,name in enumerate(seq):
