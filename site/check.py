@@ -112,7 +112,7 @@ def comparison(page, url):
     expect(chart).to_be_visible()
     revision = re.search(r'\[Сборка ([0-9a-f]{7})\]', (ROOT / 'docs/comparison.ru.md').read_text('utf-8'))[1]
     folder = ROOT / 'benchmarks/results' / revision
-    expected = {}
+    expected, expected_pairs = {}, {}
     embedded = json.loads(page.locator('#measure-downloads').text_content())
     assert set(embedded) == {p.name for p in folder.glob('*.json')}
     for path in folder.glob('*.json'):
@@ -121,11 +121,29 @@ def comparison(page, url):
         report = json.loads(path.read_bytes())
         for key, case in report['cases'].items():
             entries = case['results']
-            for number, field in enumerate(('median_ms', 'p95_ms', 'median_peak_rss_bytes',
-                                            'peak_bytes', 'requested_bytes', 'calls',
-                                            'median_cpu_ms', 'median_peak_commit_bytes'), 1):
-                section = 'heap' if 4 <= number <= 6 else 'summary'
-                values = [(name, r[section].get(field)) for name, r in entries.items() if section in r]
+            first, *others = entries
+            for other in others:
+                expected_pairs[f'{suite}/{key}/{os}/{other}'] = first
+            # Read the archived objects independently of the site's packed chart rows.
+            fields = {1: 'summary.median_ms', 2: 'summary.p95_ms', 3: 'summary.median_peak_rss_bytes',
+                      4: 'heap.peak_bytes', 5: 'heap.requested_bytes', 6: 'heap.calls',
+                      7: 'summary.median_cpu_ms', 8: 'summary.median_peak_commit_bytes'}
+            if suite == 'roundtrip':
+                fields.update({9: 'latency.active_ms', 10: 'latency.p50_us',
+                               11: 'latency.p95_us', 12: 'latency.p99_us'})
+            if suite == 'subscribers':
+                for start, phase in ((13, 'single'), (17, 'wave')):
+                    for offset, point in enumerate(('median_ms', 'p50_us', 'p95_us', 'p99_us')):
+                        fields[start + offset] = f'latency.{phase}.{point}'
+            for number, key_path in fields.items():
+                values = []
+                for name, result in entries.items():
+                    if key_path.startswith('heap.') and 'heap' not in result:
+                        continue
+                    value = result
+                    for part in key_path.split('.'):
+                        value = value[part]
+                    values.append((name, value))
                 values = [v for v in values if v[1] is not None]
                 if values:
                     expected[f'{suite}/{key}/{os}/{number}'] = [list(v) for v in sorted(values, key=lambda v: v[1])]
@@ -138,14 +156,17 @@ def comparison(page, url):
         }
         for (const family of suite.options) {
           choose(suite, family.value);
-          for (const item of task.options) for (const host of os.options) {
-            choose(task, item.value);
+          for (const host of os.options) {
             choose(os, host.value);
-            if (metric.selectedOptions[0].disabled) throw Error('Inactive metric');
-            for (const option of metric.options) {
+            for (const item of task.options) {
+              choose(task, item.value);
+              if (metric.selectedOptions[0].disabled) throw Error('Inactive metric');
+              for (const option of metric.options) {
+                if (+option.value > 8 && option.hidden !== option.disabled) throw Error('Wrong metric visibility');
                 if (option.disabled) continue;
                 choose(metric, option.value);
                 const id = [suite.value, task.value, os.value, metric.value].join('/');
+                if (id in result) throw Error('Repeated view ' + id);
                 const rows = [...root.querySelectorAll('li')];
                 const max = Number(rows.at(-1).dataset.value) || 1;
                 const best = Number(rows[0].dataset.value);
@@ -160,7 +181,9 @@ def comparison(page, url):
                     if (row.classList.contains('minimum') !== (value === best)) throw Error('Incorrect minimum ' + id);
                     const percent = parseFloat(row.querySelector('.measure-track span').style.width);
                     if (Math.abs(percent - 100 * value / max) > .001) throw Error('Wrong scale ' + id);
-                    const suffix = ({1: 'мс', 2: 'мс', 3: 'КиБ', 4: 'Б', 5: 'Б', 6: 'шт.', 7: 'мс', 8: 'КиБ'})[metric.value];
+                    const units = {3: 'КиБ', 4: 'Б', 5: 'Б', 6: 'шт.', 8: 'КиБ'};
+                    const suffix = [10, 11, 12, 14, 15, 16, 18, 19, 20].includes(+metric.value) ?
+                        'мкс' : units[metric.value] || 'мс';
                     const shown = row.lastElementChild.textContent;
                     if (!row.firstElementChild.textContent || !shown.endsWith(' ' + suffix)) throw Error('Wrong units ' + id);
                     const raw = Number(shown.slice(0, -suffix.length).split(/\\s/).join('').replace(',', '.'));
@@ -168,6 +191,7 @@ def comparison(page, url):
                     if (!Number.isFinite(raw) || Math.abs(raw - wanted) > .00051) throw Error('Wrong displayed amount ' + id);
                     return [row.dataset.program, value];
                 });
+              }
             }
           }
         }
@@ -190,43 +214,46 @@ def comparison(page, url):
         const values = {};
         for (const suite of family.options) {
             choose(family, suite.value);
-            for (const item of task.options) for (const host of os.options) {
-                choose(task, item.value);
+            for (const host of os.options) {
                 choose(os, host.value);
-                const names = Array.from(a.options, o => o.value);
-                if (names.length < 2) throw Error('No pair');
-                choose(a, names[0]);
-                for (const name of names.slice(1)) {
-                    choose(b, name);
-                    const id = [family.value, task.value, os.value].join('/');
-                    const params = new URL(root.querySelector('#measure-link').href).searchParams;
-                    if (params.get('a') !== names[0] || params.get('b') !== name || a.value !== names[0]) throw Error(id);
-                    const fields = {};
-                    for (const row of root.querySelectorAll('#measure-values tr')) {
-                        const [, left, right, change] = row.cells;
-                        const x = +left.dataset.value, y = +right.dataset.value;
-                        fields[row.dataset.metric] = [x, y];
-                        if (change.dataset.change !== (x < y ? 'lower' : x > y ? 'higher' : 'same')) throw Error(id);
-                        if (!y) {
-                            if (change.textContent !== '—') throw Error('Zero denominator ' + id);
-                        } else {
-                            const percent = (x - y) * 100 / y;
-                            const raw = change.textContent.replace(/[\s%]/g, '').replace(',', '.').replace('−', '-');
-                            if (raw.includes('<')) {
-                                if (Math.abs(percent) >= .005 || (percent < 0) !== raw.startsWith('-')) throw Error(raw);
-                            } else if (!Number.isFinite(+raw) || Math.abs(+raw - percent) > .00501) throw Error(raw);
+                for (const item of task.options) {
+                    choose(task, item.value);
+                    const names = Array.from(a.options, o => o.value);
+                    if (names.length < 2) throw Error('No pair');
+                    choose(a, names[0]);
+                    for (const name of names.slice(1)) {
+                        choose(b, name);
+                        const id = [family.value, task.value, os.value].join('/');
+                        const params = new URL(root.querySelector('#measure-link').href).searchParams;
+                        if (params.get('a') !== names[0] || params.get('b') !== name || a.value !== names[0]) throw Error(id);
+                        const fields = {};
+                        for (const row of root.querySelectorAll('#measure-values tr')) {
+                            const [, left, right, change] = row.cells;
+                            const x = +left.dataset.value, y = +right.dataset.value;
+                            fields[row.dataset.metric] = [x, y];
+                            if (change.dataset.change !== (x < y ? 'lower' : x > y ? 'higher' : 'same')) throw Error(id);
+                            if (!y) {
+                                if (change.textContent !== '—') throw Error('Zero denominator ' + id);
+                            } else {
+                                const percent = (x - y) * 100 / y;
+                                const raw = change.textContent.replace(/[\s%]/g, '').replace(',', '.').replace('−', '-');
+                                if (raw.includes('<')) {
+                                    if (Math.abs(percent) >= .005 || (percent < 0) !== raw.startsWith('-')) throw Error(raw);
+                                } else if (!Number.isFinite(+raw) || Math.abs(+raw - percent) > .00501) throw Error(raw);
+                            }
                         }
+                        values[id + '/' + name] = [names[0], fields];
                     }
-                    values[id + '/' + name] = [names[0], fields];
                 }
             }
         }
         return values;
     }''')
+    assert {key: row[0] for key, row in pairs.items()} == expected_pairs
     for entry, (a, fields) in pairs.items():
         key, b = entry.rsplit('/', 1)
         common = {}
-        for metric in range(1, 9):
+        for metric in range(1, 21):
             values = dict(expected.get(f'{key}/{metric}', []))
             if a in values and b in values:
                 common[str(metric)] = [values[a], values[b]]
@@ -245,6 +272,47 @@ def comparison(page, url):
     pair.locator('summary').click()
     expect(page.locator('#measure-link')).not_to_have_attribute('href', re.compile(r'.*&a='))
     print(f'PASS {len(pairs)} program pairs, common metrics, relative differences and shared URLs')
+    if 'subscribers-linux.json' in embedded:
+        page.goto(url + 'comparison.html?suite=subscribers&input=hall&os=linux&metric=20&a=Sakust+musl&b=Rattle#measure')
+        expect(page.locator('#measure-case')).to_have_value('hall')
+        expect(page.locator('#measure-info')).to_contain_text('768 по 32')
+        expect(page.locator('#measure-note')).to_contain_text('с проверкой всех ответов')
+        expect(page.locator('#measure-first')).to_have_value('Sakust musl')
+        expect(page.locator('#measure-second')).to_have_value('Rattle')
+        expect(chart.locator('li')).to_have_count(8)
+        expect(chart.locator('tr[data-metric="20"] th')).to_contain_text('p99, мкс')
+        for width in (320, 375, 768, 1366):
+            fit(page, width)
+            assert chart.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+            assert pair.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+        page.select_option('#measure-os', 'windows')
+        expect(page.locator('#measure-case')).to_have_value('room')
+        expect(page.locator('#measure-case option[value="hall"]')).to_have_count(0)
+        expect(page.locator('#measure-first')).to_have_value('Sakust')
+        expect(page.locator('#measure-second')).to_have_value('Rust release')
+        expect(page.locator('#measure-metric')).to_have_value('20')
+        expect(page.locator('#measure-note')).to_contain_text('WSAPoll')
+        expect(page.locator('#measure-link')).to_have_attribute('href', re.compile('.*input=room&os=windows.*'))
+        page.goto(url + 'comparison.html?suite=subscribers&input=hall&os=windows&metric=14#measure')
+        expect(page.locator('#measure-case')).to_have_value('room')
+        expect(page.locator('#measure-metric')).to_have_value('14')
+        expect(page.locator('#measure-note')).to_contain_text('одного запроса с проверкой')
+        page.select_option('#measure-suite', 'roundtrip')
+        expect(page.locator('#measure-metric')).to_have_value('1')
+        page.select_option('#measure-case', 'backpressure')
+        page.select_option('#measure-metric', '12')
+        expect(page.locator('#measure-info')).to_contain_text('75 мс')
+        expect(page.locator('#measure-note')).to_contain_text('до проверки ответа')
+        page.select_option('#measure-metric', '9')
+        expect(page.locator('#measure-note')).to_contain_text('Клиент с паузой исключён')
+        page.select_option('#measure-suite', 'presence')
+        expect(page.locator('#measure-info')).to_contain_text('Активных сессий')
+        expect(page.locator('#measure-metric')).to_have_value('1')
+        expect(page.locator('#measure-metric option[hidden]')).to_have_count(12)
+        for family in ('filter', 'query'):
+            page.select_option('#measure-suite', family)
+            expect(page.locator('#measure-info')).to_contain_text('Байт')
+            expect(page.locator('#measure-note')).to_contain_text('64 КиБ')
     if 'telegram-windows.json' in embedded:
         page.goto(url + 'comparison.html?suite=telegram&input=long-replay&os=windows&metric=3&a=Sakust&b=Rust+slice#measure')
         expect(page.locator('#measure-suite')).to_have_value('telegram')

@@ -11,6 +11,17 @@ const batches = {
 };
 const suites = {
     events: ['События', {notifications: 'Уведомления', reconnect: 'Переподключение', 'many chats': '32 768 чатов'}],
+    subscribers: ['Подписчики TCP', {
+        small: '16 подключений', room: '512 подключений', hall: '2 048 подключений',
+    }],
+    roundtrip: ['Обмен по TCP', {
+        single: 'По одному сообщению', pipeline: 'Пакеты по 128 сообщений', attachment: 'Вложения по 256 КиБ',
+        concurrent: '16 активных клиентов', backpressure: 'Задержка чтения у одного клиента',
+    }],
+    presence: ['Активные сессии', {
+        rolling: 'Последовательные номера', scattered: 'Разбросанные номера',
+        reconnect: 'Переподключения и сбросы', updates: 'Обновление счётчиков',
+    }],
     inbox: ['Архив сообщений', {backup: 'Экспорт в JSON Lines', restore: 'Восстановление в новую базу', replay: 'Повторный импорт'}],
     telegram: ['Импорт Telegram Desktop', {
         import: 'Смешанные · первый импорт', replay: 'Смешанные · повторный импорт',
@@ -22,6 +33,14 @@ const suites = {
         none: 'Только чтение', sparse: 'До 24 байт из блока', page: 'До 4 КиБ из блока', dense: 'До 60 КиБ из блока',
     }],
     history: ['Поиск', {short: 'Короткие сообщения', international: 'Unicode', long: 'Длинные сообщения', absent: 'Нет совпадений'}],
+    filter: ['Фильтрация байтов', {
+        printable: 'Печатные символы ASCII', nonzero: 'Без нулевых байтов',
+        digits: 'Цифры в числа', letters: 'Буквы в нижний регистр',
+    }],
+    query: ['Проверка блоков', {
+        separators: 'Число разделителей', unreserved: 'Символы без кодирования в URL',
+        any: 'Есть ли нулевой байт', all: 'Только печатные ASCII, табуляция и переносы',
+    }],
     transform: ['Преобразование байтов', {
         lower: 'Строчные буквы ASCII', square: 'Квадрат с делением на 255',
         invert: 'Инверсия', negative: 'Квадрат и инверсия',
@@ -32,6 +51,10 @@ const suites = {
     sync: ['Передача буфера Sakust', batches], storage: ['Массивы Sakust', {'1M': 'Миллион элементов', '4M': 'Четыре миллиона элементов'}],
 };
 const bytes = path => readFileSync(new URL('../benchmarks/results/' + path, import.meta.url));
+
+function timings(summary, field) {
+    return [summary[field], summary.p50_us, summary.p95_us, summary.p99_us];
+}
 
 export function comparison(markdown, downloads) {
     const revision = markdown.match(/\[Сборка ([a-f0-9]{7})\]/)?.[1];
@@ -54,22 +77,31 @@ export function comparison(markdown, downloads) {
             downloads.set('reports/' + file, raw);
             compressed[file] = gzipSync(raw, {level: 9}).toString('base64');
             const data = JSON.parse(raw);
+            // The hall run needs more temporary client ports than stock Windows provides across a cycle.
+            const keys = Object.keys(cases).filter(key => !(suite === 'subscribers' && os === 'windows' && key === 'hall'));
             if (data.system !== (os === 'windows' ? 'win32' : 'linux') ||
-                Object.keys(data.cases).sort().join() !== Object.keys(cases).sort().join()) {
+                Object.keys(data.cases).sort().join() !== keys.sort().join()) {
                 throw Error('Unexpected platform or input set in ' + file);
             }
             const series = {};
             for (const [key, {input, results}] of Object.entries(data.cases)) {
-                const rows = Object.entries(results).map(([name, {summary: s, heap}]) => {
+                const rows = Object.entries(results).map(([name, {summary: s, heap, latency}]) => {
                     // Metric numbers are part of saved chart URLs. Reserve heap slots even for unmetered programs.
                     const metrics = [s.median_ms, s.p95_ms, s.median_peak_rss_bytes,
                         heap?.peak_bytes ?? null, heap?.requested_bytes ?? null, heap?.calls ?? null,
                         s.median_cpu_ms, s.median_peak_commit_bytes];
+                    if (suite === 'roundtrip') metrics.push(...timings(latency, 'active_ms'));
+                    if (suite === 'subscribers') {
+                        metrics.push(null, null, null, null, ...timings(latency.single, 'median_ms'),
+                            ...timings(latency.wave, 'median_ms'));
+                    }
                     if (metrics.some(n => n !== null && (!Number.isFinite(n) || n < 0))) throw Error('Invalid measurement ' + file);
                     return [name, ...metrics];
                 });
                 series[key] = {label: cases[key], count: input.rows, rows,
-                    saved: input.saved_bytes, records: input.records, fileBytes: input.bytes};
+                    saved: input.saved_bytes, records: input.records, fileBytes: input.bytes,
+                    peers: input.peers, width: input.width, batch: input.batch, waves: input.waves,
+                    singles: input.singles, active: input.active, pause: input.pause_ms};
             }
             const sqlite = ['inbox', 'telegram'].includes(suite) ? data.builds.Sakust.sqlite.split(' ')[0] : undefined;
             reports[id] = {cpu: data.cpu, runs: data.runs, sqlite, series};
@@ -86,6 +118,15 @@ export function comparison(markdown, downloads) {
             <label>Система<select id="measure-os"><option value="linux">Linux</option><option value="windows">Windows</option></select></label>
             <label>Метрика<select id="measure-metric">
                 <option value="1">Время · медиана</option><option value="2">Время · p95</option>
+                <option value="9">Время активных клиентов</option>
+                <option value="10">Пакет · p50</option><option value="11">Пакет · p95</option>
+                <option value="12">Пакет · p99</option>
+                <option value="13">Одиночные · время фазы</option>
+                <option value="14">Один ответ · p50</option><option value="15">Один ответ · p95</option>
+                <option value="16">Один ответ · p99</option>
+                <option value="17">Групповые · время фазы</option>
+                <option value="18">Вся группа · p50</option><option value="19">Вся группа · p95</option>
+                <option value="20">Вся группа · p99</option>
                 <option value="7">Время CPU · медиана</option>
                 <option value="3">Память процесса · пик</option><option value="8">Пик commit · Windows</option>
                 <option value="4">Куча · пик</option>

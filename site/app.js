@@ -48,11 +48,18 @@
         const pairBody = $('#measure-values');
         const pct = new Intl.NumberFormat('ru-RU', {style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero'});
         const labels = {1: 'Время, мс', 2: 'Время p95, мс', 3: 'Пик памяти, КиБ', 7: 'Время CPU, мс',
-            8: 'Пик commit, КиБ', 4: 'Пик кучи, Б', 5: 'Сумма запросов, Б', 6: 'Число запросов'};
+            8: 'Пик commit, КиБ', 4: 'Пик кучи, Б', 5: 'Сумма запросов, Б', 6: 'Число запросов',
+            9: 'Активные клиенты, мс', 10: 'Пакет p50, мкс', 11: 'Пакет p95, мкс', 12: 'Пакет p99, мкс',
+            13: 'Одиночные, мс', 14: 'Один ответ p50, мкс', 15: 'Один ответ p95, мкс', 16: 'Один ответ p99, мкс',
+            17: 'Групповые, мс', 18: 'Группа p50, мкс', 19: 'Группа p95, мкс', 20: 'Группа p99, мкс'};
+        const phaseTimes = [9, 13, 17];
+        const microseconds = n => n >= 9 && !phaseTimes.includes(n);
+        const decimal = new Intl.NumberFormat('ru-RU', {minimumFractionDigits: 3, maximumFractionDigits: 4});
         function programLabel(name) {
             return name === 'Sakust' ? (platform.value === 'windows' ? 'Sakust MSVC' : 'Sakust GCC') : names[name] || name;
         }
         function formatMetric(column, value) {
+            if (column >= 9) return decimal.format(value);
             if (column < 3 || column === 7) return ms.format(value);
             return int.format(column === 3 || column === 8 ? value / 1024 : value);
         }
@@ -78,9 +85,10 @@
             pair.dataset.second = second.value = b;
             const left = rows[keys.indexOf(a)], right = rows[keys.indexOf(b)];
             const body = [];
-            for (const i of [1, 2, 7, 3, 8, 4, 5, 6]) {
+            for (const {value} of metric.options) {
+                const i = +value;
                 const x = left[i], y = right[i];
-                if (x === null || y === null) continue;
+                if (x == null || y == null) continue;
                 const row = document.createElement('tr');
                 row.dataset.metric = i;
                 const label = document.createElement('th');
@@ -113,23 +121,25 @@
         function updateChart(event) {
             const suite = task.value, os = platform.value, id = suite + '-' + os;
             const {cpu, runs, sqlite, series} = reports[id];
-            if (scenario.dataset.task !== suite) {
+            if (scenario.dataset.report !== id) {
                 const last = scenario.value;
                 scenario.replaceChildren(...Object.entries(series).map(([key, item]) => new Option(item.label, key)));
-                scenario.dataset.task = suite;
-                setOption(scenario, last);
+                scenario.dataset.report = id;
+                setOption(scenario, suite === 'subscribers' && last === 'hall' && !series.hall ? 'room' : last);
             }
-            const {rows, count, fileBytes, saved, records} = series[scenario.value];
+            const {rows, count, fileBytes, saved, records, peers, width, batch, waves, singles, active, pause} = series[scenario.value];
+            const subscribers = suite === 'subscribers', roundtrip = suite === 'roundtrip';
             updatePair(rows, event?.target);
             for (const option of metric.options) {
                 option.disabled = !rows.some(row => row[+option.value] != null);
+                option.hidden = +option.value > 8 && option.disabled;
             }
             if (metric.selectedOptions[0]?.disabled) metric.value = '1';
             const column = +metric.value;
-            const time = column < 3 || column === 7;
+            const time = column < 3 || column === 7 || phaseTimes.includes(column);
             const heap = column >= 4 && column <= 6;
             const memory = column === 3 || column === 8;
-            const unit = time ? 'мс' : memory ? 'КиБ' : column === 6 ? 'шт.' : 'Б';
+            const unit = microseconds(column) ? 'мкс' : time ? 'мс' : memory ? 'КиБ' : column === 6 ? 'шт.' : 'Б';
             const ordered = rows.filter(row => row[column] != null).sort((a, b) => a[column] - b[column]);
             const maximum = ordered.at(-1)[column] || 1;
             const elements = ordered.map(row => {
@@ -153,10 +163,16 @@
             });
             list.replaceChildren(...elements);
             const total = ['inbox', 'telegram'].includes(suite) ? 'Сообщений' : suite === 'storage' ? 'Элементов' :
-                ['telemetry', 'transform', 'views', 'compose'].includes(suite) ? 'Байт' : 'Записей';
+                ['telemetry', 'transform', 'views', 'compose', 'filter', 'query'].includes(suite) ? 'Байт' :
+                subscribers || roundtrip ? 'Ответов' : suite === 'presence' ? 'Событий' : 'Записей';
             const input = suite === 'telegram' ? ' · Размер JSON — ' + int.format(fileBytes) + ' Б' :
                 suite === 'views' ? ' · Сохранено — ' + int.format(saved) + ' Б' :
-                suite === 'compose' ? ' · Записей — ' + int.format(records) : '';
+                suite === 'compose' ? ' · Записей — ' + int.format(records) :
+                suite === 'presence' ? ' · Активных сессий в конце — ' + int.format(active) :
+                subscribers ? ' · Подключений — ' + int.format(peers) + ' · Одиночных запросов — ' + int.format(singles) +
+                    ' · Групп — ' + int.format(waves) + ' по ' + width + ' запросов' :
+                roundtrip ? ' · Клиентов — ' + peers + ' · Сообщений в пакете — ' + batch +
+                    (pause ? ' · Пауза чтения у одного клиента — ' + pause + ' мс' : '') : '';
             $('#measure-info').textContent = `${total} — ${int.format(count)}${input} · Запусков на вариант — ${runs} · ${cpu}` +
                 (sqlite ? ' · SQLite ' + sqlite : '');
             const notes = ['', 'Медиана времени от запуска до завершения программы.',
@@ -168,6 +184,24 @@
                 'Медиана суммарного времени всех потоков на процессоре.' + (os === 'windows' ?
                     ' На Windows короткий запуск может дать 0 мс из-за шага системного таймера.' : ''),
                 'Медиана пиков выделенной процессу виртуальной памяти (commit). Windows может хранить часть этих страниц вне оперативной памяти.'];
+            if (subscribers || roundtrip) {
+                const subject = subscribers ? 'суммы времени двух фаз в каждом запуске' :
+                    'времени от общего старта до завершения обмена у последнего клиента';
+                notes[1] = 'Медиана ' + subject + '.';
+                notes[2] = '95-й процентиль ' + subject + ' по запускам.';
+                notes[9] = 'Медиана времени до завершения обмена у всех активных клиентов. Клиент с паузой исключён.';
+                notes[13] = 'Медиана времени всей фазы одиночных запросов. Каждый запрос ждёт предыдущего ответа.';
+                notes[17] = 'Медиана времени всей групповой фазы. Следующая группа стартует после проверки всех ответов.';
+                if (microseconds(column)) {
+                    const rank = ['p50', 'p95', 'p99'][(column - 10) % 4];
+                    const what = roundtrip ?
+                        'Задержка пакета у активных клиентов. Таймер останавливается после получения всех байтов, до проверки ответа.' :
+                        column < 17 ? 'Задержка одного запроса с проверкой ответа.' :
+                            'Задержка всей группы из ' + width + ' запросов с проверкой всех ответов.';
+                    notes[column] = what + ' Для каждого запуска рассчитан ' + rank +
+                        ', на графике показана медиана этих значений.';
+                }
+            }
             const scope = ordered.length !== rows.length ?
                 ' Данные есть для ' + ordered.length + ' из ' + rows.length + ' вариантов. Остальные скрыты.' :
                 heap ? ' Счётчик включён в отдельной сборке Sakust.' :
@@ -178,7 +212,12 @@
                 suite === 'inbox' ? ' Sakust compat и Sakust 9748bcf запускают старый код приложения с новым и старым компилятором соответственно.' :
                 suite === 'telegram' ? ' Синтетический экспорт Telegram Desktop. Sakust и Rust release читают данные по частям. Rust slice загружает файл целиком.' :
                 suite === 'views' ? ' Sakust keep удерживает блоки целиком. Sakust copy сразу копирует срезы. Размер блока — 64 КиБ.' :
-                suite === 'compose' ? ' Sakust incremental собирает результат без предварительного расчёта длины.' : '';
+                suite === 'compose' ? ' Sakust incremental собирает результат без предварительного расчёта длины.' :
+                subscribers || roundtrip ? ' Подключение и первый обмен исключены из времени клиента. CPU и память охватывают весь запуск сервера.' +
+                    (subscribers ? ' Один поток обслуживает все подключения.' + (os === 'windows' ?
+                        ' На Windows Sakust группирует события сокетов, Rust и C++ опрашивают весь список через WSAPoll.' : '') : '') :
+                suite === 'presence' ? ' При переподключении сессия переходит в конец списка. Проверен порядок всех записей.' :
+                suite === 'query' || suite === 'filter' ? ' Обработка идёт блоками по 64 КиБ. Время включает чтение и вывод.' : '';
             $('#measure-note').textContent = notes[column] + ' Меньше — лучше.' + scope + counter + detail;
             $('#measure-file').href = 'reports/' + id + '.json';
             source.href = source.dataset.base + id + '.json';
@@ -210,7 +249,8 @@
         setOption(task, params.get('suite'));
         setOption(platform, params.get('os'));
         updateChart();
-        setOption(scenario, params.get('input'));
+        const input = params.get('input');
+        setOption(scenario, task.value === 'subscribers' && platform.value === 'windows' && input === 'hall' ? 'room' : input);
         setOption(metric, params.get('metric'));
         const a = params.get('a'), b = params.get('b');
         const options = [...first.options].map(item => item.value);

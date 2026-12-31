@@ -49,8 +49,16 @@ class CrossTargetTests(unittest.TestCase):
         if os.name == 'nt':
             subprocess.run([*command, '-s', '-municode', '-lws2_32', '-o', target], check=True, timeout=240)
             self.assertEqual(subprocess.check_output([target], timeout=30), b'8\n')
-        else:
-            subprocess.run([*command, '-fsyntax-only'], check=True, timeout=120)
+        # Zig 0.14.1 can report FileNotFound after a successful -fsyntax-only
+        # pass because there is no output to cache. Compile to a real artifact
+        # and check all three thread-local declarations on either host. Disable
+        # optimization here so globals are not split or internalized away.
+        ir = self.root / 'parallel.ll'
+        subprocess.run([*command, '-O0', '-S', '-emit-llvm', '-o', ir], check=True, timeout=120)
+        module = ir.read_bytes()
+        for symbol in (b'sk_gc', b'sk_in_worker', b'sk_tcp_state'):
+            with self.subTest(symbol=symbol):
+                self.assertRegex(module, rb'(?m)^@' + symbol + rb' = [^\n]*\bthread_local\b')
 
     @unittest.skipUnless(ZIG, 'set SAKUST_ZIG to test cross builds')
     def test_linux_binaries_have_static_elf_layout_for_selected_cpu(self):
