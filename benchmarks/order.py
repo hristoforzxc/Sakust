@@ -116,7 +116,8 @@ def check_heap(name, key, info, heap):
         # One input and, only for indices, one result. Allow room for bounded
         # counters, the radix workspace, argument strings and GC metadata.
         payload = size * (2 if info['operation'] == 'indices' else 1)
-        if heap['peak_bytes'] < payload or heap['peak_bytes'] > payload + 288 * 1024 or heap['calls'] > 32:
+        if (not payload <= heap['peak_bytes'] <= payload + 288 * 1024 or
+                heap['requested_bytes'] > payload + 512 * 1024 or heap['calls'] > 32):
             raise ValueError((name, key, 'unexpected temporary storage', heap))
 
 
@@ -127,7 +128,8 @@ def suite():
         cases=CASES, rust=RUST, rust_blocks=BLOCKS, cpp=CPP, units=units, generate=generate, oracle=oracle,
         arguments=lambda key, info: (info['operation'], str(info['rows'])), check_inputs=check_inputs,
         check_heap=check_heap, per_case=True, unit='integers', min_peak=1,
-        default_rows=524291, max_bytes=MAX_ROWS)
+        # At the largest input, the generic merge control can own four 32 MiB arrays.
+        default_rows=524291, max_bytes=MAX_ROWS, heap_limit_mib=144)
 
 
 if __name__ == '__main__':

@@ -65,6 +65,13 @@ def rows(data):
         else:
             yield 'Each run compacts 64 KiB blocks. The driver compares every output byte with a Python reference.'
         yield 'The +avx2 builds enable compiler vectorization. The AVX2 builds use explicit intrinsics.'
+    if data['schema'] == 'order/1':
+        yield ''
+        yield 'Each process reads signed little-endian 64-bit keys and writes values or stable source indices.'
+        yield 'The reference checks every output byte. Startup, file input and output are timed.'
+        yield 'Sakust merge keeps the same binary I/O and disables integer specialization.'
+        yield 'Rust blocks and Rattle compile the same safe Rust source. Rust stable uses the stable library sort.'
+        yield 'Sakust heap counters cover separate runs. Compare peak process memory across languages.'
     if data['schema'] == 'presence/1':
         yield ''
         yield 'Each process reads 64 KiB blocks of connection events and writes one ordered session snapshot.'
@@ -90,7 +97,7 @@ def rows(data):
             yield 'Current Sakust and Rust request 256 KiB of page cache. Both old-app builds use the SQLite default.'
         yield 'Heap counters cover Sakust allocation requests in a separate run. SQLite and system memory are excluded.'
     if data['schema'] in ('buffers/1', 'telemetry/1', 'transform/1', 'inbox/1', 'views/1', 'telegram/1', 'compose/1',
-                          'filter/1', 'query/1', 'presence/1'):
+                          'filter/1', 'query/1', 'presence/1', 'order/1'):
         yield ''
         yield '| Input | Program | Requests | Total requested bytes | Peak heap bytes |'
         yield '| --- | --- | ---: | ---: | ---: |'
@@ -103,7 +110,7 @@ def rows(data):
 
 
 SUITES = ('history', 'events', 'jsonl', 'sync', 'storage', 'session', 'host', 'telemetry', 'transform',
-          'inbox', 'views', 'telegram', 'compose', 'roundtrip', 'filter', 'query', 'presence', 'subscribers')
+          'inbox', 'views', 'telegram', 'compose', 'roundtrip', 'filter', 'query', 'presence', 'subscribers', 'order')
 TCP = ('roundtrip', 'subscribers')
 OFFLINE = tuple(name for name in SUITES if name not in TCP)
 CHUNK = 4000
@@ -118,7 +125,7 @@ def label(data):
             'jsonl/1': 'jsonl', 'jsonl/2': 'jsonl', 'inbox/1': 'inbox', 'telegram/1': 'telegram',
             'views/1': 'views', 'compose/1': 'compose', 'roundtrip/1': 'roundtrip',
             'filter/1': 'filter', 'query/1': 'query', 'presence/1': 'presence',
-            'subscribers/1': 'subscribers', 2: 'history'}[data['schema']]
+            'subscribers/1': 'subscribers', 'order/1': 'order', 2: 'history'}[data['schema']]
 
 
 def bundle(folder, host, suites=SUITES):

@@ -120,6 +120,25 @@ def stress_inputs(rng, lo, hi):
         # identical, so repair must give up and rebuild from the original.
         yield [lo + (i % 2048) * ((1 << 53) + (1 << 42)) + (65549 - i) for i in range(65549)]
         yield [rng.randrange(2048) * (1 << 48) + rng.randrange(2048) for _ in range(17123)]
+        # 64-bit values can become 32-bit differences, or share a nonzero
+        # internal gap. Test both signs and every boundary of the packed form.
+        for size in (8191, 8192, 8193):
+            for start in (lo, -(1 << 31), hi - (1 << 32) + 1):
+                yield [start, start + (1 << 32) - 1] + [start + rng.getrandbits(32) for _ in range(size - 2)]
+            yield [rng.randrange(-128, 128) * (1 << 48) + (571 << 25) + rng.getrandbits(24)
+                   for _ in range(size)]
+        for bits in (11, 12, 21, 22, 23, 31, 32, 33):
+            yield [rng.getrandbits(bits) - (1 << (bits - 1)) for _ in range(16411)]
+        # The varying field starts above a constant suffix. The low 31 bits
+        # can also vary below a 32-bit gap ending immediately at the sign bit.
+        yield [(rng.getrandbits(27) << 36) + 5 for _ in range(8303)]
+        yield [rng.choice((lo, 0)) + (11 << 31) + rng.getrandbits(31) for _ in range(16411)]
+        # Correlated high and middle digits pass a marginal frequency check
+        # but leave dense descending runs. The repair must yield to full radix.
+        yield [(i % 2048) * ((1 << 21) + (1 << 10)) + (1023 - i // 2048) - (1 << 31)
+               for i in range(65547)]
+        # A very skewed prefix needs the third pass immediately.
+        yield [hi - rng.getrandbits(32 if i % 101 == 0 else 17) for i in range(32819)]
 
 
 def batches():
@@ -195,6 +214,55 @@ class IntegerSortTests(unittest.TestCase):
         exe = self.root / 'stress.exe'
         compile_c_file(unit, exe)
         self.check_output([exe])
+
+    def test_temporary_allocation_failure_preserves_order_and_stable_ties(self):
+        # Deny only allocations inside the sort specialization. Input and
+        # result handles still use the real allocator and GC.
+        emitted = self.program.emit_c()
+        marker = '// Specialize for each requested integer type.'
+        self.assertEqual(emitted.count(marker), len(LIMITS))
+        for kind in LIMITS:
+            start = emitted.index(f'static bool sk_ord_{kind}_count(')
+            end = emitted.index(f'static sk_array *sk_ord_{kind}_run(', start)
+            block = emitted[start:end]
+            self.assertEqual(block.count('malloc('), 3)
+            self.assertEqual(block.count('calloc('), 1)
+            emitted = (emitted[:start] + '#define malloc(n) NULL\n#define calloc(n, s) NULL\n'
+                       + block + '#undef malloc\n#undef calloc\n' + emitted[end:])
+        unit, exe = self.root / 'lean.c', self.root / 'lean.exe'
+        unit.write_text(emitted, encoding='ascii')
+        compile_c_file(unit, exe)
+        self.check_output([exe])
+
+    def test_index_pack_limit_and_large_three_pass_order(self):
+        # Multiplication by 65537 permutes all three sizes. Every sorted key
+        # is thus known without allocating a second multi-million-row oracle.
+        path = self.root / 'large.sak'
+        path.write_text('''
+            import std.sort;
+            func key(rank: Int) -> Int { return (rank / 3) * 1231 - 400000000; }
+            func main() {
+                let n = parse_int(arg_at(0));
+                var data: Array<Int> = [];
+                reserve(data, n);
+                for i in 0..n { push(data, key((65537 * i) % n)); }
+                let order = std.sort.indices(data);
+                assert(len(order) == n, "index count");
+                for i in 0..n {
+                    let src = order[i];
+                    assert(data[src] == key(i), "key at source position");
+                    assert(data[src] == key((65537 * src) % n), "input changed");
+                    if i % 3 != 0 { assert(order[i - 1] < src, "unstable ties"); }
+                }
+                std.sort.sort(data);
+                for i in 0..n { assert(data[i] == key(i), "wrong value"); }
+            }
+        ''', encoding='ascii')
+        exe = build_executable(compile_source_file(path), self.root / 'large.exe')
+        for n in ((1 << 21) - 1, 1 << 21, (1 << 21) + 1):
+            with self.subTest(n=n):
+                run = subprocess.run([exe, str(n)], capture_output=True, timeout=45)
+                self.assertEqual((run.returncode, run.stdout, run.stderr), (0, b'', b''))
 
     def test_unrelated_generics_and_noninteger_sorts_do_not_emit_integer_helpers(self):
         path = self.root / 'other.sak'

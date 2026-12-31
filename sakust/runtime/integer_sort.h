@@ -65,10 +65,10 @@ static void sk_ord_reverse(const unsigned char *src, unsigned char *dest, size_t
     }
 }
 
-static void sk_ord_count(const unsigned char *src, unsigned char *dest, size_t n, bool positions,
+static bool sk_ord_count(const unsigned char *src, unsigned char *dest, size_t n, bool positions,
                          sk_ord_bits low, size_t span) {
     uint32_t *counts = (uint32_t *)calloc(span + 1, sizeof(uint32_t));
-    if (!counts) sk_runtime_error("out of memory");
+    if (!counts) return false;
     for (size_t i = 0; i < n; ++i) ++counts[sk_ord_key(src, i) - low];
     size_t out = 0;
     if (positions) {
@@ -85,15 +85,20 @@ static void sk_ord_count(const unsigned char *src, unsigned char *dest, size_t n
         }
     }
     free(counts);
+    return true;
 }
 
 // A mask describes the bits that can vary inside a bucket. An entire
 // constant gap can be skipped. If fewer than eight bits remain the final
 // digit can overlap its predecessor, whose ordering takes precedence.
 SK_INLINE unsigned sk_ord_width(uint64_t value) {
+#if defined(__GNUC__) || defined(__clang__)
+    return value ? 64u - (unsigned)__builtin_clzll(value) : 0u;
+#else
     unsigned bits = 0;
     while (value) { ++bits; value >>= 1; }
     return bits;
+#endif
 }
 
 SK_INLINE unsigned sk_ord_digit(sk_ord_bits key, sk_ord_bits low, unsigned shift, unsigned mask) {
@@ -174,6 +179,21 @@ static bool sk_ord_expand(const unsigned char *src, unsigned char *dest, size_t 
     return true;
 }
 
+// Convert histogram counts to starting offsets. Dividing the sum of squares
+// by n gives the mean bucket size seen by one element. Correlated digits can
+// fool this estimate, so partial passes still check every complete key.
+static uint64_t sk_ord_ranges(uint32_t *row, unsigned bins) {
+    uint64_t squares = 0;
+    uint32_t sum = 0;
+    for (unsigned i = 0; i < bins; ++i) {
+        uint32_t amount = row[i];
+        squares += (uint64_t)amount * amount;
+        row[i] = sum;
+        sum += amount;
+    }
+    return squares;
+}
+
 // Use otherwise unused bits of a position to carry the high digit through
 // the first scatter. The second pass needs no random access to the keys.
 static bool sk_ord_packed(const unsigned char *src, unsigned char *dest, size_t n,
@@ -194,21 +214,8 @@ static bool sk_ord_packed(const unsigned char *src, unsigned char *dest, size_t 
         ++first[(v >> lower) & (bins - 1)];
         ++second[(v >> high) & (bins - 1)];
     }
-    uint64_t freq1 = 0, freq2 = 0;
-    uint32_t start1 = 0, start2 = 0;
-    for (unsigned i = 0; i < bins; ++i) {
-        uint32_t x = first[i], y = second[i];
-        freq1 += (uint64_t)x * x;
-        freq2 += (uint64_t)y * y;
-        first[i] = start1;
-        second[i] = start2;
-        start1 += x;
-        start2 += y;
-    }
-    // Sum of squared counts divided by n estimates the bucket size seen by
-    // an element. Skip a skewed prefix. Correlation can fool this estimate,
-    // so the bounded repair below still checks every complete key.
-    if (!exact && (freq1 / n) * (freq2 / n) > n) return false;
+    uint64_t f = sk_ord_ranges(first, bins), s = sk_ord_ranges(second, bins);
+    if (!exact && (f / n) * (s / n) > n) return false;
     unsigned char *other = dest + n * sizeof(uint32_t);
     for (uint32_t i = 0; i < n; ++i) {
         uint64_t v = (uint64_t)(sk_ord_key(src, i) - low);
@@ -268,13 +275,16 @@ static void sk_ord_positions(const unsigned char *src, unsigned char *dest, size
 // If a cluster is too dense, the array still holds a full permutation.
 static bool sk_ord_repair(unsigned char *data, size_t n) {
     size_t budget = n;
+    // prior is the maximum already inserted into the sorted prefix.
+    sk_ord_bits prior = sk_ord_key(data, 0);
     for (size_t i = 1; i < n; ++i) {
         sk_ord_bits key = sk_ord_key(data, i);
+        if (key >= prior) { prior = key; continue; }
         size_t j = i;
-        while (j && sk_ord_key(data, j - 1) > key) {
+        do {
             sk_ord_store(data, j, sk_ord_key(data, j - 1));
             --j;
-        }
+        } while (j && sk_ord_key(data, j - 1) > key);
         sk_ord_store(data, j, key);
         if (i - j > budget) return false;
         budget -= i - j;
@@ -285,7 +295,8 @@ static bool sk_ord_repair(unsigned char *data, size_t n) {
 static void sk_ord_local(unsigned char *data, size_t n, unsigned char *scratch,
                          sk_ord_bits low, uint64_t mask) {
     if (n <= 32) { sk_ord_small(data, data, n, false); return; }
-    unsigned limit = 2;
+    unsigned bits = sk_ord_width(mask);
+    unsigned limit = bits > 16 && (mask >> (bits - 16)) != 65535 ? 3 : 2;
     sk_ord_plan plan;
     for (;;) {
         bool exact = sk_ord_plan_digits(&plan, data, n, low, mask, limit);
@@ -406,18 +417,46 @@ static void sk_ord_split(const unsigned char *src, unsigned char *data, size_t n
     }
 }
 
+// Sorting values can finish even when a temporary allocation fails. Keep a
+// max heap inside the destination. Equal integer values are interchangeable.
+// Indices never use this path: their two working lists fit inside the result.
+static void sk_ord_sift(unsigned char *data, size_t root, size_t n) {
+    sk_ord_bits key = sk_ord_key(data, root);
+    while (root < n / 2) {
+        size_t child = 2 * root + 1;
+        if (child + 1 < n && sk_ord_key(data, child) < sk_ord_key(data, child + 1)) ++child;
+        sk_ord_bits larger = sk_ord_key(data, child);
+        if (key >= larger) break;
+        sk_ord_store(data, root, larger);
+        root = child;
+    }
+    sk_ord_store(data, root, key);
+}
+
+static void sk_ord_no_scratch(const unsigned char *src, unsigned char *data, size_t n) {
+    if (src != data) memcpy(data, src, n * sizeof(sk_ord_bits));
+    for (size_t i = n / 2; i-- > 0;) sk_ord_sift(data, i, n);
+    while (n > 1) {
+        --n;
+        sk_ord_bits last = sk_ord_key(data, n);
+        sk_ord_store(data, n, sk_ord_key(data, 0));
+        sk_ord_store(data, 0, last);
+        sk_ord_sift(data, 0, n);
+    }
+}
+
 static void sk_ord_values(const unsigned char *src, unsigned char *dest, size_t n,
                           sk_ord_bits low, uint64_t mask) {
     if (n <= sk_ord_block) {
         size_t bytes = n * sizeof(sk_ord_bits);
         unsigned char *scratch = (unsigned char *)malloc(bytes);
-        if (!scratch) sk_runtime_error("out of memory");
+        if (!scratch) { sk_ord_no_scratch(src, dest, n); return; }
         if (src != dest) memcpy(dest, src, bytes);
         sk_ord_local(dest, n, scratch, low, mask);
         free(scratch);
     } else {
         sk_ord_workspace *w = (sk_ord_workspace *)malloc(sizeof(*w));
-        if (!w) sk_runtime_error("out of memory");
+        if (!w) { sk_ord_no_scratch(src, dest, n); return; }
         sk_ord_split(src, dest, n, w, low, mask, 0);
         free(w);
     }
@@ -591,6 +630,86 @@ static void sk_ord_rotate(const unsigned char *src, unsigned char *dest, size_t 
     }
 }
 
+// Pack 64-bit keys into one half of the result and sort between its halves.
+// Remove at most one constant gap. Bias the high part without borrowing from
+// the suffix, so that the transformation preserves the integer order.
+static bool sk_ord_compact(const unsigned char *src, unsigned char *dest, size_t n,
+                           uint64_t low, uint64_t high, uint64_t mask) {
+    if (sizeof(sk_ord_bits) != 8 || n < sk_ord_block || n > UINT32_MAX) return false;
+    // keep selects the low bits below the gap. With a small span, subtract
+    // the true minimum and keep the entire difference in one 32-bit word.
+    uint32_t keep = 0;
+    unsigned gap = 0, bits = sk_ord_width(high - low);
+    if (bits > 32) {
+        unsigned start = 0, best = 0;
+        for (unsigned i = 0; i < 64; ++i) {
+            if ((mask >> i) & 1) {
+                if (i - start > gap) { best = start; gap = i - start; }
+                start = i + 1;
+            }
+        }
+        if (!gap || best > 31) return false;
+        keep = (UINT32_C(1) << best) - 1;
+        low &= ~(uint64_t)keep;
+        unsigned extent = sk_ord_width(high - low);
+        if (extent <= gap) return false;
+        bits = extent - gap;
+        if (bits > 32) return false;
+    }
+    enum { digit = 11, bins = 1 << digit };
+    unsigned a = bits > digit * 2 ? bits - digit * 2 : 0;
+    unsigned b = bits > digit ? bits - digit : 0;
+    uint32_t hist[3][bins];
+    memset(hist[1], 0, sizeof(hist[1]));
+    memset(hist[2], 0, sizeof(hist[2]));
+    for (size_t i = 0; i < n; ++i) {
+        uint64_t key = sk_ord_key(src, i) - low;
+        uint32_t v = ((uint32_t)key & keep) | ((uint32_t)(key >> gap) & ~keep);
+        ++hist[1][(v >> a) & (bins - 1)];
+        ++hist[2][v >> b];
+        memcpy(dest + i * sizeof(v), &v, sizeof(v));
+    }
+    unsigned char *read = dest, *write = dest + n * sizeof(uint32_t);
+    unsigned shifts[3] = {0, a, b};
+    // Sort on the two leading digits first if they separate enough keys.
+    // Otherwise count the final digit and include it from the first pass.
+    uint64_t f = sk_ord_ranges(hist[1], bins), s = sk_ord_ranges(hist[2], bins);
+    bool partial = a && n <= (UINT32_C(1) << 21) && (f / n) * (s / n) <= n;
+    if (a && !partial) {
+        memset(hist[0], 0, sizeof(hist[0]));
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t v;
+            memcpy(&v, dest + i * sizeof(v), sizeof(v));
+            ++hist[0][v & (bins - 1)];
+        }
+        sk_ord_ranges(hist[0], bins);
+    }
+    for (unsigned p = a && !partial ? 0 : 1; p < 3; ++p) {
+        uint32_t *next = hist[p];
+        unsigned shift = shifts[p];
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t key;
+            memcpy(&key, read + i * sizeof(key), sizeof(key));
+            size_t at = next[(key >> shift) & (bins - 1)]++;
+            memcpy(write + at * sizeof(key), &key, sizeof(key));
+        }
+        unsigned char *tmp = read;
+        read = write;
+        write = tmp;
+    }
+    // Expand away from unread words. Two scatters leave them in the low
+    // half, three in the high half. A failed repair retains all original keys.
+    for (size_t k = 0; k < n; ++k) {
+        size_t i = read == dest ? n - 1 - k : k;
+        uint32_t v;
+        memcpy(&v, read + i * sizeof(v), sizeof(v));
+        uint64_t key = low + (v & keep) + ((uint64_t)(v & ~keep) << gap);
+        sk_ord_store(dest, i, (sk_ord_bits)key);
+    }
+    if (partial && !sk_ord_repair(dest, n)) sk_ord_values(dest, dest, n, 0, mask);
+    return true;
+}
+
 static sk_array *sk_ord_run(sk_array *input, bool positions, bool copy) {
     sk_array_check_element_size(input, sizeof(sk_ord_value));
     size_t n = (size_t)sk_array_len(input);
@@ -600,6 +719,15 @@ static sk_array *sk_ord_run(sk_array *input, bool positions, bool copy) {
     unsigned char *dest = result->data;
     if (n <= 32) {
         sk_ord_small(src, dest, n, positions);
+        return result;
+    }
+    // The common already-ordered case needs only adjacent comparisons.
+    size_t at = 1;
+    while (at < n && sk_ord_key(src, at - 1) <= sk_ord_key(src, at)) ++at;
+    if (at == n) {
+        if (positions) {
+            for (size_t i = 0; i < n; ++i) sk_ord_place(dest, i, i);
+        } else if (copy) memcpy(dest, src, n * sizeof(sk_ord_value));
         return result;
     }
     sk_ord_bits prev = sk_ord_key(src, 0), low = prev, high = prev;
@@ -616,26 +744,31 @@ static sk_array *sk_ord_run(sk_array *input, bool positions, bool copy) {
         prev = key;
     }
     uint64_t span = (uint64_t)high - low;
-    if (!drops) {
-        if (positions) {
-            for (size_t i = 0; i < n; ++i) sk_ord_place(dest, i, i);
-        } else if (copy) memcpy(dest, src, n * sizeof(sk_ord_value));
-    } else if (falling) {
+    if (falling) {
         sk_ord_reverse(src, dest, n, positions);
     } else if (drops == 1 && prev < sk_ord_key(src, 0)) {
         sk_ord_rotate(src, dest, n, positions);
-    } else if (n <= UINT32_MAX && span <= 65535 && (span < 256 || span < n / 2)) {
-        sk_ord_count(src, dest, n, positions, low, (size_t)span);
+    } else if (n <= UINT32_MAX && span <= 65535 && (span < 256 || span < n / 2) &&
+               sk_ord_count(src, dest, n, positions, low, (size_t)span)) {
+        return result;
     } else if (n >= 256 && drops <= n / 64 && sk_ord_sparse(src, dest, n, positions, drops)) {
         return result;
     } else if (n >= 4096 && sk_ord_few(src, dest, n, positions)) {
         return result;
     } else {
+        if (!positions && sk_ord_compact(src, dest, n, low, high, mask)) return result;
         unsigned bits = sk_ord_width(span);
-        // Bias narrow intervals crossing zero. Otherwise XOR differences
-        // identify constant lanes even for widely spaced sparse keys.
-        if (bits + 8 < sk_ord_width(mask)) mask = (sk_ord_bits)((UINT64_C(1) << bits) - 1);
-        else low = 0;
+        // Subtract only from the contiguous high run. This shortens the
+        // signed prefix without borrowing across constant gaps in the key.
+        unsigned top = sk_ord_width(mask);
+        if (bits + 1 < top) {
+            unsigned shift = top;
+            while (shift && ((uint64_t)mask >> (shift - 1) & 1)) --shift;
+            uint64_t suffix = (UINT64_C(1) << shift) - 1;
+            low = (sk_ord_bits)(low & ~suffix);
+            unsigned extent = sk_ord_width((uint64_t)high - low);
+            mask = (sk_ord_bits)(mask & (extent == 64 ? UINT64_MAX : (UINT64_C(1) << extent) - 1));
+        } else low = 0;
         if (positions) sk_ord_positions(src, dest, n, low, mask);
         else sk_ord_values(src, dest, n, low, mask);
     }

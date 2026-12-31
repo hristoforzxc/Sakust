@@ -86,6 +86,7 @@ class StreamSuite:
     unit: str = 'bytes'
     default_rows: int = 16 * 1024 * 1024 + 29
     rust_blocks: Path | None = None
+    heap_limit_mib: int = 96
 
     def inputs(self, path, size):
         # Most stream suites reuse one file. Event-log scenarios need distinct
@@ -133,8 +134,8 @@ def options(name, system):
     return flags('Sakust musl' if name in MUSL else name, system)
 
 
-def metered(unit):
-    return ('#define _POSIX_C_SOURCE 200809L\n#define HEAP_LIMIT (96*1024*1024)\n'
+def metered(unit, limit_mib=96):
+    return (f'#define _POSIX_C_SOURCE 200809L\n#define HEAP_LIMIT ({limit_mib}*1024*1024)\n'
             + METER.read_text('ascii') + '\n' + TOTALS.read_text('ascii') + '\n' + unit)
 
 
@@ -172,7 +173,7 @@ def prepare(folder, args, suite):
                 tool = os.environ.get('SAKUST_ZIG', 'zig')
                 build['version'] = 'Zig ' + subprocess.check_output([tool, 'version'], text=True).strip()
             instrumented = folder / f'bench{index}-heap.exe'
-            for dest, text in ((binary, code[name]), (instrumented, metered(code[name]))):
+            for dest, text in ((binary, code[name]), (instrumented, metered(code[name], suite.heap_limit_mib))):
                 path = dest.with_suffix('.c')
                 path.write_text(text, 'ascii', newline='\n')
                 command = ([tool, '/nologo', *opts, path, '/Fe:' + str(dest)] if os.name == 'nt'
@@ -255,7 +256,7 @@ def verify(report, folder, suite):
                 expected, counter = suite.previous_c, suite.previous_meter
             else:
                 expected = sha256(code[name].encode('ascii')).hexdigest()
-                counter = sha256(metered(code[name]).encode('ascii')).hexdigest()
+                counter = sha256(metered(code[name], suite.heap_limit_mib).encode('ascii')).hexdigest()
             require(build['emitted_c_sha256'] == expected and build['metered_c_sha256'] == counter and
                     signature(build['metered_executable_sha256']), (name, 'emitted C'))
             if name == 'Sakust clang':
